@@ -30,7 +30,11 @@ const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:u.role,blocked:
 const projection = 'SELECT i.*,u.name AS reporter FROM issues i JOIN users u ON u.id=i.reporter_id';
 async function handle(req,env) {
   const url=new URL(req.url), p=url.pathname.replace(/\/$/,''), method=req.method;
-  if(!['GET','HEAD'].includes(method)&&req.headers.get('origin')&&req.headers.get('origin')!==url.origin) fail(403,'Cross-origin changes are restricted.');
+  const origin = req.headers.get('origin');
+  if (!['GET', 'HEAD'].includes(method) && origin &&
+      origin !== url.origin && origin !== env.TRUSTED_FRONTEND_ORIGIN) {
+    fail(403, 'Cross-origin changes are restricted.');
+  }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const token=(req.headers.get('authorization')||'').replace(/^Bearer /i,'') || (req.headers.get('cookie')||'').match(/(?:^|;\s*)it_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   const key=token?.length===64?await digest(token):'';
@@ -71,6 +75,23 @@ async function handle(req,env) {
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
+  if (p === '/api/admin/storage' && method === 'GET') {
+    admin();
+    const usage = await sql(`
+      SELECT
+        COUNT(CASE WHEN type LIKE 'image/%' THEN 1 END) AS imageCount,
+        COALESCE(SUM(CASE WHEN type LIKE 'image/%' THEN size END), 0) AS imageBytes,
+        COUNT(CASE WHEN type LIKE 'video/%' THEN 1 END) AS videoCount,
+        COALESCE(SUM(CASE WHEN type LIKE 'video/%' THEN size END), 0) AS videoBytes
+      FROM files
+    `).all();
+    const databaseBytes = usage.meta.size_after;
+    return json({
+      measuredAt: new Date(now).toISOString(),
+      databaseBytes: Number.isSafeInteger(databaseBytes) && databaseBytes > 0 ? databaseBytes : null,
+      ...usage.results[0]
+    });
+  }
   if(p==='/api/statistics'&&method==='GET'){
     admin();
     const rows=(await sql('SELECT status,priority,COUNT(*) AS n FROM issues GROUP BY status,priority').all()).results;

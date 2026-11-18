@@ -38,3 +38,9 @@ The local database is separate from production. Run `node scripts/verify-api.mjs
 
 The Sites publishing workflow builds and deploys the Worker, applies database migrations, and binds D1 and R2. Moving this version to Vercel or AWS requires adapting the database and object-storage calls to the chosen services.
 
+
+## Shared Vercel frontend
+
+Pushes to the private GitHub repository's main branch trigger the linked Vercel project. Its build checks frontend syntax and the estimate calculation, then publishes the static frontend. Requests under /api are forwarded to the existing Sites API. Both domains use the same tickets, D1 database and R2 attachments. Each domain has its own host-only login cookie. Changes to the Worker or D1 schema require publication through the Sites deployment workflow.
+
+The Sites environment variable TRUSTED_FRONTEND_ORIGIN identifies the exact Vercel production origin that can submit browser mutations. A newly assigned domain requires updating that value and publishing Sites. The admin storage summary uses D1's measured database size and recorded attachment sizes. Forecasts use the proposed January 2027 Sites rates and the administrator's traffic and available-credit assumptions. Vercel usage is billed separately.
