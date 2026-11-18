@@ -731,6 +731,25 @@ test('a saved status, triage or comment updates the list row from the response i
   assert.match(find('#results').textContent,/In progress/);assert.match(find('#results .pri').textContent,/Low/);
 });
 
+test('posting a comment reorders the recently updated issue list behind the open dialog',async t=>{
+  let commented=false;
+  const first={...ticket,id:1,title:'Older issue',updated:1};
+  const second={...ticket,id:2,title:'Newer issue',updated:2};
+  const current=()=>({...first,updated:commented?3:1,version:commented?2:1,files:[],history:[]});
+  const {action,find,submit,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [first,second];
+    if(route==='issues/1'&&method==='GET')return current();
+    if(route==='issues/1/comments'){commented=true;return current();}
+  });
+  await action('nav-issues');
+  change(find('#issue-order'),'updated');
+  assert.match(find('#results tbody tr:first-child').textContent,/Newer issue/);
+  await action('issue-1');
+  await action('comment');find('[name=comment]').value='Fresh update';await submit();
+  assert.equal(find('dialog').open,true);
+  assert.match(find('#results tbody tr:first-child').textContent,/Older issue/);
+});
+
 test('an administrator rejects a pending request, which deletes it and leaves active members alone',async t=>{
   const people=[{id:15,name:'Applicant <QA>',email:'applicant@example.invalid',role:'reporter',pending:true,blocked:false},
     {id:16,name:'Member',email:'member@example.invalid',role:'reporter',pending:false,blocked:false}];

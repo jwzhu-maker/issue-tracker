@@ -555,7 +555,11 @@ try{
      updated=await send('issues/'+id+'/triage',{assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,version},'PATCH');
    }
    await applyIssueChange(updated);
-   if(mode==='comment')await openIssue(id,{keepOpen:true});
+	   if(mode==='comment'){
+	     const resultsElement=document.getElementById('results');
+	     if(resultsElement)resultsElement.innerHTML=results();
+	     await openIssue(id,{keepOpen:true});
+	   }
    else {render();await openIssue(id);}
    toast(mode==='comment'?'Comment posted':'Triage saved');
  }else if(mode==='password'||mode==='logout-all'){
