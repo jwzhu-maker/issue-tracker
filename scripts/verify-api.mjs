@@ -562,6 +562,15 @@ try {
   assert.equal(trail.history[0].comment,'This issue does not need a fix because it was deleted by '+returned.user.name+'.');
   assert.equal((await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0),resolutionsBefore);
   await json('POST',deletePath,{version:1},returned.access_token,409);
+  // A deleted issue is already resolved, so moving it from Closed to Fixed is not a new resolution.
+  // Reopening it and fixing it again is.
+  const resolutionTotal=async()=>(await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0);
+  const issuePath='issues/'+owned.id;
+  await json('PATCH',issuePath,{status:'Fixed',version:2,comment:'Fixed after it was deleted'},returned.access_token);
+  assert.equal(await resolutionTotal(),resolutionsBefore);
+  await json('PATCH',issuePath,{status:'Open',version:3},returned.access_token);
+  await json('PATCH',issuePath,{status:'Fixed',version:4,comment:'Fixed again'},returned.access_token);
+  assert.equal(await resolutionTotal(),resolutionsBefore+1);
   const another=await json('POST','issues',{title:'Obsolete request',description:'Cancelled'},bystander,201);
   assert.equal((await json('POST','issues/'+another.id+'/delete',{version:1},admin)).status,'Closed');
   assert.match((await json('GET','issues/'+another.id,undefined,admin)).history[0].comment,/deleted by QA administrator\./);
