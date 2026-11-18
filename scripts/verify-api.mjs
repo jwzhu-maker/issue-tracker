@@ -432,9 +432,14 @@ try {
   await json('POST',promotePath(reporter.id),{},admin);
   await json('GET','users',undefined,quotaLogin.access_token,401);
   const uatLead=await json('POST','login',{identity:account.email,password,admin:true,api:true});
-  assert.equal(uatLead.user.role,'sub-admin');
+  assert.equal(uatLead.user.role,'project-admin');
   const delegated=uatLead.access_token;
-  await json('GET','users',undefined,delegated);
+  assert.equal(await db.prepare('SELECT role FROM users WHERE id=?').bind(reporter.id).first('role'),'project-admin');
+  // Model an existing account and session from before the rename.
+  await db.prepare("UPDATE users SET role='sub-admin' WHERE id=?").bind(reporter.id).run();
+  assert.equal((await json('GET','session',undefined,delegated)).user.role,'project-admin');
+  assert.equal((await json('GET','users',undefined,delegated)).find(u=>u.id===reporter.id).role,'project-admin');
+  assert.equal((await json('POST','login',{identity:account.email,password,admin:true,api:true})).user.role,'project-admin');
   await json('GET','statistics',undefined,delegated);
   await json('GET','workspaces',undefined,delegated,403);
   await json('POST','workspaces',{code:'forbidden',name:'No access',admin:otherOwner},delegated,403);
@@ -448,7 +453,7 @@ try {
   assert.deepEqual(uatFinalSlot.map(r=>r.status).sort(),[200,409]);
   const uatUsers=await json('GET','users',undefined,admin);
   assert.equal(uatUsers.filter(u=>u.role==='admin').length,1);
-  assert.equal(uatUsers.filter(u=>u.role==='sub-admin').length,2);
+  assert.equal(uatUsers.filter(u=>u.role==='project-admin').length,2);
   await json('PATCH','users/'+reporter.id,{role:'reporter'},admin);
   await json('GET','users',undefined,delegated,401);
   const returned=await json('POST','login',{identity:account.email,password,api:true});
@@ -456,7 +461,7 @@ try {
   await json('GET','users',undefined,returned.access_token,403);
   await json('POST',promotePath(uatFinalSlot[0].ok?7:created.id),{},admin);
   await json('GET','workspaces',undefined,admin);
-  console.log('Passed: UAT owner plus two workspace-only sub-admins, role changes and independent site-owner permissions.');
+  console.log('Passed: UAT owner plus two workspace-only project-admins, role changes and independent site-owner permissions.');
   console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');

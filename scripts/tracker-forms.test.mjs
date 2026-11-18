@@ -313,7 +313,7 @@ test('the UAT owner provisions a project and its first admin, and receives disti
   assert.ok(find('a[href="/projects/orders/login"]'));assert.ok(find('a[href="/projects/orders/admin"]'));
 });
 
-test('a project sub-admin sees only the project membership controls and approves a pending reporter',async t=>{
+test('a project-admin sees only the project membership controls and approves a pending reporter',async t=>{
   const person={id:15,name:'Applicant',email:'applicant@example.invalid',role:'reporter',pending:true,blocked:false};
   const {action,find,calls,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
     if(route==='users')return [person];
@@ -365,8 +365,11 @@ test('the first project admin can confirm promotions for two active reporters',a
     if(promotion && method==='POST'){people.find(u=>u.id===Number(promotion[1])).role='admin';return {ok:true};}
   });
   await action('nav-users');assert.match(find('.admin-seat-count').textContent,/1 of 3/);
+  assert.equal(find('.profile small').textContent,'project-admin');
+  assert.equal(find('tbody tr td:nth-child(3)').textContent,'project-admin');
   assert.equal(find('[data-action="promote-4"]'),null);assert.equal(find('[data-action="promote-5"]'),null);
   await action('promote-2');assert.match(find('dialog').textContent,/Morgan.*Mobile <QA>/);
+  assert.equal(find('dialog button.primary').textContent,'Make project-admin');
   await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/promote')));
   await action('promote-2');await submit();assert.match(find('.admin-seat-count').textContent,/2 of 3/);
   await action('promote-3');await submit();assert.match(find('.admin-seat-count').textContent,/3 of 3/);
@@ -379,26 +382,29 @@ test('UAT /admin shows the slots and role actions above storage for existing rep
   const people=[{...tester,id:2,workspace:'uat'},owner,{...tester,id:16,workspace:'uat'}];
   const {action,submit,find,calls}=await app(t,'/admin',owner,(route,method)=>{
     if(route==='users')return people;
+    // A previously deployed API can still return the old spelling.
     if(route==='users/2/promote'){people[0].role='sub-admin';return {ok:true};}
     if(route==='users/2' && method==='PATCH'){people[0].role='reporter';return {ok:true};}
   });
   assert.ok(find('[data-action="nav-workspaces"]'));
   assert.equal(find('main section'),find('.member-list'));
   assert.match(find('.member-list').textContent,/1 of 3/);assert.match(find('.member-list').textContent,/Site owner/);
-  assert.ok(find('[data-action="promote-2"]'));assert.ok(find('[data-action="promote-16"]'));
+  assert.equal(find('[data-action="promote-2"]').textContent,'Make project-admin');assert.ok(find('[data-action="promote-16"]'));
   await action('promote-2');await submit();
   assert.match(find('.member-list').textContent,/2 of 3/);
+  assert.equal(find('tbody tr td:nth-child(3)').textContent,'project-admin');
   assert.ok(find('[data-action="promote-16"]'));assert.equal(find('[data-action="demote-15"]'),null);
   await action('demote-2');await submit();
   assert.ok(calls.some(c=>c.route==='users/2'&&c.method==='PATCH'&&JSON.parse(c.body).role==='reporter'));
   assert.match(find('.member-list').textContent,/1 of 3/);
 });
 
-test('a UAT sub-admin can open User management and export statistics without seeing owner controls',async t=>{
-  const delegated={...tester,id:2,role:'sub-admin',workspace:'uat'};
+test('a UAT project-admin can open User management and export statistics without seeing owner controls',async t=>{
+  const delegated={...tester,id:2,role:'project-admin',workspace:'uat'};
   const {find}=await app(t,'/admin',delegated,route=>route==='users'
     ?[delegated,{id:9,role:'admin',name:'Owner'},{id:10,role:'reporter',name:'Reporter'}]:undefined);
   assert.match(find('h1').textContent,/User management/);
+  assert.equal(find('.profile small').textContent,'project-admin');
   assert.match(find('.member-list').textContent,/2 of 3/);
   assert.ok(find('[data-action="export-stats"]'));
   for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
