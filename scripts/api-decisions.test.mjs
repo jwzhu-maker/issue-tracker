@@ -16,6 +16,7 @@ function handler({session=user, read, rows, write, batch, bucket}={}) {
   function execute(kind, query, args, answer) {
     calls.push({kind,query,args});
     if(kind==='first' && query.startsWith('SELECT u.* FROM sessions'))return session;
+    if(kind==='first' && query.startsWith('INSERT INTO attempts')) return answer?.(query,args) ?? {total:1,expires:Date.now()+600000};
     return answer?.(query,args);
   }
   const DB={
@@ -101,7 +102,7 @@ for(const isAPI of [true,false]){
     assert.equal(response.status,200);
     const data=await response.json(),cookie=response.headers.get('Set-Cookie');
     assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','name','pending','role','workspace']);
-    const [hashed,expires]=calls.find(c=>c.kind==='run').args;
+    const [hashed,expires]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
     assert.ok(expires>=before+duration && expires<=Date.now()+duration);
     if(isAPI){assert.equal(cookie,null);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
     else{

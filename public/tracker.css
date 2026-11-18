@@ -22,3 +22,5 @@
 .attachment-error { color: #923e3e; font-size: 12px; margin: 6px 0; }
 .attachment-error:empty { margin: 0; }
 .dialog-head h2, .space b, .media a, .media small { overflow-wrap: anywhere; }
+
+.issue-actions{flex-wrap:wrap;margin:16px 0}
