@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 
 let serial=0;
+const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
 function browser(t,path='/') {
   const dom=new JSDOM('<div id="tracker"></div>',{url:'https://tracker.test'+path});
   const {window}=dom;
   const {document}=window;
+  const style=document.createElement('style');style.textContent=trackerCss;document.head.append(style);
   window.scrollTo=()=>{};
   window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   window.HTMLDialogElement.prototype.close=function(){this.open=false;};
@@ -263,6 +266,31 @@ test('browser language is detected for guests and a signed-in language preferenc
   assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');
 });
 
+test('issue tables show assignees and formatted deadlines without inventing missing dates',async t=>{
+  const scheduled={...ticket,assignee:'Dev',assignee_id:tester.id,due_date:'2026-11-30',due_time:'17:30'};
+  const {find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[scheduled,{...ticket,id:2}]:undefined);
+  assert.deepEqual([...find('thead tr').children].map(cell=>cell.textContent),
+    ['Issue','Status','Priority','Reporter','Assignee','Due by','Reported']);
+  const rows=find('tbody').rows;
+  assert.equal(rows[0].cells[4].textContent,'Dev');
+  assert.equal(rows[0].cells[5].textContent,'Nov 30, 2026 · 5:30 PM');
+  assert.equal(rows[1].cells[5].textContent,'—');
+});
+
+test('a signed-out project preserves its display name in the clickable sign-in card and overview',async t=>{
+  const {find,action}=await app(t,'/?workspace=toa',null,route=>{
+    if(route==='session')return {user:null,workspace:{code:'toa',name:'TOA UAT'}};
+  });
+  const card=find('button.space[data-action="login"]');
+  assert.ok(card);
+  assert.equal(card.querySelector('b').textContent,'TOA UAT');
+  assert.equal(card.querySelector('small').textContent,'Project sign-in');
+  assert.equal(find('.hero h1').textContent,'TOA UAT overview');
+  await action('dismiss');await action('login');
+  assert.equal(find('dialog form').dataset.form,'login');
+  assert.match(find('.form-intro').textContent,/TOA UAT/);
+});
+
 for(const available of [true,false]){
   test(available?'the project invitation copies the reporter URL':'clipboard denial preserves a selectable project invitation link',async t=>{
     const {action,find}=await app(t,'/projects/mobile/admin',{...tester,role:'admin'});
@@ -271,7 +299,10 @@ for(const available of [true,false]){
       if(!available)throw Error('Clipboard unavailable');
       written.push(text);
     }}}));
-    await action('invite-reporters');await action('copy-project-link');
+    await action('invite-reporters');
+    assert.ok(find('dialog').classList.contains('share-modal'));
+    assert.ok(find('.share-link-row'));
+    await action('copy-project-link');
     const field=find('input[aria-label="Project sign-in link"]');
     if(available){
       assert.deepEqual(written,['https://tracker.test/projects/mobile/login']);
@@ -559,8 +590,10 @@ for(const status of ['Fixed','Closed']){
       if(route==='issues/1')return method==='GET'?{...ticket,status,files:[],history:[]}:{error:'Keep test form open'};
     });
     await action('issue-1');
+    assert.equal(find('form[data-form=update] button.primary').disabled,true);
     assert.equal(find('[data-evidence]').hidden,false);assert.equal(find('[name=comment]').required,false);
     drag(find('.attachment-drop'),'drop',[new window.File(['proof'],'proof.log')]);
+    assert.equal(find('form[data-form=update] button.primary').disabled,false);
     await submit();
     assert.equal(calls.at(-1).body.get('status'),status);
     assert.equal(calls.at(-1).body.get('files').name,'proof.log');
@@ -571,11 +604,12 @@ for(const status of ['Fixed','Closed']){
 
 test('ticket shows the workspace name and scoped media, and resolution controls enforce a fix comment and retain evidence on retry',async t=>{
   const files=[['p','proof.png','image/png'],['v','clip.mp4','video/mp4'],['d','notes.txt','application/octet-stream']].map(([id,name,type])=>({id,name,type,event_version:1}));
+  const activityAt=new Date(2026,10,19,4,5).getTime();
   let saved=false;
   const {action,find,window,drag,submit,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route!=='issues/1')return;
     if(method==='PATCH')return saved?{ok:true}:{error:'Try again'};
-    return {...ticket,files,history:[{version:1,actor:'Dev',status:'New',created:1},{version:2,kind:'evidence',actor:'Dev',status:'Closed',created:2}]};
+    return {...ticket,files,history:[{version:1,actor:'Dev',status:'New',created:activityAt},{version:2,kind:'evidence',actor:'Dev',status:'Closed',created:2}]};
   });
   await action('issue-1');
   assert.equal(find('#dialog-title').textContent,'MOBILE-001 · Mobile <QA>');
@@ -584,8 +618,18 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.match(find('.media video').src,/\/api\/v2\/files\/v\?workspace=mobile/);
   assert.ok(find('.media a[download]'));assert.match(find('.history').textContent,/3 attachments/);
   assert.match(find('.history').textContent,/added resolution evidence/);
+  assert.equal(find('.history').getAttribute('role'),'region');
+  assert.equal(find('.history').getAttribute('aria-labelledby'),'activity-history-title');
+  assert.equal(find('.history').tabIndex,0);
+  assert.equal(window.getComputedStyle(find('.history')).maxHeight,'min(35dvh,320px)');
+  assert.equal(window.getComputedStyle(find('.history')).overflowY,'auto');
+  assert.equal(find('.history-time').textContent,'Nov 19 · 04:05');
   const select=find('[name=status]'),note=find('[name=comment]'),panel=find('[data-evidence]');
+  const save=find('form[data-form=update] button.primary');
+  assert.equal(save.disabled,true);
+  await submit();assert.equal(calls.filter(c=>c.method==='PATCH').length,0);assert.equal(save.disabled,true);
   assert.ok(panel.hidden);change(select,'Fixed');assert.ok(!panel.hidden && note.required);
+  assert.equal(save.disabled,false);
   await submit();assert.equal(calls.filter(c=>c.method==='PATCH').length,0);
   note.value='   ';await submit();assert.match(find('.form-error').textContent,/Explain/);
   note.value='Corrected validation';
@@ -598,6 +642,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(request.body.get('comment'),'Corrected validation');
   assert.equal(request.body.get('files').name,'trace.log');assert.match(find('.form-error').textContent,/Try again/);
   saved=true;await submit();assert.match(find('.toast').textContent,/Status saved/);
+  assert.equal(find('dialog').open,false);
 });
 
 test('triage offers eligible members, reports conflicts, and keeps a comment as plain text in history',async t=>{
@@ -622,6 +667,9 @@ test('triage offers eligible members, reports conflicts, and keeps a comment as 
   await action('comment');find('[name=comment]').value='See <b>notes</b>';await submit();
   assert.equal(find('.fix-note').textContent,'See <b>notes</b>');assert.equal(find('.fix-note').children.length,0);
   await action('share-issue');
+  assert.ok(find('dialog').classList.contains('share-modal'));
+  assert.match(find('.share-intro').textContent,/Mobile <QA>/);
+  assert.ok(find('[data-action="copy-issue-link"] .icon'));
   const url=new URL(find('[aria-label="Issue link"]').value);
   assert.equal(url.searchParams.get('issue'),'1');assert.equal(url.searchParams.get('workspace'),'mobile');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
@@ -697,13 +745,39 @@ test('a saved status, triage or comment updates the list row from the response i
   const listReads=count('issues'), sessionReads=count('session'), activityReads=count('activity');
   await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
   assert.match(find('.detail-tags').textContent,/Low priority/);
-  await action('comment');find('[name=comment]').value='Checked';await submit();
+  await action('comment');find('[name=comment]').value='Checked';
+  const commentDialog=find('dialog'),nativeClose=commentDialog.close.bind(commentDialog),nativeShow=commentDialog.showModal.bind(commentDialog);
+  let dialogCloses=0,dialogShows=0;
+  commentDialog.close=()=>{dialogCloses++;nativeClose();};
+  commentDialog.showModal=()=>{dialogShows++;nativeShow();};
+  await submit();
+  assert.equal(dialogCloses,0);assert.equal(dialogShows,0);
+  assert.equal(find('dialog').open,true);assert.equal(find('#dialog-title').textContent,'MOBILE-001 · Mobile <QA>');
+  assert.match(find('.toast').textContent,/Comment posted/);
   change(find('[name=status]'),'In progress');await submit();
-  assert.match(find('.detail-tags').textContent,/In progress/);
+  assert.equal(find('dialog').open,false);
   assert.equal(count('issues'),listReads);assert.equal(count('session'),sessionReads);
   assert.equal(count('activity'),activityReads+3);
-  find('[data-action=dismiss]').click();await settle();
   assert.match(find('#results').textContent,/In progress/);assert.match(find('#results .pri').textContent,/Low/);
+});
+
+test('posting a comment reorders the recently updated issue list behind the open dialog',async t=>{
+  let commented=false;
+  const first={...ticket,id:1,title:'Older issue',updated:1};
+  const second={...ticket,id:2,title:'Newer issue',updated:2};
+  const current=()=>({...first,updated:commented?3:1,version:commented?2:1,files:[],history:[]});
+  const {action,find,submit,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [first,second];
+    if(route==='issues/1'&&method==='GET')return current();
+    if(route==='issues/1/comments'){commented=true;return current();}
+  });
+  await action('nav-issues');
+  change(find('#issue-order'),'updated');
+  assert.match(find('#results tbody tr:first-child').textContent,/Newer issue/);
+  await action('issue-1');
+  await action('comment');find('[name=comment]').value='Fresh update';await submit();
+  assert.equal(find('dialog').open,true);
+  assert.match(find('#results tbody tr:first-child').textContent,/Older issue/);
 });
 
 test('an administrator rejects a pending request, which deletes it and leaves active members alone',async t=>{
