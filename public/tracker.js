@@ -1,4 +1,4 @@
-import {projectAdminLimit, firstAdminId, adminSeatSummary, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
+import {projectAdminLimit, firstAdminId, adminSeatSummary, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {storagePanel, updateEstimate} from './storage.js';
 import {attachmentField, enableAttachments} from './attachments.js';
 let storageUsage = null;
@@ -83,7 +83,7 @@ async function refresh(){
 }
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small>'+issues.length+'</small>':''}</button>`;}
 function render(){const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Workspaces':'Overview');
-root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div><div class="space"><span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><div><b>${esc(workspaceName)}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></div></div><p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Workspaces','layers'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b>${esc(me?.name||'Guest user')}</b><small>${me?esc(me.role):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div><dialog id="modal"></dialog><div class="toast" role="status"></div>`;}
+root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div><div class="space"><span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><div><b>${esc(workspaceName)}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></div></div><p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Workspaces','layers'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div><dialog id="modal"></dialog><div class="toast" role="status"></div>`;}
 function metrics(){const total=issues.length,open=issues.filter(i=>i.status==='Open').length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><strong>${n}</strong><small>${note}</small></div>`).join('')}</div>`;}
@@ -108,6 +108,10 @@ function results(){
     (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
   return table(rows.slice(0,visibleRows))+(rows.length>visibleRows?action('more-issues','Show more issues','outline'): '');
 }
+function roleLabel(role) {
+  if (role === 'admin') return workspaceCode === 'uat' ? 'Site owner' : 'project-admin';
+  return canonicalRole(role);
+}
 function usersView(){
   const admins = members.filter(isWorkspaceAdmin);
   const managesRoles = workspaceCode === 'uat' ? owner() : me?.id === firstAdminId(admins);
@@ -115,11 +119,11 @@ function usersView(){
   return `<div class="page-heading"><div><h1>User management</h1><p>Approve access and manage reporters for ${esc(workspaceName)}. <a href="${esc(workspaceUrl('/login'))}">Reporter sign-in link</a></p></div><div class="actions">${action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th>Actions</th></tr></thead>
-  <tbody>${members.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${workspaceCode==='uat' && u.role==='admin'?'Site owner':esc(u.role)}</td>
+  <tbody>${members.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(roleLabel(u.role))}</td>
     <td>${u.blocked?'Blocked':u.pending?'Pending approval':'Active'}</td><td>
     ${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline'):''}
-    ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make sub-admin','outline') : ''}
-    ${owner() && u.role==='sub-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
+    ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
+    ${owner() && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${storagePanel(storageUsage)}`;
 }
 function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use an approved reporter account for ${esc(workspaceName)}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues?limit=100</dt><dd>Page through issue numbers in descending order. Supply nextBefore as the next request’s before value.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/account/logout-all</dt><dd>Revoke every session for your workspace account.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
@@ -140,7 +144,7 @@ function workspacesView() {
     <tbody>${all.map(project => `<tr><td>${esc(project.name)}</td><td>${esc(project.code)}</td>
       <td><a href="${esc(workspaceUrl('/login', project.code))}">Reporter</a> ·
       <a href="${esc(workspaceUrl('/admin', project.code))}">Administrator</a>
-      ${project.code==='uat'?'':action('admins-'+project.code,'Manage project admins','outline')}</td></tr>`).join('')}</tbody></table></section>`;
+      ${project.code==='uat'?'':action('admins-'+project.code,'Manage project-admins','outline')}</td></tr>`).join('')}</tbody></table></section>`;
 }
 let managingProject, projectAdministrators=[];
 async function showProjectAdmins(code) {
@@ -155,13 +159,13 @@ async function showProjectAdmins(code) {
       ${action('admin-access-'+u.id,u.blocked?'Unblock':'Block','outline')}
       ${action('admin-password-'+u.id,'Reset password','outline')}
       ${u.id === firstId ? '' : action('admin-demote-'+u.id,'Return to reporter','outline')}</p>`).join('')}
-    ${projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project admin','primary') : ''}</div>`);
+    ${projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : ''}</div>`);
 }
 function adminAccountForm(operation,id){
   const account=projectAdministrators.find(u=>u.id===Number(id));
   const adding=operation==='add';
   if(!owner()||(!adding&&!account))throw Error('Select a project administrator.');
-  const title=adding?'Add project admin':operation==='demote'?'Return to reporter':operation==='password'?'Reset password':account.blocked?'Unblock project admin':'Block project admin';
+  const title=adding?'Add project-admin':operation==='demote'?'Return to reporter':operation==='password'?'Reset password':account.blocked?'Unblock project-admin':'Block project-admin';
   modal(title,`<form data-form="project-admin" data-operation="${operation}" data-id="${account?.id||''}">
     <p>${esc(managingProject)}${account?' · '+esc(account.name):''}</p>
     ${adding?inp('Name','name','text','maxlength="60"')+inp('Email','email','email','maxlength="254"'):''}
@@ -246,14 +250,14 @@ if(a==='switch-workspace')return modal('Open workspace',`<form data-form="switch
 if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
   if(!member) throw Error('Refresh User management and choose a reporter.');
-  modal('Make sub-admin',`<form data-form="promote" data-id="${member.id}">
+  modal('Make project-admin',`<form data-form="promote" data-id="${member.id}">
     <p>Give <b>${esc(member.name)}</b> administrator access to <b>${esc(workspaceName)}</b>? They can manage reporters and issues in this project. They must sign in again to use this access.</p>
-    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Make sub-admin</button></div></form>`);
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Make project-admin</button></div></form>`);
   return;
 }
 if(a.startsWith('demote-') && owner()){
-  const member=members.find(u=>u.id===Number(a.slice('demote-'.length)) && u.role==='sub-admin');
-  if(!member) throw Error('Refresh User management and choose a sub-admin.');
+  const member=members.find(u=>u.id===Number(a.slice('demote-'.length)) && canonicalRole(u.role)==='project-admin');
+  if(!member) throw Error('Refresh User management and choose a project-admin.');
   modal('Return to reporter',`<form data-form="demote" data-id="${member.id}">
     <p>Return <b>${esc(member.name)}</b> to reporter in <b>${esc(workspaceName)}</b>? This frees an administrator slot and signs them out.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Return to reporter</button></div></form>`);
@@ -408,7 +412,7 @@ try{
  }
  else if(mode==='promote'){
    await send('users/'+form.dataset.id+'/promote',{});
-   await navigate('users');toast('Reporter promoted to project administrator');
+   await navigate('users');toast('Reporter promoted to project-admin');
  }
  else if(mode==='add-member'){await send('users',b);await navigate('users');toast('Reporter created');}
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');await navigate('users');toast('Account access updated');}

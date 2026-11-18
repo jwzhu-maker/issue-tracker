@@ -163,7 +163,7 @@ test('workspace provisioning requires valid first-admin details, reserves UAT an
   assert.equal(result.status,409);assert.equal(calls.at(-1).commands.length,2);
 });
 
-test('a sub-admin cannot manage peers through owner routes and owner changes require a real project and valid password',async()=>{
+test('a project-admin cannot manage peers through owner routes and owner changes require a real project and valid password',async()=>{
   const sub=handler();
   assert.equal((await sub.request('workspaces/mobile/admins/9',{method:'PATCH',body:{blocked:true}})).status,403);
   let exists=false;
