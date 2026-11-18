@@ -41,6 +41,12 @@ The Sites publishing workflow builds and deploys the Worker, applies database mi
 
 ## Shared Vercel frontend
 
-Pushes to the private GitHub repository's main branch trigger the linked Vercel project. Its build checks frontend syntax and the estimate calculation, then publishes the static frontend. Requests under /api are forwarded to the existing Sites API. Both domains use the same tickets, D1 database and R2 attachments. Each domain has its own host-only login cookie. Changes to the Worker or D1 schema require publication through the Sites deployment workflow.
+Pushes to `jwzhu-maker/issue-tracker` on `main` trigger Vercel to check frontend syntax, test the estimate calculation and exercise the API with disposable D1 and R2 storage before publishing the frontend. Requests under `/api` go to the existing Sites API. Both domains use the same tickets, database and attachments. Each domain has its own login cookie.
+
+### Hourly backend release
+
+The Sites task checks the current GitHub `main` commit and the corresponding Vercel production deployment. Use the full commit SHA throughout. If that SHA is already live on Sites, finish without building. If Vercel is still building or its tests failed, retain the last successful backend and check again on the next run.
+
+For a new ready commit, check out that exact revision from the connected private GitHub repository in a clean directory. Open the linked Sites project using its source workflow and a fresh scoped source credential. Fast-forward its checkout to the verified GitHub commit. If the histories diverge, report the conflict. Preserve the existing project ID, audience, D1 and R2 bindings and hosted environment. Run the locked install, API and estimate tests, and the Sites production build. Recheck the GitHub head before publication. Save and publish the matching archive using the native Sites tools, wait for a successful deployment, then smoke-test the anonymous session endpoint on the Sites and Vercel URLs. If a matching version or deployment already exists, resume it. Keep credentials out of the repository and run reports.
 
 The Sites environment variable TRUSTED_FRONTEND_ORIGIN identifies the exact Vercel production origin that can submit browser mutations. A newly assigned domain requires updating that value and publishing Sites. The admin storage summary uses D1's measured database size and recorded attachment sizes. Forecasts use the proposed January 2027 Sites rates and the administrator's traffic and available-credit assumptions. Vercel usage is billed separately.

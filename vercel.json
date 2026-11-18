@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "node --version",
-  "buildCommand": "node --check public/tracker.js && node --test scripts/verify-estimate.test.mjs && node scripts/build-vercel.mjs",
+  "installCommand": "npm ci --include=dev --include=optional",
+  "buildCommand": "node --check public/tracker.js && node --test scripts/verify-estimate.test.mjs && node scripts/verify-api.mjs && node scripts/build-vercel.mjs",
   "outputDirectory": "dist/vercel",
   "rewrites": [
     {
