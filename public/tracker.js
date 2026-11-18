@@ -20,6 +20,19 @@ function workspaceUrl(path, code = workspaceCode) {
 }
 const slug=s=>s.toLowerCase().replaceAll(' ','-'), code=id=>workspaceCode.toUpperCase()+'-'+ String(id).padStart(3,'0');
 const date=(t,options={month:'short',day:'numeric'})=>new Date(t).toLocaleDateString('en-US',options);
+const shortTime=t=>new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function dueBy(issue) {
+  const parts=[];
+  if(/^\d{4}-\d{2}-\d{2}$/.test(issue.due_date||'')) {
+    parts.push(date(issue.due_date+'T00:00:00Z',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}));
+  }
+  if(/^\d{2}:\d{2}$/.test(issue.due_time||'')) {
+    parts.push(new Date('1970-01-01T'+issue.due_time+':00Z').toLocaleTimeString('en-US',{
+      hour:'numeric',minute:'2-digit',timeZone:'UTC',
+    }));
+  }
+  return parts.join(' · ')||'—';
+}
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['users','User management','users'],['api','API access','code']];
 let assignment='', ordering='newest', visibleRows=50;
@@ -47,7 +60,6 @@ const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
-  workspaceName=workspaceCode==='uat'?'UAT workspace':workspaceCode;
   ({issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]});
 }
 // The public frontend can be released before its Worker.
@@ -83,22 +95,28 @@ async function applyIssueChange(updated) {
 async function refresh(){
   const session=await api('session');
   if(session.user && (session.user.workspace || 'uat') !== workspaceCode) throw Error('Workspace mismatch.');
+  const resolvedWorkspaceName=session.workspace?.name||workspaceCode;
   if(session.user){
     const lists=await Promise.all([loadIssues(),api('activity?days=30')]);
     me=session.user;
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
-    workspaceName=session.workspace?.name||workspaceCode;
+    workspaceName=resolvedWorkspaceName;
     [issues,events]=lists;
-  }else clearAccount();
+  }else {
+    clearAccount();
+    workspaceName=resolvedWorkspaceName;
+  }
   sessionError='';
 }
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small>'+issues.length+'</small>':''}</button>`;}
 function render(){const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
-root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div><div class="space"><span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><div><b>${esc(workspaceName)}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></div></div><p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div><dialog id="modal"></dialog><div class="toast" role="status"></div>`;}
+const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b>${esc(workspaceName)}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></span>`;
+const workspaceCardElement=!me&&workspaceCode!=='uat'?`<button type="button" class="space" data-action="login" aria-label="Sign in to ${esc(workspaceName)}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
+root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div><dialog id="modal"></dialog><div class="toast" role="status"></div>`;}
 function metrics(){const total=issues.length,open=issues.filter(i=>i.status==='Open').length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="View ${n} ${label.toLowerCase()}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>`;}
-function dashboard(){return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>Workspace overview</h1><p>Monitor issues and testing progress across your workspace.</p></div>${artwork}</section>${metrics()}${isWorkspaceAdmin(me)?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>Last ${d} days</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
+function dashboard(){return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(workspaceName)} overview</h1><p>Monitor issues and testing progress across your workspace.</p></div>${artwork}</section>${metrics()}${isWorkspaceAdmin(me)?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>Last ${d} days</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${nums.map((n,i)=>states[i]+' '+n).join(', ')}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -109,7 +127,7 @@ const step=504/(range-1),slots=a.map((reported,i)=>{const day=date(start+i*86400
 return `<g class="chart-slot"><line class="chart-guide" x1="${x(i)}" x2="${x(i)}" y1="15" y2="125"/><circle class="chart-focus reported" cx="${x(i)}" cy="${y(reported)}" r="4"/><circle class="chart-focus resolved" cx="${x(i)}" cy="${y(b[i])}" r="4"/><rect class="chart-hover" x="${left}" y="10" width="${right-left}" height="120" tabindex="0" role="img" aria-label="${day}: ${reported} reported, ${b[i]} resolved" data-date="${day}" data-reported="${reported}" data-resolved="${b[i]}"/></g>`;}).join('');
 return `<div class="chart-wrap"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="Daily reported issues: ${a.join(', ')}. Daily resolutions: ${b.join(', ')}."><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M28 ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/><text x="13" y="${y(max*i/4)+4}" text-anchor="end">${max*i/4}</text>`).join('')}<path d="${line(a)} L532 125H28Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/><text x="${x(i)}" y="149" text-anchor="middle">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</text>`:'').join('')}${slots}</svg><div class="graph-tooltip" role="status" hidden></div></div>`;}
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
-function table(rows){return rows.length?`<div class="table-scroll"><table><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b>${esc(i.title)}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td>${esc(i.assignee||'Unassigned')}</td><td class="muted">${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority||assignment?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
+function table(rows){return rows.length?`<div class="table-scroll"><table><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b>${esc(i.title)}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td>${esc(i.assignee||'Unassigned')}</td><td class="muted">${esc(dueBy(i))}</td><td class="muted">${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority||assignment?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
 function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Review and track issues across the testing workspace.'}</p></div>${action('new','Report issue','primary','plus')}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}<option value="Resolved" ${filter==='Resolved'?'selected':''}>Resolved (Fixed and Closed)</option></select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
 function results(){
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
@@ -144,7 +162,7 @@ function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>
 
 
 let destination=null,detail=null,busy=false;
-function modal(title,body){const d=document.getElementById('modal');if(d.open)d.close();d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');d.showModal();}
+function modal(title,body,dialogClass='',keepOpen=false){const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
 function toast(msg){const el=document.querySelector('.toast');el.textContent=msg;el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),3200);}
 const inp=(label,name,type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
 const err='<p class="form-error" role="alert" hidden></p>';
@@ -286,7 +304,7 @@ function historyEntry(event,files) {
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
   return `<div><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
-    <span><b>${esc(event.actor)}</b> ${message}${note}${evidenceCount ? `<small> · ${evidenceCount} ${evidenceCount===1?'attachment':'attachments'}</small>` : ''}</span><small>${date(event.created)}</small></div>`;
+    <span><b>${esc(event.actor)}</b> ${message}${note}${evidenceCount ? `<small> · ${evidenceCount} ${evidenceCount===1?'attachment':'attachments'}</small>` : ''}</span><small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small></div>`;
 }
 function statusForm(currentStatus) {
   return `<form data-form="update">
@@ -295,12 +313,18 @@ function statusForm(currentStatus) {
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
     <div data-evidence ${['Fixed','Closed'].includes(currentStatus)?'':'hidden'}>${attachmentField}</div>
-    ${err}<button class="primary">Save status</button>
+    ${err}<button class="primary" disabled>Save status</button>
   </form>`;
 }
-async function openIssue(id){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=normalizeIssue(detail);
-modal(esc(code(i.id))+' · '+esc(workspaceName),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Assignee</small>${esc(i.assignee||'Unassigned')}</div><div><small>Module</small>${esc(i.area)}</div>${i.due_date||i.due_time?`<div><small>Due by</small>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</div>`:''}<div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4>Activity history</h4><div class="history">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`);
-if(me)enableAttachments(document.querySelector('form[data-form="update"]'),videoMiB);}
+function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCount||0)) {
+  form.dataset.attachmentCount=attachmentCount;
+  const statusChanged=form.elements.status.value!==detail.status;
+  const visibleEvidence=!form.querySelector('[data-evidence]').hidden && attachmentCount>0;
+  form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence;
+}
+async function openIssue(id,{keepOpen=false}={}){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=normalizeIssue(detail);
+modal(esc(code(i.id))+' · '+esc(workspaceName),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Assignee</small>${esc(i.assignee||'Unassigned')}</div><div><small>Module</small>${esc(i.area)}</div>${i.due_date||i.due_time?`<div><small>Due by</small>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</div>`:''}<div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4><div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
+if(me){const form=document.querySelector('form[data-form="update"]');enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));}}
 async function navigate(target){if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
 async function click(a){if(a.startsWith('nav-'))return navigate(a.slice(4));
 if(a.startsWith('filter-')){await navigate('issues');filter=states[Number(a.slice(7))];render();return;}
@@ -322,8 +346,8 @@ if(a.startsWith('admin-demote-'))return adminAccountForm('demote',a.slice('admin
 if(a.startsWith('admin-password-'))return adminAccountForm('password',a.slice(15));
 if(a==='invite-reporters'&&isWorkspaceAdmin(me)){
   const url=new URL(workspaceUrl('/login'),location.origin).href;
-  modal('Invite reporters',`<div class="details"><p>Share this link with the ${esc(workspaceName)} team. Reporters you have added can sign in. Others can request access for you to approve.</p><label>Project sign-in link<input readonly value="${esc(url)}" aria-label="Project sign-in link"></label>
-    ${action('copy-project-link','Copy link','primary')}</div>`);return;
+  modal('Invite reporters',`<div class="details share-dialog"><p class="share-intro">Share this link with the ${esc(workspaceName)} team. Reporters you have added can sign in, while others can request access.</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
+    ${action('copy-project-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');
@@ -384,8 +408,8 @@ if(a==='confirm-logout-all'&&me){
 }
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
-  modal('Share '+esc(code(detail.id)),`<div class="details"><label>Issue link<input readonly aria-label="Issue link" value="${esc(url)}"></label>
-    ${action('copy-issue-link','Copy link','primary')}</div>`);return;
+  modal('Share '+esc(code(detail.id)),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(workspaceName)} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
+    ${action('copy-issue-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
 }
 if(a==='delete-issue' && detail && canDelete(detail)){
   modal('Delete '+esc(code(detail.id)),`<form data-form="delete-issue"><p>Delete <b>${esc(detail.title)}</b>? It is closed with an automatic comment saying it does not need a fix because it was deleted by <b>${esc(me.name)}</b>. Its history and attachments are kept, and the activity history records who deleted it.</p>
@@ -503,6 +527,7 @@ root.addEventListener('change', e => {
   form.querySelector('[data-fix-comment]').hidden = !fixing;
   form.elements.comment.disabled = !fixing;
   form.elements.comment.required = fixing;
+  syncStatusSubmit(form);
 });
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);render();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;document.getElementById('results').innerHTML=results();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
@@ -529,7 +554,14 @@ try{
      if(!Object.hasOwn(b,'assignee_id')) throw Error('Choose an active assignee or Unassigned.');
      updated=await send('issues/'+id+'/triage',{assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,version},'PATCH');
    }
-   await applyIssueChange(updated);render();await openIssue(id);toast(mode==='comment'?'Comment posted':'Triage saved');
+   await applyIssueChange(updated);
+	   if(mode==='comment'){
+	     const resultsElement=document.getElementById('results');
+	     if(resultsElement)resultsElement.innerHTML=results();
+	     await openIssue(id,{keepOpen:true});
+	   }
+   else {render();await openIssue(id);}
+   toast(mode==='comment'?'Comment posted':'Triage saved');
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth();
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
@@ -572,6 +604,7 @@ try{
   await navigate('issues');
   toast(code(issue.id) + ' reported as Open');
  }else if(mode==='update'){
+  if(b.status===detail.status&&!data.has('files'))return;
   const update = {status:b.status, version:detail.version};
   if (b.status === 'Fixed' && detail.status !== 'Fixed') {
     update.comment = b.comment?.trim();
@@ -582,7 +615,7 @@ try{
     data.set('version', String(detail.version));
     updated=await api('issues/'+detail.id,{method:'PATCH',body:data});
   } else updated=await send('issues/'+detail.id, update, 'PATCH');
-  await applyIssueChange(updated);render();await openIssue(detail.id);toast('Status saved');
+  await applyIssueChange(updated);detail=null;render();toast('Status saved');
  }
  else if(mode==='demote'){
    await send('users/'+form.dataset.id,{role:'reporter'},'PATCH');
@@ -616,7 +649,7 @@ try{
     reload.dataset.action='issue-'+detail.id;
     el.append(' ',reload);
   }
-}finally{busy=false;submit.disabled=false;}});
+}finally{busy=false;if(form.isConnected&&mode==='update')syncStatusSubmit(form);else submit.disabled=false;}});
 async function boot(){try{await refresh();}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}render();const route=projectRoute?'/'+projectRoute[2]:location.pathname;const linked=new URLSearchParams(location.search).get('issue');
 if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
   if(me){await navigate('issues');await openIssue(Number(linked));}

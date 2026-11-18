@@ -211,7 +211,7 @@ async function handle(req,env) {
     return issueBody(req, videoMiB);
   }
   if(p==='/api/session'&&method==='GET') {
-    const workspace=user && (scope===defaultWorkspace?{code:scope,name:'UAT workspace'}:await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first());
+    const workspace=scope===defaultWorkspace?{code:scope,name:'UAT workspace'}:await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first();
     return json({user:user?publicUser(user):null,workspace:workspace && {...workspace,videoMiB:(await limitsFor(scope)).videoMiB}});
   }
   if(p==='/api/logout'&&method==='POST') {if(key) await sql('DELETE FROM sessions WHERE token=?',key).run();return json({ok:true},200,clearCookie);}
