@@ -1,3 +1,4 @@
+import {projectAdminLimit} from '../public/project-admins.js';
 import {statisticsDownload} from './statistics-export.mjs';
 
 export const statuses = ['Open','In progress','Fixed','Closed'];
@@ -42,6 +43,9 @@ async function readJSON(req) {
   catch(e){if(e.status) throw e;fail(400,'Enter valid JSON.');}
 }
 const defaultWorkspace = 'uat';
+const projectAdminCount = "(SELECT COUNT(*) FROM users WHERE workspace=? AND role='admin')";
+const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role='admin')";
+const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
 const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:u.role,workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
 const publicNumber = 'COALESCE(i.number,i.id)';
 const canonicalStatus = value => value==='New' ? 'Open' : value;
@@ -119,7 +123,7 @@ async function handle(req,env) {
   const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
   async function session(u,api=false) {
     const raw=random(), ttl=api?1:7;
-    const created=await sql('INSERT INTO sessions(token,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,u.id,u.password).run();
+    const created=await sql('INSERT INTO sessions(token,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=? AND role=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,u.id,u.password,u.role).run();
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
@@ -147,23 +151,27 @@ async function handle(req,env) {
     if(setup && selected!==defaultWorkspace) fail(403,'Only the site owner can set up project workspaces.');
     if(!setup && selected!==defaultWorkspace && !await sql('SELECT 1 FROM workspaces WHERE code=?',selected).first()) fail(404,'Workspace unavailable. Check your project link.');
     if(setup&&(!env.ADMIN_SETUP_HASH||await digest(String(b.setupKey||''))!==env.ADMIN_SETUP_HASH)) fail(403,'The administrator setup key is incorrect.');
-    if(setup) return session(await createUser(b,'admin',selected,false,true));
+    if(setup) return session(await createUser(b,'admin',selected));
     try { await createUser(b,'reporter',selected,true); }
     catch(e) { if(!(e instanceof RequestError && e.status===409)) throw e; }
     return json({pending:true},202);
   }
-  async function userInsert(b,role,workspace,pending=false,firstOnly=false) {
+  async function userInsert(b,role,workspace,pending=false,adminLimit=null) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase(), pw=passwordInput(b.password);
     if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)||pw.length<10) fail(400,'Use a name without @, a valid email, and a password of at least 10 characters.');
     const salt=passwordSalt(), hash=await passwordHash(pw,salt);
+    const condition = adminLimit === null ? '' : ` WHERE ${projectAdminCount} < ?`;
+    const guardArgs = adminLimit === null ? [] : [workspace, adminLimit];
     return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending)
-      SELECT ?,?,?,?,?,?,?,? WHERE ?=0 OR NOT EXISTS(SELECT 1 FROM users WHERE role='admin' AND workspace=?) RETURNING *`,
-      name,email,hash,salt,role,now,workspace,Number(pending),Number(firstOnly),workspace);
+      SELECT ?,?,?,?,?,?,?,?${condition} RETURNING *`,
+      name,email,hash,salt,role,now,workspace,Number(pending),...guardArgs);
   }
-  async function createUser(b,role,workspace,pending=false,firstOnly=false) {
+  async function createUser(b,role,workspace,pending=false) {
     try {
-      const u=await (await userInsert(b,role,workspace,pending,firstOnly)).first();
-      if(!u) fail(409,'The administrator account has already been set up.');return u;
+      const adminLimit = role === 'admin' ? (workspace === defaultWorkspace ? 1 : projectAdminLimit) : null;
+      const u=await (await userInsert(b,role,workspace,pending,adminLimit)).first();
+      if(!u) fail(409,workspace === defaultWorkspace ? 'The administrator account has already been set up.' : adminLimitMessage);
+      return u;
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
@@ -197,6 +205,14 @@ async function handle(req,env) {
     if(id && method==='PATCH'){
       const b=await readJSON(req);
       const target="id=? AND workspace=? AND role='admin'";
+      if (b.role === 'reporter') {
+        const [changed] = await db.batch([
+          sql(`UPDATE users SET role='reporter' WHERE ${target} AND id != ${firstProjectAdmin}`, id, project, project),
+          sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
+        ]);
+        if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
+        return json({ok:true});
+      }
       let update;
       if(typeof b.blocked==='boolean'){
         update=sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),id,project);
@@ -269,6 +285,32 @@ async function handle(req,env) {
   }
   if(p==='/api/users'){admin();if(method==='GET') return json((await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all()).results);
     if(method==='POST') return json(publicUser(await createUser(await readJSON(req),'reporter',scope)),201);}
+  const promotion = p.match(/^\/api\/users\/(\d+)\/promote$/);
+  if (promotion && method === 'POST') {
+    admin();
+    if (scope === defaultWorkspace) fail(403,'Site owner access cannot be assigned here.');
+    const first = await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first();
+    if (first.id !== user.id) fail(403,'Only the first project administrator can promote reporters.');
+    const id = promotion[1];
+    // Evaluate eligibility and capacity in the write so simultaneous requests share the cap.
+    const [changed] = await db.batch([
+      sql(`UPDATE users SET role='admin' WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0
+        AND ${projectAdminCount} < ?
+        AND EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>?)`,
+        id, scope, scope, projectAdminLimit, key, user.id, now),
+      sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
+    ]);
+    if (!changed.meta.changes) {
+      const target = await sql('SELECT role,blocked,pending FROM users WHERE id=? AND workspace=?',id,scope).first();
+      if (!target) fail(404,'Reporter not found in this project.');
+      if (target.blocked || target.pending) fail(409,'Choose an approved, active reporter.');
+      if (target.role !== 'admin') {
+        const {count} = await sql(`SELECT ${projectAdminCount} AS count`,scope).first();
+        fail(409, count >= projectAdminLimit ? adminLimitMessage : 'Your access changed. Sign in again.');
+      }
+    }
+    return json({ok:true});
+  }
   const member=p.match(/^\/api\/users\/(\d+)$/);
   if(member&&method==='PATCH'){admin();const b=await readJSON(req);
     if(b.approve===true){

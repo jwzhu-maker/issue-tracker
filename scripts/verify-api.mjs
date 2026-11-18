@@ -377,6 +377,56 @@ try {
   assert.equal((await json('GET',path,undefined,admin)).version,11);
   await seedLimit('auth-account:user:'+mobileReporter.id,20);
   await json('POST','login'+param,{identity:account.name,password:replacementPassword},null,429);
+  // A project starts with the administrator provisioned by the site owner.
+  const webParam='?workspace=web', webDirectory='workspaces/web/admins';
+  const firstWeb=(await json('GET','session',undefined,webAdmin)).user;
+  const promotePath=id=>'v2/users/'+id+'/promote';
+  const candidates=[];
+  for (const name of ['Robin','Kim','Ari']) {
+    candidates.push(await json('POST','users',{name,email:name+'@example.invalid',password},webAdmin,201));
+  }
+  const [robin,kim,ari]=candidates;
+  const signInWeb=(u,asAdmin=false)=>json('POST','login'+webParam,{identity:u.email,password,api:true,admin:asAdmin});
+  const oldRobin=(await signInWeb(robin)).access_token;
+  await json('POST',promotePath(kim.id),{},oldRobin,403);
+  await json('POST',promotePath(robin.id),{},null,401);
+  await json('POST',promotePath(reporter.id),{},admin,403);
+  await json('POST',promotePath(robin.id),{},subAdmin,404);
+  await json('POST',promotePath(applicant.id),{},subAdmin,409);
+  await json('PATCH','users/'+robin.id,{blocked:true},webAdmin);
+  await json('POST',promotePath(robin.id),{},webAdmin,409);
+  await json('PATCH','users/'+robin.id,{blocked:false},webAdmin);
+  const freshReporter=(await signInWeb(robin)).access_token;
+  await json('POST',promotePath(robin.id),{},webAdmin);
+  await json('GET','users',undefined,freshReporter,401);
+  const promoted=(await signInWeb(robin,true)).access_token;
+  await json('GET','users',undefined,promoted);
+  await json('POST',promotePath(kim.id),{},promoted,403);
+  await json('POST',promotePath(robin.id),{},webAdmin); // A retry keeps the new session.
+  await json('GET','users',undefined,promoted);
+  const post=(path,body,token)=>call(path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const raced=await Promise.all([kim,ari].map(u=>post(promotePath(u.id),{},webAdmin)));
+  assert.deepEqual(raced.map(r=>r.status).sort(),[200,409]);
+  const waiting=raced[0].ok?ari:kim;
+  assert.equal((await json('GET',webDirectory,undefined,admin)).length,3);
+  const extraAdmin={name:'Extra lead',email:'extra-lead@example.invalid',password};
+  await json('POST',webDirectory,extraAdmin,admin,409);
+  await json('PATCH',webDirectory+'/'+firstWeb.id,{role:'reporter'},admin,409);
+  await json('PATCH',webDirectory+'/'+robin.id,{role:'reporter'},webAdmin,403);
+  await json('PATCH',webDirectory+'/'+robin.id,{blocked:true},admin);
+  await json('POST',promotePath(waiting.id),{},webAdmin,409);
+  await json('PATCH',webDirectory+'/'+robin.id,{blocked:false},admin);
+  const demotedSession=(await signInWeb(robin,true)).access_token;
+  await json('PATCH',webDirectory+'/'+robin.id,{role:'reporter'},admin);
+  await json('GET','users',undefined,demotedSession,401);
+  const restoredReporter=await signInWeb(robin);
+  assert.equal(restoredReporter.user.id,robin.id);assert.equal(restoredReporter.user.role,'reporter');
+  await json('GET','users',undefined,restoredReporter.access_token,403);
+  const mixed=await Promise.all([post(webDirectory,extraAdmin,admin),post(promotePath(waiting.id),{},webAdmin)]);
+  assert.equal(mixed.filter(response=>response.ok).length,1);
+  assert.equal(mixed.filter(response=>response.status===409).length,1);
+  assert.equal((await json('GET',webDirectory,undefined,admin)).length,3);
+  console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
   if(coverageDir){
