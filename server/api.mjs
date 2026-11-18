@@ -1,4 +1,4 @@
-import {isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
+import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {statisticsDownload} from './statistics-export.mjs';
 
 export const statuses = ['Open','In progress','Fixed','Closed'];
@@ -43,10 +43,12 @@ async function readJSON(req) {
   catch(e){if(e.status) throw e;fail(400,'Enter valid JSON.');}
 }
 const defaultWorkspace = 'uat';
-const projectAdminCount = "(SELECT COUNT(*) FROM users WHERE workspace=? AND role IN ('admin','sub-admin'))";
+// Existing UAT accounts can retain the previous role name.
+const delegatedRoleFilter = "role IN ('project-admin','sub-admin')";
+const projectAdminCount = `(SELECT COUNT(*) FROM users WHERE workspace=? AND (role='admin' OR ${delegatedRoleFilter}))`;
 const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role='admin')";
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
-const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:u.role,workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
+const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
 const publicNumber = 'COALESCE(i.number,i.id)';
 const canonicalStatus = value => value==='New' ? 'Open' : value;
 // Old Workers may still create New tickets during rollout. History keeps the recorded value.
@@ -194,10 +196,10 @@ async function handle(req,env) {
     return json({ok:true},200,clearCookie);
   }
   async function returnToReporter(id, project) {
-    const role = project === defaultWorkspace ? 'sub-admin' : 'admin';
+    const roleFilter = project === defaultWorkspace ? delegatedRoleFilter : "role='admin'";
     const [changed] = await db.batch([
-      sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND role=? AND id != ${firstProjectAdmin}`,
-        id, project, role, project),
+      sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${roleFilter} AND id != ${firstProjectAdmin}`,
+        id, project, project),
       sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
     ]);
     if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
@@ -284,7 +286,11 @@ async function handle(req,env) {
     for(const row of rows){report.total+=row.n;report.by_status[canonicalStatus(row.status)]+=row.n;report.by_priority[row.priority]+=row.n;}
     return json(report);
   }
-  if(p==='/api/users'){admin();if(method==='GET') return json((await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all()).results);
+  if(p==='/api/users'){admin();
+    if(method==='GET') {
+      const {results}=await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all();
+      return json(results.map(u=>({...u,role:canonicalRole(u.role)})));
+    }
     if(method==='POST') return json(publicUser(await createUser(await readJSON(req),'reporter',scope)),201);}
   const promotion = p.match(/^\/api\/users\/(\d+)\/promote$/);
   if (promotion && method === 'POST') {
@@ -297,7 +303,7 @@ async function handle(req,env) {
       sql(`UPDATE users SET role=? WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0
         AND ${projectAdminCount} < ?
         AND EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>?)`,
-        scope === defaultWorkspace ? 'sub-admin' : 'admin', id, scope, scope, projectAdminLimit, key, user.id, now),
+        scope === defaultWorkspace ? 'project-admin' : 'admin', id, scope, scope, projectAdminLimit, key, user.id, now),
       sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
     ]);
     if (!changed.meta.changes) {
