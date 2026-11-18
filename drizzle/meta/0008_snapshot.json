@@ -1,97 +1,9 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3d63d61c-6230-465d-8aa7-5a72db490fa3",
+  "id": "7ea7969e-6b0a-4816-95a6-09030e4da2ac",
   "prevId": "20b30b12-78b9-4a6f-945d-72a3a7360b4b",
   "tables": {
-    "api_tokens": {
-      "name": "api_tokens",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "token": {
-          "name": "token",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created": {
-          "name": "created",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "expires": {
-          "name": "expires",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "api_tokens_token": {
-          "name": "api_tokens_token",
-          "columns": [
-            "token"
-          ],
-          "isUnique": true
-        },
-        "api_tokens_user": {
-          "name": "api_tokens_user",
-          "columns": [
-            "user_id"
-          ],
-          "isUnique": false
-        },
-        "api_tokens_expiry": {
-          "name": "api_tokens_expiry",
-          "columns": [
-            "expires"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "api_tokens_user_id_users_id_fk": {
-          "name": "api_tokens_user_id_users_id_fk",
-          "tableFrom": "api_tokens",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "attempts": {
       "name": "attempts",
       "columns": {
@@ -603,6 +515,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "locale": {
+          "name": "locale",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "created": {
           "name": "created",
