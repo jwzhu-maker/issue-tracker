@@ -1,0 +1,36 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "node --version",
+  "buildCommand": "node --check public/tracker.js && node --test scripts/verify-estimate.test.mjs && node scripts/build-vercel.mjs",
+  "outputDirectory": "dist/vercel",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://issue-tracker-uat-ys6aco.jwzhub.chatgpt.site/api/:path*"
+    },
+    {
+      "source": "/admin",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/login",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/:path*",
+      "headers": [
+        {
+          "key": "x-vercel-enable-rewrite-caching",
+          "value": "0"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        }
+      ]
+    }
+  ]
+}
