@@ -13,3 +13,9 @@ export const attempts=sqliteTable('attempts',{bucket:text('bucket').primaryKey()
 export const issues=sqliteTable('issues',{id:id(),workspace:workspace(),number:integer('number'),assignee_id:integer('assignee_id').references(()=>users.id),ref:text('ref').notNull().unique(),title:text('title').notNull(),description:text('description').notNull(),priority:text('priority').notNull(),area:text('area').notNull(),status:text('status').notNull(),reporter_id:integer('reporter_id').notNull().references(()=>users.id),created:integer('created').notNull(),updated:integer('updated').notNull(),version:integer('version').notNull()},t=>[uniqueIndex('workspace_issue_number').on(t.workspace,t.number)]);
 export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[index('events_issue').on(t.issue_id,t.version)]);
 export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull()},t=>[index('files_issue').on(t.issue_id)]);
+
+export const workspaceLimits = sqliteTable('workspace_limits', {
+  workspace: text('workspace').primaryKey(),
+  storageMiB: integer('storage_mib'),
+  videoMiB: integer('video_mib').notNull().default(20)
+});

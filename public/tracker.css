@@ -34,3 +34,9 @@
 .admin-seat-count { margin: 0; padding: 14px 16px; font-size: 14px; }
 
 .member-list { margin-bottom: 18px; }
+
+.owner-workspace,.cleanup-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 22px;border-top:1px solid var(--line)}
+.owner-workspace h3{font-size:15px;margin:0 0 3px}.owner-workspace small,.cleanup-row small{display:block;color:var(--muted)}
+.workspace-links{margin-top:8px;font-size:13px}.owner-workspace .actions{flex-wrap:wrap}.cleanup-row{padding:12px 0;font-size:13px}
+.cleanup-row>div{flex:1;min-width:0;overflow-wrap:anywhere}.cleanup-row small{margin-top:4px}.cleanup-row span{white-space:nowrap}
+@media(max-width:760px){.owner-workspace{align-items:flex-start;flex-direction:column;padding:16px}.owner-workspace .actions{gap:6px}}

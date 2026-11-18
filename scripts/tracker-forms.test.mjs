@@ -560,3 +560,25 @@ test('paged issues and daily resolution summaries drive complete dashboard total
   assert.match(find('.chart').getAttribute('aria-label'),/Daily resolutions: 0, 0, 0, 0, 0, 0, 4\./);
   await action('nav-issues');assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
 });
+
+test('the owner updates workspace limits and confirms the named attachment before cleanup',async t=>{
+  const file={id:'4789ee4d-311c-46c6-be0e-bcdabddb41dc',name:'clip <2>.mp4',size:1024,number:3,title:'Player'};
+  let items=[file];
+  const {find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile QA'}];
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile QA',storageMiB:null,videoMiB:20,usedBytes:1024,fileCount:1};
+    if(route==='workspaces/mobile/attachments')return {items,hasMore:false};
+    if(route.endsWith('/'+file.id)&&method==='DELETE'){items=[];return {ok:true};}
+  });
+  await action('nav-workspaces');assert.equal(find('h1').textContent,'Site management');
+  await action('settings-mobile');
+  find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',storageMiB:512,videoMiB:30});
+  await action('cleanup-mobile');await action('remove-file-'+file.id);
+  assert.match(find('dialog form').textContent,/clip <2>.mp4/);
+  await action('files-page-back');assert.equal(calls.some(c=>c.method==='DELETE'),false);
+  await action('remove-file-'+file.id);await submit();
+  assert.ok(calls.some(c=>c.method==='DELETE'&&c.route==='workspaces/mobile/attachments/'+file.id));
+  assert.match(find('dialog').textContent,/No attachments/);
+});

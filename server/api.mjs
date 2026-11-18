@@ -1,6 +1,8 @@
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {statisticsDownload} from './statistics-export.mjs';
 
+import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
+
 export const statuses = ['Open','In progress','Fixed','Closed'];
 export const priorities = ['High','Medium','Low'];
 const DAY = 86400000;
@@ -54,20 +56,39 @@ const canonicalStatus = value => value==='New' ? 'Open' : value;
 // Old Workers may still create New tickets during rollout. History keeps the recorded value.
 const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
-export async function issueBody(req) {
+export async function issueBody(req, videoMiB = defaultVideoMiB) {
   const contentType=req.headers.get('content-type')||'';
   if(!contentType.startsWith('multipart/form-data')) return {b:await readJSON(req),files:[]};
-  const body=await payload(req,25*1024*1024);
-  let data;
-  try { data=await new Response(body,{headers:{'Content-Type':contentType}}).formData(); }
-  catch { fail(400,'Use a valid multipart form.'); }
+  const combined = batchMiB(videoMiB);
+  const limit=(combined+1)*MiB;
+  if(Number(req.headers.get('content-length'))>limit) fail(413,'Upload exceeds the size limit.');
+  const reader=req.body?.getReader();
+  if(!reader) fail(400,'Request body required.');
+  let bytes=0, data;
+  const stream=new ReadableStream({
+    async pull(controller) {
+      const {done,value}=await reader.read();
+      if(done) return controller.close();
+      bytes+=value.byteLength;
+      if(bytes>limit) {
+        controller.error(new Error('Upload exceeds the size limit.'));
+        await reader.cancel();
+      } else controller.enqueue(value);
+    },
+    cancel(reason) { return reader.cancel(reason); }
+  });
+  try { data=await new Response(stream,{headers:{'Content-Type':contentType}}).formData(); }
+  catch {
+    if(bytes>limit) fail(413,'Upload exceeds the size limit.');
+    fail(400,'Use a valid multipart form.');
+  }
   const b=Object.fromEntries(data);
   if(typeof b.version==='string' && /^\d+$/.test(b.version)) b.version=Number(b.version);
   const files=data.getAll('files').filter(f=>typeof f!=='string' && (f.size||f.name));
-  if(files.length>10 || files.reduce((n,f)=>n+f.size,0)>24*1024*1024) fail(400,'Choose up to 10 attachments within 24 MB per update.');
+  if(files.length>10 || files.reduce((n,f)=>n+f.size,0)>combined*MiB) fail(400,`Choose up to 10 attachments within ${combined} MB per update.`);
   for(const file of files){
     const video=['video/mp4','video/webm'].includes(file.type);
-    if(!file.size || file.size>(video?20:5)*1024*1024) fail(400,'Choose nonempty files up to 5 MB each, or MP4/WebM videos up to 20 MB each.');
+    if(!file.size || file.size>(video?videoMiB:5)*MiB) fail(400,`Choose nonempty files up to 5 MB each, or MP4/WebM videos up to ${videoMiB} MB each.`);
     if(!previewTypes.has(file.type)) continue;
     const head=new Uint8Array(await file.slice(0,16).arrayBuffer()), signature=hex(head), ascii=new TextDecoder().decode(head);
     const valid={'image/png':signature.startsWith('89504e470d0a1a0a'),'image/jpeg':signature.startsWith('ffd8ff'),'image/webp':ascii.startsWith('RIFF')&&ascii.slice(8,12)==='WEBP','video/mp4':ascii.slice(4,8)==='ftyp','video/webm':signature.startsWith('1a45dfa3')};
@@ -129,9 +150,18 @@ async function handle(req,env) {
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
+  async function limitsFor(project) {
+    return await sql('SELECT storage_mib AS storageMiB, video_mib AS videoMiB FROM workspace_limits WHERE workspace=?',project).first()
+      || {storageMiB:null, videoMiB:defaultVideoMiB};
+  }
+  async function readIssueBody() {
+    const videoMiB = req.headers.get('content-type')?.startsWith('multipart/form-data')
+      ? (await limitsFor(scope)).videoMiB : defaultVideoMiB;
+    return issueBody(req, videoMiB);
+  }
   if(p==='/api/session'&&method==='GET') {
     const workspace=user && (scope===defaultWorkspace?{code:scope,name:'UAT workspace'}:await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first());
-    return json({user:user?publicUser(user):null,workspace});
+    return json({user:user?publicUser(user):null,workspace:workspace && {...workspace,videoMiB:(await limitsFor(scope)).videoMiB}});
   }
   if(p==='/api/logout'&&method==='POST') {if(key) await sql('DELETE FROM sessions WHERE token=?',key).run();return json({ok:true},200,clearCookie);}
   if(['/api/login','/api/register','/api/admin/setup'].includes(p)&&method==='POST') {
@@ -205,17 +235,63 @@ async function handle(req,env) {
     if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
     return json({ok:true});
   }
+  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments)(?:\/([a-f0-9-]{36}))?$/);
+  if(management) {
+    if(!isSiteOwner(user)) fail(403,'Site owner access required.');
+    const [,project,section,fileId]=management;
+    const workspace=project===defaultWorkspace ? {name:'UAT workspace'} :
+      await sql('SELECT name FROM workspaces WHERE code=?',project).first();
+    if(!workspace) fail(404,'Workspace not found.');
+    const scopedFiles='FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?';
+    if(section==='settings' && !fileId) {
+      if(method==='GET') {
+        const usage=await sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project).first();
+        return json({...workspace,...usage,...await limitsFor(project)});
+      }
+      if(method==='PATCH') {
+        const b=await readJSON(req);
+        const name=project===defaultWorkspace ? workspace.name : field(b.name,'workspace name',80);
+        if(b.storageMiB!==null && (!Number.isSafeInteger(b.storageMiB) || b.storageMiB<1 || !Number.isSafeInteger(b.storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
+        if(!Number.isInteger(b.videoMiB) || b.videoMiB<1 || b.videoMiB>maxVideoMiB) fail(400,`Choose a video limit between 1 and ${maxVideoMiB} MiB.`);
+        const writes=[sql(`INSERT INTO workspace_limits(workspace,storage_mib,video_mib) VALUES(?,?,?)
+          ON CONFLICT(workspace) DO UPDATE SET storage_mib=excluded.storage_mib,video_mib=excluded.video_mib`,project,b.storageMiB,b.videoMiB)];
+        if(project!==defaultWorkspace) writes.push(sql('UPDATE workspaces SET name=? WHERE code=?',name,project));
+        await db.batch(writes);
+        return json({ok:true});
+      }
+    }
+    if(section==='attachments') {
+      if(method==='GET' && !fileId) {
+        const offset=Number(url.searchParams.get('offset')||0);
+        if(!Number.isSafeInteger(offset)||offset<0) fail(400,'Invalid attachment page.');
+        const {results}=await sql('SELECT f.id,f.name,f.size,COALESCE(i.number,i.id) AS number,i.title '+scopedFiles+
+          ' ORDER BY f.size DESC,f.id LIMIT 21 OFFSET ?',project,offset).all();
+        return json({items:results.slice(0,20),hasMore:results.length>20});
+      }
+      if(method==='DELETE' && fileId) {
+        const file=await sql('SELECT f.id '+scopedFiles+' AND f.id=?',project,fileId).first();
+        if(!file) fail(404,'Attachment not found in this workspace.');
+        // Keep the metadata until the object is gone so a failed cleanup can be retried.
+        await env.BUCKET.delete(file.id);
+        await sql('DELETE FROM files WHERE id=? AND issue_id IN (SELECT id FROM issues WHERE workspace=?)',file.id,project).run();
+        return json({ok:true});
+      }
+    }
+    fail(405,'Unsupported workspace operation.');
+  }
   const projectAdmins=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/admins(?:\/(\d+))?$/);
   if(projectAdmins){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     const [,project,id]=projectAdmins;
-    if(project===defaultWorkspace) fail(404,'Project not found.');
-    if(!await sql('SELECT 1 FROM workspaces WHERE code=?',project).first()) fail(404,'Project not found.');
-    if(!id && method==='GET') return json((await sql("SELECT id,name,email,blocked FROM users WHERE workspace=? AND role='admin' ORDER BY name",project).all()).results);
+    const uat=project===defaultWorkspace;
+    const adminFilter=uat ? delegatedRoleFilter : "role='admin'";
+    if(!uat && !await sql('SELECT 1 FROM workspaces WHERE code=?',project).first()) fail(404,'Project not found.');
+    if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked FROM users WHERE workspace=? AND ${adminFilter} ORDER BY name`,project).all()).results);
+    if(!id && method==='POST' && uat) fail(400,'Promote an existing UAT reporter in User management.');
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project)),201);
     if(id && method==='PATCH'){
       const b=await readJSON(req);
-      const target="id=? AND workspace=? AND role='admin'";
+      const target=`id=? AND workspace=? AND ${adminFilter}`;
       if (b.role === 'reporter') return returnToReporter(id, project);
       let update;
       if(typeof b.blocked==='boolean'){
@@ -399,12 +475,15 @@ async function handle(req,env) {
           if(removable.length) await env.BUCKET.delete(removable);
         }catch{console.error('Attachment cleanup could not be confirmed');}
       }
+      const reason=String(e.message)+' '+String(e.cause?.message);
+      if(reason.includes('workspace storage quota exceeded')) fail(413,'Workspace attachment storage is full. Ask the site owner to free space or raise the quota.');
+      if(reason.includes('workspace video limit exceeded')) fail(413,'The workspace video limit changed. Refresh the page and check the file size.');
       throw e;
     }
   }
   if(p==='/api/issues'&&method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
-    const {b,files}=await issueBody(req);
+    const {b,files}=await readIssueBody();
     const title=field(b.title,'title',160),description=field(b.description,'description',12000),priority=b.priority||'Medium',area=field(b.area||'General','module',60);
     if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
     const requestId=crypto.randomUUID();
@@ -458,7 +537,7 @@ async function handle(req,env) {
     if(method==='GET')return json({...i,files:(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id).all()).results,history:(await sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id).all()).results});
     if(method==='PATCH'){
       await limit('issue-write:'+user.id,120,600000);
-      const {b,files}=await issueBody(req);
+      const {b,files}=await readIssueBody();
       const status=canonicalStatus(b.status);
       if(!statuses.includes(status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
       if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
