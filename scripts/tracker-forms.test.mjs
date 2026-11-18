@@ -49,7 +49,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
-    const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],'admin/storage':null};
+    const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],assignees:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -165,6 +165,34 @@ test('a guest who chooses Report issue returns to that form after sign-in, then 
   await submit();assert.equal(find('dialog form').dataset.form,'new');
   await action('dismiss');await action('logout');assert.equal(active,false);
   assert.match(find('.profile').textContent,/Guest user/);assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('report form submits preset and custom modules, project assignees and optional deadlines',async t=>{
+  const people=[{id:1,name:'Dev'},{id:2,name:'Lead <QA>'}];
+  const {action,submit,find,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='assignees')return people;
+    if(route==='issues' && method==='POST')return ticket;
+  });
+  for(const [module,assigned,day,time] of [
+    ['General','','',''],['iOS','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
+  ]){
+    await action('new');
+    const form=find('dialog form'),fields=form.elements;
+    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Other…']);
+    assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned',...people.map(u=>u.name)]);
+    assert.equal(fields.assignee_id.value,'');
+    assert.equal(fields.area.value,'General');
+    fields.title.value='Save failed';fields.description.value='Details';
+    change(fields.area,module==='Other…'?'':module);
+    if(module==='Other…')fields.custom_area.value='Checkout';
+    fields.assignee_id.value=assigned;fields.due_date.value=day;fields.due_time.value=time;
+    await submit();
+    const body=calls.filter(c=>c.route==='issues'&&c.method==='POST').at(-1).body;
+    assert.equal(body.get('area'),module==='Other…'?'Checkout':module);
+    assert.equal(body.get('assignee_id'),assigned);
+    assert.equal(body.get('due_date'),day);assert.equal(body.get('due_time'),time);
+    assert.ok(!body.has('custom_area'));
+  }
 });
 
 test('administrator creates and blocks a reporter and exports the project totals in a CSV',async t=>{
@@ -313,6 +341,7 @@ test('reporters request access in the named workspace without entering it',async
   for(const [name,value] of Object.entries({name:'Dev',email:'a@b.test',password:'test-only-password'}))find('[name='+name+']').value=value;
   await submit();
   assert.match(find('.form-intro').textContent,/approve/);
+  assert.match(find('.form-intro').textContent,/already registered/);
   assert.equal(find('form').dataset.form,'login');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
   assert.ok(!calls.some(c=>c.route==='issues'));
@@ -346,7 +375,7 @@ test('the UAT owner provisions a project and its first admin, and receives disti
   assert.ok(find('a[href="/projects/orders/login"]'));assert.ok(find('a[href="/projects/orders/admin"]'));
 });
 
-test('a project sub-admin sees only the project membership controls and approves a pending reporter',async t=>{
+test('a project-admin sees only the project membership controls and approves a pending reporter',async t=>{
   const person={id:15,name:'Applicant',email:'applicant@example.invalid',role:'reporter',pending:true,blocked:false};
   const {action,find,calls,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
     if(route==='users')return [person];
@@ -398,13 +427,50 @@ test('the first project admin can confirm promotions for two active reporters',a
     if(promotion && method==='POST'){people.find(u=>u.id===Number(promotion[1])).role='admin';return {ok:true};}
   });
   await action('nav-users');assert.match(find('.admin-seat-count').textContent,/1 of 3/);
+  assert.equal(find('.profile small').textContent,'project-admin');
+  assert.equal(find('tbody tr td:nth-child(3)').textContent,'project-admin');
   assert.equal(find('[data-action="promote-4"]'),null);assert.equal(find('[data-action="promote-5"]'),null);
   await action('promote-2');assert.match(find('dialog').textContent,/Morgan.*Mobile <QA>/);
+  assert.equal(find('dialog button.primary').textContent,'Make project-admin');
   await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/promote')));
   await action('promote-2');await submit();assert.match(find('.admin-seat-count').textContent,/2 of 3/);
   await action('promote-3');await submit();assert.match(find('.admin-seat-count').textContent,/3 of 3/);
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
+});
+
+test('UAT /admin shows the slots and role actions above storage for existing reporters',async t=>{
+  const owner={...tester,id:15,role:'admin',workspace:'uat'};
+  const people=[{...tester,id:2,workspace:'uat'},owner,{...tester,id:16,workspace:'uat'}];
+  const {action,submit,find,calls}=await app(t,'/admin',owner,(route,method)=>{
+    if(route==='users')return people;
+    // A previously deployed API can still return the old spelling.
+    if(route==='users/2/promote'){people[0].role='sub-admin';return {ok:true};}
+    if(route==='users/2' && method==='PATCH'){people[0].role='reporter';return {ok:true};}
+  });
+  assert.ok(find('[data-action="nav-workspaces"]'));
+  assert.equal(find('main section'),find('.member-list'));
+  assert.match(find('.member-list').textContent,/1 of 3/);assert.match(find('.member-list').textContent,/Site owner/);
+  assert.equal(find('[data-action="promote-2"]').textContent,'Make project-admin');assert.ok(find('[data-action="promote-16"]'));
+  await action('promote-2');await submit();
+  assert.match(find('.member-list').textContent,/2 of 3/);
+  assert.equal(find('tbody tr td:nth-child(3)').textContent,'project-admin');
+  assert.ok(find('[data-action="promote-16"]'));assert.equal(find('[data-action="demote-15"]'),null);
+  await action('demote-2');await submit();
+  assert.ok(calls.some(c=>c.route==='users/2'&&c.method==='PATCH'&&JSON.parse(c.body).role==='reporter'));
+  assert.match(find('.member-list').textContent,/1 of 3/);
+});
+
+test('a UAT project-admin can open User management and export statistics without seeing owner controls',async t=>{
+  const delegated={...tester,id:2,role:'project-admin',workspace:'uat'};
+  const {find}=await app(t,'/admin',delegated,route=>route==='users'
+    ?[delegated,{id:9,role:'admin',name:'Owner'},{id:10,role:'reporter',name:'Reporter'}]:undefined);
+  assert.match(find('h1').textContent,/User management/);
+  assert.equal(find('.profile small').textContent,'project-admin');
+  assert.match(find('.member-list').textContent,/2 of 3/);
+  assert.ok(find('[data-action="export-stats"]'));
+  for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
+    assert.equal(find(selector),null);
 });
 
 test('an additional project admin cannot offer promotion when a slot remains',async t=>{
@@ -555,4 +621,119 @@ test('paged issues and daily resolution summaries drive complete dashboard total
   assert.equal(pages,2);assert.equal(find('.metric strong').textContent,'2');
   assert.match(find('.chart').getAttribute('aria-label'),/Daily resolutions: 0, 0, 0, 0, 0, 0, 4\./);
   await action('nav-issues');assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
+});
+
+test('the owner updates workspace limits and confirms the named attachment before cleanup',async t=>{
+  const file={id:'4789ee4d-311c-46c6-be0e-bcdabddb41dc',name:'clip <2>.mp4',size:1024,number:3,title:'Player'};
+  let items=[file];
+  const {find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile QA'}];
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile QA',storageMiB:null,videoMiB:20,usedBytes:1024,fileCount:1};
+    if(route==='workspaces/mobile/attachments')return {items,hasMore:false};
+    if(route.endsWith('/'+file.id)&&method==='DELETE'){items=[];return {ok:true};}
+  });
+  await action('nav-workspaces');assert.equal(find('h1').textContent,'Site management');
+  await action('settings-mobile');
+  find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',storageMiB:512,videoMiB:30});
+  await action('cleanup-mobile');await action('remove-file-'+file.id);
+  assert.match(find('dialog form').textContent,/clip <2>.mp4/);
+  await action('files-page-back');assert.equal(calls.some(c=>c.method==='DELETE'),false);
+  await action('remove-file-'+file.id);await submit();
+  assert.ok(calls.some(c=>c.method==='DELETE'&&c.route==='workspaces/mobile/attachments/'+file.id));
+  assert.match(find('dialog').textContent,/No attachments/);
+});
+
+test('a saved status, triage or comment updates the list row from the response instead of reloading every issue',async t=>{
+  let version=1,priority='High',status='Open';
+  const stored=()=>({...ticket,version,priority,status});
+  const {action,find,submit,change,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='users') return [{id:9,name:'Alex'}];
+    if(route==='issues/1' && method==='GET') return {...stored(),files:[],history:[]};
+    if(route==='issues/1/triage'){priority=JSON.parse(body).priority;version++;return stored();}
+    if(route==='issues/1/comments'){version++;return stored();}
+    if(route==='issues/1' && method==='PATCH'){status=JSON.parse(body).status;version++;return stored();}
+  });
+  const count=route=>calls.filter(c=>c.route===route && c.method==='GET').length;
+  const listReads=count('issues'), sessionReads=count('session'), activityReads=count('activity');
+  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  assert.match(find('.detail-tags').textContent,/Low priority/);
+  await action('comment');find('[name=comment]').value='Checked';await submit();
+  change(find('[name=status]'),'In progress');await submit();
+  assert.match(find('.detail-tags').textContent,/In progress/);
+  assert.equal(count('issues'),listReads);assert.equal(count('session'),sessionReads);
+  assert.equal(count('activity'),activityReads+3);
+  find('[data-action=dismiss]').click();await settle();
+  assert.match(find('#results').textContent,/In progress/);assert.match(find('#results .pri').textContent,/Low/);
+});
+
+test('an administrator rejects a pending request, which deletes it and leaves active members alone',async t=>{
+  const people=[{id:15,name:'Applicant <QA>',email:'applicant@example.invalid',role:'reporter',pending:true,blocked:false},
+    {id:16,name:'Member',email:'member@example.invalid',role:'reporter',pending:false,blocked:false}];
+  const {action,find,calls,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='users') return people.map(person=>({...person}));
+    if(route==='users/15' && method==='DELETE'){people.splice(0,1);return {ok:true};}
+  });
+  await action('nav-users');
+  assert.equal(find('[data-action="reject-16"]'),null);
+  await action('reject-15');
+  assert.match(find('dialog').textContent,/Applicant <QA>/);assert.equal(find('dialog b').children.length,0);
+  await submit();
+  const removal=calls.find(c=>c.route==='users/15' && c.method==='DELETE');
+  assert.equal(removal.workspace,'mobile');
+  assert.doesNotMatch(find('tbody').textContent,/Applicant/);assert.match(find('tbody').textContent,/Member/);
+  assert.match(find('.toast').textContent,/Request rejected/);
+});
+
+test('the site owner can reset a forgotten password with the setup key, and projects offer no such reset',async t=>{
+  const {action,find,submit,calls}=await app(t,'/admin',null,(route,method)=>route==='admin/recover' && method==='POST'?{ok:true}:undefined);
+  await action('recover');
+  assert.equal(find('dialog form').dataset.form,'recover');
+  for(const [name,value] of Object.entries({identity:'Owner',password:'new-password-fixture',setupKey:'key-fixture'})) find('[name='+name+']').value=value;
+  await submit();
+  const request=calls.find(c=>c.route==='admin/recover');
+  assert.equal(request.workspace,'uat');
+  assert.deepEqual(JSON.parse(request.body),{identity:'Owner',password:'new-password-fixture',setupKey:'key-fixture'});
+  assert.equal(find('dialog form').dataset.form,'admin');assert.match(find('.form-intro').textContent,/Password reset/);
+  assert.ok(find('[data-action=recover]'));
+  const project=await app(t,'/projects/mobile/admin',null);
+  assert.equal(project.find('[data-action=recover]'),null);
+});
+
+test('a gateway error page is reported in plain words instead of a parse error',async t=>{
+  const gateway=()=>new Response('<html>Bad gateway</html>',{status:502,headers:{'Content-Type':'text/html'}});
+  const {find,submit}=await app(t,'/login?workspace=mobile',null,(route,method)=>route==='login' && method==='POST'?gateway():undefined);
+  find('[name=identity]').value='Dev';find('[name=password]').value='fixture';
+  await submit();
+  assert.match(find('.form-error').textContent,/server could not complete/i);
+  assert.doesNotMatch(find('.form-error').textContent,/JSON|Unexpected/);
+});
+
+test('an issue is deleted by closing it with an automatic comment, offered only to its reporter or an administrator',async t=>{
+  let stored={...ticket,version:1};
+  let history=[{version:1,actor:'Dev',status:'Open',created:1}];
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1/delete' && method==='POST'){
+      stored={...stored,status:'Closed',version:2};
+      history=[{version:2,kind:'deletion',actor:'Dev',status:'Closed',created:2,
+        comment:'This issue does not need a fix because it was deleted by Dev.'},...history];
+      return stored;
+    }
+    if(route==='issues/1') return {...stored,files:[],history};
+  });
+  await action('delete-issue');
+  assert.match(find('dialog').textContent,/deleted by Dev/);
+  await submit();
+  const request=calls.find(c=>c.route==='issues/1/delete');
+  assert.deepEqual(JSON.parse(request.body),{version:1});assert.equal(request.workspace,'mobile');
+  assert.match(find('.toast').textContent,/Issue deleted/);
+  assert.match(find('.detail-tags').textContent,/Closed/);
+  assert.match(find('.history').textContent,/Dev deleted the issue/);
+  assert.match(find('.fix-note').textContent,/does not need a fix because it was deleted by Dev/);
+  assert.equal(find('[data-action="delete-issue"]'),null);
+  const stranger=await app(t,'/?issue=1&workspace=mobile',{...tester,id:2},route=>route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  assert.equal(stranger.find('[data-action="delete-issue"]'),null);
+  const lead=await app(t,'/?issue=1&workspace=mobile',{...tester,id:2,role:'admin'},route=>route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  assert.ok(lead.find('[data-action="delete-issue"]'));
 });
