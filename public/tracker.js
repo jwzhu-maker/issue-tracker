@@ -36,8 +36,9 @@ async function requestApi(path,options={}) {
     clearAccount();render();auth();
   }
   if(!response.ok) {
-    const body=await response.json();
-    throw Object.assign(new Error(body.error||'Request failed.'),{status:response.status});
+    // A proxy or gateway can answer with a page instead of the API's JSON error.
+    const body=await response.json().catch(()=>({}));
+    throw Object.assign(new Error(body.error||(response.status>=500?'The server could not complete the request. Please try again.':'Request failed.')),{status:response.status});
   }
   return response;
 }
@@ -70,6 +71,14 @@ async function loadIssues() {
     before=page.nextBefore;
   } while(before!==null);
   return rows.sort((a,b)=>b.created-a.created||b.id-a.id);
+}
+// A change answers with the issue as stored, so only the activity chart needs another read.
+// Any other answer, such as one from an older Worker, falls back to reloading every issue.
+async function applyIssueChange(updated) {
+  if(!Number.isInteger(updated?.id) || typeof updated.status!=='string') {await refresh();return;}
+  const issue=normalizeIssue(updated), at=issues.findIndex(i=>i.id===issue.id);
+  if(at>=0) issues[at]=issue; else issues.unshift(issue);
+  events=await api('activity?days=30');
 }
 async function refresh(){
   const session=await api('session');
@@ -123,12 +132,12 @@ function usersView(){
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th>Actions</th></tr></thead>
   <tbody>${members.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(roleLabel(u.role))}</td>
     <td>${u.blocked?'Blocked':u.pending?'Pending approval':'Active'}</td><td>
-    ${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline'):''}
+    ${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${storagePanel(storageUsage)}`;
 }
-function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use an approved reporter account for ${esc(workspaceName)}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues?limit=100</dt><dd>Page through issue numbers in descending order. Supply nextBefore as the next request’s before value.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/account/logout-all</dt><dd>Revoke every session for your workspace account.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
+function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use an approved reporter account for ${esc(workspaceName)}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues?limit=100</dt><dd>Page through issue numbers in descending order. Supply nextBefore as the next request’s before value.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/account/logout-all</dt><dd>Revoke every session for your workspace account.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
 
 
 let destination=null,detail=null,busy=false;
@@ -136,8 +145,8 @@ function modal(title,body){const d=document.getElementById('modal');if(d.open)d.
 function toast(msg){const el=document.querySelector('.toast');el.textContent=msg;el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),3200);}
 const inp=(label,name,type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
 const err='<p class="form-error" role="alert" hidden></p>';
-function auth(mode='login'){const admin=mode==='admin'||mode==='setup',signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b>${esc(workspaceName)}</b><br>${setup?'Use your private setup key to create the first administrator.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp('Password','password','password',creating?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?action(setup?'admin':'setup',setup?'Back to sign in':'First-time administrator setup','text-btn'):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}</div></form>`);}
+function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b>${esc(workspaceName)}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}</div></form>`);}
 function workspacesView() {
   const all = [{code:'uat',name:'UAT workspace'}, ...projects];
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
@@ -242,8 +251,11 @@ function attachmentView(file) {
   if(file.type.startsWith('video/')) return `<div><video controls preload="none" src="${url}"></video><small>${name}</small></div>`;
   return `<a href="${url}" download>${name}</a>`;
 }
+// Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
+const isDeleted=issue=>issue.status==='Closed' && issue.history?.[0]?.kind==='deletion';
+const canDelete=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id) && !isDeleted(issue);
 function historyEntry(event,files) {
-  const message = event.kind === 'comment' ? 'commented' : event.kind === 'triage' ? 'updated triage' : event.kind === 'evidence' ? 'added resolution evidence' : event.version === 1 ? 'reported the issue' : 'set status to ' + esc(event.status);
+  const message = event.kind === 'comment' ? 'commented' : event.kind === 'deletion' ? 'deleted the issue' : event.kind === 'triage' ? 'updated triage' : event.kind === 'evidence' ? 'added resolution evidence' : event.version === 1 ? 'reported the issue' : 'set status to ' + esc(event.status);
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
   return `<div><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
@@ -260,7 +272,7 @@ function statusForm(currentStatus) {
   </form>`;
 }
 async function openIssue(id){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=normalizeIssue(detail);
-modal(esc(code(i.id))+' · '+esc(workspaceName),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Assignee</small>${esc(i.assignee||'Unassigned')}</div><div><small>Module</small>${esc(i.area)}</div><div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}</div>`:''}<h4>Activity history</h4><div class="history">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`);
+modal(esc(code(i.id))+' · '+esc(workspaceName),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Assignee</small>${esc(i.assignee||'Unassigned')}</div><div><small>Module</small>${esc(i.area)}</div><div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4>Activity history</h4><div class="history">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`);
 if(me)enableAttachments(document.querySelector('form[data-form="update"]'),videoMiB);}
 async function navigate(target){if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
 async function click(a){if(a.startsWith('nav-'))return navigate(a.slice(4));
@@ -305,9 +317,15 @@ if(a.startsWith('demote-') && owner()){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Return to reporter</button></div></form>`);
   return;
 }
+if(a.startsWith('reject-')){
+  const u=members.find(u=>u.id===Number(a.slice('reject-'.length)) && u.pending && !u.blocked);
+  if(!u) throw Error('Refresh User management and choose a pending request.');
+  modal('Reject request',`<form data-form="reject" data-id="${u.id}"><p>Reject the request from <b>${esc(u.name)}</b> (${esc(u.email)})? The request is deleted, so this name and email can be used again.</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reject request</button></div></form>`);
+  return;
+}
 if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');await navigate('users');toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p>${esc(u.name)} ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
-if(['login','admin','register','setup'].includes(a))return auth(a);
+if(['login','admin','register','setup','recover'].includes(a))return auth(a);
 if(a==='dismiss'){document.querySelector('dialog').close();destination=null;return;}
 if(a==='menu'){document.querySelector('.sidebar').classList.toggle('shown');return;}
 if(a==='new')return newIssue();
@@ -328,6 +346,10 @@ if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal('Share '+esc(code(detail.id)),`<div class="details"><label>Issue link<input readonly aria-label="Issue link" value="${esc(url)}"></label>
     ${action('copy-issue-link','Copy link','primary')}</div>`);return;
+}
+if(a==='delete-issue' && detail && canDelete(detail)){
+  modal('Delete '+esc(code(detail.id)),`<form data-form="delete-issue"><p>Delete <b>${esc(detail.title)}</b>? It is closed with an automatic comment saying it does not need a fix because it was deleted by <b>${esc(me.name)}</b>. Its history and attachments are kept, and the activity history records who deleted it.</p>
+    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Delete issue</button></div></form>`);return;
 }
 if(a==='comment' && detail && me){
   modal('Add comment · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
@@ -392,7 +414,10 @@ root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.targ
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
  if(mode==='register'){
-   await send('register',b);auth('login');document.querySelector('.form-intro').textContent='Request received. Your workspace administrator must approve access before you can sign in.';
+   await send('register',b);auth('login');document.querySelector('.form-intro').textContent='Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.';
+ }else if(mode==='recover'){
+   await send('admin/recover',b);
+   auth('admin');document.querySelector('.form-intro').textContent='Password reset. Sign in with the new password.';
  }else if(['login','admin','setup'].includes(mode)){
    await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});
    const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
@@ -404,12 +429,13 @@ try{
    if(next==='new')newIssue();else toast('Signed in');
  }else if(mode==='comment'||mode==='triage'){
    const id=detail.id,version=detail.version;
-   if(mode==='comment') await send('issues/'+id+'/comments',{comment:b.comment,version});
+   let updated;
+   if(mode==='comment') updated=await send('issues/'+id+'/comments',{comment:b.comment,version});
    else {
      if(!Object.hasOwn(b,'assignee_id')) throw Error('Choose an active assignee or Unassigned.');
-     await send('issues/'+id+'/triage',{assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,version},'PATCH');
+     updated=await send('issues/'+id+'/triage',{assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,version},'PATCH');
    }
-   await refresh();render();await openIssue(id);toast(mode==='comment'?'Comment posted':'Triage saved');
+   await applyIssueChange(updated);render();await openIssue(id);toast(mode==='comment'?'Comment posted':'Triage saved');
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth();
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
@@ -453,15 +479,24 @@ try{
     update.comment = b.comment?.trim();
     if (!update.comment) throw Error('Explain how the issue was fixed or what caused it.');
   }
+  let updated;
   if (data.has('files')) {
     data.set('version', String(detail.version));
-    await api('issues/'+detail.id,{method:'PATCH',body:data});
-  } else await send('issues/'+detail.id, update, 'PATCH');
-  await refresh();render();await openIssue(detail.id);toast('Status saved');
+    updated=await api('issues/'+detail.id,{method:'PATCH',body:data});
+  } else updated=await send('issues/'+detail.id, update, 'PATCH');
+  await applyIssueChange(updated);render();await openIssue(detail.id);toast('Status saved');
  }
  else if(mode==='demote'){
    await send('users/'+form.dataset.id,{role:'reporter'},'PATCH');
    await navigate('users');toast('Administrator returned to reporter');
+ }
+ else if(mode==='delete-issue'){
+   const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
+   await applyIssueChange(updated);render();await openIssue(id);toast('Issue deleted and closed');
+ }
+ else if(mode==='reject'){
+   await api('users/'+form.dataset.id,{method:'DELETE'});
+   await navigate('users');toast('Request rejected');
  }
  else if(mode==='promote'){
    await send('users/'+form.dataset.id+'/promote',{});
@@ -473,7 +508,7 @@ try{
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
   el.hidden=false;el.textContent=error.message;
-  if(error.status===409 && detail && ['update','comment','triage'].includes(mode)){
+  if(error.status===409 && detail && ['update','comment','triage','delete-issue'].includes(mode)){
     const reload=document.createElement('button');
     reload.type='button';reload.className='text-btn';reload.textContent='Reload issue';
     reload.dataset.action='issue-'+detail.id;
