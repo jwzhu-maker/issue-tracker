@@ -468,7 +468,27 @@ try {
   await json('POST',webDirectory,extraAdmin,admin,409);
   await json('PATCH',webDirectory+'/'+firstWeb.id,{role:'reporter'},admin,409);
   await json('PATCH',webDirectory+'/'+robin.id,{role:'reporter'},webAdmin,403);
+  const waitingCredential=await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(waiting.id).first();
+  let releaseResetBody,markResetBodyRead;
+  const resetBodyReleased=new Promise(resolve=>{releaseResetBody=resolve;});
+  const resetBodyRead=new Promise(resolve=>{markResetBodyRead=resolve;});
+  const resetBytes=new TextEncoder().encode(JSON.stringify({password:'stale-'+password}));
+  let resetBodySent=false;
+  const delayedReset=api(new Request('http://localhost/api/v2/users/'+waiting.id,{
+    method:'PATCH',headers:{Authorization:'Bearer '+promoted,'Content-Type':'application/json'},duplex:'half',
+    body:new ReadableStream({async pull(controller){
+      if(resetBodySent)return;
+      resetBodySent=true;markResetBodyRead();await resetBodyReleased;
+      controller.enqueue(resetBytes);controller.close();
+    }},{highWaterMark:0}),
+  }),{DB:db,BUCKET:bucket});
+  await resetBodyRead;
   await json('PATCH',webDirectory+'/'+robin.id,{blocked:true},admin);
+  releaseResetBody();
+  const revokedReset=await delayedReset;
+  assert.equal(revokedReset.status,409);
+  assert.match((await revokedReset.json()).error,/access changed/i);
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(waiting.id).first(),waitingCredential);
   await json('POST',promotePath(waiting.id),{},webAdmin,409);
   await json('PATCH',webDirectory+'/'+robin.id,{blocked:false},admin);
   const demotedSession=(await signInWeb(robin,true)).access_token;
