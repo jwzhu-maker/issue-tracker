@@ -246,6 +246,7 @@ test('browser language is detected for guests and a signed-in language preferenc
   let selected=null;
   const localized={...tester,locale:null};
   const {action,change,submit,find,document,calls}=await app(t,'/?workspace=mobile',localized,(route,method,body)=>{
+    if(route==='issues')return [{...ticket,assignee:'Open'},{...ticket,id:2,assignee:null}];
     if(route==='account/settings'&&method==='PATCH'){
       selected=JSON.parse(body).locale;
       return {user:{...localized,locale:selected}};
@@ -253,6 +254,7 @@ test('browser language is detected for guests and a signed-in language preferenc
   });
   assert.equal(document.documentElement.lang,'fr');
   assert.match(find('[data-action="nav-overview"]').textContent,/Vue d’ensemble/);
+  assert.deepEqual([...document.querySelectorAll('tbody td:nth-child(5)')].map(cell=>cell.textContent),['Open','Non attribué']);
   await action('settings');
   assert.equal(find('[name=locale]').options.length,13);
   change(find('[name=locale]'),'ja');await submit();
