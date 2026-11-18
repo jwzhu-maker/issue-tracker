@@ -135,6 +135,7 @@ function usersView(){
     ${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
+    ${u.id!==me.id && (owner() || workspaceCode!=='uat' || u.role!=='admin') ? action('member-password-'+u.id,'Reset password','outline') : ''}
     ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${storagePanel(storageUsage)}`;
 }
 function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use an approved reporter account for ${esc(workspaceName)}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues?limit=100</dt><dd>Page through issue numbers in descending order. Supply nextBefore as the next request’s before value.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/account/logout-all</dt><dd>Revoke every session for your workspace account.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
@@ -341,6 +342,17 @@ if(a.startsWith('demote-') && owner()){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Return to reporter</button></div></form>`);
   return;
 }
+if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
+  const member=members.find(u=>u.id===Number(a.slice('member-password-'.length)));
+  const protectedOwner=workspaceCode==='uat' && member?.role==='admin' && !owner();
+  if(!member || member.id===me.id || protectedOwner) throw Error('Refresh User management and choose a project member.');
+  modal('Reset password',`<form data-form="member-password" data-id="${member.id}">
+    <p>Set a new password for <b>${esc(member.name)}</b> (${esc(member.email)}) in <b>${esc(workspaceName)}</b>.</p>
+    ${inp('New password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}
+    <p class="help">Resetting the password signs this account out of all browsers and API clients.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reset password</button></div></form>`);
+  return;
+}
 if(a.startsWith('reject-')){
   const u=members.find(u=>u.id===Number(a.slice('reject-'.length)) && u.pending && !u.blocked);
   if(!u) throw Error('Refresh User management and choose a pending request.');
@@ -529,6 +541,10 @@ try{
  else if(mode==='promote'){
    await send('users/'+form.dataset.id+'/promote',{});
    await navigate('users');toast('Reporter promoted to project-admin');
+ }
+ else if(mode==='member-password'){
+   await send('users/'+form.dataset.id,{password:b.password},'PATCH');
+   await navigate('users');toast('Password reset. The user must sign in again.');
  }
  else if(mode==='add-member'){await send('users',b);await navigate('users');toast('Reporter created');}
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');await navigate('users');toast('Account access updated');}
