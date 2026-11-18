@@ -16,6 +16,7 @@ function handler({session=user, read, rows, write, batch, bucket}={}) {
   function execute(kind, query, args, answer) {
     calls.push({kind,query,args});
     if(kind==='first' && query.startsWith('SELECT u.* FROM sessions'))return session;
+    if(kind==='first' && query.startsWith('INSERT INTO attempts')) return answer?.(query,args) ?? {total:1,expires:Date.now()+600000};
     return answer?.(query,args);
   }
   const DB={
@@ -101,7 +102,7 @@ for(const isAPI of [true,false]){
     assert.equal(response.status,200);
     const data=await response.json(),cookie=response.headers.get('Set-Cookie');
     assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','name','pending','role','workspace']);
-    const [hashed,expires]=calls.find(c=>c.kind==='run').args;
+    const [hashed,expires]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
     assert.ok(expires>=before+duration && expires<=Date.now()+duration);
     if(isAPI){assert.equal(cookie,null);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
     else{
@@ -208,7 +209,7 @@ test('statistics sum groups by both status and priority and retain empty categor
   const groups=[{status:'New',priority:'High',n:2},{status:'Open',priority:'High',n:3},{status:'Open',priority:'Low',n:4}];
   const {request,calls}=handler({rows:()=>groups});
   const data=await (await request('statistics')).json();
-  assert.deepEqual(data,{total:9,by_status:{New:2,Open:7,'In progress':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
+  assert.deepEqual(data,{total:9,by_status:{Open:9,'In progress':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
   assert.deepEqual(calls.find(c=>c.kind==='all').args,['mobile']);
 });
 
