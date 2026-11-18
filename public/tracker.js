@@ -44,14 +44,22 @@ function clearAccount() {
   workspaceName=workspaceCode==='uat'?'UAT workspace':workspaceCode;
   ({issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]});
 }
+// The public frontend can be released before its Worker.
+function normalizeIssue(issue) {
+  if(issue.status==='New') issue.status='Open';
+  if(issue.history) for(const event of issue.history) {
+    if(event.status==='New') event.status='Open';
+  }
+  return issue;
+}
 async function loadIssues() {
   const rows=[];
   let before=null;
   do {
     const page=await api('issues?limit=100'+(before===null?'':'&before='+before));
     // During a rolling release the prior API returns the complete list.
-    if(Array.isArray(page)) return page;
-    rows.push(...page.items);
+    if(Array.isArray(page)) return page.map(normalizeIssue);
+    rows.push(...page.items.map(normalizeIssue));
     if(page.nextBefore!==null && (!Number.isSafeInteger(page.nextBefore)||page.nextBefore<1||
         (before!==null && page.nextBefore>=before))) throw Error('Invalid issue page.');
     before=page.nextBefore;
@@ -72,8 +80,8 @@ async function refresh(){
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small>'+issues.length+'</small>':''}</button>`;}
 function render(){const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Workspaces':'Overview');
 root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div><div class="space"><span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><div><b>${esc(workspaceName)}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></div></div><p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Workspaces','layers'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b>${esc(me?.name||'Guest user')}</b><small>${me?esc(me.role):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div><dialog id="modal"></dialog><div class="toast" role="status"></div>`;}
-function metrics(){const total=issues.length,open=issues.filter(i=>['New','Open'].includes(i.status)).length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
-const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues'],['Open issues',open,'circle','#5d81c4','#eaf0fb','New and open'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed']];
+function metrics(){const total=issues.length,open=issues.filter(i=>i.status==='Open').length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
+const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><strong>${n}</strong><small>${note}</small></div>`).join('')}</div>`;}
 function dashboard(){return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>Workspace overview</h1><p>Monitor issues and testing progress across your workspace.</p></div>${artwork}</section>${metrics()}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>Last ${d} days</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
@@ -190,7 +198,7 @@ function statusForm(currentStatus) {
     ${err}<button class="primary">Save status</button>
   </form>`;
 }
-async function openIssue(id){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=detail;
+async function openIssue(id){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=normalizeIssue(detail);
 modal(esc(code(i.id))+' · '+esc(workspaceName),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Assignee</small>${esc(i.assignee||'Unassigned')}</div><div><small>Module</small>${esc(i.area)}</div><div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${me.role==='admin'?action('triage','Edit triage','outline'):''}</div>`:''}<h4>Activity history</h4><div class="history">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`);
 if(me)enableAttachments(document.querySelector('form[data-form="update"]'));}
 async function navigate(target){if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&me?.role!=='admin'){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
@@ -254,7 +262,9 @@ if(a==='triage' && detail && me?.role==='admin'){
 if(a==='retry'){await refresh();render();return;}
 if(a==='export-stats'){
   const report=await api('statistics');
-  const csv=[['Metric','Value'],['Total issues',report.total],...Object.entries(report.by_status).map(([status,n])=>[status,n]),...Object.entries(report.by_priority).map(([level,n])=>[level+' priority',n])].map(row=>row.join(',')).join('\r\n');
+  const {New: legacyNew=0,...counts}=report.by_status;
+  counts.Open=(counts.Open||0)+legacyNew;
+  const csv=[['Metric','Value'],['Total issues',report.total],...Object.entries(counts).map(([status,n])=>[status,n]),...Object.entries(report.by_priority).map(([level,n])=>[level+' priority',n])].map(row=>row.join(',')).join('\r\n');
   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='testing-statistics-'+new Date().toISOString().slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;
 }
 if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}${err}<button class="primary">Create account</button></form>`);}
@@ -319,11 +329,11 @@ try{
    if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code))throw Error('Enter a valid workspace code.');
    location.assign(workspaceUrl('/login',code));
  }else if(mode==='new'){
-  const issue = await api('issues', {method:'POST', body:data});
+  const issue = normalizeIssue(await api('issues', {method:'POST', body:data}));
   issues.unshift(issue);
   events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
   await navigate('issues');
-  toast(code(issue.id) + ' reported as New');
+  toast(code(issue.id) + ' reported as Open');
  }else if(mode==='update'){
   const update = {status:b.status, version:detail.version};
   if (b.status === 'Fixed' && detail.status !== 'Fixed') {

@@ -40,14 +40,20 @@ try {
       await db.batch([
         db.prepare("INSERT INTO users(id,name,email,password,salt,role,created) VALUES(7,'Legacy tester','legacy@example.invalid','unused','unused','reporter',1)"),
         db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES(?,7,?)').bind(createHash('sha256').update(legacyToken).digest('hex'),Date.now()+600000),
-        db.prepare("INSERT INTO issues(id,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES(17,'legacy','Existing UAT ticket','Before migration','High','General','Open',7,1,1,1)")
+        db.prepare("INSERT INTO issues(id,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES(17,'legacy','Existing UAT ticket','Before migration','High','General','New',7,1,1,1)"),
+        db.prepare("INSERT INTO events(issue_id,actor_id,status,created,version) VALUES(17,7,'New',1,1)")
       ]);
     }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
   await json('GET','issues',undefined,null,401);
-  assert.equal((await json('GET','issues/17',undefined,legacyToken)).title,'Existing UAT ticket');
+  const legacy=await json('GET','issues/17',undefined,legacyToken);
+  assert.equal(legacy.title,'Existing UAT ticket');
+  assert.deepEqual(await db.prepare('SELECT number,status,created,updated,version FROM issues WHERE id=17').first(),
+    {number:17,status:'Open',created:1,updated:1,version:1});
+  assert.deepEqual(legacy.history.map(e=>[e.status,e.version,e.actor_id,e.created]),[['Open',1,7,1]]);
+  assert.equal(await db.prepare('SELECT status FROM events WHERE issue_id=17').first('status'),'New');
   const account={name:'QA reporter',email:'qa@example.invalid',password};
   assert.equal((await json('POST','register',account,null,202)).pending,true);
   await json('POST','login',{identity:account.email,password,api:true},null,403);
@@ -78,13 +84,26 @@ try {
   const issue=await response.json();assert.equal(response.status,201,issue.error);
   const path='issues/'+issue.id;
   assert.equal(issue.id,18);
-  assert.equal(issue.status,'New');
+  assert.equal(issue.status,'Open');
+  // An older Worker can still write New between the D1 migration and the release.
+  await db.prepare("UPDATE issues SET status='New' WHERE id=17").run();
+  for(const label of ['Open','New']){
+    const list=await json('GET','issues?status='+label,undefined,token);
+    const paged=await json('GET','v2/issues?limit=2&status='+label,undefined,token);
+    assert.deepEqual(list.map(i=>[i.id,i.status]),[[18,'Open'],[17,'Open']]);
+    assert.deepEqual(paged.items,list);
+  }
+  const totals=await json('GET','statistics',undefined,admin);
+  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
+  assert.equal((await json('PATCH','v2/issues/17',{status:'New',version:1},token)).version,1);
+  assert.equal((await json('GET','issues/17',undefined,token)).history.length,1);
+  assert.ok((await json('GET','activity',undefined,token)).every(e=>e.status==='Open'));
   await json('PATCH',path,{status:'Fixed',version:1},token,400);
   await json('PATCH',path,{status:'Fixed',version:1,comment:'   '},token,400);
   await json('PATCH',path,{status:'In progress',version:1},token);
   await json('PATCH',path,{status:'Closed',version:1},token,409);
   const latest=await json('GET',path,undefined,token);
-  assert.equal(latest.files.length,4);assert.deepEqual(latest.history.map(e=>e.status),['In progress','New']);
+  assert.equal(latest.files.length,4);assert.deepEqual(latest.history.map(e=>e.status),['In progress','Open']);
   const usage = await json('GET','admin/storage',undefined,admin);
   assert.equal(usage.imageBytes, 2 * png.length);
   assert.equal(usage.videoBytes, video.length);
@@ -99,7 +118,7 @@ try {
   const reason = 'Restored the missing click handler.';
   await json('PATCH',path,{status:'Fixed',version:3,comment:'  '+reason+'  '},token);
   await json('PATCH',path,{status:'Fixed',version:4},token);
-  await json('PATCH',path,{status:'Open',version:4},token);
+  assert.equal((await json('PATCH',path,{status:'New',version:4},token)).status,'Open');
   await json('PATCH',path,{status:'Fixed',version:5},token,400);
   const secondReason = 'Also restored keyboard activation.';
   await json('PATCH',path,{status:'Fixed',version:5,comment:secondReason},token);
@@ -221,7 +240,7 @@ try {
   await json('POST','login'+param,{...spareLogin,password:newPassword},null,401);
   await json('PATCH',adminsRoute+'/'+spare.id,{blocked:false},admin);
   await json('POST','login'+param,{...spareLogin,password:newPassword});
-  assert.equal((await json('GET','v2/issues/1',undefined,mobileToken)).status,'New');
+  assert.equal((await json('GET','v2/issues/1',undefined,mobileToken)).status,'Open');
   assert.equal((await json('GET','v2/issues/1',undefined,webAdmin)).title,'Independent one');
   assert.equal((await json('GET','activity',undefined,mobileToken)).length,2);
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
