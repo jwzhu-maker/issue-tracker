@@ -244,6 +244,28 @@ test('the reporter overview does not offer administrator statistics exports',asy
   assert.equal(find('[data-action="export-stats"]'),null);
 });
 
+test('browser language is detected for guests and a signed-in language preference can be saved',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['fr-CA']}));
+  let selected=null;
+  const localized={...tester,locale:null};
+  const {action,change,submit,find,document,calls}=await app(t,'/?workspace=mobile',localized,(route,method,body)=>{
+    if(route==='issues')return [{...ticket,assignee:'Open'},{...ticket,id:2,assignee:null}];
+    if(route==='account/settings'&&method==='PATCH'){
+      selected=JSON.parse(body).locale;
+      return {user:{...localized,locale:selected}};
+    }
+  });
+  assert.equal(document.documentElement.lang,'fr');
+  assert.match(find('[data-action="nav-overview"]').textContent,/Vue d’ensemble/);
+  assert.deepEqual([...document.querySelectorAll('tbody td:nth-child(5)')].map(cell=>cell.textContent),['Open','Non attribué']);
+  await action('settings');
+  assert.equal(find('[name=locale]').options.length,13);
+  change(find('[name=locale]'),'ja');await submit();
+  assert.equal(selected,'ja');assert.equal(document.documentElement.lang,'ja');
+  assert.match(find('[data-action="nav-overview"]').textContent,/概要/);
+  assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');
+});
+
 test('issue tables show assignees and formatted deadlines without inventing missing dates',async t=>{
   const scheduled={...ticket,assignee:'Dev',assignee_id:tester.id,due_date:'2026-11-30',due_time:'17:30'};
   const {find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[scheduled,{...ticket,id:2}]:undefined);
