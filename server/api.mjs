@@ -59,6 +59,8 @@ const defaultWorkspace = 'uat';
 const delegatedRoleFilter = "role IN ('project-admin','sub-admin')";
 const projectAdminCount = `(SELECT COUNT(*) FROM users WHERE workspace=? AND (role='admin' OR ${delegatedRoleFilter}))`;
 const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role='admin')";
+const activeMembers = 'FROM users WHERE workspace=? AND blocked=0 AND pending=0';
+const eligibleAssignee = 'SELECT name '+activeMembers+' AND id=?';
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
 const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
 const publicNumber = 'COALESCE(i.number,i.id)';
@@ -132,6 +134,7 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
   }
   const b=Object.fromEntries(data);
   if(typeof b.version==='string' && /^\d+$/.test(b.version)) b.version=Number(b.version);
+  if(typeof b.assignee_id==='string' && /^\d+$/.test(b.assignee_id)) b.assignee_id=Number(b.assignee_id);
   const files=data.getAll('files').filter(f=>typeof f!=='string' && (f.size||f.name));
   if(files.length>10 || files.reduce((n,f)=>n+f.size,0)>combined*MiB) fail(400,`Choose up to 10 attachments within ${combined} MB per update.`);
   for(const file of files){
@@ -145,7 +148,7 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
   return {b,files};
 }
 const projection = `SELECT ${publicNumber} AS id,i.title,i.description,i.priority,i.area,${issueStatus} AS status,i.reporter_id,i.created,i.updated,i.version,u.name AS reporter,
-    i.assignee_id,a.name AS assignee
+    i.assignee_id,a.name AS assignee,i.due_date,i.due_time
   FROM issues i JOIN users u ON u.id=i.reporter_id AND u.workspace=i.workspace
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 export function workspaceCode(value) {
@@ -441,6 +444,9 @@ async function handle(req,env) {
     }
     return json(report);
   }
+  if(p==='/api/assignees' && method==='GET') {
+    return json((await sql('SELECT id,name '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all()).results);
+  }
   if(p==='/api/users'){admin();
     if(method==='GET') {
       const {results}=await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all();
@@ -575,10 +581,23 @@ async function handle(req,env) {
       const {b,files}=await readIssueBody();
       const title=field(b.title,'title',160),description=field(b.description,'description',12000),priority=b.priority||'Medium',area=field(b.area||'General','module',60);
       if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
+      const assignee=b.assignee_id===''?null:b.assignee_id??null;
+      if(assignee!==null && (!Number.isSafeInteger(assignee) || !await sql(eligibleAssignee,scope,assignee).first())) {
+        fail(400,'Choose an active workspace member.');
+      }
+      const dueDate=b.due_date===''?null:b.due_date??null;
+      const dueTime=b.due_time===''?null:b.due_time??null;
+      if(dueDate!==null) {
+        if(typeof dueDate!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || dueDate.startsWith('0000')) fail(400,'Enter a valid due date.');
+        const parsed=new Date(dueDate+'T00:00:00Z');
+        if(!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10)!==dueDate) fail(400,'Enter a valid due date.');
+      }
+      if(dueTime!==null && (typeof dueTime!=='string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) fail(400,'Enter a valid due time.');
       const requestId=crypto.randomUUID();
-      const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
-        SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1 FROM issues WHERE workspace=?
-        HAVING ${activeSession}`,scope,requestId,title,description,priority,area,user.id,now,now,scope,key,user.id),
+      const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time)
+        SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1,?,?,? FROM issues WHERE workspace=?
+        HAVING ${activeSession} AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,
+        scope,requestId,title,description,priority,area,user.id,now,now,assignee,dueDate,dueTime,scope,key,user.id,assignee,scope,assignee),
         sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'Open\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
       await commitIssueChange(commands,files,requestId,1);
       return json(await sql(projection+' WHERE i.workspace=? AND ref=?',scope,requestId).first(),201);
@@ -613,8 +632,7 @@ async function handle(req,env) {
         if(!priorities.includes(b.priority) || !(b.assignee_id===null || Number.isSafeInteger(b.assignee_id))) {
           fail(400,'Choose a priority and an active workspace member, or leave the issue unassigned.');
         }
-        const eligible='SELECT name FROM users WHERE id=? AND workspace=? AND blocked=0 AND pending=0';
-        const assignee=b.assignee_id===null?null:await sql(eligible,b.assignee_id,scope).first();
+        const assignee=b.assignee_id===null?null:await sql(eligibleAssignee,scope,b.assignee_id).first();
         if(b.assignee_id!==null && !assignee) fail(400,'Choose an active workspace member.');
         if(b.priority===i.priority && b.assignee_id===i.assignee_id) return json(i);
         const changes=[];
@@ -622,7 +640,7 @@ async function handle(req,env) {
         if(b.assignee_id!==i.assignee_id) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
         note=changes.join('\n');
         update=sql(`UPDATE issues SET assignee_id=?,priority=?,updated=?,version=version+1 ${guard}
-          AND (? IS NULL OR EXISTS (${eligible}))`,b.assignee_id,b.priority,now,...args,b.assignee_id,b.assignee_id,scope);
+          AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,b.assignee_id,b.priority,now,...args,b.assignee_id,scope,b.assignee_id);
       }
       const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
         SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,operation==='delete'?'Closed':i.status,now,i.version+1,note,
