@@ -10,7 +10,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
 const workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search).get('workspace'))?.trim().toLowerCase() || 'uat';
 let workspaceName = workspaceCode === 'uat' ? 'UAT workspace' : workspaceCode;
-let projects = [];
+let projects = [], apiTokens = [];
 const owner = () => isSiteOwner(me);
 function workspaceUrl(path, code = workspaceCode) {
   if(path==='/login'||path==='/admin')return '/projects/'+encodeURIComponent(code)+path;
@@ -58,7 +58,7 @@ async function requestApi(path,options={}) {
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
-  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; projectAdministrators=[]; storageUsage=null;
+  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
   ({issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]});
 }
@@ -158,7 +158,16 @@ function usersView(){
     ${u.id!==me.id && (owner() || workspaceCode!=='uat' || u.role!=='admin') ? action('member-password-'+u.id,'Reset password','outline') : ''}
     ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${storagePanel(storageUsage)}`;
 }
-function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use an approved reporter account for ${esc(workspaceName)}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues?limit=100</dt><dd>Page through issue numbers in descending order. Supply nextBefore as the next request’s before value.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/account/logout-all</dt><dd>Revoke every session for your workspace account.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
+function apiView(){
+  const now=Date.now();
+  const tokenRows=apiTokens.length?`<div class="token-list">${apiTokens.map(token=>{
+    const expired=token.expires<=now;
+    return `<div class="token-row"><div class="token-name"><b>${esc(token.name)}</b><small>Created ${date(token.created,{month:'short',day:'numeric',year:'numeric'})}</small></div><div class="token-expiry"><span class="token-state ${expired?'expired':'active'}">${expired?'Expired':'Active'}</span><small>${expired?'Expired':'Expires'} ${date(token.expires,{month:'short',day:'numeric',year:'numeric'})}</small></div>${action('revoke-token-'+token.id,expired?'Remove':'Revoke','outline')}</div>`;
+  }).join('')}</div>`:`<div class="empty token-empty">${ic('code',28)}<h3>No API access tokens</h3><p>Create a named token for an AI assistant, script, or development tool.</p></div>`;
+  const manager=me?`<section class="panel token-manager"><div class="panel-head"><div><h2>Your API access tokens</h2><p>Tokens belong to your ${esc(workspaceName)} account. A secret is shown only once when created.</p></div>${action('create-api-token','Create token','primary','plus')}</div>${tokenRows}</section>`:
+    `<section class="panel token-manager signed-out-token"><div><h2>Create an API access token</h2><p>Sign in with an approved workspace account to create and manage named tokens.</p></div>${action('login','Sign in','primary','arrow')}</section>`;
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${manager}<section class="panel docs"><h2>Use a token</h2><p>Create a named token above, store it in your tool’s secret manager, and send it with every request. Tokens work only in ${esc(workspaceName)} and stop working when they expire or are revoked.</p><pre>Authorization: Bearer &lt;access_token&gt;</pre><h2>Track and update issues</h2><p>Read an issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues?limit=100</dt><dd>Page through issue numbers in descending order. Supply nextBefore as the next request’s before value.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can update priority and assignment.</dd><dt>POST /api/logout</dt><dd>Revoke the bearer token used for this request.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>Existing integrations may continue to POST a name or email, password, and <code>"api": true</code> to <code>${esc(workspaceUrl('/api/v2/login'))}</code>. New integrations should use a named token instead.</p></details></section></div>`;
+}
 
 
 let destination=null,detail=null,busy=false;
@@ -166,6 +175,30 @@ function modal(title,body,dialogClass='',keepOpen=false){const d=document.getEle
 function toast(msg){const el=document.querySelector('.toast');el.textContent=msg;el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),3200);}
 const inp=(label,name,type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
 const err='<p class="form-error" role="alert" hidden></p>';
+const localDateValue=value=>{const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
+function syncTokenExpiryForm(form){
+  const byDate=form.elements.expiryMode.value==='date';
+  form.querySelector('[data-token-validity]').hidden=byDate;
+  form.elements.validity_days.disabled=byDate;
+  form.querySelector('[data-token-date]').hidden=!byDate;
+  form.elements.expiry_date.disabled=!byDate;
+  form.elements.expiry_date.required=byDate;
+}
+function createApiTokenForm(){
+  const tomorrow=localDateValue(Date.now()+86400000), maximum=localDateValue(Date.now()+365*86400000);
+  modal('Create API access token',`<form data-form="api-token"><p class="form-intro">Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.</p>
+    ${inp('Token name','name','text','maxlength="80" placeholder="Example: Release assistant" autocomplete="off"')}
+    <label>Expiration method<select name="expiryMode" id="token-expiry-mode"><option value="period">Validity period</option><option value="date">Expiry date</option></select></label>
+    <label data-token-validity>Validity period<select name="validity_days">${[[1,'1 day'],[7,'7 days'],[30,'30 days'],[90,'90 days'],[180,'180 days'],[365,'365 days']].map(([value,label])=>`<option value="${value}" ${value===30?'selected':''}>${label}</option>`).join('')}</select></label>
+    <label data-token-date hidden>Expiry date<input name="expiry_date" type="date" min="${tomorrow}" max="${maximum}" value="${tomorrow}" disabled></label>
+    <p class="help">You can revoke the token at any time. Account blocking, password changes, and “Sign out everywhere” also revoke it.</p>${err}
+    <div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Create token</button></div></form>`);
+}
+function showCreatedApiToken(token){
+  modal('API access token created',`<div class="details token-created"><p><b>${esc(token.name)}</b> is ready. Copy it now—this secret will not be shown again.</p><label>Access token<input readonly spellcheck="false" aria-label="New API access token" value="${esc(token.access_token)}"></label>
+    <div class="token-warning">Store this token in your tool’s secret manager. Anyone with the token can use your workspace access until it expires or is revoked.</div>
+    <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
+}
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
 modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b>${esc(workspaceName)}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}</div></form>`);}
 function workspacesView() {
@@ -325,7 +358,7 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
 async function openIssue(id,{keepOpen=false}={}){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=normalizeIssue(detail);
 modal(esc(code(i.id))+' · '+esc(workspaceName),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Assignee</small>${esc(i.assignee||'Unassigned')}</div><div><small>Module</small>${esc(i.area)}</div>${i.due_date||i.due_time?`<div><small>Due by</small>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</div>`:''}<div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4><div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
 if(me){const form=document.querySelector('form[data-form="update"]');enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));}}
-async function navigate(target){if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
+async function navigate(target){if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);if(target==='api'&&me)apiTokens=await api('tokens');page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
 async function click(a){if(a.startsWith('nav-'))return navigate(a.slice(4));
 if(a.startsWith('filter-')){await navigate('issues');filter=states[Number(a.slice(7))];render();return;}
 if(a==='metric-all')return navigate('issues');
@@ -352,6 +385,16 @@ if(a==='invite-reporters'&&isWorkspaceAdmin(me)){
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');
   input.select();try{await navigator.clipboard.writeText(input.value);toast(a==='copy-issue-link'?'Issue link copied':'Project link copied');}catch{toast('Link selected. Copy it to share.');}return;
+}
+if(a==='create-api-token'&&me)return createApiTokenForm();
+if(a==='copy-api-token'){
+  const input=document.querySelector('.token-created input[readonly]');
+  input.select();try{await navigator.clipboard.writeText(input.value);toast('API access token copied');}catch{toast('Token selected. Copy it before closing this window.');}return;
+}
+if(a.startsWith('revoke-token-')&&me){
+  const token=apiTokens.find(item=>item.id===Number(a.slice('revoke-token-'.length)));
+  if(!token)throw Error('Refresh API access and choose a token.');
+  modal(token.expires<=Date.now()?'Remove API access token?':'Revoke API access token?',`<form data-form="revoke-api-token" data-id="${token.id}"><p><b>${esc(token.name)}</b> will stop working immediately. This cannot be undone.</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${token.expires<=Date.now()?'Remove token':'Revoke token'}</button></div></form>`);return;
 }
 if(a==='switch-workspace')return modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);
 if(a.startsWith('promote-')){
@@ -389,7 +432,7 @@ if(a.startsWith('reject-')){
 }
 if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');await navigate('users');toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p>${esc(u.name)} ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
-if(['login','admin','register','setup','recover'].includes(a))return auth(a);
+if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
 if(a==='dismiss'){document.querySelector('dialog').close();destination=null;return;}
 if(a==='menu'){document.querySelector('.sidebar').classList.toggle('shown');return;}
 if(a==='new')return newIssue();
@@ -520,6 +563,7 @@ root.addEventListener('keydown', event => {
 });
 root.addEventListener('input',e=>{if(e.target.id.startsWith('storage-')) updateEstimate(storageUsage);if(e.target.id==='query'){visibleRows=50;q=e.target.value;document.getElementById('results').innerHTML=results();}});
 root.addEventListener('change', e => {
+  if(e.target.id==='token-expiry-mode'){syncTokenExpiryForm(e.target.form);return;}
   if (!e.target.matches('form[data-form="update"] select[name="status"]')) return;
   const fixing = e.target.value === 'Fixed' && detail.status !== 'Fixed';
   const form = e.target.form;
@@ -565,6 +609,15 @@ try{
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth();
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
+ }else if(mode==='api-token'){
+   const payload={name:b.name};
+   if(b.expiryMode==='date')payload.expiry_date=b.expiry_date;else payload.validity_days=Number(b.validity_days);
+   const created=await send('tokens',payload);
+   const metadata={...created};delete metadata.access_token;apiTokens.unshift(metadata);
+   render();showCreatedApiToken(created);
+ }else if(mode==='revoke-api-token'){
+   await api('tokens/'+form.dataset.id,{method:'DELETE'});
+   await navigate('api');toast('API access token revoked');
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
    const settings={name:b.name,storageMiB:b.storageMiB===''?null:Number(b.storageMiB),videoMiB:Number(b.videoMiB)};
