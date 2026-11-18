@@ -144,7 +144,7 @@ test('administrator creates and blocks a reporter and exports the project totals
   });
   await action('nav-users');await action('add-member');
   for(const [key,value] of Object.entries({name:'QA',email:'qa@example.invalid',password:'tester-password'}))find('[name='+key+']').value=value;
-  await submit();assert.match(find('tbody').textContent,/QA.*Active/);
+  await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(4)').textContent,'Active');
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
   let exported,filename;
@@ -351,6 +351,51 @@ test('the owner creation link prompts for the first administrator and proposes a
   await submit();
   assert.ok(find('[name=adminEmail]').required);
   assert.ok(!calls.some(c=>c.method==='POST'));
+});
+
+test('the first project admin can confirm promotions for two active reporters',async t=>{
+  const lead={...tester,role:'admin'};
+  const people=[lead,
+    {id:2,name:'Morgan',role:'reporter'}, {id:3,name:'Sam',role:'reporter'},
+    {id:4,name:'Pending tester',role:'reporter',pending:1},{id:5,name:'Blocked tester',role:'reporter',blocked:1},
+    {id:6,name:'Taylor',role:'reporter'}];
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',lead,(route,method)=>{
+    if(route==='users')return people;
+    const promotion=route.match(/^users\/(\d+)\/promote$/);
+    if(promotion && method==='POST'){people.find(u=>u.id===Number(promotion[1])).role='admin';return {ok:true};}
+  });
+  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/1 of 3/);
+  assert.equal(find('[data-action="promote-4"]'),null);assert.equal(find('[data-action="promote-5"]'),null);
+  await action('promote-2');assert.match(find('dialog').textContent,/Morgan.*Mobile <QA>/);
+  await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/promote')));
+  await action('promote-2');await submit();assert.match(find('.admin-seat-count').textContent,/2 of 3/);
+  await action('promote-3');await submit();assert.match(find('.admin-seat-count').textContent,/3 of 3/);
+  assert.equal(find('[data-action^="promote-"]'),null);
+  assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
+});
+
+test('an additional project admin cannot offer promotion when a slot remains',async t=>{
+  const second={...tester,id:2,role:'admin'};
+  const {action,find}=await app(t,'/?workspace=mobile',second,route=>route==='users'
+    ?[second,{id:1,role:'admin',name:'First'},{id:3,role:'reporter',name:'Reporter'}]:undefined);
+  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/2 of 3/);
+  assert.equal(find('[data-action^="promote-"]'),null);
+});
+
+test('the owner can return an additional admin to reporter to free a full slot',async t=>{
+  const directory='workspaces/web/admins';
+  let admins=[{id:5,name:'Additional',blocked:true},{id:2,name:'First'},{id:9,name:'Third'}];
+  const {action,submit,find,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
+    if(route==='workspaces')return [{code:'web',name:'Web project'}];
+    if(route===directory)return admins;
+    if(route===directory+'/5' && method==='PATCH'){admins=admins.filter(u=>u.id!==5);return {ok:true};}
+  });
+  await action('nav-workspaces');await action('admins-web');
+  assert.equal(find('[data-action="admin-demote-2"]'),null);
+  assert.equal(find('[data-action="add-project-admin"]'),null);
+  await action('admin-demote-5');assert.equal(find('dialog [name=password]'),null);
+  await submit();assert.ok(calls.some(c=>c.method==='PATCH'&&JSON.parse(c.body).role==='reporter'));
+  assert.ok(find('[data-action="add-project-admin"]'));
 });
 
 test('owner can manage project administrators from the directory',async t=>{
