@@ -213,6 +213,19 @@ test('statistics sum groups by both status and priority and retain empty categor
   assert.deepEqual(calls.find(c=>c.kind==='all').args,['mobile']);
 });
 
+test('CSV quotes multiline project names and keeps formula-like names literal in Excel',async()=>{
+  const project = {code:'mobile', name:'=QA, "東京"\r\nTeam'};
+  const {request}=handler({read:()=>project,rows:()=>[
+    {status:'New',priority:'High',n:2},{status:'Open',priority:'High',n:3},
+  ]});
+  const response=await request('statistics?format=csv');
+  assert.equal(response.status,200);
+  const csv=await response.text();
+  assert.ok(csv.includes(`"mobile","'=QA, ""東京""\r\nTeam",`));
+  assert.ok(csv.includes('"Open","High",5\r\n'));
+  assert.ok(csv.includes('"Closed","Low",0\r\n'));
+});
+
 test('issue listing checks the status filter before querying and binds the logged-in workspace',async()=>{
   const {request,calls}=handler({rows:()=>[ticket]});
   assert.equal((await request('issues?status=missing')).status,400);

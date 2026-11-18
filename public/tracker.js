@@ -24,7 +24,7 @@ let assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
-async function api(path,options={}) {
+async function requestApi(path,options={}) {
   const jsonBody=options.body && !(options.body instanceof FormData);
   const response=await fetch(workspaceUrl('/api/v2/'+path),{
     ...options,
@@ -33,10 +33,13 @@ async function api(path,options={}) {
   if(response.status===401 && me && path!=='login'){
     clearAccount();render();auth();
   }
-  const body=await response.json();
-  if(!response.ok) throw Object.assign(new Error(body.error||'Request failed.'),{status:response.status});
-  return body;
+  if(!response.ok) {
+    const body=await response.json();
+    throw Object.assign(new Error(body.error||'Request failed.'),{status:response.status});
+  }
+  return response;
 }
+async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
   me=null; detail=null; members=[]; projects=[]; projectAdministrators=[]; storageUsage=null;
@@ -83,7 +86,7 @@ root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${b
 function metrics(){const total=issues.length,open=issues.filter(i=>i.status==='Open').length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><strong>${n}</strong><small>${note}</small></div>`).join('')}</div>`;}
-function dashboard(){return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>Workspace overview</h1><p>Monitor issues and testing progress across your workspace.</p></div>${artwork}</section>${metrics()}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>Last ${d} days</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
+function dashboard(){return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>Workspace overview</h1><p>Monitor issues and testing progress across your workspace.</p></div>${artwork}</section>${metrics()}${me?.role==='admin'?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>Last ${d} days</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut" role="img" aria-label="${nums.map((n,i)=>states[i]+' '+n).join(', ')}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -260,12 +263,29 @@ if(a==='triage' && detail && me?.role==='admin'){
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Save triage</button></div></form>`);return;
 }
 if(a==='retry'){await refresh();render();return;}
-if(a==='export-stats'){
-  const report=await api('statistics');
-  const {New: legacyNew=0,...counts}=report.by_status;
-  counts.Open=(counts.Open||0)+legacyNew;
-  const csv=[['Metric','Value'],['Total issues',report.total],...Object.entries(counts).map(([status,n])=>[status,n]),...Object.entries(report.by_priority).map(([level,n])=>[level+' priority',n])].map(row=>row.join(',')).join('\r\n');
-  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='testing-statistics-'+new Date().toISOString().slice(0,10)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;
+if(a==='export-stats' && me?.role==='admin'){
+  modal('Export statistics',`<div class="details"><p><b>${esc(workspaceName)}</b></p>
+    <p>All issues in this project as of download time, grouped by current status and priority.</p>
+    <div class="export-options"><div>${action('download-xlsx','Download Excel','primary','download')}<span>Formatted summary and a worksheet of issue counts.</span></div>
+    <div>${action('download-csv','Download CSV','outline','download')}<span>One row per status and priority, ready to combine across projects.</span></div></div>
+    <p role="status" id="export-status"></p></div>`);return;
+}
+if((a==='download-csv'||a==='download-xlsx') && me?.role==='admin'){
+  const feedback=document.getElementById('export-status');
+  const format=a.slice('download-'.length);
+  feedback.textContent='Preparing your report…';
+  try {
+    const response=await requestApi('statistics?format='+format);
+    const expected=format==='csv'?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (!response.headers.get('Content-Type')?.startsWith(expected)) throw Error('The report is unavailable. Please try again shortly.');
+    const link=document.createElement('a');
+    link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || workspaceCode+'-statistics.'+format;
+    link.href=URL.createObjectURL(await response.blob());
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    feedback.textContent='Download started.';
+  } catch(error) { feedback.textContent=error.message; }
+  return;
 }
 if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}${err}<button class="primary">Create account</button></form>`);}
 root.addEventListener('click',async e=>{const btn=e.target.closest('[data-action]');if(!btn||busy)return;busy=true;try{await click(btn.dataset.action);}catch(error){toast(error.message);}finally{busy=false;}});

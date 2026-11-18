@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import { build } from 'esbuild';
 import { api } from '../server/api.mjs';
 
 const setupKey = randomBytes(32).toString('hex');
@@ -16,9 +17,13 @@ if(coverageDir){
   // Only the disposable test Worker exposes its isolate's counters.
   fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
 }
+const bundle = await build({
+  stdin: {contents: workerSource + '\nexport default {fetch:'+fetchHandler+'};', resolveDir: resolve('server'), sourcefile: 'api.mjs'},
+  bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
+});
 const runtime = new Miniflare(convertV4MiniflareOptions({
   modules: true,
-  script: workerSource + '\nexport default {fetch:'+fetchHandler+'};',
+  script: bundle.outputFiles[0].text,
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   bindings: {ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
@@ -95,6 +100,27 @@ try {
   }
   const totals=await json('GET','statistics',undefined,admin);
   assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
+  for (const format of ['csv', 'xlsx']) {
+    const endpoint = 'v2/statistics?format=' + format;
+    await json('GET', endpoint, undefined, undefined, 401);
+    await json('GET', endpoint, undefined, token, 403);
+    const download = await call(endpoint, {headers:{Authorization:'Bearer '+admin}});
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get('Content-Disposition'), new RegExp('uat-statistics-.+\\.' + format));
+    assert.match(download.headers.get('Cache-Control'), /no-store/);
+    const bytes = new Uint8Array(await download.arrayBuffer());
+    if (format === 'xlsx') {
+      assert.deepEqual([...bytes.slice(0,4)], [80,75,3,4]);
+    } else {
+      assert.deepEqual([...bytes.slice(0,3)], [239,187,191]);
+      const lines = new TextDecoder().decode(bytes).trimEnd().split('\r\n');
+      assert.equal(lines.length, 13);
+      assert.equal(lines.slice(1).reduce((sum,line) => sum + Number(line.split(',').at(-1)), 0), 2);
+      assert.ok(lines.filter(line => line.includes('"Open"')).some(line => !line.endsWith(',0')));
+      assert.ok(!lines.some(line => line.includes('"New"')));
+    }
+  }
+  await json('GET', 'v2/statistics?format=pdf', undefined, admin, 400);
   assert.equal((await json('PATCH','v2/issues/17',{status:'New',version:1},token)).version,1);
   assert.equal((await json('GET','issues/17',undefined,token)).history.length,1);
   assert.ok((await json('GET','activity',undefined,token)).every(e=>e.status==='Open'));
@@ -196,6 +222,13 @@ try {
   await json('POST','register'+param,account,null,202);
   const mobileUsers=await json('GET','users',undefined,subAdmin);
   assert.equal(mobileUsers.length,2);
+  for (const format of ['xlsx','csv']) {
+    await json('GET', 'v2/statistics?workspace='+project+'&format='+format, undefined, admin, 403);
+  }
+  const projectCsv=await call('v2/statistics?format=csv', {headers:{Authorization:'Bearer '+subAdmin}});
+  const emptyCounts=(await projectCsv.text()).trimEnd().split('\r\n').slice(1);
+  assert.equal(emptyCounts.length,12);
+  assert.ok(emptyCounts.every(row => row.startsWith('"'+project+'","Mobile App",') && row.endsWith(',0')));
   const mobileReporter=mobileUsers.find(u=>u.email===account.email);
   await json('PATCH','users/'+mobileReporter.id,{approve:true},admin,404);
   await json('PATCH','users/'+reporter.id,{blocked:true},subAdmin,404);
