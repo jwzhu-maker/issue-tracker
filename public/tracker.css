@@ -32,3 +32,5 @@
 #export-status:empty { display: none; }
 
 .admin-seat-count { margin: 0; padding: 14px 16px; font-size: 14px; }
+
+.member-list { margin-bottom: 18px; }
