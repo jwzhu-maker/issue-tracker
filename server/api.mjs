@@ -487,6 +487,35 @@ async function handle(req,env) {
     return json({ok:true});
   }
   if(member&&method==='PATCH'){admin();const b=await readJSON(req);
+    if(Object.hasOwn(b,'password')){
+      const password=passwordInput(b.password,'new password');
+      if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+      if(Number(member[1])===user.id) fail(400,'Use Account security to change your own password.');
+      // A delegated UAT administrator may manage the project team, but the site owner's
+      // credentials remain under owner recovery and Account security. Other projects have
+      // no site-owner account, so their administrators can reset reporters and peers.
+      const manageableRoles=isSiteOwner(user) ? '1=1' : scope===defaultWorkspace
+        ? "role IN ('reporter','project-admin','sub-admin')"
+        : "role IN ('reporter','admin')";
+      const administratorRole=scope===defaultWorkspace
+        ? (isSiteOwner(user) ? "actor.role='admin'" : "actor.role IN ('project-admin','sub-admin')")
+        : "actor.role='admin'";
+      const activeAdministrator=`SELECT 1 FROM sessions s JOIN users actor ON actor.id=s.user_id
+        WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=?
+        AND actor.blocked=0 AND actor.pending=0 AND ${administratorRole}`;
+      const target=`id=? AND workspace=? AND ${manageableRoles}`;
+      const salt=passwordSalt(), hash=await passwordHash(password,salt);
+      const r=await db.batch([
+        sql(`UPDATE users SET password=?,salt=? WHERE ${target} AND EXISTS (${activeAdministrator})`,
+          hash,salt,member[1],scope,key,user.id,now,scope),
+        sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',member[1]),
+      ]);
+      if(!r[0].meta.changes) {
+        if(!await sql(activeAdministrator,key,user.id,now,scope).first()) fail(409,'Your access changed. Sign in again.');
+        fail(404,'User not found.');
+      }
+      return json({ok:true});
+    }
     if(b.role==='reporter'){
       if(!isSiteOwner(user)) fail(403,'Site owner access required.');
       return returnToReporter(member[1],scope);
