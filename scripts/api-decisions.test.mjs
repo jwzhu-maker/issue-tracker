@@ -55,13 +55,15 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
   }
 });
 
-test('anonymous sessions reveal no workspace; bearer scope mismatch and invalid codes stop requests early',async()=>{
-  const {request,calls}=handler();
-  assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{user:null,workspace:null});
+test('anonymous sessions return public workspace metadata; bearer scope mismatch and invalid codes stop requests early',async()=>{
+  const {request,calls}=handler({read:query=>query.startsWith('SELECT code,name FROM workspaces')?{code:'mobile',name:'Mobile QA'}:undefined});
+  assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
+    user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},
+  });
   assert.equal((await request('session?workspace=bad%20code')).status,400);
-  assert.equal(calls.length,0);
+  assert.equal(calls.length,2);
   assert.equal((await request('issues?workspace=other')).status,403);
-  assert.equal(calls.length,1);
+  assert.equal(calls.length,3);
 });
 
 test('login throttle stops the request before authenticating or issuing a session',async()=>{
