@@ -516,11 +516,12 @@ async function handle(req,env) {
     if(url.searchParams.has('days')){
       const days=Number(url.searchParams.get('days'));
       if(![7,14,30].includes(days)) fail(400,'Choose a 7, 14 or 30 day period.');
+      // A deletion closes the issue, so it counts when finding the status before a change, but is never a resolution itself.
       const start=(Math.floor(now/DAY)-days+1)*DAY;
       const {results}=await sql(`SELECT (e.created/86400000)*86400000 AS created,count(*) AS resolutions
         FROM issues i JOIN events e ON e.issue_id=i.id
         WHERE i.workspace=? AND e.created>=? AND e.kind='status' AND e.status IN ('Fixed','Closed') AND
-          coalesce((SELECT prev.status FROM events prev WHERE prev.issue_id=i.id AND prev.kind='status'
+          coalesce((SELECT prev.status FROM events prev WHERE prev.issue_id=i.id AND prev.kind IN ('status','deletion')
             AND prev.version<e.version ORDER BY prev.version DESC LIMIT 1),'Open') NOT IN ('Fixed','Closed')
         GROUP BY 1 ORDER BY 1`,scope,start).all();
       return json(results);
