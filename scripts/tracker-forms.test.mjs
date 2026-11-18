@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 
 let serial=0;
+const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
 function browser(t,path='/') {
   const dom=new JSDOM('<div id="tracker"></div>',{url:'https://tracker.test'+path});
   const {window}=dom;
   const {document}=window;
+  const style=document.createElement('style');style.textContent=trackerCss;document.head.append(style);
   window.scrollTo=()=>{};
   window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   window.HTMLDialogElement.prototype.close=function(){this.open=false;};
@@ -593,6 +596,11 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.match(find('.media video').src,/\/api\/v2\/files\/v\?workspace=mobile/);
   assert.ok(find('.media a[download]'));assert.match(find('.history').textContent,/3 attachments/);
   assert.match(find('.history').textContent,/added resolution evidence/);
+  assert.equal(find('.history').getAttribute('role'),'region');
+  assert.equal(find('.history').getAttribute('aria-labelledby'),'activity-history-title');
+  assert.equal(find('.history').tabIndex,0);
+  assert.equal(window.getComputedStyle(find('.history')).maxHeight,'min(35dvh,320px)');
+  assert.equal(window.getComputedStyle(find('.history')).overflowY,'auto');
   assert.equal(find('.history-time').textContent,'Nov 19 · 04:05');
   const select=find('[name=status]'),note=find('[name=comment]'),panel=find('[data-evidence]');
   const save=find('form[data-form=update] button.primary');
