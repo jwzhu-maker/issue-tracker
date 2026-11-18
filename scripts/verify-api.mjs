@@ -54,6 +54,7 @@ try {
   }
   await json('GET','issues',undefined,null,401);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
+  assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
   assert.equal(legacy.title,'Existing UAT ticket');
   assert.deepEqual(await db.prepare('SELECT number,status,created,updated,version FROM issues WHERE id=17').first(),
     {number:17,status:'Open',created:1,updated:1,version:1});
@@ -79,6 +80,7 @@ try {
   assert.equal(emptyStorage.imageBytes + emptyStorage.videoBytes, 0);
   const form=new FormData();
   form.set('title','Verify evidence and status history');form.set('description','Test ticket.');form.set('priority','High');
+  form.set('assignee_id',String(reporter.id));form.set('due_date','2028-02-29');form.set('due_time','00:00');
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2n8AAAAASUVORK5CYII=','base64');
   for(const name of ['before.png','after.png']) form.append('files',new Blob([png],{type:'image/png'}),name);
   const video = Buffer.from('000000186674797069736f6d00000200', 'hex');
@@ -129,6 +131,7 @@ try {
   await json('PATCH',path,{status:'In progress',version:1},token);
   await json('PATCH',path,{status:'Closed',version:1},token,409);
   const latest=await json('GET',path,undefined,token);
+  assert.equal(latest.assignee,reporter.name);assert.equal(latest.due_date,'2028-02-29');assert.equal(latest.due_time,'00:00');
   assert.equal(latest.files.length,4);assert.deepEqual(latest.history.map(e=>e.status),['In progress','Open']);
   const usage = await json('GET','admin/storage',undefined,admin);
   assert.equal(usage.imageBytes, 2 * png.length);
@@ -262,7 +265,12 @@ try {
   await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
-  const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only'},mobileToken,201)));
+  const assignees=await json('GET','v2/assignees',undefined,mobileToken);
+  assert.deepEqual(assignees,mobileUsers.map(({id,name})=>({id,name})).sort((a,b)=>a.name.localeCompare(b.name)));
+  await json('GET','v2/assignees',undefined,null,401);
+  await json('POST','issues',{title:'Invalid assignment',description:'Details',assignee_id:reporter.id},mobileToken,400);
+  const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
+  assert.ok(createdIssues.every(i=>i.due_date==='2028-02-29' && i.due_time===null && i.assignee_id===null));
   assert.deepEqual(createdIssues.map(i=>i.id).sort(),[1,2]);
   await json('POST','workspaces',{code:'web',name:'Web project',admin:otherOwner},admin,201);
   const {access_token:webAdmin}=await json('POST','v2/login?workspace=web',{identity:otherOwner.email,password,admin:true,api:true});
@@ -315,6 +323,11 @@ try {
   const applicant=(await json('GET','users',undefined,subAdmin)).find(u=>u.email===pending.email);
   await json('PATCH',triagePath,{...triage,assignee_id:applicant.id},subAdmin,400);
   await json('PATCH','users/'+mobileReporter.id,{blocked:true},subAdmin);
+  const available=await json('GET','v2/assignees',undefined,subAdmin);
+  for(const id of [applicant.id,mobileReporter.id]){
+    assert.ok(!available.some(u=>u.id===id));
+    await json('POST','issues',{title:'Inactive assignee',description:'Details',assignee_id:id},subAdmin,400);
+  }
   await json('PATCH',triagePath,triage,subAdmin,400);
   await json('PATCH','users/'+mobileReporter.id,{blocked:false},subAdmin);
   const mobileLogin=()=>json('POST','login'+param,{identity:account.email,password,api:true});

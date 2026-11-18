@@ -49,7 +49,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
-    const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],'admin/storage':null};
+    const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],assignees:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -132,6 +132,34 @@ test('a guest who chooses Report issue returns to that form after sign-in, then 
   await submit();assert.equal(find('dialog form').dataset.form,'new');
   await action('dismiss');await action('logout');assert.equal(active,false);
   assert.match(find('.profile').textContent,/Guest user/);assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('report form submits preset and custom modules, project assignees and optional deadlines',async t=>{
+  const people=[{id:1,name:'Dev'},{id:2,name:'Lead <QA>'}];
+  const {action,submit,find,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='assignees')return people;
+    if(route==='issues' && method==='POST')return ticket;
+  });
+  for(const [module,assigned,day,time] of [
+    ['General','','',''],['iOS','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
+  ]){
+    await action('new');
+    const form=find('dialog form'),fields=form.elements;
+    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Other…']);
+    assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned',...people.map(u=>u.name)]);
+    assert.equal(fields.assignee_id.value,'');
+    assert.equal(fields.area.value,'General');
+    fields.title.value='Save failed';fields.description.value='Details';
+    change(fields.area,module==='Other…'?'':module);
+    if(module==='Other…')fields.custom_area.value='Checkout';
+    fields.assignee_id.value=assigned;fields.due_date.value=day;fields.due_time.value=time;
+    await submit();
+    const body=calls.filter(c=>c.route==='issues'&&c.method==='POST').at(-1).body;
+    assert.equal(body.get('area'),module==='Other…'?'Checkout':module);
+    assert.equal(body.get('assignee_id'),assigned);
+    assert.equal(body.get('due_date'),day);assert.equal(body.get('due_time'),time);
+    assert.ok(!body.has('custom_area'));
+  }
 });
 
 test('administrator creates and blocks a reporter and exports the project totals in a CSV',async t=>{
