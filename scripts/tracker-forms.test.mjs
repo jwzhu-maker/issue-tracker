@@ -93,6 +93,39 @@ test('Open includes legacy New issues in dashboard totals, filters and issue det
   assert.equal(find('[name=status]').value,'Open');
 });
 
+test('dashboard metric counts open matching issue views and graphs expose hover details',async t=>{
+  const issues=[ticket,{...ticket,id:2,status:'In progress'},
+    {...ticket,id:3,status:'Fixed'},{...ticket,id:4,status:'Closed'}];
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
+  assert.equal(document.querySelectorAll('.metric-count').length,4);
+  assert.equal(document.querySelectorAll('.chart-hover').length,7);
+  assert.match(find('.chart-hover').getAttribute('aria-label'),/reported, \d+ resolved/);
+  assert.equal(find('.donut').dataset.values,'1,1,1,1');
+  find('.chart-hover').dispatchEvent(Object.assign(new window.Event('pointermove',{bubbles:true}),{clientX:80,clientY:80}));
+  assert.equal(find('.chart-wrap .graph-tooltip').hidden,false);
+  assert.match(find('.chart-wrap .graph-tooltip').textContent,/Reported \d+Resolved \d+/);
+  const donut=find('.donut');
+  donut.getBoundingClientRect=()=>({left:0,top:0,right:160,bottom:160,width:160,height:160});
+  donut.dispatchEvent(Object.assign(new window.Event('pointermove',{bubbles:true}),{clientX:80,clientY:5}));
+  assert.equal(find('.donut-wrap .graph-tooltip').hidden,false);
+  assert.match(find('.donut-wrap .graph-tooltip').textContent,/OpenIssues 1/);
+  assert.ok(find('.break-legend button').classList.contains('graph-active'));
+
+  await action('filter-1');
+  assert.equal(find('#status-filter').value,'In progress');
+  assert.equal(find('#results').querySelectorAll('tbody tr').length,1);
+  await action('nav-overview');
+  await action('metric-resolved');
+  assert.equal(find('#status-filter').value,'Resolved');
+  assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
+  assert.match(find('#results').textContent,/MOBILE-003/);
+  assert.match(find('#results').textContent,/MOBILE-004/);
+  await action('nav-overview');
+  await action('metric-all');
+  assert.equal(find('#status-filter').value,'');
+  assert.equal(find('#results').querySelectorAll('tbody tr').length,4);
+});
+
 test('dashboard counts re-fixes but does not double-count closing a fixed ticket or adding more evidence',async t=>{
   const now=Date.now();
   const events=['New','Fixed','Closed','Closed','Open','Fixed'].map((status,index)=>({
