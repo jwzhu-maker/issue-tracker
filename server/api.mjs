@@ -140,8 +140,11 @@ async function handle(req,env) {
       const b=await readJSON(req);if(!statuses.includes(b.status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
       if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
       if(b.status===i.status)return json(i);
+      const comment = b.status === 'Fixed'
+        ? field(b.comment, 'fix comment explaining the change or cause', 4000)
+        : null;
       const result=await db.batch([sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND version=?',b.status,now,id,b.version),
-        sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT ?,?,?,?,? WHERE changes()=1',id,user.id,b.status,now,b.version+1)]);
+        sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment) SELECT ?,?,?,?,?,? WHERE changes()=1',id,user.id,b.status,now,b.version+1,comment)]);
       if(!result[0].meta.changes)fail(409,'This issue changed. Reopen it to get the latest version.');
       return json(await sql(projection+' WHERE i.id=?',id).first());
     }

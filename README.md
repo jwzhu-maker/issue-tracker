@@ -19,7 +19,7 @@ Attach up to 10 PNG, JPEG, WebP, MP4, or WebM files, with a combined maximum of 
 
 The **API access** screen documents the endpoints. Use a dedicated reporter account for a coding tool. POST JSON to `/api/login` with `identity`, `password`, and `api: true`. Send the returned token in the Authorization bearer header. Tokens expire after 24 hours and can be revoked with POST `/api/logout`.
 
-GET `/api/issues` lists tickets. The optional `status` query filters them. GET `/api/issues/{id}` returns details, file references and history. POST `/api/issues` accepts JSON, or multipart form data with repeated `files` fields. PATCH `/api/issues/{id}` accepts a status and current integer version. On HTTP 409, read the ticket again before deciding whether to update it.
+GET `/api/issues` lists tickets. The optional `status` query filters them. GET `/api/issues/{id}` returns details, file references and history. POST `/api/issues` accepts JSON, or multipart form data with repeated `files` fields. PATCH `/api/issues/{id}` accepts a status and current integer version. Each transition to Fixed also requires a nonblank `comment` (up to 4,000 characters) explaining the fix or its cause. The comment is recorded in that status change’s history entry. On HTTP 409, read the ticket again before deciding whether to update it.
 
 The tracker records work. A coding agent needs its own authorized source checkout and test runner to implement and verify software fixes. Give it this site's base URL and credentials through its secret store.
 
