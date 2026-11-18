@@ -78,7 +78,8 @@ async function handle(req,env) {
   const cookie='; Path=/; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
   async function session(u,api=false) {
     const raw=random(), ttl=api?1:7;
-    await sql('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)',await digest(raw),u.id,now+ttl*DAY).run();
+    const created=await sql('INSERT INTO sessions(token,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,u.id,u.password).run();
+    if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
   if(p==='/api/session'&&method==='GET') {
@@ -121,6 +122,31 @@ async function handle(req,env) {
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
+  const projectAdmins=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/admins(?:\/(\d+))?$/);
+  if(projectAdmins){
+    admin();
+    if(scope!==defaultWorkspace) fail(403,'Site owner access required.');
+    const [,project,id]=projectAdmins;
+    if(!await sql('SELECT 1 FROM workspaces WHERE code=?',project).first()) fail(404,'Project not found.');
+    if(!id && method==='GET') return json((await sql("SELECT id,name,email,blocked FROM users WHERE workspace=? AND role='admin' ORDER BY name",project).all()).results);
+    if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project)),201);
+    if(id && method==='PATCH'){
+      const b=await readJSON(req);
+      const target="id=? AND workspace=? AND role='admin'";
+      let update;
+      if(typeof b.blocked==='boolean'){
+        update=sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),id,project);
+      }else{
+        const password=field(b.password,'new password',256);
+        if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+        const salt=random();
+        update=sql('UPDATE users SET password=?,salt=? WHERE '+target,await passwordHash(password,salt),salt,id,project);
+      }
+      const result=await db.batch([update,sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',id,project)]);
+      if(!result[0].meta.changes) fail(404,'Project administrator not found.');
+      return json({ok:true});
+    }
+  }
   if(p==='/api/workspaces'){
     admin();
     if(scope!==defaultWorkspace) fail(403,'Site owner access required.');
@@ -176,7 +202,8 @@ async function handle(req,env) {
     }
     if(typeof b.blocked!=='boolean') fail(400,'Select an account state.');
     if(Number(member[1])===user.id) fail(400,'You must keep your current administrator account active.');
-    const r=await db.batch([sql('UPDATE users SET blocked=? WHERE id=? AND workspace=?',Number(b.blocked),member[1],scope),sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE id=? AND workspace=?)',member[1],scope)]);if(!r[0].meta.changes) fail(404,'User not found.');return json({ok:true});}
+    const target="id=? AND workspace=? AND role='reporter'";
+    const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),member[1],scope),sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
   if(p==='/api/issues'&&method==='GET'){
     const status=url.searchParams.get('status');if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
     return json((await sql(projection+' WHERE i.workspace=? AND (? IS NULL OR i.status=?) ORDER BY i.created DESC,i.id DESC',scope,status,status).all()).results);

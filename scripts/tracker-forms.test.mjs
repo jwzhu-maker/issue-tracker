@@ -141,7 +141,7 @@ test('the UAT owner provisions a project and its first admin, and receives disti
   const post=calls.find(c=>c.route==='workspaces' && c.method==='POST');
   assert.deepEqual(JSON.parse(post.body),{name:values.name,code:'orders',admin:{name:values.adminName,email:values.adminEmail,password:values.adminPassword}});
   assert.equal(post.workspace,'uat');
-  assert.ok(find('a[href="/login?workspace=orders"]'));assert.ok(find('a[href="/admin?workspace=orders"]'));
+  assert.ok(find('a[href="/projects/orders/login"]'));assert.ok(find('a[href="/projects/orders/admin"]'));
 });
 
 test('a project sub-admin sees only the project membership controls and approves a pending reporter',async t=>{
@@ -153,7 +153,10 @@ test('a project sub-admin sees only the project membership controls and approves
   });
   assert.equal(find('[data-action="nav-workspaces"]'),null);
   await action('nav-users');assert.match(find('tbody').textContent,/Pending approval/);
-  assert.ok(find('a[href="/login?workspace=mobile"]'));
+  assert.ok(find('a[href="/projects/mobile/login"]'));
+  await action('invite-reporters');
+  assert.equal(find('[aria-label="Project sign-in link"]').value,'https://tracker.test/projects/mobile/login');
+  await action('dismiss');
   await action('approve-15');
   const approval=calls.find(c=>c.route==='users/15');
   assert.equal(approval.workspace,'mobile');assert.deepEqual(JSON.parse(approval.body),{approve:true});
@@ -161,6 +164,42 @@ test('a project sub-admin sees only the project membership controls and approves
   await action('nav-api');assert.match(find('.docs').textContent,/POST \/api\/v2\/login\?workspace=mobile/);
   await action('switch-workspace');find('[name=code]').value='bad/code';await submit();
   assert.match(find('.form-error').textContent,/valid workspace code/);
+});
+
+test('a named project path selects the right workspace and sign-in role even with a conflicting query',async t=>{
+  const {find,calls}=await app(t,'/projects/payroll/admin?workspace=uat',null);
+  assert.equal(find('form').dataset.form,'admin');
+  assert.ok(calls.every(call=>call.workspace==='payroll'));
+});
+
+test('the owner creation link prompts for the first administrator and proposes a project URL code',async t=>{
+  const {find,window,submit,calls}=await app(t,'/admin?create=workspace',{...tester,role:'admin',workspace:'uat'});
+  const name=find('[name=name]'),code=find('[name=code]');
+  name.value='Customer Portal';name.dispatchEvent(new window.Event('input'));
+  assert.equal(code.value,'customer-portal');
+  code.value='portal';name.value='Customer Portal UAT';name.dispatchEvent(new window.Event('input'));
+  assert.equal(code.value,'portal');
+  await submit();
+  assert.ok(find('[name=adminEmail]').required);
+  assert.ok(!calls.some(c=>c.method==='POST'));
+});
+
+test('owner can manage project administrators from the directory',async t=>{
+  const endpoint='workspaces/web/admins';
+  const admin={name:'Lead',email:'lead@example.invalid',id:42,blocked:false};
+  const {action,submit,find,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
+    if(route==='workspaces')return [{code:'web',name:'Web project'}];
+    if(route===endpoint&&method==='GET')return [admin];
+    if(route.startsWith(endpoint))return {ok:true};
+  });
+  await action('nav-workspaces');await action('admins-web');
+  await action('admin-access-42');await submit();
+  assert.ok(calls.some(c=>c.route===endpoint+'/42'&&JSON.parse(c.body).blocked===true));
+  await action('admin-password-42');find('[name=password]').value='test-password-123';await submit();
+  assert.ok(calls.some(c=>c.route===endpoint+'/42'&&JSON.parse(c.body).password==='test-password-123'));
+  await action('add-project-admin');
+  for(const [key,value] of Object.entries({name:'Second',email:'another@example.invalid',password:'test-password-456'}))find('[name='+key+']').value=value;
+  await submit();assert.ok(calls.some(c=>c.route===endpoint&&c.method==='POST'));
 });
 
 for(const status of ['Fixed','Closed']){

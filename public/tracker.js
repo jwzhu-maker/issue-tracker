@@ -5,11 +5,13 @@ import {ic,brand,artwork} from './visuals.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-const workspaceCode = new URLSearchParams(location.search).get('workspace')?.trim().toLowerCase() || 'uat';
+const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
+const workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search).get('workspace'))?.trim().toLowerCase() || 'uat';
 let workspaceName = workspaceCode === 'uat' ? 'UAT workspace' : workspaceCode;
 let projects = [];
 const owner = () => me?.role === 'admin' && me.workspace === 'uat';
 function workspaceUrl(path, code = workspaceCode) {
+  if(path==='/login'||path==='/admin')return '/projects/'+encodeURIComponent(code)+path;
   const url = new URL(path, location.origin);
   url.searchParams.set('workspace', code);
   return url.pathname + url.search;
@@ -42,7 +44,7 @@ const status=s=>`<span class="pill ${slug(s)}"><i></i>${esc(s)}</span>`;
 function table(rows){return rows.length?`<div class="table-scroll"><table><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${code(i.id)}</small><b>${esc(i.title)}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${slug(i.priority)}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td class="muted">${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
 function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Review and track issues across the testing workspace.'}</p></div>${action('new','Report issue','primary','plus')}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}</select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select></div><div id="results">${results()}</div></section>`;}
 function results(){return table(issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id)&&(!filter||i.status===filter)&&(!priority||i.priority===priority)&&[i.title,code(i.id),i.area,i.reporter].some(s=>s.toLowerCase().includes(q.toLowerCase()))));}
-function usersView(){return `<div class="page-heading"><div><h1>User management</h1><p>Approve access and manage reporters for ${esc(workspaceName)}. <a href="${esc(workspaceUrl('/login'))}">Reporter sign-in link</a></p></div><div class="actions">${action('export-stats','Export statistics','outline','download')}${action('add-member','Add user','primary','plus')}</div></div>${storagePanel(storageUsage)}<section class="panel table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>${members.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${u.blocked?'Blocked':u.pending?'Pending approval':'Active'}</td><td>${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline'):''} ${u.id===me?.id?'':action('block-'+u.id,u.blocked?'Unblock':'Block','outline')}</td></tr>`).join('')}</tbody></table></section>`;}
+function usersView(){return `<div class="page-heading"><div><h1>User management</h1><p>Approve access and manage reporters for ${esc(workspaceName)}. <a href="${esc(workspaceUrl('/login'))}">Reporter sign-in link</a></p></div><div class="actions">${action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div>${storagePanel(storageUsage)}<section class="panel table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>${members.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${u.blocked?'Blocked':u.pending?'Pending approval':'Active'}</td><td>${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline'):''} ${u.role==='admin'?'':action('block-'+u.id,u.blocked?'Unblock':'Block','outline')}</td></tr>`).join('')}</tbody></table></section>`;}
 function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use an approved reporter account for ${esc(workspaceName)}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
 
 
@@ -60,18 +62,55 @@ function workspacesView() {
     <section class="panel table-scroll"><table><thead><tr><th>Project</th><th>Code</th><th>Sign-in links</th></tr></thead>
     <tbody>${all.map(project => `<tr><td>${esc(project.name)}</td><td>${esc(project.code)}</td>
       <td><a href="${esc(workspaceUrl('/login', project.code))}">Reporter</a> ·
-      <a href="${esc(workspaceUrl('/admin', project.code))}">Administrator</a></td></tr>`).join('')}</tbody></table></section>`;
+      <a href="${esc(workspaceUrl('/admin', project.code))}">Administrator</a>
+      ${project.code==='uat'?'':action('admins-'+project.code,'Manage project admins','outline')}</td></tr>`).join('')}</tbody></table></section>`;
+}
+let managingProject, projectAdministrators=[];
+async function showProjectAdmins(code) {
+  const project=projects.find(p=>p.code===code);
+  if(!owner()||!project)throw Error('Site owner access required.');
+  managingProject=code;
+  projectAdministrators=await api('workspaces/'+code+'/admins');
+  modal('Project administrators · '+esc(project.name),`<div class="details">
+    ${projectAdministrators.map(u=>`<p><b>${esc(u.name)}</b> · ${esc(u.email)} · ${u.blocked?'Blocked':'Active'}<br>
+      ${action('admin-access-'+u.id,u.blocked?'Unblock':'Block','outline')}
+      ${action('admin-password-'+u.id,'Reset password','outline')}</p>`).join('')}
+    ${action('add-project-admin','Add project admin','primary')}</div>`);
+}
+function adminAccountForm(operation,id){
+  const account=projectAdministrators.find(u=>u.id===Number(id));
+  const adding=operation==='add';
+  if(!owner()||(!adding&&!account))throw Error('Select a project administrator.');
+  const title=adding?'Add project admin':operation==='password'?'Reset password':account.blocked?'Unblock project admin':'Block project admin';
+  modal(title,`<form data-form="project-admin" data-operation="${operation}" data-id="${account?.id||''}">
+    <p>${esc(managingProject)}${account?' · '+esc(account.name):''}</p>
+    ${adding?inp('Name','name','text','maxlength="60"')+inp('Email','email','email','maxlength="254"'):''}
+    ${operation==='access'?'':inp('New password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}
+    ${err}<div class="modal-actions">${action('admins-'+managingProject,'Back','outline')}<button class="primary">${title}</button></div></form>`);
+}
+async function startWorkspaceCreation() {
+  if(!owner()){destination='create-workspace';auth('admin');return;}
+  await navigate('workspaces');createWorkspaceForm();
 }
 function createWorkspaceForm() {
   modal('Create workspace', `<form data-form="create-workspace">
     ${inp('Project name','name','text','maxlength="80"')}
     ${inp('Workspace code','code','text','maxlength="32" pattern="[a-z][a-z0-9]*(-[a-z0-9]+)*" placeholder="mobile-app"')}
     <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>
-    <h3>Project administrator</h3>
+    <h3>First project administrator</h3>
+    <p class="help">This administrator manages reporter accounts and approves requests to join.</p>
     ${inp('Administrator name','adminName','text','maxlength="60"')}
     ${inp('Administrator email','adminEmail','email','maxlength="254"')}
     ${inp('Administrator password','adminPassword','password','minlength="10" maxlength="256" autocomplete="new-password"')}
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Create workspace</button></div></form>`);
+  const form=document.querySelector('form[data-form="create-workspace"]');
+  const codeField=form.elements.code;
+  let suggested='';
+  form.elements.namedItem('name').addEventListener('input',event=>{
+    if(codeField.value!==suggested) return;
+    suggested=event.target.value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^[^a-z]+/,'').slice(0,32).replace(/-$/,'');
+    codeField.value=suggested;
+  });
 }
 function newIssue(){if(!me){destination='new';auth();return;}
 modal('Report an issue',`<form data-form="new">${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}<label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label><div class="form-grid">${inp('Module','area','text','maxlength="60" value="General"')}<label>Priority<select name="priority">${['Low','Medium','High'].map(s=>option(s,'Medium')).join('')}</select></label></div>${attachmentField}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${ic('plus',16)}Report issue</button></div></form>`);
@@ -107,6 +146,19 @@ async function click(a){if(a.startsWith('nav-'))return navigate(a.slice(4));
 if(a.startsWith('filter-')){await navigate('issues');filter=states[Number(a.slice(7))];render();return;}
 if(a.startsWith('issue-'))return openIssue(Number(a.slice(6)));
 if(a==='create-workspace'&&owner())return createWorkspaceForm();
+if(a.startsWith('admins-'))return showProjectAdmins(a.slice(7));
+if(a==='add-project-admin')return adminAccountForm('add');
+if(a.startsWith('admin-access-'))return adminAccountForm('access',a.slice(13));
+if(a.startsWith('admin-password-'))return adminAccountForm('password',a.slice(15));
+if(a==='invite-reporters'&&me?.role==='admin'){
+  const url=new URL(workspaceUrl('/login'),location.origin).href;
+  modal('Invite reporters',`<div class="details"><p>Share this link with the ${esc(workspaceName)} team. Reporters you have added can sign in. Others can request access for you to approve.</p><label>Project sign-in link<input readonly value="${esc(url)}" aria-label="Project sign-in link"></label>
+    ${action('copy-project-link','Copy link','primary')}</div>`);return;
+}
+if(a==='copy-project-link'){
+  const input=document.querySelector('input[aria-label="Project sign-in link"]');
+  input.select();try{await navigator.clipboard.writeText(input.value);toast('Project link copied');}catch{toast('Link selected. Copy it to share.');}return;
+}
 if(a==='switch-workspace')return modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);
 if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');await navigate('users');toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p>${esc(u.name)} ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
@@ -147,7 +199,16 @@ try{
  if(mode==='register'){
    await send('register',b);auth('login');document.querySelector('.form-intro').textContent='Request received. Your workspace administrator must approve access before you can sign in.';
  }else if(['login','admin','setup'].includes(mode)){
-   await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});await refresh();const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');destination=null;await navigate(next==='new'?'overview':next);if(next==='new')newIssue();else toast('Signed in');
+   await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});await refresh();const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');destination=null;if(next==='create-workspace'){await startWorkspaceCreation();return;}await navigate(next==='new'?'overview':next);if(next==='new')newIssue();else toast('Signed in');
+ }else if(mode==='project-admin'){
+   const operation=form.dataset.operation, id=form.dataset.id;
+   const base='workspaces/'+managingProject+'/admins';
+   if(operation==='add')await send(base,b);
+   else {
+     const account=projectAdministrators.find(u=>u.id===Number(id));
+     await send(base+'/'+id,operation==='access'?{blocked:!account.blocked}:{password:b.password},'PATCH');
+   }
+   await showProjectAdmins(managingProject);toast('Project administrator updated');
  }else if(mode==='create-workspace'){
    await send('workspaces',{name:b.name,code:b.code,admin:{name:b.adminName,email:b.adminEmail,password:b.adminPassword}});
    await navigate('workspaces');toast('Workspace created');
@@ -176,5 +237,5 @@ try{
  else if(mode==='add-member'){await send('users',b);await navigate('users');toast('Reporter created');}
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');await navigate('users');toast('Account access updated');}
 }catch(error){const el=form.querySelector('.form-error');el.hidden=false;el.textContent=error.message;}finally{busy=false;submit.disabled=false;}});
-async function boot(){try{await refresh();}catch(e){sessionError='Workspace connection unavailable. Showing sample data.';}render();if(location.pathname==='/admin'){await navigate('users');}else if(location.pathname==='/login'||(!me&&workspaceCode!=='uat')){auth();}}
+async function boot(){try{await refresh();}catch(e){sessionError='Workspace connection unavailable. Showing sample data.';}render();const route=projectRoute?'/'+projectRoute[2]:location.pathname;if(route==='/admin'&&workspaceCode==='uat'&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users');}else if(route==='/login'||(!me&&workspaceCode!=='uat')){auth();}}
 boot();
