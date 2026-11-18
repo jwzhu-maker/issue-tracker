@@ -463,7 +463,7 @@ if((a==='download-csv'||a==='download-xlsx') && isWorkspaceAdmin(me)){
     document.body.append(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
     feedback.textContent='Download started.';
-  } catch(error) { feedback.textContent=error.message; }
+  } catch(error) { feedback.textContent=t(error.message); }
   return;
 }
 if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}${err}<button class="primary">Create account</button></form>`);}
@@ -545,10 +545,10 @@ root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.targ
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
  if(mode==='register'){
-   await send('register',b);auth('login');document.querySelector('.form-intro').textContent='Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.';
+   await send('register',b);auth('login');document.querySelector('.form-intro').textContent=t('Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.');
  }else if(mode==='recover'){
    await send('admin/recover',b);
-   auth('admin');document.querySelector('.form-intro').textContent='Password reset. Sign in with the new password.';
+   auth('admin');document.querySelector('.form-intro').textContent=t('Password reset. Sign in with the new password.');
  }else if(['login','admin','setup'].includes(mode)){
    await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});
    const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
@@ -658,7 +658,7 @@ try{
 }catch(error){
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
-  el.hidden=false;el.textContent=error.message;
+  el.hidden=false;el.textContent=t(error.message);
   if(error.status===409 && detail && ['update','comment','triage','delete-issue'].includes(mode)){
     const reload=document.createElement('button');
     reload.type='button';reload.className='text-btn';reload.textContent=t('Reload issue');

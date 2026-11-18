@@ -290,6 +290,20 @@ test('sample issue details translate priority, history, help text and sign-in pl
   assert.equal(find('[name=password]').placeholder,'至少 10 个字符');
 });
 
+test('administrator sign-in copy and API errors use the selected language',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {find,submit}=await app(t,'/admin?workspace=uat',null,(route)=>{
+    if(route==='login')return {error:'Cross-origin changes are restricted.',httpStatus:403};
+  });
+  assert.equal(find('#dialog-title').textContent,'管理员登录');
+  assert.match(find('.form-intro').textContent,/管理用户并监控工作区测试统计信息/);
+  assert.equal(find('[data-action=setup]').textContent,'首次设置管理员');
+  assert.equal(find('[data-action=recover]').textContent,'忘记管理员密码？');
+  find('[name=identity]').value='William J Zhu';find('[name=password]').value='test-only-password';
+  await submit();
+  assert.equal(find('.form-error').textContent,'禁止跨来源更改。');
+});
+
 test('issue tables show assignees and formatted deadlines without inventing missing dates',async t=>{
   const scheduled={...ticket,assignee:'Dev',assignee_id:tester.id,due_date:'2026-11-30',due_time:'17:30'};
   const {find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[scheduled,{...ticket,id:2}]:undefined);
