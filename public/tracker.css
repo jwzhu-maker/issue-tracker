@@ -24,3 +24,9 @@
 .dialog-head h2, .space b, .media a, .media small { overflow-wrap: anywhere; }
 
 .issue-actions{flex-wrap:wrap;margin:16px 0}
+
+.report-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.export-options { display: grid; gap: 16px; margin-top: 18px; }
+.export-options > div { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.export-options span, #export-status { font-size: 13px; color: var(--muted); }
+#export-status:empty { display: none; }
