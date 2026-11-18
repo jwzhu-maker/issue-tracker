@@ -103,7 +103,8 @@ for(const isAPI of [true,false]){
     const response=await request('login?workspace=mobile',{method:'POST',body:{...credentials,api:isAPI},authenticated:false});
     assert.equal(response.status,200);
     const data=await response.json(),cookie=response.headers.get('Set-Cookie');
-    assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','name','pending','role','workspace']);
+    assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','locale','name','pending','role','workspace']);
+    assert.equal(data.user.locale,null);
     const [hashed,expires]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
     assert.ok(expires>=before+duration && expires<=Date.now()+duration);
     if(isAPI){assert.equal(cookie,null);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
@@ -113,6 +114,19 @@ for(const isAPI of [true,false]){
     }
   });
 }
+
+test('account settings accept supported locales, clear browser-default preference, and reject unknown locales',async()=>{
+  const {request,calls}=handler();
+  const saved=await request('account/settings',{method:'PATCH',body:{locale:'ja'}});
+  assert.equal(saved.status,200);
+  assert.equal((await saved.json()).user.locale,'ja');
+  assert.deepEqual(calls.find(c=>c.query?.startsWith('UPDATE users SET locale')).args,['ja',user.id,user.workspace]);
+
+  const automatic=await request('account/settings',{method:'PATCH',body:{locale:null}});
+  assert.equal(automatic.status,200);
+  assert.equal((await automatic.json()).user.locale,null);
+  assert.equal((await request('account/settings',{method:'PATCH',body:{locale:'xx'}})).status,400);
+});
 
 test('user administration rejects invalid state, self-blocking, and a request that has already been approved',async()=>{
   const {request,calls}=handler({write:()=>0});

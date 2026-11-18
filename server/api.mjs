@@ -5,6 +5,7 @@ import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-li
 
 export const statuses = ['Open','In progress','Fixed','Closed'];
 export const priorities = ['High','Medium','Low'];
+export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
 const DAY = 86400000;
 const enc = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
@@ -62,7 +63,7 @@ const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role
 const activeMembers = 'FROM users WHERE workspace=? AND blocked=0 AND pending=0';
 const eligibleAssignee = 'SELECT name '+activeMembers+' AND id=?';
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
-const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
+const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null});
 const publicNumber = 'COALESCE(i.number,i.id)';
 const canonicalStatus = value => value==='New' ? 'Open' : value;
 // Old Workers may still create New tickets during rollout. History keeps the recorded value.
@@ -284,6 +285,14 @@ async function handle(req,env) {
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
+  if(p==='/api/account/settings' && method==='PATCH') {
+    const b=await readJSON(req);
+    const locale=b.locale===null?null:b.locale;
+    if(locale!==null && !locales.includes(locale)) fail(400,'Choose a supported display language.');
+    const changed=await sql('UPDATE users SET locale=? WHERE id=? AND workspace=? AND blocked=0 AND pending=0',locale,user.id,scope).run();
+    if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
+    return json({user:publicUser({...user,locale})});
+  }
   if(p==='/api/account/logout-all' && method==='POST') {
     await sql('DELETE FROM sessions WHERE user_id=?',user.id).run();
     return json({ok:true},200,clearCookie);

@@ -208,6 +208,26 @@ test('the reporter overview does not offer administrator statistics exports',asy
   assert.equal(find('[data-action="export-stats"]'),null);
 });
 
+test('browser language is detected for guests and a signed-in language preference can be saved',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['fr-CA']}));
+  let selected=null;
+  const localized={...tester,locale:null};
+  const {action,change,submit,find,document,calls}=await app(t,'/?workspace=mobile',localized,(route,method,body)=>{
+    if(route==='account/settings'&&method==='PATCH'){
+      selected=JSON.parse(body).locale;
+      return {user:{...localized,locale:selected}};
+    }
+  });
+  assert.equal(document.documentElement.lang,'fr');
+  assert.match(find('[data-action="nav-overview"]').textContent,/Vue d’ensemble/);
+  await action('settings');
+  assert.equal(find('[name=locale]').options.length,13);
+  change(find('[name=locale]'),'ja');await submit();
+  assert.equal(selected,'ja');assert.equal(document.documentElement.lang,'ja');
+  assert.match(find('[data-action="nav-overview"]').textContent,/概要/);
+  assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');
+});
+
 for(const available of [true,false]){
   test(available?'the project invitation copies the reporter URL':'clipboard denial preserves a selectable project invitation link',async t=>{
     const {action,find}=await app(t,'/projects/mobile/admin',{...tester,role:'admin'});
