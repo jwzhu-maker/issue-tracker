@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { workspaceCode, issueBody } from '../server/api.mjs';
+import { workspaceCode, issueBody, memberName, byteRange } from '../server/api.mjs';
 import { selectionError } from '../public/attachments.js';
 import { storageEstimate, storagePanel } from '../public/storage.js';
 
@@ -80,4 +80,26 @@ test('project storage includes other files, handles missing or invalid measureme
   assert.equal(storageEstimate(usage,0,-1,1),null);
   assert.match(storagePanel(usage),/Other files<\/h3><strong>1 GiB<\/strong><small>2 files/);
   assert.match(storagePanel(null),/could not be loaded/);
+});
+
+test('member names keep ordinary and multilingual names but reject hidden characters and mixed-alphabet words', () => {
+  for (const name of ['Ana Souza','José','李雷','Дмитрий','Ελένη','Ali Иванов','Anne-Marie O’Neil','Ali (QA)'])
+    assert.equal(memberName(name), name);
+  const cyrillicA = String.fromCodePoint(0x430), zeroWidth = String.fromCodePoint(0x200B);
+  const rightToLeft = String.fromCodePoint(0x202E), greekO = String.fromCodePoint(0x3BF);
+  for (const name of ['P'+cyrillicA+'ul','Ad'+zeroWidth+'min','Admin'+rightToLeft,'Dem'+greekO,'tab\there','Ali P'+cyrillicA+'ul'])
+    assert.throws(()=>memberName(name),{status:400}, JSON.stringify(name));
+  assert.throws(()=>memberName('   '),{status:400});
+});
+
+test('byte ranges serve one satisfiable range and fall back to the whole file for anything else', () => {
+  for (const [header, size, expected] of [
+    ['bytes=0-0',10,{start:0,end:0}],['bytes=2-5',10,{start:2,end:5}],['bytes=4-',10,{start:4,end:9}],
+    ['bytes=-3',10,{start:7,end:9}],['bytes=-99',10,{start:0,end:9}],['bytes=2-99',10,{start:2,end:9}],
+    ['bytes=9-',10,{start:9,end:9}],
+  ]) assert.deepEqual(byteRange(header,size),expected,header);
+  for (const [header, size] of [['bytes=10-',10],['bytes=99-120',10],['bytes=-0',10],['bytes=0-',0],['bytes=-5',0]])
+    assert.equal(byteRange(header,size),'unsatisfiable',header);
+  for (const header of [null,'','bytes=','bytes=-','bytes=5-2','bytes=0-1,4-5','items=0-1','bytes=a-b','bytes=0-1 ','bytes=99999999999999999999-'])
+    assert.equal(byteRange(header,10),null,String(header));
 });

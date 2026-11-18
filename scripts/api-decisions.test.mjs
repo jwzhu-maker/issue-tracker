@@ -11,7 +11,7 @@ const user = {id:7, name:'Lead', email:'lead@example.invalid', workspace:'mobile
 const ticket = {id:3, status:'Open', version:4};
 
 // Stub storage responses at the handler boundary. verify-api exercises the actual SQL and buckets.
-function handler({session=user, read, rows, write, batch, bucket}={}) {
+function handler({session=user, read, rows, write, batch, bucket, env={}}={}) {
   const calls=[];
   function execute(kind, query, args, answer) {
     calls.push({kind,query,args});
@@ -31,13 +31,15 @@ function handler({session=user, read, rows, write, batch, bucket}={}) {
       return batch?.(commands)??commands.map(()=>({meta:{changes:1}}));
     },
   };
+  const environment={DB,BUCKET:bucket,TRUSTED_FRONTEND_ORIGIN:'https://frontend.test',...env};
   async function request(route,{method='GET',body,headers={},authenticated=true}={}) {
     return api(new Request('https://tracker.test/api/v2/'+route,{
       method,body:body===undefined?undefined:JSON.stringify(body),
       headers:{...(authenticated?{Authorization:'Bearer '+token}:{}),...headers},
-    }),{DB,BUCKET:bucket,TRUSTED_FRONTEND_ORIGIN:'https://frontend.test'});
+    }),environment);
   }
-  return {request,calls};
+  const raw=(route,init)=>api(new Request('https://tracker.test/api/v2/'+route,init),environment);
+  return {request,calls,raw};
 }
 
 test('writes accept same-origin and the configured frontend, and reject unrelated origins before touching storage',async()=>{
@@ -262,4 +264,137 @@ test('missing attachment metadata avoids a bucket read; missing stored content r
     assert.equal(response.status,404);assert.deepEqual(reads,file?[id]:[]);
     assert.match((await response.json()).error,file?/File unavailable/:/Attachment not found/);
   }
+});
+
+// Failed or repeated guesses are counted per client and per account, never only per proxy address.
+async function ipBucket(headers, env) {
+  const {request,calls}=handler({read:()=>({total:61}),env});
+  await request('login?workspace=mobile',{method:'POST',body:{identity:user.email,password},authenticated:false,headers});
+  return calls[0].args[0];
+}
+
+test('the connecting address limits sign-in unless a proxy proves it may name the client',async()=>{
+  const connecting={'cf-connecting-ip':'198.51.100.1'};
+  const named={...connecting,'x-client-ip':'203.0.113.5','x-proxy-secret':'proxy-secret'};
+  const env={TRUSTED_PROXY_SECRET:'proxy-secret'};
+  assert.equal(await ipBucket(named,{}),digest('auth-ip:198.51.100.1'));
+  assert.equal(await ipBucket(named,env),digest('auth-ip:203.0.113.5'));
+  assert.equal(await ipBucket({...named,'x-client-ip':'2001:DB8::1'},env),digest('auth-ip:2001:db8::1'));
+  for(const headers of [{...named,'x-proxy-secret':'guess'},{...connecting,'x-client-ip':'203.0.113.5'},
+    {...named,'x-proxy-secret':undefined},{...named,'x-client-ip':'not an address'}]){
+    for(const key of Object.keys(headers)) if(headers[key]===undefined) delete headers[key];
+    assert.equal(await ipBucket(headers,env),digest('auth-ip:198.51.100.1'));
+  }
+});
+
+test('guesses are counted per account and client, plus a looser ceiling for the account as a whole',async()=>{
+  const headers={'cf-connecting-ip':'198.51.100.1'};
+  const {request,calls}=signIn(user);
+  await request('login?workspace=mobile',{method:'POST',body:{...credentials,password:'wrong'},authenticated:false,headers});
+  assert.deepEqual(calls.filter(c=>c.query?.startsWith('INSERT INTO attempts')).map(c=>c.args[0]),
+    [digest('auth-ip:198.51.100.1'),digest('auth-account:user:7:198.51.100.1'),digest('auth-account-all:user:7')]);
+  const ceiling=handler({read:(query,args)=>query.startsWith('INSERT INTO attempts')
+    ?{total:args[0]===digest('auth-account-all:user:7')?101:1,expires:Date.now()+600000}:user});
+  const refused=await ceiling.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers});
+  assert.equal(refused.status,429);assert.ok(!ceiling.calls.some(c=>c.query?.startsWith('INSERT INTO sessions')));
+});
+
+test('the first sign-in of a window clears expired access requests, and a failing sweep never blocks sign-in',async()=>{
+  const {request,calls}=signIn(user);
+  const earliest=Date.now()-30*86400000;
+  assert.equal((await request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
+  const expiry=calls.filter(c=>c.kind==='batch').flatMap(c=>c.commands).find(c=>c.query.startsWith('DELETE FROM users'));
+  assert.match(expiry.query,/pending=1 AND blocked=0 AND role='reporter' AND created</);
+  assert.ok(expiry.args[0]>=earliest && expiry.args[0]<=Date.now()-30*86400000);
+  const quiet=test.mock.method(console,'error',()=>{});
+  const busy=handler({read:query=>query.includes('attempts')?{total:1}:user,batch:commands=>{
+    if(commands[0].query.startsWith('DELETE FROM users')) throw Error('database busy');
+    return commands.map(()=>({meta:{changes:1}}));
+  }});
+  assert.equal((await busy.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
+  assert.equal(quiet.mock.callCount(),1);quiet.mock.restore();
+});
+
+test('an administrator can reject only a pending reporter request in their own project',async()=>{
+  const {request,calls}=handler({write:()=>1});
+  assert.equal((await request('users/9',{method:'DELETE'})).status,200);
+  const removal=calls.find(c=>c.kind==='run');
+  assert.match(removal.query,/^DELETE FROM users WHERE id=\? AND workspace=\? AND role='reporter' AND pending=1$/);
+  assert.deepEqual(removal.args,['9','mobile']);
+  assert.equal((await handler({write:()=>0}).request('users/9',{method:'DELETE'})).status,404);
+  const ordinary=handler({session:{...user,role:'reporter'}});
+  assert.equal((await ordinary.request('users/9',{method:'DELETE'})).status,403);
+  assert.ok(!ordinary.calls.some(c=>c.kind==='run'));
+});
+
+test('the setup key, and only the site owner workspace, can reset the owner password',async()=>{
+  const key='setup-key-fixture',recover=(env,body,scope='')=>handler({env,write:()=>1,batch:()=>[{meta:{changes:1}},{meta:{changes:1}}]})
+    .request('admin/recover'+scope,{method:'POST',authenticated:false,body});
+  const env={ADMIN_SETUP_HASH:digest(key)};
+  const body={identity:'owner',password:'a-new-password',setupKey:key};
+  assert.equal((await recover(env,body)).status,200);
+  assert.equal((await recover({ADMIN_SETUP_HASH:digest(key).toUpperCase()},body)).status,200);
+  assert.equal((await recover({},body)).status,403);
+  assert.equal((await recover(env,{...body,setupKey:'guess'})).status,403);
+  assert.equal((await recover(env,body,'?workspace=mobile')).status,403);
+  assert.equal((await recover(env,{...body,password:'short'})).status,400);
+  const missing=handler({env,batch:()=>[{meta:{changes:0}},{meta:{changes:0}}]});
+  assert.equal((await missing.request('admin/recover',{method:'POST',authenticated:false,body})).status,404);
+  const update=missing.calls.filter(c=>c.kind==='batch').map(c=>c.commands).find(commands=>commands[0].query.startsWith('UPDATE users'));
+  assert.match(update[0].query,/WHERE workspace=\? AND role='admin'/);
+  assert.equal(update[0].args[2],'uat');
+  assert.match(update[1].query,/^DELETE FROM sessions WHERE changes\(\)=1/);
+});
+
+test('statistics skip rows with a status or priority this version does not define',async()=>{
+  const rows=[{status:'Archived',priority:'High',n:5},{status:'Open',priority:'Urgent',n:2},{status:'Open',priority:'Low',n:1}];
+  const {request}=handler({read:()=>({code:'mobile',name:'Mobile'}),rows:()=>rows});
+  assert.deepEqual(await (await request('statistics')).json(),
+    {total:1,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0},by_priority:{High:0,Medium:0,Low:1}});
+  const csv=await request('statistics?format=csv');
+  assert.equal(csv.status,200);assert.ok((await csv.text()).includes('"Open","Low",1\r\n'));
+});
+
+test('a comment sent with an unchanged status is refused instead of dropped',async()=>{
+  const {request,calls}=handler({read:q=>q.startsWith('SELECT i.id,i.ref')?{id:19,ref:'ticket'}:{...ticket,status:'Fixed'}});
+  const refused=await request('issues/3',{method:'PATCH',body:{version:4,status:'Fixed',comment:'Lost words'}});
+  assert.equal(refused.status,400);assert.match((await refused.json()).error,/comments/);
+  assert.equal((await request('issues/3',{method:'PATCH',body:{version:4,status:'Fixed',comment:'  '}})).status,200);
+  assert.ok(!calls.some(c=>c.kind==='batch'));
+});
+
+test('overlapping large uploads wait their turn instead of exhausting memory',async()=>{
+  const {raw}=handler();
+  let started,release;
+  const reading=new Promise(resolve=>started=resolve), gate=new Promise(resolve=>release=resolve);
+  const options=body=>({method:'POST',duplex:'half',body,headers:{Authorization:'Bearer '+token,
+    'Content-Type':'multipart/form-data; boundary=x','Content-Length':String(25*1024*1024)}});
+  const first=raw('issues',options(new ReadableStream({async start(controller){started();await gate;controller.close();}})));
+  await reading; // The first upload now holds 25 MiB of the 48 MiB budget.
+  const refused=await raw('issues',options(new ReadableStream()));
+  assert.equal(refused.status,503);assert.ok(Number(refused.headers.get('Retry-After'))>0);
+  release();
+  assert.equal((await first).status,400);
+  const next=await raw('issues',{method:'POST',body:'x',headers:{Authorization:'Bearer '+token,'Content-Type':'multipart/form-data; boundary=x'}});
+  assert.equal(next.status,400);
+});
+
+test('deleting closes the issue with an automatic comment naming the person, for its reporter or an administrator only',async()=>{
+  const read=q=>q.startsWith('SELECT i.id,i.ref')?{id:19,ref:'ticket'}:{...ticket,reporter_id:7,priority:'High'};
+  const reporter={...user,id:7,role:'reporter',name:'Lee'};
+  const remove=(account,version=4)=>{
+    const {request,calls}=handler({session:account,read});
+    return request('issues/3/delete',{method:'POST',body:{version}}).then(response=>({response,calls}));
+  };
+  const owner=await remove(reporter);
+  assert.equal(owner.response.status,200);
+  const [update,event]=owner.calls.find(c=>c.kind==='batch' && c.commands.length===2 && c.commands[0].query.startsWith('UPDATE issues')).commands;
+  assert.match(update.query,/^UPDATE issues SET status='Closed',updated=\?,version=version\+1 WHERE id=\? AND workspace=\? AND version=\?/);
+  assert.deepEqual([event.args[0],event.args[1],event.args[2],event.args[4],event.args[5],event.args[6]],
+    [19,7,'Closed',5,'This issue does not need a fix because it was deleted by Lee.','deletion']);
+  for(const role of ['admin','project-admin']) assert.equal((await remove({...user,id:9,role})).response.status,200);
+  const stranger=await remove({...reporter,id:8});
+  assert.equal(stranger.response.status,403);assert.ok(stranger.calls.every(c=>c.kind==='first'));
+  const stale=await remove(reporter,3);
+  assert.equal(stale.response.status,409);assert.ok(!stale.calls.some(c=>c.kind==='batch'));
 });
