@@ -25,6 +25,10 @@ GET `/api/issues` lists tickets. The optional `status` query filters them. GET `
 
 The tracker records work. A coding agent needs its own authorized source checkout and test runner to implement and verify software fixes. Give it this site's base URL and credentials through its secret store.
 
+## Test coverage
+
+Run `npm run test:coverage` to measure statements, branches, functions and lines in the JavaScript under `public/` and `server/`. The command writes separate HTML and JSON reports under `coverage/unit/` and `coverage/combined/`. The unit report includes the DOM form tests and API handlers with stubbed storage. The combined report also includes the API as executed in the disposable Worker against D1 and R2. Framework entry points, hosting configuration and migrations are outside the percentage calculation. The integration suite exercises the migrations.
+
 ## Local development
 
 Use Node.js 22.13 or later and install the locked dependencies with `npm run install:ci`. Set up the Sites portable execution profile if this is a fresh checkout. To configure administrator setup, put the SHA-256 hex digest of a private, randomly generated setup key into `ADMIN_SETUP_HASH` in the ignored `.dev.vars` file. For hosted environments, configure that value as a Site secret.

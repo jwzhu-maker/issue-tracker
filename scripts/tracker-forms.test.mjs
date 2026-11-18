@@ -59,6 +59,134 @@ async function app(t,path,user,onRequest=()=>undefined) {
   return {...ui,calls};
 }
 
+test('My reports combines reporter, search, priority and status filters, then resets them when navigating',async t=>{
+  const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2},
+    {...ticket,id:3,title:'Layout',area:'Billing',priority:'Low',status:'Fixed'}];
+  const {action,find,window,change}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
+  await action('nav-mine');
+  assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
+  assert.doesNotMatch(find('#results').textContent,/Other reporter/);
+  const query=find('#query');
+  query.value='BILLING';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.match(find('#results').textContent,/Layout/);assert.doesNotMatch(find('#results').textContent,/Save failed/);
+  change(find('#priority-filter'),'High');assert.match(find('#results').textContent,/No issues found/);
+  change(find('#priority-filter'),'Low');change(find('#status-filter'),'Fixed');
+  assert.match(find('#results').textContent,/MOBILE-003/);
+  await action('nav-issues');assert.equal(find('#query').value,'');
+  assert.equal(find('#results').querySelectorAll('tbody tr').length,3);
+});
+
+test('dashboard counts re-fixes but does not double-count closing a fixed ticket or adding more evidence',async t=>{
+  const now=Date.now();
+  const events=['New','Fixed','Closed','Closed','Open','Fixed'].map((status,index)=>({
+    issue_id:1,created:now,status,version:index+1,
+  })).reverse();
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [{...ticket,status:'Fixed',created:now}];
+    if(route==='activity')return events;
+  });
+  assert.match(find('.chart').getAttribute('aria-label'),/Daily resolutions: 0, 0, 0, 0, 0, 0, 2\./);
+  change(find('#range'),'14');assert.equal(find('#range').value,'14');
+  await action('filter-3');assert.equal(find('#status-filter').value,'Fixed');
+  assert.match(find('#results').textContent,/Save failed/);
+});
+
+test('a workspace mismatch loads no private lists; Retry fetches the correct workspace once available',async t=>{
+  let wrong=true;
+  const {find,action,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:{...tester,workspace:wrong?'other':'mobile'},workspace:{name:'Mobile'}};
+  });
+  assert.match(find('.error').textContent,/connection unavailable/i);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+  wrong=false;await action('retry');
+  assert.equal(find('.error'),null);assert.match(find('.space').textContent,/Mobile/);
+  assert.ok(calls.some(c=>c.route==='issues'));
+});
+
+test('a guest who chooses Report issue returns to that form after sign-in, then can sign out',async t=>{
+  let active=false;
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',null,(route,method)=>{
+    if(route==='session')return {user:active?tester:null,workspace:active?{name:'Mobile'}:null};
+    if(route==='login' && method==='POST'){active=true;return {ok:true};}
+    if(route==='logout'){active=false;return {ok:true};}
+  });
+  await action('dismiss');await action('new');
+  find('[name=identity]').value='Dev';find('[name=password]').value='fixture';
+  await submit();assert.equal(find('dialog form').dataset.form,'new');
+  await action('dismiss');await action('logout');assert.equal(active,false);
+  assert.match(find('.profile').textContent,/Guest user/);assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('administrator creates and blocks a reporter and exports the project totals in a CSV',async t=>{
+  const members=[];
+  const {action,submit,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='users' && method==='POST'){members.push({id:25,name:JSON.parse(body).name,email:'qa@example.invalid',role:'reporter',blocked:false});return {ok:true};}
+    if(route==='users')return members;
+    if(route==='users/25'){members[0].blocked=JSON.parse(body).blocked;return {ok:true};}
+    if(route==='statistics')return {total:2,by_status:{New:1,Open:1},by_priority:{High:2}};
+  });
+  await action('nav-users');await action('add-member');
+  for(const [key,value] of Object.entries({name:'QA',email:'qa@example.invalid',password:'tester-password'}))find('[name='+key+']').value=value;
+  await submit();assert.match(find('tbody').textContent,/QA.*Active/);
+  await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
+  await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
+  let exported,filename;
+  t.mock.method(URL,'createObjectURL',blob=>{exported=blob;return 'blob:local-test';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
+  await action('export-stats');
+  assert.match(filename,/^testing-statistics-\d{4}-\d{2}-\d{2}\.csv$/);
+  assert.equal(await exported.text(),'Metric,Value\r\nTotal issues,2\r\nNew,1\r\nOpen,1\r\nHigh priority,2');
+  assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+for(const available of [true,false]){
+  test(available?'the project invitation copies the reporter URL':'clipboard denial preserves a selectable project invitation link',async t=>{
+    const {action,find}=await app(t,'/projects/mobile/admin',{...tester,role:'admin'});
+    const written=[];
+    t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async text=>{
+      if(!available)throw Error('Clipboard unavailable');
+      written.push(text);
+    }}}));
+    await action('invite-reporters');await action('copy-project-link');
+    const field=find('input[aria-label="Project sign-in link"]');
+    if(available){
+      assert.deepEqual(written,['https://tracker.test/projects/mobile/login']);
+      assert.match(find('.toast').textContent,/link copied/);
+    }else{
+      assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/mobile/login');
+      assert.match(find('.toast').textContent,/Copy it to share/);
+    }
+  });
+}
+
+test('the workspace creation deep link resumes the creation form after the owner signs in',async t=>{
+  let active=false;
+  const {find,submit,calls}=await app(t,'/admin?create=workspace',null,(route,method)=>{
+    if(route==='session')return {user:active?{...tester,workspace:'uat',role:'admin'}:null,workspace:active?{name:'UAT workspace'}:null};
+    if(route==='login'&&method==='POST'){active=true;return {ok:true};}
+  });
+  assert.equal(find('dialog form').dataset.form,'admin');
+  find('[name=identity]').value='Owner';find('[name=password]').value='fixture';
+  await submit();
+  assert.equal(find('dialog form').dataset.form,'create-workspace');
+  assert.ok(find('[name=adminPassword]').required);
+  assert.ok(!calls.some(c=>c.route==='workspaces'&&c.method==='POST'));
+});
+
+test('storage forecast recalculates as the administrator changes traffic, price and allowance, and flags incomplete inputs',async t=>{
+  const usage={measuredAt:'2027-01-05',databaseBytes:0,imageBytes:0,videoBytes:0,imageCount:0,videoCount:0};
+  const {action,find,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>route==='admin/storage'?usage:undefined);
+  await action('nav-users');
+  const edit=(id,value)=>{const input=find('#storage-'+id);input.value=value;input.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const estimate=()=>find('#storage-estimate').textContent;
+  assert.equal(find('.free-period'),null);
+  edit('requests','100000');edit('allowance','31');edit('price','2');
+  assert.match(estimate(),/41 credits\/month/);assert.match(estimate(),/US\$20\.00 estimated overage/);
+  edit('requests','');assert.match(estimate(),/nonnegative/);
+  edit('requests','0');edit('price','');assert.match(estimate(),/US\$0/);
+  usage.databaseBytes=null;await action('nav-users');assert.match(estimate(),/measurement is unavailable/);
+});
+
 test('drop and picker append, reject invalid batches atomically, support removal, preserve focus and serialize only visible evidence',t=>{
   const {document,window,find,drag,FormData}=browser(t);
   document.body.innerHTML='<form><div id="resolution">'+attachmentField+'</div></form>';

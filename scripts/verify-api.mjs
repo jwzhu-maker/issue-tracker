@@ -1,14 +1,24 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import {join, resolve} from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { Miniflare } from 'miniflare';
 import { api } from '../server/api.mjs';
 
 const setupKey = randomBytes(32).toString('hex');
 const password = randomBytes(24).toString('hex');
+const coverageDir=process.env.TRACKER_COVERAGE_DIR;
+let workerSource=await readFile('server/api.mjs','utf8');
+let fetchHandler='api';
+if(coverageDir){
+  const {instrument}=await import('./coverage/instrument.mjs');
+  workerSource=instrument(workerSource,resolve('server/api.mjs')).code;
+  // Only the disposable test Worker exposes its isolate's counters.
+  fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
+}
 const runtime = new Miniflare({
   modules: true,
-  script: await readFile('server/api.mjs','utf8') + '\nexport default {fetch:api};',
+  script: workerSource + '\nexport default {fetch:'+fetchHandler+'};',
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   bindings: {ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
@@ -225,6 +235,12 @@ try {
   await json('POST','logout',{},restored.access_token);
   await json('GET','issues',undefined,restored.access_token,401);
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
+  if(coverageDir){
+    const response=await runtime.dispatchFetch('http://coverage.invalid/');
+    const counters=await response.json();
+    assert.ok(counters[resolve('server/api.mjs')]);
+    await writeFile(join(coverageDir,'worker.json'),JSON.stringify(counters));
+  }
 } finally { await runtime.dispose(); }
 
 
