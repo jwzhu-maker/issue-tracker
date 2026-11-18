@@ -1,5 +1,6 @@
+import { MiB, batchMiB, defaultVideoMiB } from './upload-limits.js';
+
 const videoTypes = ['video/mp4', 'video/webm'];
-const megabyte = 1024 * 1024;
 
 export const attachmentField = `<fieldset class="attachments">
   <legend>Attachments <small>Optional</small></legend>
@@ -7,25 +8,27 @@ export const attachmentField = `<fieldset class="attachments">
     <input type="file" multiple aria-label="Choose attachments" aria-describedby="attachment-help">
     <span>Drop files here or <strong>choose files</strong></span>
   </label>
-  <p id="attachment-help" class="help">Up to 10 files, 24 MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to 20 MB each.</p>
+  <p id="attachment-help" class="help">Up to 10 files, <span data-batch-limit>24</span> MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to <span data-video-limit>20</span> MB each.</p>
   <p class="attachment-error" role="alert"></p>
   <ul aria-label="Selected attachments" class="attachment-list"></ul>
   <span class="attachment-count" role="status"></span>
 </fieldset>`;
 
-export function selectionError(files) {
+export function selectionError(files, videoMiB = defaultVideoMiB) {
   if (files.length > 10) return 'Choose up to 10 files per upload.';
   for (const file of files) {
     if (!file.size) return file.name + ' is empty.';
 
-    const limit = videoTypes.includes(file.type) ? 20 : 5;
-    if (file.size > limit * megabyte) return file.name + ' exceeds the ' + limit + ' MB limit.';
+    const limit = videoTypes.includes(file.type) ? videoMiB : 5;
+    if (file.size > limit * MiB) return file.name + ' exceeds the ' + limit + ' MB limit.';
   }
-  if (files.reduce((sum, file) => sum + file.size, 0) > 24 * megabyte) return 'Attachments exceed 24 MB combined.';
+  if (files.reduce((sum, file) => sum + file.size, 0) > batchMiB(videoMiB) * MiB) return 'Attachments exceed ' + batchMiB(videoMiB) + ' MB combined.';
   return '';
 }
 
-export function enableAttachments(form) {
+export function enableAttachments(form, videoMiB = defaultVideoMiB) {
+  form.querySelector('[data-video-limit]').textContent = videoMiB;
+  form.querySelector('[data-batch-limit]').textContent = batchMiB(videoMiB);
   const zone = form.querySelector('.attachment-drop');
   const picker = zone.querySelector('input');
   const list = form.querySelector('.attachment-list');
@@ -59,7 +62,7 @@ export function enableAttachments(form) {
   function addFiles(incoming) {
     if (!incoming.length) return;
     const next = [...files, ...incoming];
-    const problem = selectionError(next);
+    const problem = selectionError(next, videoMiB);
     error.textContent = problem ? 'No files added. ' + problem : '';
     if (problem) return;
     files = next;

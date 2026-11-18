@@ -10,7 +10,7 @@ export function storageEstimate(usage, requests, allowance, unitPrice) {
   return { storage, total, overage, dollars: overage * unitPrice };
 }
 
-function size(bytes) {
+export function size(bytes) {
   if (bytes === null) return 'Unavailable';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let i = 0;

@@ -454,6 +454,13 @@ try {
   const uatUsers=await json('GET','users',undefined,admin);
   assert.equal(uatUsers.filter(u=>u.role==='admin').length,1);
   assert.equal(uatUsers.filter(u=>u.role==='project-admin').length,2);
+  const uatAdmins='workspaces/uat/admins';
+  const delegatedAdmins=await json('GET',uatAdmins,undefined,admin);
+  assert.ok(delegatedAdmins.some(u=>u.id===reporter.id));
+  assert.ok(delegatedAdmins.every(u=>u.id!==uatOwner.id));
+  await json('PATCH',uatAdmins+'/'+uatOwner.id,{password},admin,404);
+  await json('PATCH',uatAdmins+'/'+reporter.id,{password},admin);
+  await json('GET','users',undefined,delegated,401);
   await json('PATCH','users/'+reporter.id,{role:'reporter'},admin);
   await json('GET','users',undefined,delegated,401);
   const returned=await json('POST','login',{identity:account.email,password,api:true});
@@ -461,6 +468,51 @@ try {
   await json('GET','users',undefined,returned.access_token,403);
   await json('POST',promotePath(uatFinalSlot[0].ok?7:created.id),{},admin);
   await json('GET','workspaces',undefined,admin);
+  const settingsPath='workspaces/web/settings', fileList='workspaces/web/attachments';
+  for(const roleToken of [webAdmin,returned.access_token]){
+    await json('GET',settingsPath,undefined,roleToken,403);
+    await json('PATCH',settingsPath,{name:'x',videoMiB:21,storageMiB:null},roleToken,403);
+    await json('GET',fileList,undefined,roleToken,403);
+    await json('DELETE',fileList+'/'+document.id,undefined,roleToken,403);
+  }
+  await json('GET','workspaces/missing/settings',undefined,admin,404);
+  const defaults=await json('GET',settingsPath,undefined,admin);
+  assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);
+  const settings={name:'Web QA',storageMiB:1,videoMiB:21};
+  for(const invalid of [{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
+    await json('PATCH',settingsPath,{...settings,...invalid},admin,400);
+  }
+  await json('PATCH',settingsPath,settings,admin);
+  const webSession=(await json('GET','session',undefined,webAdmin)).workspace;
+  assert.equal(webSession.name,settings.name);assert.equal(webSession.videoMiB,21);
+  assert.equal((await json('GET','workspaces/uat/settings',undefined,admin)).videoMiB,20);
+  const makeUpload=async(blob,name)=>{
+    const body=new FormData();
+    body.set('title','Quota test');body.set('description','Upload verification');body.append('files',blob,name);
+    const upload=new Request('http://localhost/api/issues',{method:'POST',body});
+    return call('issues',{method:'POST',headers:{Authorization:'Bearer '+webAdmin,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
+  };
+  const quotaFile=new Blob([new Uint8Array(700000)]);
+  const beforeIssues=(await json('GET','issues',undefined,webAdmin)).length;
+  const uploads=await Promise.all([1,2].map(()=>makeUpload(quotaFile,'trace.bin')));
+  assert.deepEqual(uploads.map(r=>r.status).sort(),[201,413]);
+  assert.match((await uploads.find(r=>r.status===413).json()).error,/storage is full/);
+  assert.equal((await json('GET','issues',undefined,webAdmin)).length,beforeIssues+1);
+  const listing=await json('GET',fileList,undefined,admin);
+  const trace=listing.items.find(f=>f.name==='trace.bin');
+  assert.ok(trace);assert.equal(trace.size,700000);
+  await json('DELETE','workspaces/uat/attachments/'+trace.id,undefined,admin,404);
+  assert.ok(await bucket.head(trace.id));
+  await json('DELETE',fileList+'/'+trace.id,undefined,admin);
+  assert.equal(await bucket.head(trace.id),null);
+  const cleaned=await json('GET','issues/'+trace.number,undefined,webAdmin);
+  assert.equal(cleaned.files.length,0);assert.equal(cleaned.history.length,1);
+  assert.equal((await json('GET',settingsPath,undefined,admin)).usedBytes,defaults.usedBytes);
+  await json('PATCH',settingsPath,{...settings,storageMiB:30},admin);
+  const largerClip=new Blob([video,new Uint8Array(20*1024**2)],{type:'video/mp4'});
+  const largerUpload=await makeUpload(largerClip,'longer.mp4');
+  assert.equal(largerUpload.status,201,await largerUpload.text());
+  console.log('Passed: owner-only workspace settings, raised video size, concurrent storage limits and scoped D1/R2 cleanup.');
   console.log('Passed: UAT owner plus two workspace-only project-admins, role changes and independent site-owner permissions.');
   console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
