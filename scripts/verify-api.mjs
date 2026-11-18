@@ -137,6 +137,23 @@ try {
   assert.equal(usage.videoCount, 1);
   const file=await call('files/'+latest.files.find(f=>f.type==='image/png').id,{headers:{Authorization:'Bearer '+token}});
   assert.equal(file.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await file.arrayBuffer()),png);
+  assert.equal(file.headers.get('Accept-Ranges'),'bytes');
+  // Safari plays video only through byte ranges, so a range must return exactly those bytes.
+  const pngId=latest.files.find(f=>f.type==='image/png').id;
+  const ranged=range=>call('files/'+pngId,{headers:{Authorization:'Bearer '+token,Range:range}});
+  for(const [range,start,end] of [['bytes=0-7',0,7],['bytes=8-',8,png.length-1],['bytes=-4',png.length-4,png.length-1],['bytes=2-9999',2,png.length-1]]){
+    const part=await ranged(range);
+    assert.equal(part.status,206,range);
+    assert.equal(part.headers.get('Content-Range'),'bytes '+start+'-'+end+'/'+png.length);
+    assert.equal(part.headers.get('Content-Length'),String(end-start+1));
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()),png.subarray(start,end+1));
+  }
+  const beyond=await ranged('bytes='+png.length+'-');
+  assert.equal(beyond.status,416);assert.equal(beyond.headers.get('Content-Range'),'bytes */'+png.length);
+  for(const range of ['bytes=0-1,4-5','items=0-1','bytes=5-2','bytes=-']){
+    const whole=await ranged(range);
+    assert.equal(whole.status,200,range);assert.deepEqual(Buffer.from(await whole.arrayBuffer()),png);
+  }
   await json('GET','files/'+latest.files[0].id,undefined,null,401);
   const concurrent=await Promise.all(['Open','Closed'].map(status=>call(path,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({status,version:2})})));
   assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,409]);
@@ -151,6 +168,9 @@ try {
   const fixed = await json('GET',path,undefined,token);
   assert.equal(fixed.version,6);
   assert.deepEqual(fixed.history.filter(e=>e.status==='Fixed').map(e=>e.comment),[secondReason,reason]);
+  // A comment sent with an unchanged status is refused, never dropped silently.
+  await json('PATCH',path,{status:'Fixed',version:6,comment:'This would be lost'},token,400);
+  assert.equal((await json('GET',path,undefined,token)).version,6);
   function evidenceRequest(status,version,comment,authorization=token) {
     const body=new FormData();
     body.set('status',status);body.set('version',String(version));
@@ -375,8 +395,17 @@ try {
   const limited=await uploadEvidence('Closed',11,null,quotaLogin.access_token);
   assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('Retry-After'))>0);
   assert.equal((await json('GET',path,undefined,admin)).version,11);
-  await seedLimit('auth-account:user:'+mobileReporter.id,20);
-  await json('POST','login'+param,{identity:account.name,password:replacementPassword},null,429);
+  // Failed guesses lock an account for the client that made them, not for everyone.
+  const signInFrom=(address,identity=account.name)=>call('login'+param,{method:'POST',
+    headers:{'Content-Type':'application/json','cf-connecting-ip':address},
+    body:JSON.stringify({identity,password:replacementPassword})});
+  await seedLimit('auth-account:user:'+mobileReporter.id+':198.51.100.7',20);
+  assert.equal((await signInFrom('198.51.100.7')).status,429);
+  assert.equal((await signInFrom('198.51.100.7',account.email)).status,429);
+  assert.equal((await signInFrom('203.0.113.9')).status,200);
+  // A ceiling across every client still bounds a distributed guessing run.
+  await seedLimit('auth-account-all:user:'+mobileReporter.id,100);
+  assert.equal((await signInFrom('203.0.113.9')).status,429);
   // A project starts with the administrator provisioned by the site owner.
   const webParam='?workspace=web', webDirectory='workspaces/web/admins';
   const firstWeb=(await json('GET','session',undefined,webAdmin)).user;
@@ -513,6 +542,60 @@ try {
   const largerUpload=await makeUpload(largerClip,'longer.mp4');
   assert.equal(largerUpload.status,201,await largerUpload.text());
   console.log('Passed: owner-only workspace settings, raised video size, concurrent storage limits and scoped D1/R2 cleanup.');
+  // Deleting closes the issue with an automatic comment. Only its reporter or an administrator may do it.
+  const deleter=await json('POST','users',{name:'Delete tester',email:'delete-tester@example.invalid',password},admin,201);
+  const {access_token:bystander}=await json('POST','login',{identity:deleter.email,password,api:true});
+  const owned=await json('POST','issues',{title:'Duplicate report',description:'Not a defect'},returned.access_token,201);
+  const resolutionsBefore=(await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0);
+  const deletePath='issues/'+owned.id+'/delete';
+  await json('POST',deletePath,{version:1},bystander,403);
+  await json('POST',deletePath,{version:1},null,401);
+  await json('PATCH',deletePath,{version:1},returned.access_token,405);
+  await json('POST',deletePath,{},returned.access_token,400);
+  await json('POST',deletePath,{version:99},returned.access_token,409);
+  await json('POST',deletePath,{version:1},subAdmin,404);
+  const deletedIssue=await json('POST',deletePath,{version:1},returned.access_token);
+  assert.equal(deletedIssue.status,'Closed');assert.equal(deletedIssue.version,2);
+  const trail=await json('GET','issues/'+owned.id,undefined,returned.access_token);
+  assert.deepEqual(trail.history.map(e=>e.kind),['deletion','status']);
+  assert.equal(trail.history[0].status,'Closed');assert.equal(trail.history[0].actor,returned.user.name);
+  assert.equal(trail.history[0].comment,'This issue does not need a fix because it was deleted by '+returned.user.name+'.');
+  assert.equal((await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0),resolutionsBefore);
+  await json('POST',deletePath,{version:1},returned.access_token,409);
+  const another=await json('POST','issues',{title:'Obsolete request',description:'Cancelled'},bystander,201);
+  assert.equal((await json('POST','issues/'+another.id+'/delete',{version:1},admin)).status,'Closed');
+  assert.match((await json('GET','issues/'+another.id,undefined,admin)).history[0].comment,/deleted by QA administrator\./);
+  // Rejecting an access request deletes it, so the name and email are free for the real person.
+  await json('DELETE','users/'+applicant.id,undefined,returned.access_token,403);
+  await json('DELETE','users/'+applicant.id,undefined,admin,404);
+  await json('DELETE','users/'+mobileReporter.id,undefined,subAdmin,404);
+  await json('DELETE','users/'+applicant.id,undefined,subAdmin);
+  await json('DELETE','users/'+applicant.id,undefined,subAdmin,404);
+  assert.ok(!(await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email));
+  await json('POST','register'+param,pending,null,202);
+  assert.ok((await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email&&u.pending));
+  // Requests nobody answers expire after 30 days and release their name and email.
+  const staleCreated=Date.now()-31*86400000;
+  await db.prepare('UPDATE users SET created=? WHERE email=? AND workspace=?').bind(staleCreated,pending.email,project).run();
+  // The sweep runs with the first sign-in attempt from an address, so use one that has not been seen.
+  await call('login'+param,{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':'192.0.2.50'},body:JSON.stringify({identity:'nobody',password})});
+  assert.ok(!(await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email));
+  // The setup key restores the site owner's access, and nothing else can.
+  const recovered='recovered-'+password;
+  await json('POST','admin/recover',{identity:owner.name,password:recovered},null,403);
+  await json('POST','admin/recover',{identity:owner.name,password:recovered,setupKey:'incorrect'},null,403);
+  await json('POST','admin/recover'+param,{identity:otherOwner.email,password:recovered,setupKey},null,403);
+  await json('POST','admin/recover',{identity:'nobody',password:recovered,setupKey},null,404);
+  await json('POST','admin/recover',{identity:created.email,password:recovered,setupKey},null,404);
+  await json('POST','admin/recover',{identity:owner.name,password:'short',setupKey},null,400);
+  await json('GET','users',undefined,admin);
+  await json('POST','admin/recover',{identity:owner.email,password:recovered,setupKey});
+  await json('GET','users',undefined,admin,401);
+  await json('POST','login',{identity:owner.name,password,admin:true},null,401);
+  const ownerAgain=await json('POST','login',{identity:owner.name,password:recovered,admin:true,api:true});
+  assert.equal(ownerAgain.user.role,'admin');
+  await json('GET','workspaces',undefined,ownerAgain.access_token);
+  await json('POST','login'+param,{identity:otherOwner.email,password,admin:true,api:true});
   console.log('Passed: UAT owner plus two workspace-only project-admins, role changes and independent site-owner permissions.');
   console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
