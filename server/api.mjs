@@ -1,3 +1,5 @@
+import {statisticsDownload} from './statistics-export.mjs';
+
 export const statuses = ['Open','In progress','Fixed','Closed'];
 export const priorities = ['High','Medium','Low'];
 const DAY = 86400000;
@@ -249,8 +251,19 @@ async function handle(req,env) {
   }
   if(p==='/api/statistics'&&method==='GET'){
     admin();
+    const format = url.searchParams.get('format');
+    if (format !== null && !['csv', 'xlsx'].includes(format)) fail(400, 'Choose Excel or CSV.');
     const rows=(await sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope).all()).results;
-    const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:Object.fromEntries(priorities.map(s=>[s,0]))};
+    const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
+    if (format) {
+      const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
+      for (const row of rows) counts[canonicalStatus(row.status)][row.priority] += row.n;
+      const project = scope === defaultWorkspace ? {code: scope, name: 'UAT workspace'}
+        : await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first();
+      if (!project) fail(404, 'Project not found.');
+      return statisticsDownload(format, project, new Date(now), counts, priorities);
+    }
+    const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:priorityCounts()};
     for(const row of rows){report.total+=row.n;report.by_status[canonicalStatus(row.status)]+=row.n;report.by_priority[row.priority]+=row.n;}
     return json(report);
   }

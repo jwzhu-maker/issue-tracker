@@ -48,10 +48,11 @@ async function app(t,path,user,onRequest=()=>undefined) {
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
-    calls.push({route,method,workspace:url.searchParams.get('workspace'),body:options.body});
+    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
     const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
+    if (value instanceof Response) return value;
     return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
   };
   await import('../public/tracker.js?test='+ ++serial);
@@ -139,7 +140,7 @@ test('administrator creates and blocks a reporter and exports the project totals
     if(route==='users' && method==='POST'){members.push({id:25,name:JSON.parse(body).name,email:'qa@example.invalid',role:'reporter',blocked:false});return {ok:true};}
     if(route==='users')return members;
     if(route==='users/25'){members[0].blocked=JSON.parse(body).blocked;return {ok:true};}
-    if(route==='statistics')return {total:2,by_status:{New:1,Open:1},by_priority:{High:2}};
+    if(route==='statistics')return new Response('Issue count\r\n2', {headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="mobile-statistics-2026-11-18.csv"'}});
   });
   await action('nav-users');await action('add-member');
   for(const [key,value] of Object.entries({name:'QA',email:'qa@example.invalid',password:'tester-password'}))find('[name='+key+']').value=value;
@@ -150,9 +151,33 @@ test('administrator creates and blocks a reporter and exports the project totals
   t.mock.method(URL,'createObjectURL',blob=>{exported=blob;return 'blob:local-test';});
   t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
   await action('export-stats');
-  assert.match(filename,/^testing-statistics-\d{4}-\d{2}-\d{2}\.csv$/);
-  assert.equal(await exported.text(),'Metric,Value\r\nTotal issues,2\r\nOpen,2\r\nHigh priority,2');
+  assert.match(find('dialog').textContent,/Mobile <QA>/);
+  await action('download-csv');
+  assert.equal(filename,'mobile-statistics-2026-11-18.csv');
+  assert.equal(await exported.text(),'Issue count\r\n2');
+  assert.equal(calls.at(-1).format,'csv');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('overview offers Excel to project admins and handles a failed download without saving a file',async t=>{
+  let denied=true;
+  const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='statistics')return denied?{error:'Access denied',httpStatus:403}
+      :new Response('test workbook',{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition':'attachment; filename="mobile-statistics-2026-11-18.xlsx"'}});
+  });
+  let filename;
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
+  await action('export-stats');await action('download-xlsx');
+  assert.equal(find('#export-status').textContent,'Access denied');assert.equal(filename,undefined);
+  denied=false;await action('download-xlsx');
+  assert.equal(filename,'mobile-statistics-2026-11-18.xlsx');
+  assert.equal(calls.at(-1).format,'xlsx');assert.equal(calls.at(-1).workspace,'mobile');
+});
+
+test('the reporter overview does not offer administrator statistics exports',async t=>{
+  const {find}=await app(t,'/?workspace=mobile',tester);
+  assert.equal(find('[data-action="export-stats"]'),null);
 });
 
 for(const available of [true,false]){
