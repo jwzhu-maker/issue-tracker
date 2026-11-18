@@ -11,6 +11,16 @@ const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padSt
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const digest = async s => hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
 const passwordSalt = () => 'v2:'+random();
+// Behind a proxy every visitor arrives from the proxy's own address, so a shared limit would let
+// one visitor lock out the rest. A proxy may name the real client, but only together with a
+// secret it shares with this Worker (TRUSTED_PROXY_SECRET); otherwise the connecting address stands.
+async function clientAddress(req, env) {
+  const connecting = req.headers.get('cf-connecting-ip') || 'local';
+  const forwarded = req.headers.get('x-client-ip'), supplied = req.headers.get('x-proxy-secret');
+  if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
+  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded.toLowerCase() : connecting;
+}
+const PENDING_REQUEST_LIFETIME = 30*DAY, HISTORY_LIMIT = 1000;
 function passwordInput(value,label='password') {
   if(typeof value!=='string' || !value.trim() || value.length>256) fail(400,'Enter a valid '+label+' (up to 256 characters).');
   return value;
@@ -56,6 +66,44 @@ const canonicalStatus = value => value==='New' ? 'Open' : value;
 // Old Workers may still create New tickets during rollout. History keeps the recorded value.
 const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
+// A multipart upload is buffered and then parsed, so one isolate could run out of memory when
+// several large uploads overlap. Admit uploads against a shared budget until each has committed.
+const UPLOAD_BUDGET = 48*MiB;
+let uploadBytesInFlight = 0;
+async function withUploadBudget(req, work) {
+  if(!(req.headers.get('content-type')||'').startsWith('multipart/form-data')) return work();
+  const largest = (batchMiB(maxVideoMiB)+1)*MiB;
+  const reserved = Math.min(largest, Number(req.headers.get('content-length')) || largest);
+  // A lone upload is always admitted, whatever limits the project allows. Others wait their turn.
+  if(uploadBytesInFlight > 0 && uploadBytesInFlight + reserved > UPLOAD_BUDGET) fail(503,'The server is busy receiving other uploads. Try again in a few seconds.',{'Retry-After':'5'});
+  uploadBytesInFlight += reserved;
+  try { return await work(); } finally { uploadBytesInFlight -= reserved; }
+}
+// Serve one byte range. A malformed or multi-range header is ignored, as HTTP allows, and the
+// whole file is returned. A range that starts beyond the end is unsatisfiable.
+export function byteRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header || '');
+  if(!match || (match[1]==='' && match[2]==='')) return null;
+  const first = match[1]==='' ? null : Number(match[1]), last = match[2]==='' ? null : Number(match[2]);
+  if((first!==null && !Number.isSafeInteger(first)) || (last!==null && !Number.isSafeInteger(last))) return null;
+  if(first===null) return last===0 || size===0 ? 'unsatisfiable' : {start:Math.max(0,size-last),end:size-1};
+  if(last!==null && last<first) return null;
+  if(first>=size) return 'unsatisfiable';
+  return {start:first,end:last===null?size-1:Math.min(last,size-1)};
+}
+// Names appear in assignee lists and history. Invisible and direction-changing characters, and
+// Latin words spelled with Cyrillic or Greek lookalikes, would let one account pose as another.
+// Each word is judged alone, so a name may still combine words from different alphabets.
+// A name written entirely in lookalike letters is not detected.
+const hiddenNameCharacters = /[\p{Cc}\u{2028}\u{2029}\u{200B}\u{2060}\u{FEFF}\u{61C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}]/u;
+export function memberName(value) {
+  const name = field(value,'name',60);
+  const mixesAlphabets = word => /\p{Script=Latin}/u.test(word) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(word);
+  if(hiddenNameCharacters.test(name) || name.split(/[\s._'’-]+/u).some(mixesAlphabets)) {
+    fail(400,'Use a name without hidden characters or letters from mixed alphabets.');
+  }
+  return name;
+}
 export async function issueBody(req, videoMiB = defaultVideoMiB) {
   const contentType=req.headers.get('content-type')||'';
   if(!contentType.startsWith('multipart/form-data')) return {b:await readJSON(req),files:[]};
@@ -142,7 +190,7 @@ async function handle(req,env) {
     }
     return {first:hit.total===cost,bucket};
   }
-  const ip = req.headers.get('cf-connecting-ip') || 'local';
+  const ip = await clientAddress(req, env);
   const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
   async function session(u,api=false) {
     const raw=random(), ttl=api?1:7;
@@ -164,25 +212,50 @@ async function handle(req,env) {
     return json({user:user?publicUser(user):null,workspace:workspace && {...workspace,videoMiB:(await limitsFor(scope)).videoMiB}});
   }
   if(p==='/api/logout'&&method==='POST') {if(key) await sql('DELETE FROM sessions WHERE token=?',key).run();return json({ok:true},200,clearCookie);}
-  if(['/api/login','/api/register','/api/admin/setup'].includes(p)&&method==='POST') {
+  if(['/api/login','/api/register','/api/admin/setup','/api/admin/recover'].includes(p)&&method==='POST') {
     const hit = await limit('auth-ip:'+ip,60,600000);
-    if(hit.first) await db.batch([sql('DELETE FROM attempts WHERE expires<=?',now),sql('DELETE FROM sessions WHERE expires<=?',now)]);
+    if(hit.first) {
+      await db.batch([sql('DELETE FROM attempts WHERE expires<=?',now),sql('DELETE FROM sessions WHERE expires<=?',now)]);
+      // Unanswered access requests expire, which also releases any name or email they were holding.
+      try { await db.batch([sql("DELETE FROM users WHERE pending=1 AND blocked=0 AND role='reporter' AND created<?",now-PENDING_REQUEST_LIFETIME)]); }
+      catch { console.error('Expired access requests could not be removed'); }
+    }
     const b=await readJSON(req);
     if(p==='/api/login') {
       const identity=field(b.identity,'name or email',254), pw=passwordInput(b.password);
       const u=await sql('SELECT * FROM users WHERE workspace=? AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)',selected,identity,identity).first();
       const accountKey=u?'user:'+u.id:'identity:'+selected+':'+identity.toLowerCase();
-      const accountLimit = await limit('auth-account:'+accountKey,20,600000);
+      // Guesses are counted per account and client, so one visitor cannot lock an account for
+      // everyone else. A looser ceiling per account still bounds guessing spread across clients.
+      const clientLimit = await limit('auth-account:'+accountKey+':'+ip,20,600000);
+      const accountLimit = await limit('auth-account-all:'+accountKey,100,600000);
       const hash=await passwordHash(pw,u?.salt||'invalid-account');
       if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) fail(401,'Check your credentials and workspace access.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
-      await sql('DELETE FROM attempts WHERE bucket=?',accountLimit.bucket).run();
+      await sql('DELETE FROM attempts WHERE bucket IN (?,?)',clientLimit.bucket,accountLimit.bucket).run();
       return session(u,b.api===true);
+    }
+    const setupKeyIsValid = async () => Boolean(env.ADMIN_SETUP_HASH) && await digest(String(b.setupKey||'')) === String(env.ADMIN_SETUP_HASH).toLowerCase();
+    if(p==='/api/admin/recover') {
+      // Whoever holds the deployment's setup key can already change the database, so the key also
+      // restores the owner's access. Nothing else can reset the owner's password.
+      if(selected!==defaultWorkspace) fail(403,'Only the site owner can recover the administrator account.');
+      if(!await setupKeyIsValid()) fail(403,'The administrator setup key is incorrect.');
+      const identity=field(b.identity,'administrator name or email',254), password=passwordInput(b.password,'new password');
+      if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+      const salt=passwordSalt(), hash=await passwordHash(password,salt);
+      const target="workspace=? AND role='admin' AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)";
+      const result=await db.batch([
+        sql('UPDATE users SET password=?,salt=? WHERE '+target,hash,salt,defaultWorkspace,identity,identity),
+        sql('DELETE FROM sessions WHERE changes()=1 AND user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
+      ]);
+      if(!result[0].meta.changes) fail(404,'Administrator account not found.');
+      return json({ok:true});
     }
     const setup=p==='/api/admin/setup';
     if(setup && selected!==defaultWorkspace) fail(403,'Only the site owner can set up project workspaces.');
     if(!setup && selected!==defaultWorkspace && !await sql('SELECT 1 FROM workspaces WHERE code=?',selected).first()) fail(404,'Workspace unavailable. Check your project link.');
-    if(setup&&(!env.ADMIN_SETUP_HASH||await digest(String(b.setupKey||''))!==env.ADMIN_SETUP_HASH)) fail(403,'The administrator setup key is incorrect.');
+    if(setup&&!await setupKeyIsValid()) fail(403,'The administrator setup key is incorrect.');
     if(setup) return session(await createUser(b,'admin',selected));
     try { await createUser(b,'reporter',selected,true); }
     catch(e) { if(!(e instanceof RequestError && e.status===409)) throw e; }
@@ -191,6 +264,7 @@ async function handle(req,env) {
   async function userInsert(b,role,workspace,pending=false,adminLimit=null) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase(), pw=passwordInput(b.password);
     if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)||pw.length<10) fail(400,'Use a name without @, a valid email, and a password of at least 10 characters.');
+    memberName(name);
     const salt=passwordSalt(), hash=await passwordHash(pw,salt);
     const condition = adminLimit === null ? '' : ` WHERE ${projectAdminCount} < ?`;
     const guardArgs = adminLimit === null ? [] : [workspace, adminLimit];
@@ -352,14 +426,19 @@ async function handle(req,env) {
     const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
     if (format) {
       const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
-      for (const row of rows) counts[canonicalStatus(row.status)][row.priority] += row.n;
+      // Rows recorded with a status or priority this version does not know are left out, not fatal.
+      for (const row of rows) if (counts[canonicalStatus(row.status)]?.[row.priority] !== undefined) counts[canonicalStatus(row.status)][row.priority] += row.n;
       const project = scope === defaultWorkspace ? {code: scope, name: 'UAT workspace'}
         : await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first();
       if (!project) fail(404, 'Project not found.');
       return statisticsDownload(format, project, new Date(now), counts, priorities);
     }
     const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:priorityCounts()};
-    for(const row of rows){report.total+=row.n;report.by_status[canonicalStatus(row.status)]+=row.n;report.by_priority[row.priority]+=row.n;}
+    for(const row of rows){
+      const status=canonicalStatus(row.status);
+      if(!statuses.includes(status)||!priorities.includes(row.priority)) continue;
+      report.total+=row.n;report.by_status[status]+=row.n;report.by_priority[row.priority]+=row.n;
+    }
     return json(report);
   }
   if(p==='/api/users'){admin();
@@ -394,6 +473,13 @@ async function handle(req,env) {
     return json({ok:true});
   }
   const member=p.match(/^\/api\/users\/(\d+)$/);
+  if(member&&method==='DELETE'){
+    admin();
+    // Only an unanswered request can be rejected. Deleting it frees its name and email for the real person.
+    const r=await sql("DELETE FROM users WHERE id=? AND workspace=? AND role='reporter' AND pending=1",member[1],scope).run();
+    if(!r.meta.changes) fail(404,'Pending request not found.');
+    return json({ok:true});
+  }
   if(member&&method==='PATCH'){admin();const b=await readJSON(req);
     if(b.role==='reporter'){
       if(!isSiteOwner(user)) fail(403,'Site owner access required.');
@@ -430,16 +516,18 @@ async function handle(req,env) {
     if(url.searchParams.has('days')){
       const days=Number(url.searchParams.get('days'));
       if(![7,14,30].includes(days)) fail(400,'Choose a 7, 14 or 30 day period.');
+      // A deletion closes the issue, so it counts when finding the status before a change, but is never a resolution itself.
       const start=(Math.floor(now/DAY)-days+1)*DAY;
       const {results}=await sql(`SELECT (e.created/86400000)*86400000 AS created,count(*) AS resolutions
         FROM issues i JOIN events e ON e.issue_id=i.id
         WHERE i.workspace=? AND e.created>=? AND e.kind='status' AND e.status IN ('Fixed','Closed') AND
-          coalesce((SELECT prev.status FROM events prev WHERE prev.issue_id=i.id AND prev.kind='status'
+          coalesce((SELECT prev.status FROM events prev WHERE prev.issue_id=i.id AND prev.kind IN ('status','deletion')
             AND prev.version<e.version ORDER BY prev.version DESC LIMIT 1),'Open') NOT IN ('Fixed','Closed')
         GROUP BY 1 ORDER BY 1`,scope,start).all();
       return json(results);
     }
-    return json((await sql(history+' ORDER BY e.id DESC',scope).all()).results);
+    // Without a period the answer is the most recent activity, so a large project cannot return unbounded history.
+    return json((await sql(history+` ORDER BY e.id DESC LIMIT ${HISTORY_LIMIT}`,scope).all()).results);
   }
   // Check again in the write transaction. Uploads may outlive a session or an account block.
   const activeSession = `EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
@@ -483,18 +571,20 @@ async function handle(req,env) {
   }
   if(p==='/api/issues'&&method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
-    const {b,files}=await readIssueBody();
-    const title=field(b.title,'title',160),description=field(b.description,'description',12000),priority=b.priority||'Medium',area=field(b.area||'General','module',60);
-    if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
-    const requestId=crypto.randomUUID();
+    return withUploadBudget(req,async()=>{
+      const {b,files}=await readIssueBody();
+      const title=field(b.title,'title',160),description=field(b.description,'description',12000),priority=b.priority||'Medium',area=field(b.area||'General','module',60);
+      if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
+      const requestId=crypto.randomUUID();
       const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
         SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1 FROM issues WHERE workspace=?
         HAVING ${activeSession}`,scope,requestId,title,description,priority,area,user.id,now,now,scope,key,user.id),
         sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'Open\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
-    await commitIssueChange(commands,files,requestId,1);
-    return json(await sql(projection+' WHERE i.workspace=? AND ref=?',scope,requestId).first(),201);
+      await commitIssueChange(commands,files,requestId,1);
+      return json(await sql(projection+' WHERE i.workspace=? AND ref=?',scope,requestId).first(),201);
+    });
   }
-  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage))?$/);
+  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete))?$/);
   if(ticket){
     const number=Number(ticket[1]), operation=ticket[2];
     if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
@@ -502,6 +592,7 @@ async function handle(req,env) {
     const row=await sql(`SELECT i.id,i.ref FROM issues i WHERE workspace=? AND ${publicNumber}=?`,scope,number).first();
     if(!row) fail(404,'Issue not found.');
     const id=row.id, i=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
+    if(operation==='delete' && !(isWorkspaceAdmin(user) || user.id===i.reporter_id)) fail(403,'Only an administrator or the person who reported this issue can delete it.');
     if(operation) {
       if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
       await limit('issue-write:'+user.id,120,600000);
@@ -514,6 +605,10 @@ async function handle(req,env) {
       if(operation==='comments'){
         note=field(b.comment,'comment',4000);
         update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
+      }else if(operation==='delete'){
+        // Nothing is erased. The issue is closed with an automatic comment, and the event records who did it.
+        note='This issue does not need a fix because it was deleted by '+user.name+'.';
+        update=sql(`UPDATE issues SET status='Closed',updated=?,version=version+1 ${guard}`,now,...args);
       }else{
         if(!priorities.includes(b.priority) || !(b.assignee_id===null || Number.isSafeInteger(b.assignee_id))) {
           fail(400,'Choose a priority and an active workspace member, or leave the issue unassigned.');
@@ -530,34 +625,45 @@ async function handle(req,env) {
           AND (? IS NULL OR EXISTS (${eligible}))`,b.assignee_id,b.priority,now,...args,b.assignee_id,b.assignee_id,scope);
       }
       const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
-        SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,i.status,now,i.version+1,note,operation==='comments'?'comment':'triage');
+        SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,operation==='delete'?'Closed':i.status,now,i.version+1,note,
+        operation==='comments'?'comment':operation==='delete'?'deletion':'triage');
       await commitIssueChange([update,event],[],row.ref,i.version+1);
       return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
     }
     if(method==='GET')return json({...i,files:(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id).all()).results,history:(await sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id).all()).results});
     if(method==='PATCH'){
       await limit('issue-write:'+user.id,120,600000);
-      const {b,files}=await readIssueBody();
-      const status=canonicalStatus(b.status);
-      if(!statuses.includes(status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
-      if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
-      if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
-      const sameStatus=status===i.status;
-      if(sameStatus && !files.length)return json(i);
-      const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
-        ? field(b.comment, 'fix comment explaining the change or cause', 4000)
-        : null;
-      const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeSession,status,now,id,scope,b.version,key,user.id),
-        sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,status,now,b.version+1,comment,sameStatus?'evidence':'status')];
-      await commitIssueChange(commands,files,row.ref,b.version+1);
-      return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
+      return withUploadBudget(req,async()=>{
+        const {b,files}=await readIssueBody();
+        const status=canonicalStatus(b.status);
+        if(!statuses.includes(status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
+        if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
+        if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
+        const sameStatus=status===i.status;
+        if(sameStatus && !files.length) {
+          // A comment sent with an unchanged status would otherwise be dropped without a word.
+          if(typeof b.comment==='string' && b.comment.trim()) fail(400,'The issue already has that status. Add the comment with POST /api/issues/{id}/comments, or change the status.');
+          return json(i);
+        }
+        const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
+          ? field(b.comment, 'fix comment explaining the change or cause', 4000)
+          : null;
+        const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeSession,status,now,id,scope,b.version,key,user.id),
+          sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,status,now,b.version+1,comment,sameStatus?'evidence':'status')];
+        await commitIssueChange(commands,files,row.ref,b.version+1);
+        return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
+      });
     }
   }
   const file=p.match(/^\/api\/files\/([0-9a-f-]{36})$/);
   if(file&&method==='GET'){const f=await sql('SELECT f.* FROM files f JOIN issues i ON i.id=f.issue_id WHERE f.id=? AND i.workspace=?',file[1],scope).first();if(!f) fail(404,'Attachment not found.');
-    const obj=await env.BUCKET.get(f.id);if(!obj)fail(404,'File unavailable.');
+    // Browsers, and Safari in particular, play and seek video only through byte ranges.
+    const range=byteRange(req.headers.get('range'),f.size);
+    if(range==='unsatisfiable') return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+f.size,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+    const obj=range?await env.BUCKET.get(f.id,{range:{offset:range.start,length:range.end-range.start+1}}):await env.BUCKET.get(f.id);if(!obj)fail(404,'File unavailable.');
     const download=previewTypes.has(f.type)?{}:{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(f.name.toWellFormed()).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))};
-    return new Response(obj.body,{headers:{...download,'Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
+    const partial=range?{'Content-Range':'bytes '+range.start+'-'+range.end+'/'+f.size}:{};
+    return new Response(obj.body,{status:range?206:200,headers:{...download,...partial,'Accept-Ranges':'bytes','Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(range?range.end-range.start+1:f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
 }
 export async function api(req,env) {

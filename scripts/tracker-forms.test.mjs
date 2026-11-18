@@ -280,6 +280,7 @@ test('reporters request access in the named workspace without entering it',async
   for(const [name,value] of Object.entries({name:'Dev',email:'a@b.test',password:'test-only-password'}))find('[name='+name+']').value=value;
   await submit();
   assert.match(find('.form-intro').textContent,/approve/);
+  assert.match(find('.form-intro').textContent,/already registered/);
   assert.equal(find('form').dataset.form,'login');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
   assert.ok(!calls.some(c=>c.route==='issues'));
@@ -581,4 +582,97 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('remove-file-'+file.id);await submit();
   assert.ok(calls.some(c=>c.method==='DELETE'&&c.route==='workspaces/mobile/attachments/'+file.id));
   assert.match(find('dialog').textContent,/No attachments/);
+});
+
+test('a saved status, triage or comment updates the list row from the response instead of reloading every issue',async t=>{
+  let version=1,priority='High',status='Open';
+  const stored=()=>({...ticket,version,priority,status});
+  const {action,find,submit,change,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='users') return [{id:9,name:'Alex'}];
+    if(route==='issues/1' && method==='GET') return {...stored(),files:[],history:[]};
+    if(route==='issues/1/triage'){priority=JSON.parse(body).priority;version++;return stored();}
+    if(route==='issues/1/comments'){version++;return stored();}
+    if(route==='issues/1' && method==='PATCH'){status=JSON.parse(body).status;version++;return stored();}
+  });
+  const count=route=>calls.filter(c=>c.route===route && c.method==='GET').length;
+  const listReads=count('issues'), sessionReads=count('session'), activityReads=count('activity');
+  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  assert.match(find('.detail-tags').textContent,/Low priority/);
+  await action('comment');find('[name=comment]').value='Checked';await submit();
+  change(find('[name=status]'),'In progress');await submit();
+  assert.match(find('.detail-tags').textContent,/In progress/);
+  assert.equal(count('issues'),listReads);assert.equal(count('session'),sessionReads);
+  assert.equal(count('activity'),activityReads+3);
+  find('[data-action=dismiss]').click();await settle();
+  assert.match(find('#results').textContent,/In progress/);assert.match(find('#results .pri').textContent,/Low/);
+});
+
+test('an administrator rejects a pending request, which deletes it and leaves active members alone',async t=>{
+  const people=[{id:15,name:'Applicant <QA>',email:'applicant@example.invalid',role:'reporter',pending:true,blocked:false},
+    {id:16,name:'Member',email:'member@example.invalid',role:'reporter',pending:false,blocked:false}];
+  const {action,find,calls,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='users') return people.map(person=>({...person}));
+    if(route==='users/15' && method==='DELETE'){people.splice(0,1);return {ok:true};}
+  });
+  await action('nav-users');
+  assert.equal(find('[data-action="reject-16"]'),null);
+  await action('reject-15');
+  assert.match(find('dialog').textContent,/Applicant <QA>/);assert.equal(find('dialog b').children.length,0);
+  await submit();
+  const removal=calls.find(c=>c.route==='users/15' && c.method==='DELETE');
+  assert.equal(removal.workspace,'mobile');
+  assert.doesNotMatch(find('tbody').textContent,/Applicant/);assert.match(find('tbody').textContent,/Member/);
+  assert.match(find('.toast').textContent,/Request rejected/);
+});
+
+test('the site owner can reset a forgotten password with the setup key, and projects offer no such reset',async t=>{
+  const {action,find,submit,calls}=await app(t,'/admin',null,(route,method)=>route==='admin/recover' && method==='POST'?{ok:true}:undefined);
+  await action('recover');
+  assert.equal(find('dialog form').dataset.form,'recover');
+  for(const [name,value] of Object.entries({identity:'Owner',password:'new-password-fixture',setupKey:'key-fixture'})) find('[name='+name+']').value=value;
+  await submit();
+  const request=calls.find(c=>c.route==='admin/recover');
+  assert.equal(request.workspace,'uat');
+  assert.deepEqual(JSON.parse(request.body),{identity:'Owner',password:'new-password-fixture',setupKey:'key-fixture'});
+  assert.equal(find('dialog form').dataset.form,'admin');assert.match(find('.form-intro').textContent,/Password reset/);
+  assert.ok(find('[data-action=recover]'));
+  const project=await app(t,'/projects/mobile/admin',null);
+  assert.equal(project.find('[data-action=recover]'),null);
+});
+
+test('a gateway error page is reported in plain words instead of a parse error',async t=>{
+  const gateway=()=>new Response('<html>Bad gateway</html>',{status:502,headers:{'Content-Type':'text/html'}});
+  const {find,submit}=await app(t,'/login?workspace=mobile',null,(route,method)=>route==='login' && method==='POST'?gateway():undefined);
+  find('[name=identity]').value='Dev';find('[name=password]').value='fixture';
+  await submit();
+  assert.match(find('.form-error').textContent,/server could not complete/i);
+  assert.doesNotMatch(find('.form-error').textContent,/JSON|Unexpected/);
+});
+
+test('an issue is deleted by closing it with an automatic comment, offered only to its reporter or an administrator',async t=>{
+  let stored={...ticket,version:1};
+  let history=[{version:1,actor:'Dev',status:'Open',created:1}];
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1/delete' && method==='POST'){
+      stored={...stored,status:'Closed',version:2};
+      history=[{version:2,kind:'deletion',actor:'Dev',status:'Closed',created:2,
+        comment:'This issue does not need a fix because it was deleted by Dev.'},...history];
+      return stored;
+    }
+    if(route==='issues/1') return {...stored,files:[],history};
+  });
+  await action('delete-issue');
+  assert.match(find('dialog').textContent,/deleted by Dev/);
+  await submit();
+  const request=calls.find(c=>c.route==='issues/1/delete');
+  assert.deepEqual(JSON.parse(request.body),{version:1});assert.equal(request.workspace,'mobile');
+  assert.match(find('.toast').textContent,/Issue deleted/);
+  assert.match(find('.detail-tags').textContent,/Closed/);
+  assert.match(find('.history').textContent,/Dev deleted the issue/);
+  assert.match(find('.fix-note').textContent,/does not need a fix because it was deleted by Dev/);
+  assert.equal(find('[data-action="delete-issue"]'),null);
+  const stranger=await app(t,'/?issue=1&workspace=mobile',{...tester,id:2},route=>route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  assert.equal(stranger.find('[data-action="delete-issue"]'),null);
+  const lead=await app(t,'/?issue=1&workspace=mobile',{...tester,id:2,role:'admin'},route=>route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  assert.ok(lead.find('[data-action="delete-issue"]'));
 });
