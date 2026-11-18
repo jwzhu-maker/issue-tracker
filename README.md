@@ -13,7 +13,9 @@ A multi-project issue tracker with reporter and administrator sign-in, issue his
 
 ## Reporting
 
-A ticket includes a title, description, module, priority, reporter, creation date, and status history. Its statuses are New, Open, In progress, Fixed, and Closed. A tester can reopen a ticket after retesting. Search and filter under **All issues** or view **My reports**.
+A ticket includes a title, description, module, priority, reporter, creation date, and status history. Its statuses are New, Open, In progress, Fixed, and Closed. A tester can reopen a ticket after retesting. Under **All issues** or **My reports**, search titles, descriptions, issue numbers, modules, reporters, and assignees. Combine status and priority filters with **Assigned to me** or **Unassigned**. Sort by creation date, recent updates, or highest priority. **Show more issues** expands long result sets.
+
+Open an issue and choose **Add comment** to discuss it. Project administrators can use **Edit triage** to change priority, assign an active workspace member, or clear an assignment. The activity history records the author and changes. **Share issue** provides a link that opens the ticket after workspace sign-in.
 
 Drop or choose up to 10 files per submission, 24 MB combined. PNG, JPEG and WebP display as images. MP4 and WebM videos can be up to 20 MB each. Other files can be up to 5 MB each and download as attachments. Fixed and Closed updates can append evidence, including to a ticket already in that status. The original attachments remain available. Each batch is linked to its activity entry. The browser loads videos on demand. Attachments require an active account.
 
@@ -23,7 +25,21 @@ The **API access** screen documents the endpoints. Use a dedicated reporter acco
 
 GET `/api/issues` lists tickets. The optional `status` query filters them. GET `/api/issues/{id}` returns details, file references and history. POST `/api/issues` accepts JSON, or multipart form data with repeated `files` fields. PATCH `/api/issues/{id}` accepts a status and current integer version. Each transition to Fixed also requires a nonblank `comment` (up to 4,000 characters) explaining the fix or its cause. The comment is recorded in that status change’s history entry. For resolution evidence, send multipart PATCH with status, version, optional fix comment and repeated files fields. Entering Fixed still requires the comment. On HTTP 409, read the ticket again before deciding whether to update it.
 
+For paginated issue lists, supply `limit` from 1 to 100. The response contains `items` in descending workspace issue-number order and `nextBefore`. Pass that value as `before` on the next request until it is null. Omitting pagination retains the existing array response. GET `/api/activity?days=30` returns daily resolution counts in UTC and also accepts 7 or 14 days. Comments, evidence, and closing an already fixed issue do not add resolutions.
+
+POST `/api/issues/{id}/comments` with `version` and a nonblank `comment` of up to 4,000 characters. Administrators can PATCH `/api/issues/{id}/triage` with `version`, `priority`, and `assignee_id` (an active workspace user ID or null). Both operations participate in the same version check as status changes.
+
 The tracker records work. A coding agent needs its own authorized source checkout and test runner to implement and verify software fixes. Give it this site's base URL and credentials through its secret store.
+
+## Account and deployment security
+
+Use **Account security** to change your password or **Sign out everywhere** to revoke every browser session and bearer token for the current workspace account. API clients can POST `currentPassword` and `password` to `/api/account/password`, or POST `/api/account/logout-all`. Sign in again after either operation. New passwords preserve leading and trailing spaces. Existing accounts keep their original password matching until rotation.
+
+The public sign-in, registration, and setup endpoints share a limit of 60 attempts per source IP in ten minutes across projects. Sign-in also limits consecutive attempts per account to 20 in ten minutes. The Worker uses Cloudflare’s connecting IP. A reverse proxy can cause multiple people to share this limit. Password changes allow ten attempts per account in ten minutes. Issue writes allow 120 attempts per account in ten minutes, and uploads allow 128 MiB of attempted attachment bytes per account per hour. A 429 response includes `Retry-After` in seconds. Each counter expires automatically.
+
+Browser mutations use the request origin or the configured `TRUSTED_FRONTEND_ORIGIN`. For scripts, use a workspace bearer token. Cookie clients must send their actual trusted origin for writes. Production HTML loads local scripts under a Content Security Policy and restricts framing to the same origin and ChatGPT. Keep the R2 bucket private so file access goes through the authenticated API. The preview server excludes local Worker secrets and storage from file serving.
+
+Apply `drizzle/0004_issue_triage.sql` before releasing this Worker. It preserves existing issue numbers, initializes old tickets as unassigned, and indexes history and expiry lookups. Run `npm audit --omit=dev` for runtime dependencies and `npm audit` for the full toolchain. At review time the published build and lint dependencies still include a picomatch advisory. Tracker searches use literal text, and production page routing uses fixed routes. Keep build and lint patterns under repository control while awaiting a patched release. [GitHub advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 
 ## Test coverage
 

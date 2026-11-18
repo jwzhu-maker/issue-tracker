@@ -54,6 +54,8 @@ export function connectorPreview() {
             deny: [
               ".env",
               ".env.*",
+              "**/.dev.vars*",
+              "**/.wrangler/**",
               "*.{crt,pem}",
               "**/.git/**",
               "**/.sites-runtime/**",

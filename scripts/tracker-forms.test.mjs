@@ -52,7 +52,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
-    return {ok:!value?.error,json:async()=>value};
+    return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
   };
   await import('../public/tracker.js?test='+ ++serial);
   await settle();
@@ -375,4 +375,65 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(request.body.get('comment'),'Corrected validation');
   assert.equal(request.body.get('files').name,'trace.log');assert.match(find('.form-error').textContent,/Try again/);
   saved=true;await submit();assert.match(find('.toast').textContent,/Status saved/);
+});
+
+test('triage offers eligible members, reports conflicts, and keeps a comment as plain text in history',async t=>{
+  let version=1, note='',assigned=null, conflict=true;
+  const eligible={id:9,name:'Alex <QA>'};
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='users') return [eligible,{id:10,name:'Pending',pending:1},{id:11,name:'Blocked',blocked:1}];
+    if(route==='issues/1') return {...ticket,version,assignee_id:assigned,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
+    if(route==='issues/1/triage'){
+      const data=JSON.parse(body);
+      if(conflict){conflict=false;version++;return {error:'Issue changed',httpStatus:409};}
+      assert.equal(data.version,version);assigned=data.assignee_id;version++;return {ok:true};
+    }
+    if(route==='issues/1/comments'){const data=JSON.parse(body);assert.equal(data.version,version);note=data.comment;version++;return {ok:true};}
+  });
+  await action('triage');
+  assert.deepEqual([...find('[name=assignee_id]').options].map(o=>o.textContent),['Unassigned',eligible.name]);
+  await submit();assert.match(find('.form-error').textContent,/Reload issue/);
+  find('.form-error button').click();await settle();
+  await action('triage');find('[name=assignee_id]').value='9';await submit();
+  assert.equal(assigned,9);
+  await action('comment');find('[name=comment]').value='See <b>notes</b>';await submit();
+  assert.equal(find('.fix-note').textContent,'See <b>notes</b>');assert.equal(find('.fix-note').children.length,0);
+  await action('share-issue');
+  const url=new URL(find('[aria-label="Issue link"]').value);
+  assert.equal(url.searchParams.get('issue'),'1');assert.equal(url.searchParams.get('workspace'),'mobile');
+  assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('assignment filtering combines with full-text search and priority sorting',async t=>{
+  const {find,action,change,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[
+    {...ticket,title:'Older urgent',assignee_id:tester.id,description:'needle',created:1},
+    {...ticket,id:2,title:'Recent minor',priority:'Low',assignee_id:tester.id,description:'needle',created:3},
+    {...ticket,id:3,title:'Unowned',assignee_id:null,created:2}
+  ]:undefined);
+  await action('nav-issues');change(find('#assignment-filter'),'mine');
+  find('#query').value='needle';find('#query').dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.match(find('#results').textContent,/Recent minor.*Older urgent/);
+  change(find('#issue-order'),'priority');assert.match(find('#results').textContent,/Older urgent.*Recent minor/);
+  change(find('#assignment-filter'),'none');assert.match(find('#results').textContent,/No issues found/);
+});
+
+test('an expired session clears private page data and shows the sign-in form',async t=>{
+  const {find,action}=await app(t,'/?workspace=mobile',tester,route=>route==='issues/1'?{error:'Sign in',httpStatus:401}:undefined);
+  await action('issue-1');
+  assert.match(find('.profile').textContent,/Guest user/);
+  assert.doesNotMatch(find('main').textContent,/Save failed/);assert.ok(find('form[data-form=login]'));
+});
+
+test('paged issues and daily resolution summaries drive complete dashboard totals',async t=>{
+  let pages=0;
+  const {find,action}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='activity')return [{created:Date.now(),resolutions:4}];
+    if(route==='issues'){
+      pages++;
+      return pages===1?{items:[{...ticket,id:2}],nextBefore:2}:{items:[ticket],nextBefore:null};
+    }
+  });
+  assert.equal(pages,2);assert.equal(find('.metric strong').textContent,'2');
+  assert.match(find('.chart').getAttribute('aria-label'),/Daily resolutions: 0, 0, 0, 0, 0, 0, 4\./);
+  await action('nav-issues');assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
 });
