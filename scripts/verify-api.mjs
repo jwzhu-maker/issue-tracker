@@ -73,8 +73,11 @@ try {
   await json('PATCH','users/'+reporter.id,{approve:true},admin);
   await json('POST','login',{identity:account.name,password,admin:true},null,401);
   const {access_token:token}=await json('POST','login',{identity:account.email,password,api:true});
+  const cookieWithApiCredential=await call('tokens',{method:'POST',headers:{cookie:'it_session='+token,origin:'http://localhost','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Cookie bypass attempt',validity_days:30})});
+  assert.equal(cookieWithApiCredential.status,401);
   const browserSecret=randomBytes(32).toString('hex');
-  await db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)').bind(createHash('sha256').update(browserSecret).digest('hex'),reporter.id,Date.now()+600000).run();
+  await db.prepare('INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,?)').bind(createHash('sha256').update(browserSecret).digest('hex'),reporter.id,Date.now()+600000,'browser').run();
   const browserCookie='it_session='+browserSecret;
   const namedResponse=await call('tokens',{method:'POST',headers:{cookie:browserCookie,origin:'http://localhost','Content-Type':'application/json'},
     body:JSON.stringify({name:'Verification agent',validity_days:30})});

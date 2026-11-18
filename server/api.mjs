@@ -178,7 +178,8 @@ async function handle(req,env) {
     (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
   const key=token?.length===64?await digest(token):'';
   let credentialTable='sessions';
-  let user=key?await sql('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0',key,now).first():null;
+  const sessionKindFilter=authorization?'':" AND s.kind='browser'";
+  let user=key?await sql('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0'+sessionKindFilter,key,now).first():null;
   if(!user && key && authorization){
     user=await sql('SELECT u.* FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.token=? AND t.expires>? AND u.blocked=0 AND u.pending=0',key,now).first();
     if(user) credentialTable='api_tokens';
@@ -204,7 +205,7 @@ async function handle(req,env) {
   const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
   async function session(u,api=false) {
     const raw=random(), ttl=api?1:7;
-    const created=await sql('INSERT INTO sessions(token,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=? AND role=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,u.id,u.password,u.role).run();
+    const created=await sql('INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,? FROM users WHERE id=? AND password=? AND role=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,u.role).run();
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
@@ -320,7 +321,7 @@ async function handle(req,env) {
       }
       const raw=random(), hashed=await digest(raw);
       const created=await sql(`INSERT INTO api_tokens(user_id,name,token,created,expires)
-        SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>?)
+        SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>? AND kind='browser')
         AND (SELECT COUNT(*) FROM api_tokens WHERE user_id=? AND expires>?)<? RETURNING id`,
         user.id,name,hashed,now,expires,key,user.id,now,user.id,now,MAX_API_TOKENS).first();
       if(!created) fail(409,`You can keep up to ${MAX_API_TOKENS} active API access tokens. Revoke one or wait for it to expire.`);
