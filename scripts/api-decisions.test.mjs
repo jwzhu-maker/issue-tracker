@@ -238,7 +238,7 @@ test('issue listing checks the status filter before querying and binds the logge
 
 test('invalid reports cannot allocate an issue number or store evidence',async()=>{
   const {request,calls}=handler();
-  for(const fields of [{title:' '},{description:''},{priority:'Urgent'},{area:'x'.repeat(61)}]){
+  for(const fields of [{title:' '},{description:''},{priority:'Urgent'},{area:'x'.repeat(61)},{due_date:'2027-02-29'},{due_time:'24:00'},{assignee_id:false}]){
     const response=await request('issues',{method:'POST',body:{title:'Title',description:'Details',...fields}});
     assert.equal(response.status,400);
   }
