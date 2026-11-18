@@ -228,6 +228,9 @@ try {
   await json('POST','admin/setup'+param,{...otherOwner,setupKey},null,403);
   await json('POST','register?workspace=unknown',account,null,404);
   await json('POST','workspaces',{code:'UAT',name:'Reserved',admin:otherOwner},admin,409);
+  const guestProjectSession=await json('GET','session'+param);
+  assert.equal(guestProjectSession.user,null);
+  assert.equal(guestProjectSession.workspace.name,'Mobile App');
   const {access_token:subAdmin}=await json('POST','login'+param,{identity:owner.email,password,admin:true,api:true});
   assert.equal((await json('GET','session'+param,undefined,subAdmin)).workspace.name,'Mobile App');
   await json('GET','workspaces',undefined,subAdmin,403);

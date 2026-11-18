@@ -26,7 +26,7 @@ export function selectionError(files, videoMiB = defaultVideoMiB) {
   return '';
 }
 
-export function enableAttachments(form, videoMiB = defaultVideoMiB) {
+export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = () => {}) {
   form.querySelector('[data-video-limit]').textContent = videoMiB;
   form.querySelector('[data-batch-limit]').textContent = batchMiB(videoMiB);
   const zone = form.querySelector('.attachment-drop');
@@ -57,6 +57,7 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB) {
       row.append(name, remove);
       list.append(row);
     });
+    onChange(files.length);
   }
 
   function addFiles(incoming) {
@@ -92,4 +93,5 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB) {
   form.addEventListener('formdata', event => {
     if (!zone.closest('[hidden]')) for (const file of files) event.formData.append('files', file);
   });
+  onChange(0);
 }
