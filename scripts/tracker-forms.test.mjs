@@ -76,6 +76,22 @@ test('My reports combines reporter, search, priority and status filters, then re
   assert.equal(find('#results').querySelectorAll('tbody tr').length,3);
 });
 
+test('Open includes legacy New issues in dashboard totals, filters and issue details',async t=>{
+  const legacy={...ticket,status:'New'};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [legacy,{...ticket,id:2}];
+    if(route==='issues/1')return {...legacy,status:'New',files:[],history:[]};
+  });
+  assert.equal(find('.metric:nth-child(2) strong').textContent,'2');
+  await action('filter-0');
+  assert.equal(find('#status-filter').value,'Open');
+  assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
+  await action('issue-1');
+  assert.equal(find('.detail-tags .pill').textContent,'Open');
+  assert.deepEqual([...find('[name=status]').options].map(o=>o.value),['Open','In progress','Fixed','Closed']);
+  assert.equal(find('[name=status]').value,'Open');
+});
+
 test('dashboard counts re-fixes but does not double-count closing a fixed ticket or adding more evidence',async t=>{
   const now=Date.now();
   const events=['New','Fixed','Closed','Closed','Open','Fixed'].map((status,index)=>({
@@ -87,7 +103,7 @@ test('dashboard counts re-fixes but does not double-count closing a fixed ticket
   });
   assert.match(find('.chart').getAttribute('aria-label'),/Daily resolutions: 0, 0, 0, 0, 0, 0, 2\./);
   change(find('#range'),'14');assert.equal(find('#range').value,'14');
-  await action('filter-3');assert.equal(find('#status-filter').value,'Fixed');
+  await action('filter-2');assert.equal(find('#status-filter').value,'Fixed');
   assert.match(find('#results').textContent,/Save failed/);
 });
 
@@ -135,7 +151,7 @@ test('administrator creates and blocks a reporter and exports the project totals
   t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
   await action('export-stats');
   assert.match(filename,/^testing-statistics-\d{4}-\d{2}-\d{2}\.csv$/);
-  assert.equal(await exported.text(),'Metric,Value\r\nTotal issues,2\r\nNew,1\r\nOpen,1\r\nHigh priority,2');
+  assert.equal(await exported.text(),'Metric,Value\r\nTotal issues,2\r\nOpen,2\r\nHigh priority,2');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
 });
 
@@ -244,7 +260,7 @@ test('reporters request access in the named workspace without entering it',async
   assert.ok(!calls.some(c=>c.route==='issues'));
 });
 
-test('report submission includes multiple files, reports New and returns directly to the issue list',async t=>{
+test('report submission includes multiple files, shows Open even with an older Worker and returns directly to the issue list',async t=>{
   const {action,find,submit,drag,window,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>route==='issues' && method==='POST'?{...ticket,id:2,status:'New'}:undefined);
   await action('new');
   find('[name=title]').value='Example';find('[name=description]').value='Details';
@@ -252,7 +268,7 @@ test('report submission includes multiple files, reports New and returns directl
   await submit();
   const request=calls.find(c=>c.route==='issues' && c.method==='POST');
   assert.deepEqual(request.body.getAll('files').map(f=>f.name),['one.txt','two.txt']);
-  assert.equal(find('dialog').open,false);assert.match(find('.toast').textContent,/MOBILE-002 reported as New/);
+  assert.equal(find('dialog').open,false);assert.match(find('.toast').textContent,/MOBILE-002 reported as Open/);
 });
 
 test('the UAT owner provisions a project and its first admin, and receives distinct shareable project links',async t=>{

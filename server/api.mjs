@@ -1,4 +1,4 @@
-export const statuses = ['New','Open','In progress','Fixed','Closed'];
+export const statuses = ['Open','In progress','Fixed','Closed'];
 export const priorities = ['High','Medium','Low'];
 const DAY = 86400000;
 const enc = new TextEncoder();
@@ -42,6 +42,9 @@ async function readJSON(req) {
 const defaultWorkspace = 'uat';
 const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:u.role,workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
 const publicNumber = 'COALESCE(i.number,i.id)';
+const canonicalStatus = value => value==='New' ? 'Open' : value;
+// Old Workers may still create New tickets during rollout. History keeps the recorded value.
+const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
 export async function issueBody(req) {
   const contentType=req.headers.get('content-type')||'';
@@ -64,7 +67,7 @@ export async function issueBody(req) {
   }
   return {b,files};
 }
-const projection = `SELECT ${publicNumber} AS id,i.title,i.description,i.priority,i.area,i.status,i.reporter_id,i.created,i.updated,i.version,u.name AS reporter,
+const projection = `SELECT ${publicNumber} AS id,i.title,i.description,i.priority,i.area,${issueStatus} AS status,i.reporter_id,i.created,i.updated,i.version,u.name AS reporter,
     i.assignee_id,a.name AS assignee
   FROM issues i JOIN users u ON u.id=i.reporter_id AND u.workspace=i.workspace
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
@@ -248,7 +251,7 @@ async function handle(req,env) {
     admin();
     const rows=(await sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope).all()).results;
     const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:Object.fromEntries(priorities.map(s=>[s,0]))};
-    for(const row of rows){report.total+=row.n;report.by_status[row.status]+=row.n;report.by_priority[row.priority]+=row.n;}
+    for(const row of rows){report.total+=row.n;report.by_status[canonicalStatus(row.status)]+=row.n;report.by_priority[row.priority]+=row.n;}
     return json(report);
   }
   if(p==='/api/users'){admin();if(method==='GET') return json((await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all()).results);
@@ -264,7 +267,7 @@ async function handle(req,env) {
     const target="id=? AND workspace=? AND role='reporter'";
     const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),member[1],scope),sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
   if(p==='/api/issues'&&method==='GET'){
-    const status=url.searchParams.get('status');if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
+    const status=canonicalStatus(url.searchParams.get('status'));if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
     if(url.searchParams.has('limit') || url.searchParams.has('before')){
       const limit=Number(url.searchParams.get('limit'));
       const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):null;
@@ -272,15 +275,15 @@ async function handle(req,env) {
         fail(400,'Choose a limit from 1 to 100 and a positive issue number for before.');
       }
       const conditions=['i.workspace=?'],args=[scope];
-      if(status){conditions.push('i.status=?');args.push(status);}
+      if(status){conditions.push(issueStatus+'=?');args.push(status);}
       if(before!==null){conditions.push('i.number<?');args.push(before);}
       const {results}=await sql(projection+' WHERE '+conditions.join(' AND ')+' ORDER BY i.number DESC LIMIT ?',...args,limit+1).all();
       const items=results.slice(0,limit);
       return json({items,nextBefore:results.length>limit?items.at(-1).id:null});
     }
-    return json((await sql(projection+' WHERE i.workspace=? AND (? IS NULL OR i.status=?) ORDER BY i.created DESC,i.id DESC',scope,status,status).all()).results);
+    return json((await sql(projection+` WHERE i.workspace=? AND (? IS NULL OR ${issueStatus}=?) ORDER BY i.created DESC,i.id DESC`,scope,status,status).all()).results);
   }
-  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,e.status,e.kind,e.comment,e.created,e.version,u.name AS actor
+  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
     if(url.searchParams.has('days')){
@@ -291,7 +294,7 @@ async function handle(req,env) {
         FROM issues i JOIN events e ON e.issue_id=i.id
         WHERE i.workspace=? AND e.created>=? AND e.kind='status' AND e.status IN ('Fixed','Closed') AND
           coalesce((SELECT prev.status FROM events prev WHERE prev.issue_id=i.id AND prev.kind='status'
-            AND prev.version<e.version ORDER BY prev.version DESC LIMIT 1),'New') NOT IN ('Fixed','Closed')
+            AND prev.version<e.version ORDER BY prev.version DESC LIMIT 1),'Open') NOT IN ('Fixed','Closed')
         GROUP BY 1 ORDER BY 1`,scope,start).all();
       return json(results);
     }
@@ -341,9 +344,9 @@ async function handle(req,env) {
     if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
     const requestId=crypto.randomUUID();
       const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
-        SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'New',?,?,?,1 FROM issues WHERE workspace=?
+        SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1 FROM issues WHERE workspace=?
         HAVING ${activeSession}`,scope,requestId,title,description,priority,area,user.id,now,now,scope,key,user.id),
-        sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'New\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
+        sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'Open\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
     await commitIssueChange(commands,files,requestId,1);
     return json(await sql(projection+' WHERE i.workspace=? AND ref=?',scope,requestId).first(),201);
   }
@@ -390,16 +393,18 @@ async function handle(req,env) {
     if(method==='GET')return json({...i,files:(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id).all()).results,history:(await sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id).all()).results});
     if(method==='PATCH'){
       await limit('issue-write:'+user.id,120,600000);
-      const {b,files}=await issueBody(req);if(!statuses.includes(b.status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
+      const {b,files}=await issueBody(req);
+      const status=canonicalStatus(b.status);
+      if(!statuses.includes(status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
       if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
-      if(files.length && !['Fixed','Closed'].includes(b.status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
-      const sameStatus=b.status===i.status;
+      if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
+      const sameStatus=status===i.status;
       if(sameStatus && !files.length)return json(i);
-      const comment = (b.status === 'Fixed' && !sameStatus) || b.comment?.length
+      const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
         ? field(b.comment, 'fix comment explaining the change or cause', 4000)
         : null;
-      const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeSession,b.status,now,id,scope,b.version,key,user.id),
-        sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,b.status,now,b.version+1,comment,sameStatus?'evidence':'status')];
+      const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeSession,status,now,id,scope,b.version,key,user.id),
+        sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,status,now,b.version+1,comment,sameStatus?'evidence':'status')];
       await commitIssueChange(commands,files,row.ref,b.version+1);
       return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
     }

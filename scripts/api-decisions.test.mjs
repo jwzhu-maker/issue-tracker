@@ -209,7 +209,7 @@ test('statistics sum groups by both status and priority and retain empty categor
   const groups=[{status:'New',priority:'High',n:2},{status:'Open',priority:'High',n:3},{status:'Open',priority:'Low',n:4}];
   const {request,calls}=handler({rows:()=>groups});
   const data=await (await request('statistics')).json();
-  assert.deepEqual(data,{total:9,by_status:{New:2,Open:7,'In progress':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
+  assert.deepEqual(data,{total:9,by_status:{Open:9,'In progress':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
   assert.deepEqual(calls.find(c=>c.kind==='all').args,['mobile']);
 });
 

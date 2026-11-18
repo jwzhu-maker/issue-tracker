@@ -36,6 +36,13 @@
       "when": 1795001213681,
       "tag": "0004_issue_triage",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795006011429,
+      "tag": "0005_merge_new_into_open",
+      "breakpoints": true
     }
   ]
 }
