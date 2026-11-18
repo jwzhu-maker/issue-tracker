@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
-import { Miniflare } from 'miniflare';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { api } from '../server/api.mjs';
 
 const setupKey = randomBytes(32).toString('hex');
@@ -16,13 +16,13 @@ if(coverageDir){
   // Only the disposable test Worker exposes its isolate's counters.
   fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
 }
-const runtime = new Miniflare({
+const runtime = new Miniflare(convertV4MiniflareOptions({
   modules: true,
   script: workerSource + '\nexport default {fetch:'+fetchHandler+'};',
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   bindings: {ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
-});
+}));
 const call = (path,options) => runtime.dispatchFetch('http://localhost/api/'+path,options);
 async function json(method,path,body,token,expected=200) {
   const response=await call(path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)});
@@ -40,14 +40,20 @@ try {
       await db.batch([
         db.prepare("INSERT INTO users(id,name,email,password,salt,role,created) VALUES(7,'Legacy tester','legacy@example.invalid','unused','unused','reporter',1)"),
         db.prepare('INSERT INTO sessions(token,user_id,expires) VALUES(?,7,?)').bind(createHash('sha256').update(legacyToken).digest('hex'),Date.now()+600000),
-        db.prepare("INSERT INTO issues(id,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES(17,'legacy','Existing UAT ticket','Before migration','High','General','Open',7,1,1,1)")
+        db.prepare("INSERT INTO issues(id,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES(17,'legacy','Existing UAT ticket','Before migration','High','General','New',7,1,1,1)"),
+        db.prepare("INSERT INTO events(issue_id,actor_id,status,created,version) VALUES(17,7,'New',1,1)")
       ]);
     }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
   await json('GET','issues',undefined,null,401);
-  assert.equal((await json('GET','issues/17',undefined,legacyToken)).title,'Existing UAT ticket');
+  const legacy=await json('GET','issues/17',undefined,legacyToken);
+  assert.equal(legacy.title,'Existing UAT ticket');
+  assert.deepEqual(await db.prepare('SELECT number,status,created,updated,version FROM issues WHERE id=17').first(),
+    {number:17,status:'Open',created:1,updated:1,version:1});
+  assert.deepEqual(legacy.history.map(e=>[e.status,e.version,e.actor_id,e.created]),[['Open',1,7,1]]);
+  assert.equal(await db.prepare('SELECT status FROM events WHERE issue_id=17').first('status'),'New');
   const account={name:'QA reporter',email:'qa@example.invalid',password};
   assert.equal((await json('POST','register',account,null,202)).pending,true);
   await json('POST','login',{identity:account.email,password,api:true},null,403);
@@ -78,13 +84,26 @@ try {
   const issue=await response.json();assert.equal(response.status,201,issue.error);
   const path='issues/'+issue.id;
   assert.equal(issue.id,18);
-  assert.equal(issue.status,'New');
+  assert.equal(issue.status,'Open');
+  // An older Worker can still write New between the D1 migration and the release.
+  await db.prepare("UPDATE issues SET status='New' WHERE id=17").run();
+  for(const label of ['Open','New']){
+    const list=await json('GET','issues?status='+label,undefined,token);
+    const paged=await json('GET','v2/issues?limit=2&status='+label,undefined,token);
+    assert.deepEqual(list.map(i=>[i.id,i.status]),[[18,'Open'],[17,'Open']]);
+    assert.deepEqual(paged.items,list);
+  }
+  const totals=await json('GET','statistics',undefined,admin);
+  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
+  assert.equal((await json('PATCH','v2/issues/17',{status:'New',version:1},token)).version,1);
+  assert.equal((await json('GET','issues/17',undefined,token)).history.length,1);
+  assert.ok((await json('GET','activity',undefined,token)).every(e=>e.status==='Open'));
   await json('PATCH',path,{status:'Fixed',version:1},token,400);
   await json('PATCH',path,{status:'Fixed',version:1,comment:'   '},token,400);
   await json('PATCH',path,{status:'In progress',version:1},token);
   await json('PATCH',path,{status:'Closed',version:1},token,409);
   const latest=await json('GET',path,undefined,token);
-  assert.equal(latest.files.length,4);assert.deepEqual(latest.history.map(e=>e.status),['In progress','New']);
+  assert.equal(latest.files.length,4);assert.deepEqual(latest.history.map(e=>e.status),['In progress','Open']);
   const usage = await json('GET','admin/storage',undefined,admin);
   assert.equal(usage.imageBytes, 2 * png.length);
   assert.equal(usage.videoBytes, video.length);
@@ -99,7 +118,7 @@ try {
   const reason = 'Restored the missing click handler.';
   await json('PATCH',path,{status:'Fixed',version:3,comment:'  '+reason+'  '},token);
   await json('PATCH',path,{status:'Fixed',version:4},token);
-  await json('PATCH',path,{status:'Open',version:4},token);
+  assert.equal((await json('PATCH',path,{status:'New',version:4},token)).status,'Open');
   await json('PATCH',path,{status:'Fixed',version:5},token,400);
   const secondReason = 'Also restored keyboard activation.';
   await json('PATCH',path,{status:'Fixed',version:5,comment:secondReason},token);
@@ -126,7 +145,7 @@ try {
   const bucket=await runtime.getR2Bucket('BUCKET');
   const initialObjects=(await bucket.list()).objects.length;
   const failedUpload = await api(evidenceRequest('Fixed',7,'Repaired'),{DB:db,BUCKET:{
-    put: async (key,bytes)=>{if(bytes.byteLength===video.length) throw Error('Simulated write failure');return bucket.put(key,bytes);},
+    put: async (key,bytes)=>{if(bytes.size===video.length) throw Error('Simulated write failure');return bucket.put(key,bytes);},
     delete:key=>bucket.delete(key)
   }});
   assert.equal(failedUpload.status,500);
@@ -187,7 +206,7 @@ try {
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user.workspace,project);
-  await call('logout'+param,{method:'POST',headers:cookieHeader});
+  await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
   const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only'},mobileToken,201)));
@@ -221,7 +240,7 @@ try {
   await json('POST','login'+param,{...spareLogin,password:newPassword},null,401);
   await json('PATCH',adminsRoute+'/'+spare.id,{blocked:false},admin);
   await json('POST','login'+param,{...spareLogin,password:newPassword});
-  assert.equal((await json('GET','v2/issues/1',undefined,mobileToken)).status,'New');
+  assert.equal((await json('GET','v2/issues/1',undefined,mobileToken)).status,'Open');
   assert.equal((await json('GET','v2/issues/1',undefined,webAdmin)).title,'Independent one');
   assert.equal((await json('GET','activity',undefined,mobileToken)).length,2);
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
@@ -234,6 +253,98 @@ try {
   const restored=await json('POST','login',{identity:account.name,password,api:true});
   await json('POST','logout',{},restored.access_token);
   await json('GET','issues',undefined,restored.access_token,401);
+  const triagePath='v2/issues/1/triage', commentsPath='v2/issues/1/comments';
+  const triage={version:1,assignee_id:mobileReporter.id,priority:'High'};
+  await json('PATCH',triagePath,triage,mobileToken,403);
+  await json('PATCH',triagePath,{...triage,assignee_id:reporter.id},subAdmin,400);
+  const pending={name:'Review pending',email:'pending@example.invalid',password};
+  await json('POST','register'+param,pending,null,202);
+  const applicant=(await json('GET','users',undefined,subAdmin)).find(u=>u.email===pending.email);
+  await json('PATCH',triagePath,{...triage,assignee_id:applicant.id},subAdmin,400);
+  await json('PATCH','users/'+mobileReporter.id,{blocked:true},subAdmin);
+  await json('PATCH',triagePath,triage,subAdmin,400);
+  await json('PATCH','users/'+mobileReporter.id,{blocked:false},subAdmin);
+  const mobileLogin=()=>json('POST','login'+param,{identity:account.email,password,api:true});
+  const {access_token:activeMobile}=await mobileLogin();
+  const assigned=await json('PATCH',triagePath,triage,subAdmin);
+  assert.equal(assigned.assignee_id,mobileReporter.id);
+  assert.equal(assigned.assignee,mobileReporter.name);
+  assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
+  assert.equal((await json('PATCH',triagePath,{...triage,version:2},subAdmin)).version,2);
+  await json('POST',commentsPath,{version:2,comment:'   '},activeMobile,400);
+  await json('POST',commentsPath,{version:1,comment:'Old view'},activeMobile,409);
+  await json('POST',commentsPath+'?workspace=web',{version:2,comment:'Wrong scope'},activeMobile,403);
+  const firstPage=await json('GET','issues?limit=1',undefined,subAdmin);
+  assert.deepEqual(firstPage.items.map(i=>i.id),[2]);assert.equal(firstPage.nextBefore,2);
+  const lastPage=await json('GET','issues?limit=1&before='+firstPage.nextBefore,undefined,activeMobile);
+  assert.deepEqual(lastPage.items.map(i=>i.id),[1]);assert.equal(lastPage.nextBefore,null);
+  assert.deepEqual((await json('GET','issues?limit=3',undefined,legacyToken)).items.map(i=>i.id),[18,17]);
+  await json('GET','issues?limit=101',undefined,activeMobile,400);
+  await json('GET','issues?limit=1&before=-1',undefined,activeMobile,400);
+  assert.deepEqual(await json('GET','activity?days=30',undefined,activeMobile),[]);
+  const trend=await json('GET','activity?days=30',undefined,webAdmin);
+  assert.equal(trend.reduce((n,day)=>n+day.resolutions,0),1);
+  assert.ok(trend.every(day=>day.created%86400000===0));
+  const note='Confirmed on mobile <QA>';
+  await json('POST',commentsPath,{version:2,comment:note},activeMobile);
+  const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null},subAdmin);
+  assert.equal(released.assignee,null);assert.equal(released.version,4);
+  const discussed=await json('GET','issues/1',undefined,activeMobile);
+  assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
+  assert.equal(discussed.history[1].comment,note);
+  assert.equal(discussed.history[1].actor_id,mobileReporter.id);
+  assert.match(discussed.history[2].comment,/Assignee: Unassigned/);
+  assert.equal((await json('GET','issues/1',undefined,webAdmin)).version,2);
+  // Both a browser and a tool must lose access after the account password changes.
+  const scopedCookie=await cookieLogin(param), otherCookie=await cookieLogin('');
+  const cookieRequest=(path,cookie,options={})=>call(path,{...options,headers:{cookie,...options.headers}});
+  for(const headers of [{},{origin:'https://unrelated.invalid'},{'sec-fetch-site':'cross-site'}]){
+    assert.equal((await cookieRequest('account/logout-all'+param,scopedCookie,{method:'POST',headers})).status,403);
+  }
+  assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,200);
+  const replacementPassword=' rotated-'+password+' ';
+  await json('POST','account/password',{currentPassword:'incorrect',password:replacementPassword},activeMobile,403);
+  await json('POST','account/password',{currentPassword:password,password:replacementPassword},activeMobile);
+  await json('GET','issues',undefined,activeMobile,401);
+  assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,401);
+  assert.equal((await cookieRequest('issues',otherCookie)).status,200);
+  await json('POST','login'+param,{identity:account.email,password},null,401);
+  await json('POST','login'+param,{identity:account.email,password:replacementPassword.trim()},null,401);
+  const fresh=await json('POST','login'+param,{identity:account.email,password:replacementPassword,api:true});
+  await json('POST','account/logout-all',{},fresh.access_token);
+  await json('GET','issues',undefined,fresh.access_token,401);
+  await json('GET','issues',undefined,subAdmin);
+  // Quota tests seed counters directly so the suite stays independent of upload volume.
+  const bucketKey=value=>createHash('sha256').update(value).digest('hex');
+  const seedLimit=(key,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+    .bind(bucketKey(key),total,Date.now()+600000).run();
+  const quotaLogin=await json('POST','login',{identity:account.email,password,api:true});
+  // Simulate a transport error after a successful commit. Every recorded attachment must still download.
+  const ambiguous=await api(evidenceRequest('Closed',10,null,quotaLogin.access_token),{
+    DB:{prepare:q=>db.prepare(q),batch:async statements=>{await db.batch(statements);throw Error('Acknowledgement unavailable');}},
+    BUCKET:bucket
+  });
+  assert.equal(ambiguous.status,500);
+  const committed=await json('GET',path,undefined,admin);
+  assert.equal(committed.version,11);
+  const committedFiles=committed.files.filter(f=>f.event_version===11);assert.equal(committedFiles.length,3);
+  for(const f of committedFiles) assert.ok(await bucket.head(f.id));
+  // Revocation during upload must stop the D1 commit and remove every staged object.
+  const temporary=await json('POST','login',{identity:account.email,password,api:true});
+  const beforeRevocation=(await bucket.list()).objects.length;
+  const revoked=await api(evidenceRequest('Closed',11,null,temporary.access_token),{DB:db,BUCKET:{
+    put:async (id,file)=>{await bucket.put(id,file);await db.prepare('DELETE FROM sessions WHERE token=?').bind(bucketKey(temporary.access_token)).run();},
+    delete:ids=>bucket.delete(ids)
+  }});
+  assert.equal(revoked.status,409);
+  assert.equal((await bucket.list()).objects.length,beforeRevocation);
+  await seedLimit('upload:'+reporter.id,128*1024*1024);
+  const limited=await uploadEvidence('Closed',11,null,quotaLogin.access_token);
+  assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('Retry-After'))>0);
+  assert.equal((await json('GET',path,undefined,admin)).version,11);
+  await seedLimit('auth-account:user:'+mobileReporter.id,20);
+  await json('POST','login'+param,{identity:account.name,password:replacementPassword},null,429);
+  console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');

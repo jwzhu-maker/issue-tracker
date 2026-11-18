@@ -1,15 +1,28 @@
-export const statuses = ['New','Open','In progress','Fixed','Closed'];
+export const statuses = ['Open','In progress','Fixed','Closed'];
 export const priorities = ['High','Medium','Low'];
 const DAY = 86400000;
 const enc = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const digest = async s => hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
+const passwordSalt = () => 'v2:'+random();
+function passwordInput(value,label='password') {
+  if(typeof value!=='string' || !value.trim() || value.length>256) fail(400,'Enter a valid '+label+' (up to 256 characters).');
+  return value;
+}
 async function passwordHash(password,salt) {
-  const key = await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
+  // Older accounts hashed a trimmed password. New credentials preserve every character.
+  const key = await crypto.subtle.importKey('raw',enc.encode(salt.startsWith('v2:')?password:password.trim()),'PBKDF2',false,['deriveBits']);
   return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:100000},key,256));
 }
-function fail(status,message) { throw Object.assign(new Error(message),{status}); }
+class RequestError extends Error {
+  constructor(status, message, headers = {}) {
+    super(message);
+    this.status = status;
+    this.headers = headers;
+  }
+}
+function fail(status,message,headers) { throw new RequestError(status,message,headers); }
 const json = (value,status=200,headers={}) => Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 function field(value,label,max=200) {
   if(typeof value!=='string'||!value.trim()||value.trim().length>max) fail(400,'Enter a valid '+label+' (up to '+max+' characters).');
@@ -29,6 +42,9 @@ async function readJSON(req) {
 const defaultWorkspace = 'uat';
 const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:u.role,workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
 const publicNumber = 'COALESCE(i.number,i.id)';
+const canonicalStatus = value => value==='New' ? 'Open' : value;
+// Old Workers may still create New tickets during rollout. History keeps the recorded value.
+const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
 export async function issueBody(req) {
   const contentType=req.headers.get('content-type')||'';
@@ -51,8 +67,10 @@ export async function issueBody(req) {
   }
   return {b,files};
 }
-const projection = `SELECT ${publicNumber} AS id,i.title,i.description,i.priority,i.area,i.status,i.reporter_id,i.created,i.updated,i.version,u.name AS reporter
-  FROM issues i JOIN users u ON u.id=i.reporter_id AND u.workspace=i.workspace`;
+const projection = `SELECT ${publicNumber} AS id,i.title,i.description,i.priority,i.area,${issueStatus} AS status,i.reporter_id,i.created,i.updated,i.version,u.name AS reporter,
+    i.assignee_id,a.name AS assignee
+  FROM issues i JOIN users u ON u.id=i.reporter_id AND u.workspace=i.workspace
+  LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 export function workspaceCode(value) {
   const code = field(value,'workspace code',32).toLowerCase();
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
@@ -61,21 +79,42 @@ export function workspaceCode(value) {
 async function handle(req,env) {
   const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
   const origin = req.headers.get('origin');
-  if (!['GET', 'HEAD'].includes(method) && origin &&
-      origin !== url.origin && origin !== env.TRUSTED_FRONTEND_ORIGIN) {
-    fail(403, 'Cross-origin changes are restricted.');
+  const authorization = req.headers.get('authorization');
+  if (!['GET','HEAD'].includes(method)) {
+    const trusted = origin === url.origin || (origin && origin === env.TRUSTED_FRONTEND_ORIGIN);
+    const fetchSite = req.headers.get('sec-fetch-site');
+    if (!trusted && (origin || fetchSite === 'cross-site' ||
+        (!authorization && req.headers.has('cookie') && fetchSite !== 'same-origin'))) {
+      fail(403,'Cross-origin changes are restricted.');
+    }
   }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
   const selected=requested||defaultWorkspace;
   const cookieName=selected===defaultWorkspace?'it_session':'it_session_'+selected;
-  const token=(req.headers.get('authorization')||'').replace(/^Bearer /i,'') || (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
+  const token=authorization !== null ? /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1] :
+    (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
   const key=token?.length===64?await digest(token):'';
   const user=key?await sql('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0',key,now).first():null;
-  if (requested && user && user.workspace!==requested) fail(403,'This session belongs to a different workspace.');
+  if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
   const scope=user?.workspace||selected;
   const admin=()=>{if(user?.role!=='admin') fail(403,'Administrator access required.');};
   const cookie='; Path=/; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
+  async function limit(scopeKey, maximum, duration, cost = 1) {
+    const bucket = await digest(scopeKey);
+    const hit = await sql(`INSERT INTO attempts(bucket,total,expires) VALUES(?,?,?)
+      ON CONFLICT(bucket) DO UPDATE SET
+        total=CASE WHEN attempts.expires<=? THEN excluded.total ELSE min(attempts.total+excluded.total,?) END,
+        expires=CASE WHEN attempts.expires<=? THEN excluded.expires ELSE attempts.expires END
+      RETURNING total,expires`,bucket,cost,now+duration,now,maximum+1,now).first();
+    if (hit.total > maximum) {
+      fail(429, duration===600000?'Too many attempts. Try again in ten minutes.':'Upload allowance reached. Try again later.',
+        {'Retry-After': String(Math.max(1,Math.ceil((hit.expires-now)/1000)))});
+    }
+    return {first:hit.total===cost,bucket};
+  }
+  const ip = req.headers.get('cf-connecting-ip') || 'local';
+  const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
   async function session(u,api=false) {
     const raw=random(), ttl=api?1:7;
     const created=await sql('INSERT INTO sessions(token,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,u.id,u.password).run();
@@ -86,31 +125,35 @@ async function handle(req,env) {
     const workspace=user && (scope===defaultWorkspace?{code:scope,name:'UAT workspace'}:await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first());
     return json({user:user?publicUser(user):null,workspace});
   }
-  if(p==='/api/logout'&&method==='POST') {if(key) await sql('DELETE FROM sessions WHERE token=?',key).run();return json({ok:true},200,{'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'});}
+  if(p==='/api/logout'&&method==='POST') {if(key) await sql('DELETE FROM sessions WHERE token=?',key).run();return json({ok:true},200,clearCookie);}
   if(['/api/login','/api/register','/api/admin/setup'].includes(p)&&method==='POST') {
-    const b=await readJSON(req), bucket=await digest(selected+':'+(req.headers.get('cf-connecting-ip')||'local')+':'+Math.floor(now/600000));
-    const hit=await sql('INSERT INTO attempts(bucket,total,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET total=total+1 RETURNING total',bucket,now+600000).first();
-    if(hit.total>60) fail(429,'Too many attempts. Try again in ten minutes.');
-    await db.batch([sql('DELETE FROM attempts WHERE expires<?',now),sql('DELETE FROM sessions WHERE expires<?',now)]);
+    const hit = await limit('auth-ip:'+ip,60,600000);
+    if(hit.first) await db.batch([sql('DELETE FROM attempts WHERE expires<=?',now),sql('DELETE FROM sessions WHERE expires<=?',now)]);
+    const b=await readJSON(req);
     if(p==='/api/login') {
-      const identity=field(b.identity,'name or email',254), pw=field(b.password,'password',256);
+      const identity=field(b.identity,'name or email',254), pw=passwordInput(b.password);
       const u=await sql('SELECT * FROM users WHERE workspace=? AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)',selected,identity,identity).first();
+      const accountKey=u?'user:'+u.id:'identity:'+selected+':'+identity.toLowerCase();
+      const accountLimit = await limit('auth-account:'+accountKey,20,600000);
       const hash=await passwordHash(pw,u?.salt||'invalid-account');
       if(!u||hash!==u.password||u.blocked||(b.admin&&u.role!=='admin')) fail(401,'Check your credentials and workspace access.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
+      await sql('DELETE FROM attempts WHERE bucket=?',accountLimit.bucket).run();
       return session(u,b.api===true);
     }
     const setup=p==='/api/admin/setup';
     if(setup && selected!==defaultWorkspace) fail(403,'Only the site owner can set up project workspaces.');
     if(!setup && selected!==defaultWorkspace && !await sql('SELECT 1 FROM workspaces WHERE code=?',selected).first()) fail(404,'Workspace unavailable. Check your project link.');
     if(setup&&(!env.ADMIN_SETUP_HASH||await digest(String(b.setupKey||''))!==env.ADMIN_SETUP_HASH)) fail(403,'The administrator setup key is incorrect.');
-    const u=await createUser(b,setup?'admin':'reporter',selected,!setup,setup);
-    return setup?session(u):json({pending:true},202);
+    if(setup) return session(await createUser(b,'admin',selected,false,true));
+    try { await createUser(b,'reporter',selected,true); }
+    catch(e) { if(!(e instanceof RequestError && e.status===409)) throw e; }
+    return json({pending:true},202);
   }
   async function userInsert(b,role,workspace,pending=false,firstOnly=false) {
-    const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase(), pw=field(b.password,'password',256);
+    const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase(), pw=passwordInput(b.password);
     if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)||pw.length<10) fail(400,'Use a name without @, a valid email, and a password of at least 10 characters.');
-    const salt=random(), hash=await passwordHash(pw,salt);
+    const salt=passwordSalt(), hash=await passwordHash(pw,salt);
     return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending)
       SELECT ?,?,?,?,?,?,?,? WHERE ?=0 OR NOT EXISTS(SELECT 1 FROM users WHERE role='admin' AND workspace=?) RETURNING *`,
       name,email,hash,salt,role,now,workspace,Number(pending),Number(firstOnly),workspace);
@@ -122,11 +165,30 @@ async function handle(req,env) {
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
+  if(p==='/api/account/logout-all' && method==='POST') {
+    await sql('DELETE FROM sessions WHERE user_id=?',user.id).run();
+    return json({ok:true},200,clearCookie);
+  }
+  if(p==='/api/account/password' && method==='POST') {
+    const b=await readJSON(req);
+    await limit('change-password:'+user.id,10,600000);
+    const current=passwordInput(b.currentPassword,'current password'), password=passwordInput(b.password,'new password');
+    if(password.length<10 || password===current) fail(400,'Choose a different password of at least 10 characters.');
+    if(await passwordHash(current,user.salt)!==user.password) fail(403,'Check your current password.');
+    const salt=passwordSalt(), hash=await passwordHash(password,salt);
+    const result=await db.batch([
+      sql('UPDATE users SET password=?,salt=? WHERE id=? AND password=? AND blocked=0 AND pending=0',hash,salt,user.id,user.password),
+      sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',user.id)
+    ]);
+    if(!result[0].meta.changes) fail(409,'Your account changed. Sign in again.');
+    return json({ok:true},200,clearCookie);
+  }
   const projectAdmins=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/admins(?:\/(\d+))?$/);
   if(projectAdmins){
     admin();
     if(scope!==defaultWorkspace) fail(403,'Site owner access required.');
     const [,project,id]=projectAdmins;
+    if(project===defaultWorkspace) fail(404,'Project not found.');
     if(!await sql('SELECT 1 FROM workspaces WHERE code=?',project).first()) fail(404,'Project not found.');
     if(!id && method==='GET') return json((await sql("SELECT id,name,email,blocked FROM users WHERE workspace=? AND role='admin' ORDER BY name",project).all()).results);
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project)),201);
@@ -137,9 +199,9 @@ async function handle(req,env) {
       if(typeof b.blocked==='boolean'){
         update=sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),id,project);
       }else{
-        const password=field(b.password,'new password',256);
+        const password=passwordInput(b.password,'new password');
         if(password.length<10) fail(400,'Use a password of at least 10 characters.');
-        const salt=random();
+        const salt=passwordSalt();
         update=sql('UPDATE users SET password=?,salt=? WHERE '+target,await passwordHash(password,salt),salt,id,project);
       }
       const result=await db.batch([update,sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',id,project)]);
@@ -189,7 +251,7 @@ async function handle(req,env) {
     admin();
     const rows=(await sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope).all()).results;
     const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:Object.fromEntries(priorities.map(s=>[s,0]))};
-    for(const row of rows){report.total+=row.n;report.by_status[row.status]+=row.n;report.by_priority[row.priority]+=row.n;}
+    for(const row of rows){report.total+=row.n;report.by_status[canonicalStatus(row.status)]+=row.n;report.by_priority[row.priority]+=row.n;}
     return json(report);
   }
   if(p==='/api/users'){admin();if(method==='GET') return json((await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all()).results);
@@ -205,58 +267,145 @@ async function handle(req,env) {
     const target="id=? AND workspace=? AND role='reporter'";
     const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),member[1],scope),sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
   if(p==='/api/issues'&&method==='GET'){
-    const status=url.searchParams.get('status');if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
-    return json((await sql(projection+' WHERE i.workspace=? AND (? IS NULL OR i.status=?) ORDER BY i.created DESC,i.id DESC',scope,status,status).all()).results);
+    const status=canonicalStatus(url.searchParams.get('status'));if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
+    if(url.searchParams.has('limit') || url.searchParams.has('before')){
+      const limit=Number(url.searchParams.get('limit'));
+      const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):null;
+      if(!Number.isInteger(limit)||limit<1||limit>100||(before!==null&&(!Number.isSafeInteger(before)||before<1))){
+        fail(400,'Choose a limit from 1 to 100 and a positive issue number for before.');
+      }
+      const conditions=['i.workspace=?'],args=[scope];
+      if(status){conditions.push(issueStatus+'=?');args.push(status);}
+      if(before!==null){conditions.push('i.number<?');args.push(before);}
+      const {results}=await sql(projection+' WHERE '+conditions.join(' AND ')+' ORDER BY i.number DESC LIMIT ?',...args,limit+1).all();
+      const items=results.slice(0,limit);
+      return json({items,nextBefore:results.length>limit?items.at(-1).id:null});
+    }
+    return json((await sql(projection+` WHERE i.workspace=? AND (? IS NULL OR ${issueStatus}=?) ORDER BY i.created DESC,i.id DESC`,scope,status,status).all()).results);
   }
-  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,e.status,e.kind,e.comment,e.created,e.version,u.name AS actor
+  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
-  if(p==='/api/activity'&&method==='GET')return json((await sql(history+' ORDER BY e.id DESC',scope).all()).results);
-  async function saveEvidence(commands,files,ref,version) {
+  if(p==='/api/activity'&&method==='GET'){
+    if(url.searchParams.has('days')){
+      const days=Number(url.searchParams.get('days'));
+      if(![7,14,30].includes(days)) fail(400,'Choose a 7, 14 or 30 day period.');
+      const start=(Math.floor(now/DAY)-days+1)*DAY;
+      const {results}=await sql(`SELECT (e.created/86400000)*86400000 AS created,count(*) AS resolutions
+        FROM issues i JOIN events e ON e.issue_id=i.id
+        WHERE i.workspace=? AND e.created>=? AND e.kind='status' AND e.status IN ('Fixed','Closed') AND
+          coalesce((SELECT prev.status FROM events prev WHERE prev.issue_id=i.id AND prev.kind='status'
+            AND prev.version<e.version ORDER BY prev.version DESC LIMIT 1),'Open') NOT IN ('Fixed','Closed')
+        GROUP BY 1 ORDER BY 1`,scope,start).all();
+      return json(results);
+    }
+    return json((await sql(history+' ORDER BY e.id DESC',scope).all()).results);
+  }
+  // Check again in the write transaction. Uploads may outlive a session or an account block.
+  const activeSession = `EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+    WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000)`;
+  async function commitIssueChange(commands,files,ref,version) {
     const uploaded=[];
+    let batchStarted=false;
+    if(files.length) await limit('upload:'+user.id,128*1024*1024,3600000,files.reduce((sum,f)=>sum+f.size,0));
     try {
       for(const file of files){
         const id=crypto.randomUUID();
-        await env.BUCKET.put(id,await file.arrayBuffer());
         uploaded.push(id);
+        await env.BUCKET.put(id,file);
         const type=previewTypes.has(file.type)?file.type:'application/octet-stream';
         commands.push(sql(`INSERT INTO files(id,issue_id,name,type,size,event_version)
           SELECT ?,id,?,?,?,? FROM issues WHERE workspace=? AND ref=? AND changes()=1`,
           id,file.name.slice(0,180),type,file.size,version,scope,ref));
       }
+      batchStarted=true;
       const result=await db.batch(commands);
-      if(!result[0].meta.changes) fail(409,'This issue changed. Reopen it to get the latest version.');
-    }catch(e){await Promise.allSettled(uploaded.map(id=>env.BUCKET.delete(id)));throw e;}
+      if(!result[0].meta.changes) fail(409,'This issue or your access changed. Reopen it to get the latest version.');
+    }catch(e){
+      if(uploaded.length){
+        // A lost D1 response can follow a committed batch. Preserve referenced objects.
+        try {
+          let removable=uploaded;
+          if(batchStarted){
+            const placeholders=uploaded.map(()=>'?').join(',');
+            const stored=await sql('SELECT id FROM files WHERE id IN ('+placeholders+')',...uploaded).all();
+            const referenced=new Set(stored.results.map(f=>f.id));
+            removable=uploaded.filter(id=>!referenced.has(id));
+          }
+          if(removable.length) await env.BUCKET.delete(removable);
+        }catch{console.error('Attachment cleanup could not be confirmed');}
+      }
+      throw e;
+    }
   }
   if(p==='/api/issues'&&method==='POST'){
+    await limit('issue-write:'+user.id,120,600000);
     const {b,files}=await issueBody(req);
     const title=field(b.title,'title',160),description=field(b.description,'description',12000),priority=b.priority||'Medium',area=field(b.area||'General','module',60);
     if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
     const requestId=crypto.randomUUID();
       const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
-        SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'New',?,?,?,1 FROM issues WHERE workspace=?`,scope,requestId,title,description,priority,area,user.id,now,now,scope),
-        sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'New\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
-    await saveEvidence(commands,files,requestId,1);
+        SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1 FROM issues WHERE workspace=?
+        HAVING ${activeSession}`,scope,requestId,title,description,priority,area,user.id,now,now,scope,key,user.id),
+        sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'Open\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
+    await commitIssueChange(commands,files,requestId,1);
     return json(await sql(projection+' WHERE i.workspace=? AND ref=?',scope,requestId).first(),201);
   }
-  const ticket=p.match(/^\/api\/issues\/(\d+)$/);
+  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage))?$/);
   if(ticket){
-    const number=Number(ticket[1]);
+    const number=Number(ticket[1]), operation=ticket[2];
+    if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
+    if(operation==='triage') admin();
     const row=await sql(`SELECT i.id,i.ref FROM issues i WHERE workspace=? AND ${publicNumber}=?`,scope,number).first();
     if(!row) fail(404,'Issue not found.');
     const id=row.id, i=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
+    if(operation) {
+      if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
+      await limit('issue-write:'+user.id,120,600000);
+      const b=await readJSON(req);
+      if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
+      if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
+      let update, note;
+      const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeSession}`;
+      const args=[id,scope,i.version,key,user.id];
+      if(operation==='comments'){
+        note=field(b.comment,'comment',4000);
+        update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
+      }else{
+        if(!priorities.includes(b.priority) || !(b.assignee_id===null || Number.isSafeInteger(b.assignee_id))) {
+          fail(400,'Choose a priority and an active workspace member, or leave the issue unassigned.');
+        }
+        const eligible='SELECT name FROM users WHERE id=? AND workspace=? AND blocked=0 AND pending=0';
+        const assignee=b.assignee_id===null?null:await sql(eligible,b.assignee_id,scope).first();
+        if(b.assignee_id!==null && !assignee) fail(400,'Choose an active workspace member.');
+        if(b.priority===i.priority && b.assignee_id===i.assignee_id) return json(i);
+        const changes=[];
+        if(b.priority!==i.priority) changes.push('Priority: '+i.priority+' → '+b.priority);
+        if(b.assignee_id!==i.assignee_id) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
+        note=changes.join('\n');
+        update=sql(`UPDATE issues SET assignee_id=?,priority=?,updated=?,version=version+1 ${guard}
+          AND (? IS NULL OR EXISTS (${eligible}))`,b.assignee_id,b.priority,now,...args,b.assignee_id,b.assignee_id,scope);
+      }
+      const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
+        SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,i.status,now,i.version+1,note,operation==='comments'?'comment':'triage');
+      await commitIssueChange([update,event],[],row.ref,i.version+1);
+      return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
+    }
     if(method==='GET')return json({...i,files:(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id).all()).results,history:(await sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id).all()).results});
     if(method==='PATCH'){
-      const {b,files}=await issueBody(req);if(!statuses.includes(b.status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
+      await limit('issue-write:'+user.id,120,600000);
+      const {b,files}=await issueBody(req);
+      const status=canonicalStatus(b.status);
+      if(!statuses.includes(status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
       if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
-      if(files.length && !['Fixed','Closed'].includes(b.status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
-      const sameStatus=b.status===i.status;
+      if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
+      const sameStatus=status===i.status;
       if(sameStatus && !files.length)return json(i);
-      const comment = b.status === 'Fixed' && !sameStatus
+      const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
         ? field(b.comment, 'fix comment explaining the change or cause', 4000)
         : null;
-      const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=?',b.status,now,id,scope,b.version),
-        sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,b.status,now,b.version+1,comment,sameStatus?'evidence':'status')];
-      await saveEvidence(commands,files,row.ref,b.version+1);
+      const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeSession,status,now,id,scope,b.version,key,user.id),
+        sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,status,now,b.version+1,comment,sameStatus?'evidence':'status')];
+      await commitIssueChange(commands,files,row.ref,b.version+1);
       return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
     }
   }
@@ -264,7 +413,14 @@ async function handle(req,env) {
   if(file&&method==='GET'){const f=await sql('SELECT f.* FROM files f JOIN issues i ON i.id=f.issue_id WHERE f.id=? AND i.workspace=?',file[1],scope).first();if(!f) fail(404,'Attachment not found.');
     const obj=await env.BUCKET.get(f.id);if(!obj)fail(404,'File unavailable.');
     const download=previewTypes.has(f.type)?{}:{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(f.name.toWellFormed()).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))};
-    return new Response(obj.body,{headers:{...download,'Content-Type':f.type,'Content-Length':String(f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
+    return new Response(obj.body,{headers:{...download,'Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
 }
-export async function api(req,env) {try{return await handle(req,env);}catch(e){if(!e.status)console.error('API failure',e.message);return json({error:e.status?e.message:'The request could not be completed. Please try again.'},e.status||500);}}
+export async function api(req,env) {
+  try { return await handle(req,env); }
+  catch(e) {
+    if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
+    console.error('Issue tracker request failed',req.method,new URL(req.url).pathname,e.name);
+    return json({error:'The request could not be completed. Please try again.'},500);
+  }
+}

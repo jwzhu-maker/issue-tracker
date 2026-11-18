@@ -1,11 +1,29 @@
 import { api } from '../server/api.mjs';
+import shell from '../app/tracker-shell.html?raw';
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
-    if (new URL(request.url).pathname.startsWith("/api/")) return api(request, env);
+    const { pathname } = new URL(request.url);
+    if (pathname.startsWith("/api/")) return api(request, env);
+    // The production tracker is a static document. All state changes go through the API.
+    // Static asset requests are handled by the Workers Assets binding before this entry.
+    if (import.meta.env.PROD) {
+      if (!/^\/(?:login\/?|admin\/?|projects\/[^/]+\/(?:login|admin)\/?)?$/.test(pathname)) {
+        return new Response("Page not found", { status: 404 });
+      }
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+      }
+      return new Response(request.method === "HEAD" ? null : shell, { headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": "frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com",
+        "Referrer-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+      }});
+    }
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and
     // the auxiliary service binding are absent from production builds.

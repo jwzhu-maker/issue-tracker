@@ -1,12 +1,12 @@
-export const states=['New','Open','In progress','Fixed','Closed'];
-export const colors=['#aa82db','#688bdb','#e7af51','#68b5a0','#8a72ac'];
+export const states=['Open','In progress','Fixed','Closed'];
+export const colors=['#688bdb','#e7af51','#68b5a0','#8a72ac'];
 const examples=[
- ['Checkout button unresponsive on mobile','Checkout','High','New'],
+ ['Checkout button unresponsive on mobile','Checkout','High','Open'],
  ['Password reset email arrives late','Authentication','Medium','In progress'],
  ['Dashboard filters reset after refresh','Dashboard','Medium','Open'],
  ['Incorrect total in exported report','Reporting','High','Fixed'],
  ['Profile image appears stretched','User profile','Low','Closed'],
- ['Date picker overlaps the footer','Calendar','Low','New'],
+ ['Date picker overlaps the footer','Calendar','Low','Open'],
  ['Search ignores the selected category','Search','High','Open'],
  ['Session expires while editing a draft','Authentication','Medium','In progress'],
  ['Unexpected spacing in the order summary','Checkout','Low','Fixed'],
@@ -22,8 +22,8 @@ export function sample(){
     issues.push({id,created:at,updated:at,version:1});}});
   issues.reverse().forEach((i,n)=>{const v=examples[n%examples.length],person=n%people.length;
     Object.assign(i,{title:v[0]+(n>=examples.length?' · '+['Safari','Android','Firefox','iOS','Edge'][Math.floor(n/examples.length)-1]:''),area:v[1],priority:v[2],status:v[3],reporter:people[person],reporter_id:person+1,description:'During UAT, '+v[0][0].toLowerCase()+v[0].slice(1)+'. This was observed while testing the '+v[1].toLowerCase()+' module.',files:[]});
-    const base={issue_id:i.id,actor:i.reporter,created:i.created,version:1,status:'New'};i.history=[base];events.push(base);
-    if(i.status!=='New'){const update={...base,version:2,status:i.status,created:Math.min(Date.now(),i.created+14400000)};events.push(update);i.history.unshift(update);i.version=2;i.updated=update.created;}
+    const base={issue_id:i.id,actor:i.reporter,created:i.created,version:1,status:'Open'};i.history=[base];events.push(base);
+    if(i.status!=='Open'){const update={...base,version:2,status:i.status,created:Math.min(Date.now(),i.created+14400000)};events.push(update);i.history.unshift(update);i.version=2;i.updated=update.created;}
   });
   return {issues,events};
 }
