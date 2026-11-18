@@ -2,12 +2,20 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm ci --include=dev --include=optional",
-  "buildCommand": "node --check public/tracker.js && node --test scripts/verify-estimate.test.mjs && node scripts/verify-api.mjs && node scripts/build-vercel.mjs",
+  "buildCommand": "npm test && node scripts/build-vercel.mjs",
   "outputDirectory": "dist/vercel",
   "rewrites": [
     {
       "source": "/api/:path*",
       "destination": "https://issue-tracker-uat-ys6aco.jwzhub.chatgpt.site/api/:path*"
+    },
+    {
+      "source": "/projects/:project/login",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/projects/:project/admin",
+      "destination": "/index.html"
     },
     {
       "source": "/admin",

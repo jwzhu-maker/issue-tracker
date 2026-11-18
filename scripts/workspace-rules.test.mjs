@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { workspaceCode, issueBody } from '../server/api.mjs';
+import { selectionError } from '../public/attachments.js';
+import { storageEstimate, storagePanel } from '../public/storage.js';
+
+const mb = 1024 ** 2;
+const url = 'http://localhost/api/issues';
+const part = (name, type, size) => ({name,type,size});
+function multipart(entries) {
+  const body = new FormData();
+  for (const entry of entries) body.append(...entry);
+  return new Request(url,{method:'POST',body});
+}
+
+test('workspace codes canonicalize case and whitespace and reject ambiguous, empty or oversized codes', () => {
+  for (const [input, expected] of [[' A1-Test ','a1-test'],['X','x'],['a'.repeat(32),'a'.repeat(32)]])
+    assert.equal(workspaceCode(input), expected);
+  for (const input of [null,123,'','   ','1test','a--b','a/b','a-','-a','a b','x'.repeat(33)])
+    assert.throws(()=>workspaceCode(input),{status:400});
+});
+
+test('file limits apply per batch, allow exact boundaries and count ordinary files with unknown MIME types', () => {
+  const image = part('screen.png','image/png',5*mb);
+  const clip = part('clip.mp4','video/mp4',20*mb);
+  const doc = part('trace.log','',4*mb);
+  for (const files of [[],[clip,doc],[image],Array(10).fill({...doc,size:1}),[part('clip.webm','video/webm',20*mb)]])
+    assert.equal(selectionError(files),'');
+  for (const [files, reason] of [
+    [[clip,image],/24 MB/],[Array(11).fill({...doc,size:1}),/10 files/],
+    [[{...doc,size:0}],/empty/],[[{...image,size:5*mb+1}],/5 MB/],
+    [[{...clip,size:20*mb+1}],/20 MB/],[[part('report.pdf','application/pdf',5*mb+1)],/5 MB/]
+  ]) assert.match(selectionError(files),reason);
+});
+
+test('API accepts normal JSON, converts multipart versions and keeps arbitrary downloads separate from preview media',async()=>{
+  const request = body => new Request(url,{method:'PATCH',body});
+  assert.deepEqual(await issueBody(request('{"version":2}')),{b:{version:2},files:[]});
+  for (const text of ['[]','null','{','42']) await assert.rejects(issueBody(request(text)),{status:400});
+  for (const version of ['3','3.4','-1','abc']) {
+    const {b}=await issueBody(multipart([['version',version]]));
+    assert.equal(b.version,version==='3'?3:version);
+  }
+  const bad = new Request(url,{method:'POST',headers:{'Content-Type':'multipart/form-data'},body:'broken'});
+  await assert.rejects(issueBody(bad),{status:400});
+  const tooLarge=new Request(url,{method:'POST',headers:{'Content-Type':'multipart/form-data','Content-Length':String(26*mb)},body:'test'});
+  await assert.rejects(issueBody(tooLarge),{status:413});
+  const fileEntry=(bytes,type='text/plain')=>['files',new Blob([bytes],{type}),'file'];
+  const files=await issueBody(multipart([fileEntry('notes'),['files','text field']]));
+  assert.equal(files.files.length,1);
+  await assert.rejects(issueBody(multipart([fileEntry('')])),{status:400});
+  await assert.rejects(issueBody(multipart(Array(11).fill(fileEntry('x')))),{status:400});
+  await assert.rejects(issueBody(multipart([fileEntry(new Uint8Array(5*mb+1))])),{status:400});
+});
+
+test('backend accepts valid preview signatures and rejects media mislabeled as each supported format',async()=>{
+  for(const [type,signature] of Object.entries({
+    'image/png':'89504e470d0a1a0a','image/jpeg':'ffd8ff','image/webp':'524946460000000057454250',
+    'video/mp4':'0000001866747970','video/webm':'1a45dfa3'
+  })){
+    const request=bytes=>multipart([['files',new Blob([bytes],{type}),'evidence']]);
+    assert.equal((await issueBody(request(Buffer.from(signature,'hex')))).files.length,1);
+    await assert.rejects(issueBody(request('wrong signature')),{status:400});
+  }
+});
+
+test('backend rejects oversized videos and combined payloads after parsing as well as excessive streaming bodies',async()=>{
+  const entry=(name,bytes,type)=>['files',new Blob([bytes],{type}),name];
+  await assert.rejects(issueBody(multipart([entry('clip.mp4',new Uint8Array(20*mb+1),'video/mp4')])),{status:400});
+  const doc=entry('test.log',new Uint8Array(5*mb),'text/plain');
+  await assert.rejects(issueBody(multipart([doc,doc,doc,doc,entry('extra.log',new Uint8Array(4*mb+1),'text/plain')])),{status:400});
+  const oversized=new Request(url,{method:'POST',headers:{'Content-Type':'multipart/form-data'},body:new Blob([new Uint8Array(25*mb+1)])});
+  await assert.rejects(issueBody(oversized),{status:413});
+});
+
+test('project storage includes other files, handles missing or invalid measurements, and displays counts',()=>{
+  const usage={databaseBytes:0,imageBytes:0,videoBytes:0,imageCount:0,videoCount:0,otherBytes:2**30,otherCount:2,measuredAt:'2026-11-18'};
+  assert.equal(storageEstimate(usage,0,0,1).storage,28.75);
+  assert.equal(storageEstimate(usage,NaN,0,1),null);
+  assert.equal(storageEstimate(usage,0,-1,1),null);
+  assert.match(storagePanel(usage),/Other files<\/h3><strong>1 GiB<\/strong><small>2 files/);
+  assert.match(storagePanel(null),/could not be loaded/);
+});

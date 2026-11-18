@@ -15,6 +15,20 @@
       "when": 1794994415303,
       "tag": "0001_fix_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1794996195556,
+      "tag": "0002_project_workspaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1794996559338,
+      "tag": "0003_resolution_evidence",
+      "breakpoints": true
     }
   ]
 }
