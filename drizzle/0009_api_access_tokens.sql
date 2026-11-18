@@ -10,4 +10,5 @@ CREATE TABLE `api_tokens` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `api_tokens_token` ON `api_tokens` (`token`);--> statement-breakpoint
 CREATE INDEX `api_tokens_user` ON `api_tokens` (`user_id`);--> statement-breakpoint
-CREATE INDEX `api_tokens_expiry` ON `api_tokens` (`expires`);
+CREATE INDEX `api_tokens_expiry` ON `api_tokens` (`expires`);--> statement-breakpoint
+ALTER TABLE `sessions` ADD `kind` text DEFAULT 'api' NOT NULL;

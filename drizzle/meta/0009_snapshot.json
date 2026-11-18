@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4921352a-db78-4071-ac30-a7113fe06a7f",
+  "id": "80556924-1fde-4069-b678-a553b1018726",
   "prevId": "7ea7969e-6b0a-4816-95a6-09030e4da2ac",
   "tables": {
     "api_tokens": {
@@ -498,6 +498,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'api'"
         }
       },
       "indexes": {

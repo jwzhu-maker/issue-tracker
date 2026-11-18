@@ -107,8 +107,9 @@ for(const isAPI of [true,false]){
     const data=await response.json(),cookie=response.headers.get('Set-Cookie');
     assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','locale','name','pending','role','workspace']);
     assert.equal(data.user.locale,null);
-    const [hashed,expires]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
+    const [hashed,expires,kind]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
     assert.ok(expires>=before+duration && expires<=Date.now()+duration);
+    assert.equal(kind,isAPI?'api':'browser');
     if(isAPI){assert.equal(cookie,null);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
     else{
       assert.match(cookie,/^it_session_mobile=([a-f0-9]{64}); Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800$/);
@@ -129,6 +130,7 @@ test('named API access tokens are created only from a browser session and store 
   assert.equal(body.id,createdId);assert.equal(body.name,'Release assistant');assert.equal(body.access_token.length,64);
   assert.ok(body.expires>=body.created+30*86400000-10 && body.expires<=body.created+30*86400000+10);
   const insert=calls.find(call=>call.query?.startsWith('INSERT INTO api_tokens'));
+  assert.match(insert.query,/kind='browser'/);
   assert.deepEqual(insert.args.slice(0,2),[user.id,'Release assistant']);
   assert.equal(insert.args[2],digest(body.access_token));assert.notEqual(insert.args[2],body.access_token);
   assert.equal(insert.args.at(-1),20);
