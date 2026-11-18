@@ -5,19 +5,28 @@ import {ic,brand,artwork} from './visuals.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-const slug=s=>s.toLowerCase().replaceAll(' ','-'), code=id=>'UAT-'+String(id).padStart(3,'0');
+const workspaceCode = new URLSearchParams(location.search).get('workspace')?.trim().toLowerCase() || 'uat';
+let workspaceName = workspaceCode === 'uat' ? 'UAT workspace' : workspaceCode;
+let projects = [];
+const owner = () => me?.role === 'admin' && me.workspace === 'uat';
+function workspaceUrl(path, code = workspaceCode) {
+  const url = new URL(path, location.origin);
+  url.searchParams.set('workspace', code);
+  return url.pathname + url.search;
+}
+const slug=s=>s.toLowerCase().replaceAll(' ','-'), code=id=>workspaceCode.toUpperCase()+'-'+ String(id).padStart(3,'0');
 const date=(t,options={month:'short',day:'numeric'})=>new Date(t).toLocaleDateString('en-US',options);
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['users','User management','users'],['api','API access','code']];
-let me=null,{issues,events}=sample(),page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
+let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
-async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{...(!(options.body instanceof FormData)&&options.body?{'Content-Type':'application/json'}:{}),...options.headers}});const b=await r.json();if(!r.ok)throw new Error(b.error||'Request failed.');return b;}
+async function api(path,options={}){const r=await fetch(workspaceUrl('/api/v2/'+path),{...options,headers:{...(!(options.body instanceof FormData)&&options.body?{'Content-Type':'application/json'}:{}),...options.headers}});const b=await r.json();if(!r.ok)throw new Error(b.error||'Request failed.');return b;}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
-async function refresh(){const session=await api('session');me=session.user;if(me){[issues,events]=await Promise.all([api('issues'),api('activity')]);}else{({issues,events}=sample());}sessionError='';}
+async function refresh(){const session=await api('session');if(session.user && (session.user.workspace || 'uat') !== workspaceCode)throw Error('Workspace mismatch.');me=session.user;workspaceName=session.workspace?.name || (workspaceCode==='uat'?'UAT workspace':workspaceCode);if(me){[issues,events]=await Promise.all([api('issues'),api('activity')]);}else{({issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]});}sessionError='';}
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small>'+issues.length+'</small>':''}</button>`;}
-function render(){const name=navs.find(n=>n[0]===page)?.[1]||'Overview';
-root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div><div class="space"><span class="space-logo">U</span><div><b>UAT workspace</b><small>${me?'Testing workspace':'Sample workspace'}</small></div></div><p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b>${esc(me?.name||'Guest user')}</b><small>${me?esc(me.role):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():issueView()}</main></div></div><dialog id="modal"></dialog><div class="toast" role="status"></div>`;}
+function render(){const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Workspaces':'Overview');
+root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div><div class="space"><span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><div><b>${esc(workspaceName)}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></div></div><p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Workspaces','layers'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b>${esc(me?.name||'Guest user')}</b><small>${me?esc(me.role):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div><dialog id="modal"></dialog><div class="toast" role="status"></div>`;}
 function metrics(){const total=issues.length,open=issues.filter(i=>['New','Open'].includes(i.status)).length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues'],['Open issues',open,'circle','#5d81c4','#eaf0fb','New and open'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><strong>${n}</strong><small>${note}</small></div>`).join('')}</div>`;}
@@ -33,8 +42,8 @@ const status=s=>`<span class="pill ${slug(s)}"><i></i>${esc(s)}</span>`;
 function table(rows){return rows.length?`<div class="table-scroll"><table><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${code(i.id)}</small><b>${esc(i.title)}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${slug(i.priority)}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td class="muted">${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
 function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Review and track issues across the testing workspace.'}</p></div>${action('new','Report issue','primary','plus')}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}</select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select></div><div id="results">${results()}</div></section>`;}
 function results(){return table(issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id)&&(!filter||i.status===filter)&&(!priority||i.priority===priority)&&[i.title,code(i.id),i.area,i.reporter].some(s=>s.toLowerCase().includes(q.toLowerCase()))));}
-function usersView(){return `<div class="page-heading"><div><h1>User management</h1><p>Manage reporter accounts and workspace access.</p></div><div class="actions">${action('export-stats','Export statistics','outline','download')}${action('add-member','Add user','primary','plus')}</div></div>${storagePanel(storageUsage)}<section class="panel table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>${members.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${u.blocked?'Blocked':'Active'}</td><td>${u.id===me?.id?'':action('block-'+u.id,u.blocked?'Unblock':'Block','outline')}</td></tr>`).join('')}</tbody></table></section>`;}
-function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use a reporter account for your agent. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST /api/login</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
+function usersView(){return `<div class="page-heading"><div><h1>User management</h1><p>Approve access and manage reporters for ${esc(workspaceName)}. <a href="${esc(workspaceUrl('/login'))}">Reporter sign-in link</a></p></div><div class="actions">${action('export-stats','Export statistics','outline','download')}${action('add-member','Add user','primary','plus')}</div></div>${storagePanel(storageUsage)}<section class="panel table-scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>${members.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${u.blocked?'Blocked':u.pending?'Pending approval':'Active'}</td><td>${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline'):''} ${u.id===me?.id?'':action('block-'+u.id,u.blocked?'Unblock':'Block','outline')}</td></tr>`).join('')}</tbody></table></section>`;}
+function apiView(){return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><section class="panel docs"><h2>Authenticate your tool</h2><p>Use an approved reporter account for ${esc(workspaceName)}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><h2>Track and update issues</h2><p>Send <code>Authorization: Bearer &lt;access_token&gt;</code> with each request. Read the issue before updating its status. The version field protects changes made by another tester.</p><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre></section>`;}
 
 
 let destination=null,detail=null,busy=false;
@@ -43,15 +52,42 @@ function toast(msg){const el=document.querySelector('.toast');el.textContent=msg
 const inp=(label,name,type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
 const err='<p class="form-error" role="alert" hidden></p>';
 function auth(mode='login'){const admin=mode==='admin'||mode==='setup',signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Create reporter account'):admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro">${setup?'Use your private setup key to create the first administrator.':signup?'Create an account to report issues and follow testing progress.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp('Password','password','password',creating?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${creating?'Create account':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?action(setup?'admin':'setup',setup?'Back to sign in':'First-time administrator setup','text-btn'):action(signup?'login':'register',signup?'Already have an account? Sign in':'Create reporter account','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Request reporter access'):admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b>${esc(workspaceName)}</b><br>${setup?'Use your private setup key to create the first administrator.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp('Password','password','password',creating?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?action(setup?'admin':'setup',setup?'Back to sign in':'First-time administrator setup','text-btn'):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}</div></form>`);}
+function workspacesView() {
+  const all = [{code:'uat',name:'UAT workspace'}, ...projects];
+  return `<div class="page-heading"><div><h1>Workspaces</h1><p>Create a project and share its sign-in link with its team.</p></div>
+    ${action('create-workspace','Create workspace','primary','plus')}</div>
+    <section class="panel table-scroll"><table><thead><tr><th>Project</th><th>Code</th><th>Sign-in links</th></tr></thead>
+    <tbody>${all.map(project => `<tr><td>${esc(project.name)}</td><td>${esc(project.code)}</td>
+      <td><a href="${esc(workspaceUrl('/login', project.code))}">Reporter</a> ·
+      <a href="${esc(workspaceUrl('/admin', project.code))}">Administrator</a></td></tr>`).join('')}</tbody></table></section>`;
+}
+function createWorkspaceForm() {
+  modal('Create workspace', `<form data-form="create-workspace">
+    ${inp('Project name','name','text','maxlength="80"')}
+    ${inp('Workspace code','code','text','maxlength="32" pattern="[a-z][a-z0-9]*(-[a-z0-9]+)*" placeholder="mobile-app"')}
+    <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>
+    <h3>Project administrator</h3>
+    ${inp('Administrator name','adminName','text','maxlength="60"')}
+    ${inp('Administrator email','adminEmail','email','maxlength="254"')}
+    ${inp('Administrator password','adminPassword','password','minlength="10" maxlength="256" autocomplete="new-password"')}
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Create workspace</button></div></form>`);
+}
 function newIssue(){if(!me){destination='new';auth();return;}
 modal('Report an issue',`<form data-form="new">${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}<label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label><div class="form-grid">${inp('Module','area','text','maxlength="60" value="General"')}<label>Priority<select name="priority">${['Low','Medium','High'].map(s=>option(s,'Medium')).join('')}</select></label></div>${attachmentField}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${ic('plus',16)}Report issue</button></div></form>`);
 enableAttachments(document.querySelector('form[data-form="new"]'));}
-function historyEntry(event) {
-  const message = event.version === 1 ? 'reported the issue' : 'set status to ' + esc(event.status);
+function attachmentView(file) {
+  const url=esc(workspaceUrl('/api/v2/files/'+file.id)), name=esc(file.name);
+  if(file.type.startsWith('image/')) return `<a href="${url}" target="_blank" rel="noopener"><img alt="${name}" src="${url}" loading="lazy"><span>${name}</span></a>`;
+  if(file.type.startsWith('video/')) return `<div><video controls preload="none" src="${url}"></video><small>${name}</small></div>`;
+  return `<a href="${url}" download>${name}</a>`;
+}
+function historyEntry(event,files) {
+  const message = event.kind === 'evidence' ? 'added resolution evidence' : event.version === 1 ? 'reported the issue' : 'set status to ' + esc(event.status);
+  const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
   return `<div><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
-    <span><b>${esc(event.actor)}</b> ${message}${note}</span><small>${date(event.created)}</small></div>`;
+    <span><b>${esc(event.actor)}</b> ${message}${note}${evidenceCount ? `<small> · ${evidenceCount} ${evidenceCount===1?'attachment':'attachments'}</small>` : ''}</span><small>${date(event.created)}</small></div>`;
 }
 function statusForm(currentStatus) {
   return `<form data-form="update">
@@ -59,15 +95,20 @@ function statusForm(currentStatus) {
     <div data-fix-comment hidden><label>Fix comment (required)
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
+    <div data-evidence ${['Fixed','Closed'].includes(currentStatus)?'':'hidden'}>${attachmentField}</div>
     ${err}<button class="primary">Save status</button>
   </form>`;
 }
 async function openIssue(id){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=detail;
-modal(code(i.id),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${slug(i.priority)}"><i></i>${i.priority} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Module</small>${esc(i.area)}</div><div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(f=>f.type.startsWith('image')?`<a href="/api/files/${f.id}" target="_blank" rel="noopener"><img alt="${esc(f.name)}" src="/api/files/${f.id}" loading="lazy"><span>${esc(f.name)}</span></a>`:`<div><video controls preload="none" src="/api/files/${f.id}"></video><small>${esc(f.name)}</small></div>`).join('')+'</div>':''}<h4>Activity history</h4><div class="history">${i.history.map(historyEntry).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`);}
-async function navigate(target){if(target==='users'&&me?.role!=='admin'){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);page=target;q='';filter='';priority='';render();updateEstimate(storageUsage);window.scrollTo(0,0);}
+modal(esc(code(i.id))+' · '+esc(workspaceName),`<div class="details"><h3>${esc(i.title)}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${slug(i.priority)}"><i></i>${i.priority} priority</span></div><p class="body-copy">${esc(i.description)}</p><div class="properties"><div><small>Reporter</small>${esc(i.reporter)}</div><div><small>Module</small>${esc(i.area)}</div><div><small>Reported</small>${date(i.created)}</div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}<h4>Activity history</h4><div class="history">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`);
+if(me)enableAttachments(document.querySelector('form[data-form="update"]'));}
+async function navigate(target){if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&me?.role!=='admin'){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);page=target;q='';filter='';priority='';render();updateEstimate(storageUsage);window.scrollTo(0,0);}
 async function click(a){if(a.startsWith('nav-'))return navigate(a.slice(4));
 if(a.startsWith('filter-')){await navigate('issues');filter=states[Number(a.slice(7))];render();return;}
 if(a.startsWith('issue-'))return openIssue(Number(a.slice(6)));
+if(a==='create-workspace'&&owner())return createWorkspaceForm();
+if(a==='switch-workspace')return modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);
+if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');await navigate('users');toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p>${esc(u.name)} ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup'].includes(a))return auth(a);
 if(a==='dismiss'){document.querySelector('dialog').close();destination=null;return;}
@@ -95,6 +136,7 @@ root.addEventListener('change', e => {
   if (!e.target.matches('form[data-form="update"] select[name="status"]')) return;
   const fixing = e.target.value === 'Fixed' && detail.status !== 'Fixed';
   const form = e.target.form;
+  form.querySelector('[data-evidence]').hidden = !['Fixed','Closed'].includes(e.target.value);
   form.querySelector('[data-fix-comment]').hidden = !fixing;
   form.elements.comment.disabled = !fixing;
   form.elements.comment.required = fixing;
@@ -102,8 +144,17 @@ root.addEventListener('change', e => {
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);render();}if(e.target.id==='status-filter'||e.target.id==='priority-filter'){if(e.target.id==='status-filter')filter=e.target.value;else priority=e.target.value;document.getElementById('results').innerHTML=results();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
- if(['login','register','admin','setup'].includes(mode)){
-   await send(mode==='setup'?'admin/setup':mode==='register'?'register':'login',{...b,admin:mode==='admin'});await refresh();const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');destination=null;await navigate(next==='new'?'overview':next);if(next==='new')newIssue();else toast('Signed in');
+ if(mode==='register'){
+   await send('register',b);auth('login');document.querySelector('.form-intro').textContent='Request received. Your workspace administrator must approve access before you can sign in.';
+ }else if(['login','admin','setup'].includes(mode)){
+   await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});await refresh();const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');destination=null;await navigate(next==='new'?'overview':next);if(next==='new')newIssue();else toast('Signed in');
+ }else if(mode==='create-workspace'){
+   await send('workspaces',{name:b.name,code:b.code,admin:{name:b.adminName,email:b.adminEmail,password:b.adminPassword}});
+   await navigate('workspaces');toast('Workspace created');
+ }else if(mode==='switch-workspace'){
+   const code=b.code.trim().toLowerCase();
+   if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code))throw Error('Enter a valid workspace code.');
+   location.assign(workspaceUrl('/login',code));
  }else if(mode==='new'){
   const issue = await api('issues', {method:'POST', body:data});
   issues.unshift(issue);
@@ -116,11 +167,14 @@ try{
     update.comment = b.comment?.trim();
     if (!update.comment) throw Error('Explain how the issue was fixed or what caused it.');
   }
-  await send('issues/'+detail.id, update, 'PATCH');
+  if (data.has('files')) {
+    data.set('version', String(detail.version));
+    await api('issues/'+detail.id,{method:'PATCH',body:data});
+  } else await send('issues/'+detail.id, update, 'PATCH');
   await refresh();render();await openIssue(detail.id);toast('Status saved');
  }
  else if(mode==='add-member'){await send('users',b);await navigate('users');toast('Reporter created');}
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');await navigate('users');toast('Account access updated');}
 }catch(error){const el=form.querySelector('.form-error');el.hidden=false;el.textContent=error.message;}finally{busy=false;submit.disabled=false;}});
-async function boot(){try{await refresh();}catch(e){sessionError='Workspace connection unavailable. Showing sample data.';}render();if(location.pathname==='/admin'){await navigate('users');}else if(location.pathname==='/login'){auth();}}
+async function boot(){try{await refresh();}catch(e){sessionError='Workspace connection unavailable. Showing sample data.';}render();if(location.pathname==='/admin'){await navigate('users');}else if(location.pathname==='/login'||(!me&&workspaceCode!=='uat')){auth();}}
 boot();

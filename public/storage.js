@@ -4,7 +4,7 @@ const credits = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 export function storageEstimate(usage, requests, allowance, unitPrice) {
   if (usage.databaseBytes === null || [requests, allowance, unitPrice].some(n => !Number.isFinite(n) || n < 0)) return null;
   const storage = 25 + usage.databaseBytes / gibibyte * 150 +
-    (usage.imageBytes + usage.videoBytes) / gibibyte * 3.75;
+    (usage.imageBytes + usage.videoBytes + (usage.otherBytes || 0)) / gibibyte * 3.75;
   const total = storage + requests / 100000 * 16;
   const overage = Math.max(0, total - allowance);
   return { storage, total, overage, dollars: overage * unitPrice };
@@ -21,15 +21,16 @@ function size(bytes) {
 export function storagePanel(usage) {
   if (!usage) return '<section class="panel storage"><h2>Storage summary</h2><p>Usage could not be loaded.</p><button class="outline" data-action="nav-users">Retry</button></section>';
   const cards = [
-    ['Database', usage.databaseBytes, 'D1 allocated space'],
+    ['Database', usage.databaseBytes, 'Estimated workspace row data'],
     ['Screenshots and images', usage.imageBytes, usage.imageCount + ' files'],
-    ['Videos', usage.videoBytes, usage.videoCount + ' files']
+    ['Videos', usage.videoBytes, usage.videoCount + ' files'],
+    ['Other files', usage.otherBytes || 0, (usage.otherCount || 0) + ' files']
   ];
   const freePeriod = Date.parse(usage.measuredAt) < Date.UTC(2027, 0, 1);
   return `<section class="panel storage" aria-labelledby="storage-title">
     <div class="storage-heading"><h2 id="storage-title">Storage summary</h2>
     <button type="button" class="outline" data-action="nav-users">Refresh usage</button></div>
-    <p>Recorded attachments and database space as of ${new Date(usage.measuredAt).toLocaleString()}.</p>
+    <p>Workspace attachment sizes and estimated database usage as of ${new Date(usage.measuredAt).toLocaleString()}.</p>
     <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${name}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
     <h3>Monthly hosting estimate</h3>
     ${freePeriod ? '<p class="free-period">Current Sites hosting charge: <b>US$0 through December 31, 2026.</b></p>' : ''}
@@ -41,7 +42,7 @@ export function storagePanel(usage) {
     </div>
     <output id="storage-estimate" aria-live="polite"></output>
     <details><summary>Rates and assumptions</summary>
-      <p>25 base credits + 150 per GiB-month of database space + 3.75 per GiB-month of files + 16 per 100,000 requests. The shared monthly allowances are 125 credits for Plus, 375 for Pro and 125 per Business seat. Enterprise terms vary. This forecast excludes subscription fees, taxes, custom domains and Vercel charges.</p>
+      <p>25 base credits + 150 per GiB-month of database space + 3.75 per GiB-month of files + 16 per 100,000 requests. The database estimate excludes shared indexes and database overhead. The base fee is shared across projects and should be counted once for the entire site. The shared monthly allowances are 125 credits for Plus, 375 for Pro and 125 per Business seat. Enterprise terms vary. This forecast excludes subscription fees, taxes, custom domains and Vercel charges.</p>
       <a href="https://learn.chatgpt.com/docs/sites#pricing" target="_blank" rel="noopener noreferrer">OpenAI Sites pricing</a></details>
     </section>`;
 }
