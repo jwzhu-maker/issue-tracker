@@ -7,3 +7,17 @@
 .mobilebrand,.mobile-report{display:none}@media(max-width:760px){.crumb .desktop-crumb,.crumb>strong,.crumb>.icon{display:none}.mobilebrand,.mobile-report{display:inline-flex;align-items:center}.mobilebrand{gap:5px;font-size:14px;font-weight:700;color:#493652;letter-spacing:-.6px}.mobilebrand .brandmark{width:20px;height:24px}.mobile-report{font-size:11px;padding:7px 9px}.topright{gap:5px}.page-heading{flex-wrap:wrap}.hero-art{width:46%}.sidebar:not(.shown){visibility:hidden}}
 .storage{padding:20px;margin-bottom:18px}.storage h2,.storage h3{margin:0;font-size:17px}.storage h3{font-size:14px}.storage-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.storage p,.storage small,.storage details,.storage label{font-size:12px;line-height:1.6;color:var(--muted)}.storage-cards,.storage-inputs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.storage-cards{margin:15px 0 22px}.storage-cards>div{border:1px solid var(--line);background:#faf8fc;border-radius:8px;padding:12px}.storage-cards h3{color:#62536d;font-weight:550;font-size:12px}.storage-cards strong,.storage-cards small{display:block}.storage-cards strong{font-size:22px;margin:4px 0}.storage-inputs input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin-top:4px}.storage output{display:block;font-size:13px;line-height:1.6;color:#5d3871;background:#f4eff8;padding:12px;border-radius:6px;margin:12px 0}.storage details a{color:var(--purple)}.storage summary{cursor:pointer}@media(max-width:600px){.storage-inputs,.storage-cards{grid-template-columns:1fr}.storage-cards{gap:6px}.storage-cards>div{display:flex;align-items:center;justify-content:space-between;gap:8px}.storage-cards strong{font-size:16px}}
 .history .fix-note{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.history>div>span{min-width:0}
+.attachments { border: 0; min-width: 0; margin: 0; padding: 0; }
+.attachments legend { padding: 0; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
+.attachments legend small { color: var(--muted); font-weight: 400; }
+.attachments .attachment-drop { position: relative; padding: 20px 12px; margin: 0; text-align: center; border: 1px dashed #bcaac9; border-radius: 6px; background: #faf7fc; cursor: pointer; }
+.attachment-drop strong { color: var(--purple); text-decoration: underline; }
+.attachments .attachment-drop:is(:hover, .dragging, :focus-within) { background: #f1e8f8; border-color: var(--purple); }
+.attachment-drop.dragging, .attachment-drop:focus-within { outline: 2px solid var(--purple); outline-offset: 1px; }
+.attachments .attachment-drop input, .attachment-count { position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.attachments .help { margin: 8px 0 0; }
+.attachment-list { list-style: none; margin: 0; padding: 0; }
+.attachment-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.attachment-list li span, .attachment-error { overflow-wrap: anywhere; }
+.attachment-error { color: #923e3e; font-size: 12px; margin: 6px 0; }
+.attachment-error:empty { margin: 0; }

@@ -1,4 +1,5 @@
 import {storagePanel, updateEstimate} from './storage.js';
+import {attachmentField, enableAttachments} from './attachments.js';
 let storageUsage = null;
 import {ic,brand,artwork} from './visuals.js';
 import {sample,states,colors} from './sample.js';
@@ -42,9 +43,10 @@ function toast(msg){const el=document.querySelector('.toast');el.textContent=msg
 const inp=(label,name,type='text',attrs='')=>`<label>${label}<input name="${name}" type="${type}" required ${attrs}></label>`;
 const err='<p class="form-error" role="alert" hidden></p>';
 function auth(mode='login'){const admin=mode==='admin'||mode==='setup',signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Create reporter account'):admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro">${setup?'Use your private setup key to create the first administrator.':signup?'Create an account to report issues and follow testing progress.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp('Password','password','password',creating?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button class="primary large">${creating?'Create account':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?action(setup?'admin':'setup',setup?'Back to sign in':'First-time administrator setup','text-btn'):action(signup?'login':'register',signup?'Already have an account? Sign in':'Create reporter account','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Create reporter account'):admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro">${setup?'Use your private setup key to create the first administrator.':signup?'Create an account to report issues and follow testing progress.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp('Password','password','password',creating?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${creating?'Create account':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?action(setup?'admin':'setup',setup?'Back to sign in':'First-time administrator setup','text-btn'):action(signup?'login':'register',signup?'Already have an account? Sign in':'Create reporter account','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}</div></form>`);}
 function newIssue(){if(!me){destination='new';auth();return;}
-modal('Report an issue',`<form data-form="new">${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}<label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label><div class="form-grid">${inp('Module','area','text','maxlength="60" value="General"')}<label>Priority<select name="priority">${['Low','Medium','High'].map(s=>option(s,'Medium')).join('')}</select></label></div><label>Attachments <small>Optional</small><input type="file" name="files" multiple accept="image/png,image/jpeg,image/webp,video/mp4,video/webm"></label><p class="help">Up to 10 files, 24 MB combined. Images up to 5 MB each. MP4 or WebM videos up to 20 MB each.</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${ic('plus',16)}Report issue</button></div></form>`);}
+modal('Report an issue',`<form data-form="new">${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}<label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label><div class="form-grid">${inp('Module','area','text','maxlength="60" value="General"')}<label>Priority<select name="priority">${['Low','Medium','High'].map(s=>option(s,'Medium')).join('')}</select></label></div>${attachmentField}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${ic('plus',16)}Report issue</button></div></form>`);
+enableAttachments(document.querySelector('form[data-form="new"]'));}
 function historyEntry(event) {
   const message = event.version === 1 ? 'reported the issue' : 'set status to ' + esc(event.status);
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
@@ -80,6 +82,14 @@ if(a==='export-stats'){
 }
 if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}${err}<button class="primary">Create account</button></form>`);}
 root.addEventListener('click',async e=>{const btn=e.target.closest('[data-action]');if(!btn||busy)return;try{await click(btn.dataset.action);}catch(error){toast(error.message);}});
+root.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+  const form = event.target.form;
+  if (!event.target.matches('input[name="identity"], input[name="password"]') ||
+      !form?.matches('[data-form="login"], [data-form="admin"]')) return;
+  event.preventDefault();
+  if (!event.repeat && !busy) form.requestSubmit(form.querySelector('button[type="submit"]'));
+});
 root.addEventListener('input',e=>{if(e.target.id.startsWith('storage-')) updateEstimate(storageUsage);if(e.target.id==='query'){q=e.target.value;document.getElementById('results').innerHTML=results();}});
 root.addEventListener('change', e => {
   if (!e.target.matches('form[data-form="update"] select[name="status"]')) return;
@@ -95,7 +105,6 @@ try{
  if(['login','register','admin','setup'].includes(mode)){
    await send(mode==='setup'?'admin/setup':mode==='register'?'register':'login',{...b,admin:mode==='admin'});await refresh();const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');destination=null;await navigate(next==='new'?'overview':next);if(next==='new')newIssue();else toast('Signed in');
  }else if(mode==='new'){
-  const files=data.getAll('files').filter(f=>f.size);if(files.length>10||files.reduce((n,f)=>n+f.size,0)>24*1024*1024)throw Error('Choose up to 10 files within 24 MB total.');
   const issue = await api('issues', {method:'POST', body:data});
   issues.unshift(issue);
   events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
