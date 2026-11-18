@@ -133,14 +133,58 @@ test('user administration rejects invalid state, self-blocking, and a request th
   const update=(id,body)=>request('users/'+id,{method:'PATCH',body});
   assert.equal((await update(8,{blocked:'yes'})).status,400);
   assert.equal((await update(user.id,{blocked:true})).status,400);
+  assert.equal((await update(user.id,{password:'replacement-password'})).status,400);
   assert.equal((await update(8,{approve:true})).status,404);
   assert.ok(!calls.some(c=>c.kind==='batch'));
+});
+
+test('project administrators reset member passwords with a fresh hash and revoke every target session',async()=>{
+  const replacement=' replacement password ';
+  const {request,calls}=handler();
+  const response=await request('users/8',{method:'PATCH',body:{password:replacement}});
+  assert.equal(response.status,200);
+  const [update,revoke]=calls.find(c=>c.kind==='batch').commands;
+  assert.match(update.query,/UPDATE users SET password=\?,salt=\? WHERE id=\? AND workspace=\? AND role IN \('reporter','admin'\).*EXISTS \(SELECT 1 FROM sessions/s);
+  assert.match(update.query,/actor\.role='admin'/);
+  const [hash,salt,id,workspace,sessionKey,actorId,,actorWorkspace]=update.args;
+  assert.equal(salt.startsWith('v2:'),true);
+  assert.equal(hash,pbkdf2Sync(replacement,salt,100000,32,'sha256').toString('hex'));
+  assert.deepEqual([id,workspace],['8','mobile']);
+  assert.deepEqual([sessionKey,actorId,actorWorkspace],[digest(token),user.id,'mobile']);
+  assert.match(revoke.query,/DELETE FROM sessions WHERE user_id=\? AND changes\(\)=1/);
+  assert.deepEqual(revoke.args,['8']);
+});
+
+test('a password reset stops when the caller session is revoked before the guarded write',async()=>{
+  const {request,calls}=handler({batch:commands=>commands.map(()=>({meta:{changes:0}}))});
+  const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
+  assert.equal(response.status,409);
+  assert.match((await response.json()).error,/access changed/i);
+  const [update,revoke]=calls.find(c=>c.kind==='batch').commands;
+  assert.match(update.query,/EXISTS \(SELECT 1 FROM sessions/);
+  assert.match(revoke.query,/changes\(\)=1/);
+  assert.ok(calls.some(c=>c.kind==='first' && c.query.startsWith('SELECT 1 FROM sessions s JOIN users actor')));
+});
+
+test('a delegated UAT administrator cannot reset the site owner, while the owner reset covers every UAT role',async()=>{
+  const delegated={...user,workspace:'uat',role:'project-admin'};
+  const denied=handler({session:delegated,
+    read:query=>query.startsWith('SELECT 1 FROM sessions s JOIN users actor')?{present:1}:undefined,
+    batch:commands=>commands.map(()=>({meta:{changes:0}}))});
+  assert.equal((await denied.request('users/9',{method:'PATCH',body:{password:'replacement-password'}})).status,404);
+  const delegatedUpdate=denied.calls.find(c=>c.kind==='batch').commands[0];
+  assert.match(delegatedUpdate.query,/role IN \('reporter','project-admin','sub-admin'\)/);
+
+  const owner=handler({session:{...user,workspace:'uat'}});
+  assert.equal((await owner.request('users/9',{method:'PATCH',body:{password:'replacement-password'}})).status,200);
+  assert.match(owner.calls.find(c=>c.kind==='batch').commands[0].query,/AND 1=1 AND EXISTS/);
 });
 
 test('ordinary users cannot export statistics, manage users, or see storage totals',async()=>{
   const {request,calls}=handler({session:{...user,role:'reporter'}});
   for(const path of ['statistics','users','admin/storage','workspaces/mobile/admins'])
     assert.equal((await request(path)).status,403);
+  assert.equal((await request('users/8',{method:'PATCH',body:{password:'replacement-password'}})).status,403);
   assert.ok(calls.every(c=>c.kind==='first'));
 });
 
