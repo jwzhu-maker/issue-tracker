@@ -57,6 +57,13 @@
       "when": 1795017193012,
       "tag": "0007_issue_due_by",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795027382371,
+      "tag": "0008_api_access_tokens",
+      "breakpoints": true
     }
   ]
 }
