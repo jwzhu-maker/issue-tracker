@@ -1,4 +1,4 @@
-import {projectAdminLimit} from '../public/project-admins.js';
+import {isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {statisticsDownload} from './statistics-export.mjs';
 
 export const statuses = ['Open','In progress','Fixed','Closed'];
@@ -43,7 +43,7 @@ async function readJSON(req) {
   catch(e){if(e.status) throw e;fail(400,'Enter valid JSON.');}
 }
 const defaultWorkspace = 'uat';
-const projectAdminCount = "(SELECT COUNT(*) FROM users WHERE workspace=? AND role='admin')";
+const projectAdminCount = "(SELECT COUNT(*) FROM users WHERE workspace=? AND role IN ('admin','sub-admin'))";
 const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role='admin')";
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
 const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:u.role,workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending)});
@@ -104,7 +104,7 @@ async function handle(req,env) {
   const user=key?await sql('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0',key,now).first():null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
   const scope=user?.workspace||selected;
-  const admin=()=>{if(user?.role!=='admin') fail(403,'Administrator access required.');};
+  const admin=()=>{if(!isWorkspaceAdmin(user)) fail(403,'Administrator access required.');};
   const cookie='; Path=/; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
   async function limit(scopeKey, maximum, duration, cost = 1) {
     const bucket = await digest(scopeKey);
@@ -142,7 +142,7 @@ async function handle(req,env) {
       const accountKey=u?'user:'+u.id:'identity:'+selected+':'+identity.toLowerCase();
       const accountLimit = await limit('auth-account:'+accountKey,20,600000);
       const hash=await passwordHash(pw,u?.salt||'invalid-account');
-      if(!u||hash!==u.password||u.blocked||(b.admin&&u.role!=='admin')) fail(401,'Check your credentials and workspace access.');
+      if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) fail(401,'Check your credentials and workspace access.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
       await sql('DELETE FROM attempts WHERE bucket=?',accountLimit.bucket).run();
       return session(u,b.api===true);
@@ -193,10 +193,19 @@ async function handle(req,env) {
     if(!result[0].meta.changes) fail(409,'Your account changed. Sign in again.');
     return json({ok:true},200,clearCookie);
   }
+  async function returnToReporter(id, project) {
+    const role = project === defaultWorkspace ? 'sub-admin' : 'admin';
+    const [changed] = await db.batch([
+      sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND role=? AND id != ${firstProjectAdmin}`,
+        id, project, role, project),
+      sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
+    ]);
+    if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
+    return json({ok:true});
+  }
   const projectAdmins=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/admins(?:\/(\d+))?$/);
   if(projectAdmins){
-    admin();
-    if(scope!==defaultWorkspace) fail(403,'Site owner access required.');
+    if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     const [,project,id]=projectAdmins;
     if(project===defaultWorkspace) fail(404,'Project not found.');
     if(!await sql('SELECT 1 FROM workspaces WHERE code=?',project).first()) fail(404,'Project not found.');
@@ -205,14 +214,7 @@ async function handle(req,env) {
     if(id && method==='PATCH'){
       const b=await readJSON(req);
       const target="id=? AND workspace=? AND role='admin'";
-      if (b.role === 'reporter') {
-        const [changed] = await db.batch([
-          sql(`UPDATE users SET role='reporter' WHERE ${target} AND id != ${firstProjectAdmin}`, id, project, project),
-          sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
-        ]);
-        if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
-        return json({ok:true});
-      }
+      if (b.role === 'reporter') return returnToReporter(id, project);
       let update;
       if(typeof b.blocked==='boolean'){
         update=sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),id,project);
@@ -228,8 +230,7 @@ async function handle(req,env) {
     }
   }
   if(p==='/api/workspaces'){
-    admin();
-    if(scope!==defaultWorkspace) fail(403,'Site owner access required.');
+    if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     if(method==='GET') return json((await sql('SELECT code,name FROM workspaces ORDER BY name').all()).results);
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=field(b.name,'workspace name',80);
@@ -288,23 +289,22 @@ async function handle(req,env) {
   const promotion = p.match(/^\/api\/users\/(\d+)\/promote$/);
   if (promotion && method === 'POST') {
     admin();
-    if (scope === defaultWorkspace) fail(403,'Site owner access cannot be assigned here.');
     const first = await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first();
     if (first.id !== user.id) fail(403,'Only the first project administrator can promote reporters.');
     const id = promotion[1];
     // Evaluate eligibility and capacity in the write so simultaneous requests share the cap.
     const [changed] = await db.batch([
-      sql(`UPDATE users SET role='admin' WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0
+      sql(`UPDATE users SET role=? WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0
         AND ${projectAdminCount} < ?
         AND EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>?)`,
-        id, scope, scope, projectAdminLimit, key, user.id, now),
+        scope === defaultWorkspace ? 'sub-admin' : 'admin', id, scope, scope, projectAdminLimit, key, user.id, now),
       sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
     ]);
     if (!changed.meta.changes) {
       const target = await sql('SELECT role,blocked,pending FROM users WHERE id=? AND workspace=?',id,scope).first();
       if (!target) fail(404,'Reporter not found in this project.');
       if (target.blocked || target.pending) fail(409,'Choose an approved, active reporter.');
-      if (target.role !== 'admin') {
+      if (!isWorkspaceAdmin(target)) {
         const {count} = await sql(`SELECT ${projectAdminCount} AS count`,scope).first();
         fail(409, count >= projectAdminLimit ? adminLimitMessage : 'Your access changed. Sign in again.');
       }
@@ -313,6 +313,10 @@ async function handle(req,env) {
   }
   const member=p.match(/^\/api\/users\/(\d+)$/);
   if(member&&method==='PATCH'){admin();const b=await readJSON(req);
+    if(b.role==='reporter'){
+      if(!isSiteOwner(user)) fail(403,'Site owner access required.');
+      return returnToReporter(member[1],scope);
+    }
     if(b.approve===true){
       const r=await sql('UPDATE users SET pending=0 WHERE id=? AND workspace=? AND pending=1 AND blocked=0',member[1],scope).run();
       if(!r.meta.changes) fail(404,'Pending request not found.');return json({ok:true});
