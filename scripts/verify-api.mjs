@@ -449,7 +449,20 @@ try {
   const post=(path,body,token)=>call(path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
   const raced=await Promise.all([kim,ari].map(u=>post(promotePath(u.id),{},webAdmin)));
   assert.deepEqual(raced.map(r=>r.status).sort(),[200,409]);
+  const additional=raced[0].ok?kim:ari;
   const waiting=raced[0].ok?ari:kim;
+  const additionalSession=(await signInWeb(additional,true)).access_token;
+  const peerPassword='peer-'+password;
+  await json('PATCH','v2/users/'+additional.id,{password:peerPassword},webAdmin);
+  await json('GET','users',undefined,additionalSession,401);
+  await json('POST','login'+webParam,{identity:additional.email,password,api:true,admin:true},null,401);
+  await json('POST','login'+webParam,{identity:additional.email,password:peerPassword,api:true,admin:true});
+  const waitingSession=(await signInWeb(waiting)).access_token;
+  const memberPassword='member-'+password;
+  await json('PATCH','v2/users/'+waiting.id,{password:memberPassword},promoted);
+  await json('GET','issues',undefined,waitingSession,401);
+  await json('POST','login'+webParam,{identity:waiting.email,password,api:true},null,401);
+  await json('POST','login'+webParam,{identity:waiting.email,password:memberPassword,api:true});
   assert.equal((await json('GET',webDirectory,undefined,admin)).length,3);
   const extraAdmin={name:'Extra lead',email:'extra-lead@example.invalid',password};
   await json('POST',webDirectory,extraAdmin,admin,409);
@@ -488,6 +501,7 @@ try {
   await json('GET',webDirectory,undefined,delegated,403);
   await json('PATCH',webDirectory+'/'+firstWeb.id,{blocked:true},delegated,403);
   await json('GET','users?workspace=web',undefined,delegated,403);
+  await json('PATCH','users/'+uatOwner.id,{password:'forbidden-'+password},delegated,404);
   await json('POST',promotePath(created.id),{},delegated,403);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},delegated,403);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},admin,409);

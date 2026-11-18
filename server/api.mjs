@@ -487,6 +487,25 @@ async function handle(req,env) {
     return json({ok:true});
   }
   if(member&&method==='PATCH'){admin();const b=await readJSON(req);
+    if(Object.hasOwn(b,'password')){
+      const password=passwordInput(b.password,'new password');
+      if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+      if(Number(member[1])===user.id) fail(400,'Use Account security to change your own password.');
+      // A delegated UAT administrator may manage the project team, but the site owner's
+      // credentials remain under owner recovery and Account security. Other projects have
+      // no site-owner account, so their administrators can reset reporters and peers.
+      const manageableRoles=isSiteOwner(user) ? '1=1' : scope===defaultWorkspace
+        ? "role IN ('reporter','project-admin','sub-admin')"
+        : "role IN ('reporter','admin')";
+      const target=`id=? AND workspace=? AND ${manageableRoles}`;
+      const salt=passwordSalt(), hash=await passwordHash(password,salt);
+      const r=await db.batch([
+        sql('UPDATE users SET password=?,salt=? WHERE '+target,hash,salt,member[1],scope),
+        sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope),
+      ]);
+      if(!r[0].meta.changes) fail(404,'User not found.');
+      return json({ok:true});
+    }
     if(b.role==='reporter'){
       if(!isSiteOwner(user)) fail(403,'Site owner access required.');
       return returnToReporter(member[1],scope);

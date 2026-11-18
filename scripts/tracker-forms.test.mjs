@@ -419,6 +419,8 @@ test('UAT /admin shows the slots and role actions above storage for existing rep
   assert.equal(find('main section'),find('.member-list'));
   assert.match(find('.member-list').textContent,/1 of 3/);assert.match(find('.member-list').textContent,/Site owner/);
   assert.equal(find('[data-action="promote-2"]').textContent,'Make project-admin');assert.ok(find('[data-action="promote-16"]'));
+  assert.ok(find('[data-action="member-password-2"]'));assert.ok(find('[data-action="member-password-16"]'));
+  assert.equal(find('[data-action="member-password-15"]'),null);
   await action('promote-2');await submit();
   assert.match(find('.member-list').textContent,/2 of 3/);
   assert.equal(find('tbody tr td:nth-child(3)').textContent,'project-admin');
@@ -430,14 +432,28 @@ test('UAT /admin shows the slots and role actions above storage for existing rep
 
 test('a UAT project-admin can open User management and export statistics without seeing owner controls',async t=>{
   const delegated={...tester,id:2,role:'project-admin',workspace:'uat'};
-  const {find}=await app(t,'/admin',delegated,route=>route==='users'
-    ?[delegated,{id:9,role:'admin',name:'Owner'},{id:10,role:'reporter',name:'Reporter'}]:undefined);
+  const people=[delegated,{id:9,role:'admin',name:'Owner',email:'owner@example.invalid'},
+    {id:10,role:'reporter',name:'Reporter',email:'reporter@example.invalid'},
+    {id:11,role:'project-admin',name:'Peer admin',email:'peer@example.invalid'}];
+  const {find,action,submit,calls}=await app(t,'/admin',delegated,(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/10' && method==='PATCH')return {ok:true};
+  });
   assert.match(find('h1').textContent,/User management/);
   assert.equal(find('.profile small').textContent,'project-admin');
-  assert.match(find('.member-list').textContent,/2 of 3/);
+  assert.match(find('.member-list').textContent,/3 of 3/);
   assert.ok(find('[data-action="export-stats"]'));
   for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
     assert.equal(find(selector),null);
+  assert.equal(find('[data-action="member-password-2"]'),null);
+  assert.equal(find('[data-action="member-password-9"]'),null);
+  assert.ok(find('[data-action="member-password-10"]'));
+  assert.ok(find('[data-action="member-password-11"]'));
+  await action('member-password-10');
+  assert.match(find('dialog').textContent,/Reporter.*Mobile <QA>/);
+  find('[name=password]').value='new-reporter-password';await submit();
+  const reset=calls.find(c=>c.route==='users/10'&&c.method==='PATCH');
+  assert.deepEqual(JSON.parse(reset.body),{password:'new-reporter-password'});
 });
 
 test('an additional project admin cannot offer promotion when a slot remains',async t=>{
