@@ -1,7 +1,11 @@
 export const projectAdminLimit = 3;
 
+export function canonicalRole(role) {
+  return role === 'sub-admin' ? 'project-admin' : role;
+}
+
 export function isWorkspaceAdmin(user) {
-  return user?.role === 'admin' || user?.role === 'sub-admin';
+  return user?.role === 'admin' || canonicalRole(user?.role) === 'project-admin';
 }
 
 export function isSiteOwner(user) {
