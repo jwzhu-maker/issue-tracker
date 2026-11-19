@@ -6,7 +6,23 @@
   <meta name="referrer" content="same-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'">
   <title>Issue tracker</title>
-  <link rel="icon" href="/favicon.svg">
+  <meta name="description" content="Report bugs with screenshots and video, follow each fix from Open to Closed, and track testing progress in a separate workspace for every project.">
+  <meta name="application-name" content="Issue tracker">
+  <meta name="theme-color" content="#51305e">
+  <!-- Link previews in chat apps such as WhatsApp and Flight. The picture needs an absolute address,
+       so it names the production site, which also serves it when this page comes from Sites. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Issue tracker">
+  <meta property="og:title" content="Issue tracker · Report bugs and track every fix">
+  <meta property="og:description" content="Report bugs with screenshots and video, follow each fix from Open to Closed, and track testing progress in a separate workspace for every project.">
+  <meta property="og:image" content="https://issue-tracker-uat.vercel.app/social-preview.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Issue tracker: report bugs and track every fix">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/tracker.css">
 </head>
 <body><div id="tracker"></div><script type="module" src="/tracker.js"></script></body>
