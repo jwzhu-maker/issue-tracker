@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "aacc064c-91e5-45fc-8e17-a680728a260a",
+  "id": "5c229b6a-6d3d-4291-8474-e1be04d26d34",
   "prevId": "167125b9-0671-4d58-b9a0-896309f6bca2",
   "tables": {
     "api_tokens": {
@@ -569,13 +569,6 @@
           "autoincrement": false,
           "default": 0
         },
-        "verification_hash": {
-          "name": "verification_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "name": {
           "name": "name",
           "type": "text",
@@ -674,13 +667,12 @@
           "notNull": false,
           "autoincrement": false
         },
-        "require_reporter_verification": {
-          "name": "require_reporter_verification",
-          "type": "integer",
+        "deadline": {
+          "name": "deadline",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
+          "notNull": false,
+          "autoincrement": false
         },
         "storage_mib": {
           "name": "storage_mib",

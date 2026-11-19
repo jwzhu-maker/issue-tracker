@@ -372,17 +372,21 @@ test('statistics sum groups by both status and priority and retain empty categor
   assert.deepEqual(calls.find(c=>c.kind==='all').args,['mobile']);
 });
 
+function exportBatch(project, groups) {
+  return [{results:[{created:Date.now(),deadline:null,...project}]},{results:groups},{results:[{n:0}]},{results:[]}];
+}
+
 test('CSV quotes multiline project names and keeps formula-like names literal in Excel',async()=>{
   const project = {code:'mobile', name:'=QA, "東京"\r\nTeam'};
-  const {request}=handler({read:()=>project,rows:()=>[
+  const {request}=handler({batch:()=>exportBatch(project,[
     {status:'New',priority:'High',n:2},{status:'Open',priority:'High',n:3},
-  ]});
+  ])});
   const response=await request('statistics?format=csv');
   assert.equal(response.status,200);
   const csv=await response.text();
   assert.ok(csv.includes(`"mobile","'=QA, ""東京""\r\nTeam",`));
-  assert.ok(csv.includes('"Open","High",5\r\n'));
-  assert.ok(csv.includes('"Closed","Low",0\r\n'));
+  assert.ok(csv.includes('"Open","High",5,'));
+  assert.ok(csv.includes('"Closed","Low",0,'));
 });
 
 test('issue listing checks the status filter before querying and binds the logged-in workspace',async()=>{
@@ -524,11 +528,11 @@ test('the setup key, and only the site owner workspace, can reset the owner pass
 
 test('statistics skip rows with a status or priority this version does not define',async()=>{
   const rows=[{status:'Archived',priority:'High',n:5},{status:'Open',priority:'Urgent',n:2},{status:'Open',priority:'Low',n:1}];
-  const {request}=handler({read:()=>({code:'mobile',name:'Mobile'}),rows:()=>rows});
+  const {request}=handler({batch:()=>exportBatch({code:'mobile',name:'Mobile'},rows),rows:()=>rows});
   assert.deepEqual(await (await request('statistics')).json(),
     {total:1,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0},by_priority:{High:0,Medium:0,Low:1}});
   const csv=await request('statistics?format=csv');
-  assert.equal(csv.status,200);assert.ok((await csv.text()).includes('"Open","Low",1\r\n'));
+  assert.equal(csv.status,200);assert.ok((await csv.text()).includes('"Open","Low",1,'));
 });
 
 test('a comment sent with an unchanged status is refused instead of dropped',async()=>{
