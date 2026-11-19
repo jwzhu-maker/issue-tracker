@@ -4,6 +4,7 @@ import {moduleChoices, priorities} from '../public/issue-options.js';
 import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
+import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
 import {statisticsDownload} from './statistics-export.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
@@ -72,6 +73,11 @@ class RequestError extends Error {
 }
 function fail(status,message,headers) { throw new RequestError(status,message,headers); }
 const json = (value,status=200,headers={}) => Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
+function validCalendarDate(value) {
+  if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const parsed=new Date(value+'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===value;
+}
 function field(value,label,max=200) {
   if(typeof value!=='string'||!value.trim()||value.trim().length>max) fail(400,'Enter a valid '+label+' (up to '+max+' characters).');
   return value.trim();
@@ -230,7 +236,7 @@ async function handle(req,env) {
     const details=url.searchParams.get('includeReviews')==='1'?{
       issues:issues.map(i=>({...i,number:i.id})),reviews:sampleReviewLog(issues,attempts,now),
     }:undefined;
-    return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,details);
+    return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
   }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
@@ -272,7 +278,7 @@ async function handle(req,env) {
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
   async function limitsFor(project) {
-    return await sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB,
+    return await sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline,
       password_min_length AS passwordMinLength,
       password_require_upper AS passwordRequireUpper,
       password_require_lower AS passwordRequireLower,
@@ -520,11 +526,12 @@ async function handle(req,env) {
       if(method==='GET') {
         const usage=await sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project).first();
         const settings=await limitsFor(project);
-        return json({...workspace,...usage,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+        return json({...workspace,...usage,deadline:settings.deadline??null,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
         const b=await readJSON(req);
+        if(b.deadline!=null && !validCalendarDate(b.deadline)) fail(400,'Enter a valid project deadline.');
         const current=await limitsFor(project), siteOwner=isSiteOwner(user);
         const name=siteOwner&&project!==defaultWorkspace ? field(b.name,'workspace name',80) : workspace.name;
         const storageMiB=siteOwner?b.storageMiB:current.storageMiB;
@@ -546,6 +553,7 @@ async function handle(req,env) {
           password_require_upper,password_require_lower,password_require_number,password_require_symbol) VALUES(?,?,?,?,?,?,?,?)
           ON CONFLICT(workspace) DO UPDATE SET ${conflictUpdate}`,project,storageMiB,videoMiB,b.minLength,
           Number(b.requireUpper),Number(b.requireLower),Number(b.requireNumber),Number(b.requireSymbol))];
+        if(b.deadline!==undefined) writes.push(sql('UPDATE workspace_limits SET deadline=? WHERE workspace=?',b.deadline,project));
         if(siteOwner&&project!==defaultWorkspace) writes.push(sql('UPDATE workspaces SET name=? WHERE code=?',name,project));
         await db.batch(writes);
         return json({ok:true});
@@ -658,19 +666,41 @@ async function handle(req,env) {
       context,language,now,limit,fail});
     return json(result,result.pending?202:result.reused?200:201);
   }
-  if(p==='/api/statistics'&&method==='GET'){
+  if(p==='/api/statistics'&&['GET','POST'].includes(method)){
     admin();
     const format = url.searchParams.get('format');
+    if (method==='POST' && !format) fail(400,'Choose Excel or CSV.');
     if (format !== null && !['csv', 'xlsx'].includes(format)) fail(400, 'Choose Excel or CSV.');
-    const rows=(await sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope).all()).results;
+    const groups=sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope);
     const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
     if (format) {
-      const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
-      // Rows recorded with a status or priority this version does not know are left out, not fatal.
-      for (const row of rows) if (counts[canonicalStatus(row.status)]?.[row.priority] !== undefined) counts[canonicalStatus(row.status)][row.priority] += row.n;
-      const project = scope === defaultWorkspace ? {code: scope, name: 'UAT workspace'}
-        : await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first();
+      const deadline='(SELECT deadline FROM workspace_limits WHERE workspace=?1) AS deadline';
+      // UAT predates workspace records. Its earliest account or issue marks its recorded start.
+      const projectQuery=scope===defaultWorkspace
+        ? `SELECT ?1 AS code,'UAT workspace' AS name,${deadline}, MIN(created) AS created FROM (
+            SELECT MIN(created) AS created FROM users WHERE workspace=?1 UNION ALL
+            SELECT MIN(created) FROM issues WHERE workspace=?1)`
+        : `SELECT code,name,created,${deadline} FROM workspaces WHERE code=?1`;
+      const [metadata, breakdown, history, modules]=await db.batch([
+        sql(projectQuery,scope),groups,
+        sql(`SELECT COUNT(*) AS n FROM issues i JOIN events e ON e.issue_id=i.id WHERE i.workspace=? AND ${resolutionTransition}`,scope),
+        sql(`SELECT CASE WHEN area IN (${moduleChoices.map(()=>'?').join(',')}) THEN area ELSE 'Other' END AS module, COUNT(*) AS n
+          FROM issues WHERE workspace=? AND status IN ('New','Open','In progress') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,...moduleChoices,scope),
+      ]);
+      const project=metadata.results[0];
       if (!project) fail(404, 'Project not found.');
+      const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
+      for (const row of breakdown.results) {
+        const status=canonicalStatus(row.status);
+        if (statuses.includes(status) && priorities.includes(row.priority)) counts[status][row.priority]+=row.n;
+      }
+      const metrics=projectOutlook(project,now,counts,history.results[0].n,modules.results);
+      let analysis=method==='POST' ? 'No issues to analyze.' : 'Not requested.';
+      if (method==='POST' && metrics['Issues raised']) {
+        if(env.OPENAI_API_KEY) await limit('statistics-ai:'+user.id,20,600000);
+        analysis=await aiProjectComments(env.OPENAI_API_KEY,metrics,counts);
+      }
+      metrics['AI analysis']=analysis;
       let details;
       if (url.searchParams.get('includeReviews')==='1') {
         const [issues,reviews]=await Promise.all([
@@ -680,8 +710,9 @@ async function handle(req,env) {
         ]);
         details={issues:issues.results,reviews};
       }
-      return statisticsDownload(format, project, new Date(now), counts, priorities, details);
+      return statisticsDownload(format, project, new Date(now), counts, priorities, {metrics, records:details});
     }
+    const rows=(await groups.all()).results;
     const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:priorityCounts()};
     for(const row of rows){
       const status=canonicalStatus(row.status);
@@ -810,9 +841,7 @@ async function handle(req,env) {
       const start=(Math.floor(now/DAY)-days+1)*DAY;
       const {results}=await sql(`SELECT (e.created/86400000)*86400000 AS created,count(*) AS resolutions
         FROM issues i JOIN events e ON e.issue_id=i.id
-        WHERE i.workspace=? AND e.created>=? AND e.kind='status' AND e.status IN ('Fixed','Closed') AND
-          coalesce((SELECT prev.status FROM events prev WHERE prev.issue_id=i.id AND prev.kind IN ('status','deletion')
-            AND prev.version<e.version ORDER BY prev.version DESC LIMIT 1),'Open') NOT IN ('Fixed','Closed')
+        WHERE i.workspace=? AND e.created>=? AND ${resolutionTransition}
         GROUP BY 1 ORDER BY 1`,scope,start).all();
       return json(results);
     }
@@ -904,11 +933,7 @@ async function handle(req,env) {
       }
       const dueDate=b.due_date===''?null:b.due_date??null;
       const dueTime=b.due_time===''?null:b.due_time??null;
-      if(dueDate!==null) {
-        if(typeof dueDate!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || dueDate.startsWith('0000')) fail(400,'Enter a valid due date.');
-        const parsed=new Date(dueDate+'T00:00:00Z');
-        if(!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10)!==dueDate) fail(400,'Enter a valid due date.');
-      }
+      if(dueDate!==null && !validCalendarDate(dueDate)) fail(400,'Enter a valid due date.');
       if(dueTime!==null && (typeof dueTime!=='string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) fail(400,'Enter a valid due time.');
       const requestId=crypto.randomUUID();
       const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time)

@@ -25,6 +25,8 @@ const bundle = await build({
 const outbox=[];
 const confirmationAttempts=[];
 const reviewInputs=[];
+const outlookInputs=[];
+const outlookFixture='Focus on high-priority outstanding work.';
 const providerStarted=Promise.withResolvers();
 const finishFirstReview=Promise.withResolvers();
 const reviewFixture={health:'Two open issues need triage.',progress:'Testing is underway.',recommendations:'=Review urgent issues first'};
@@ -36,6 +38,10 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   outboundService: async request=>{
     if(request.url==='https://api.openai.com/v1/chat/completions') {
       const input=JSON.parse((await request.json()).messages.at(-1).content);
+      if(input.metrics && input.counts) {
+        outlookInputs.push(input);
+        return Response.json({choices:[{finish_reason:'stop',message:{content:outlookFixture}}]});
+      }
       reviewInputs.push(input);
       if(reviewInputs.length===1) {
         providerStarted.resolve();
@@ -127,6 +133,15 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
 try {
   const db=await runtime.getD1Database('DB');
   const migrations=(await readdir('drizzle')).filter(name=>name.endsWith('.sql')).sort();
+  const {entries}=JSON.parse(await readFile('drizzle/meta/_journal.json','utf8'));
+  const deadlinePosition=entries.findIndex(({tag})=>tag==='0012_project_deadline');
+  const reviewsPosition=entries.findIndex(({tag})=>tag==='0013_project_reviews');
+  assert.equal(reviewsPosition,deadlinePosition+1);
+  assert.equal(entries[deadlinePosition]?.idx,12);
+  assert.equal(entries[reviewsPosition]?.idx,13);
+  const deadlineSnapshot=JSON.parse(await readFile('drizzle/meta/0012_snapshot.json','utf8'));
+  const reviewsSnapshot=JSON.parse(await readFile('drizzle/meta/0013_snapshot.json','utf8'));
+  assert.equal(reviewsSnapshot.prevId,deadlineSnapshot.id);
   const legacyToken=randomBytes(32).toString('hex');
   for(const name of migrations) {
     if(name==='0002_project_workspaces.sql'){
@@ -138,9 +153,20 @@ try {
         db.prepare("INSERT INTO events(issue_id,actor_id,status,created,version) VALUES(17,7,'New',1,1)")
       ]);
     }
+    if(name==='0012_project_deadline.sql') {
+      // This row already exists on a database upgraded through 0011.
+      await db.prepare("INSERT INTO workspace_limits(workspace,issue_limit) VALUES('migration-check',99)").run();
+    }
+    if(name==='0013_project_reviews.sql') {
+      await db.prepare("UPDATE workspace_limits SET deadline='2026-12-31' WHERE workspace='migration-check'").run();
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
+  assert.deepEqual(await db.prepare("SELECT issue_limit,deadline FROM workspace_limits WHERE workspace='migration-check'").first(),
+    {issue_limit:99,deadline:'2026-12-31'});
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM project_reviews').first('n'),0);
+  await db.prepare("DELETE FROM workspace_limits WHERE workspace='migration-check'").run();
   await json('GET','issues',undefined,null,401);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
@@ -251,21 +277,30 @@ try {
   for (const format of ['csv','xlsx']) {
     const route='v2/statistics?includeReviews=1&format='+format;
     await json('GET',route,undefined,token,403);
-    const file=await call(route,{headers:{Authorization:'Bearer '+admin}});
+    await json('POST',route,undefined,token,403);
+    const file=await call(route,{method:'POST',headers:{Authorization:'Bearer '+admin}});
     assert.equal(file.status,200);
     if(format==='csv') {
       const csv=await file.text();
       assert.ok(csv.includes('"Issue number"') && csv.includes('"Existing UAT ticket"'));
       assert.ok(csv.includes('"AI project review"') && csv.includes('"Retail checkout UAT"'));
       assert.ok(csv.includes(`"'=Review urgent issues first"`));
+      assert.match(csv,/Deadline assessment/);
+      assert.ok(csv.includes(outlookFixture));
     } else {
       const archive=unzipSync(new Uint8Array(await file.arrayBuffer()));
       assert.match(strFromU8(archive['xl/workbook.xml']),/AI project reviews/);
       assert.ok(archive['xl/worksheets/sheet4.xml']);
+      const strings=strFromU8(archive['xl/sharedStrings.xml']);
+      assert.match(strings,/Deadline assessment/);
+      assert.ok(strings.includes(outlookFixture));
       assert.match(Object.values(archive).map(str=>strFromU8(str)).join(''),/Retail checkout UAT/);
     }
   }
   assert.equal(reviewInputs.length,3);
+  assert.equal(outlookInputs.length,2);
+  assert.ok(outlookInputs.every(input=>Object.keys(input).sort().join(',')==='counts,metrics'));
+  assert.doesNotMatch(JSON.stringify(outlookInputs),/Existing UAT ticket|Retail checkout UAT|QA reporter/);
   const attempts=encodeURIComponent(JSON.stringify([[1,Date.now()]]));
   const sampleFile=await call('v2/sample/statistics?format=csv&includeReviews=1&attempts='+attempts);
   assert.equal(sampleFile.status,200);
@@ -294,8 +329,11 @@ try {
       assert.deepEqual([...bytes.slice(0,3)], [239,187,191]);
       const lines = new TextDecoder().decode(bytes).trimEnd().split('\r\n');
       assert.equal(lines.length, 13);
-      assert.equal(lines.slice(1).reduce((sum,line) => sum + Number(line.split(',').at(-1)), 0), 2);
-      assert.ok(lines.filter(line => line.includes('"Open"')).some(line => !line.endsWith(',0')));
+      assert.ok(lines[0].includes('"Average issues resolved per day"'));
+      assert.equal(lines[1].split(',')[6],'"1970-01-01"'); // Legacy UAT start
+      assert.equal(Number(lines[1].split(',')[8]),2);
+      assert.equal(lines.slice(1).reduce((sum,line) => sum + Number(line.split(',')[5]), 0), 2);
+      assert.ok(lines.filter(line => line.includes('"Open"')).some(line => Number(line.split(',')[5])>0));
       assert.ok(!lines.some(line => line.includes('"New"')));
     }
   }
@@ -384,6 +422,12 @@ try {
   assert.equal((await uploadEvidence('Closed',9)).status,200);
   const resolved=await json('GET',path,undefined,token);
   assert.equal(resolved.version,10);
+  const report=await call('statistics?format=csv',{method:'POST',headers:{Authorization:'Bearer '+admin}});
+  assert.equal(report.status,200);
+  const [,firstGroup]=(await report.text()).split('\r\n');
+  assert.deepEqual(firstGroup.split(',').slice(10,16).map(Number),
+    [3,3 / Number(firstGroup.split(',')[7]),0,1,1,1]);
+  assert.ok(firstGroup.includes(outlookFixture));
   assert.equal(resolved.history[0].kind,'evidence');
   assert.deepEqual(resolved.files.map(f=>f.event_version),[1,1,1,1,8,8,8,9,9,9,10,10,10]);
   const document=resolved.files.find(f=>f.name==='notes.txt');
@@ -435,7 +479,7 @@ try {
   const projectCsv=await call('v2/statistics?format=csv', {headers:{Authorization:'Bearer '+subAdmin}});
   const emptyCounts=(await projectCsv.text()).trimEnd().split('\r\n').slice(1);
   assert.equal(emptyCounts.length,12);
-  assert.ok(emptyCounts.every(row => row.startsWith('"'+project+'","Mobile App",') && row.endsWith(',0')));
+  assert.ok(emptyCounts.every(row => row.startsWith('"'+project+'","Mobile App",') && row.split(',')[5]==='0'));
   const mobileReporter=mobileUsers.find(u=>u.email===account.email);
   await json('PATCH','users/'+mobileReporter.id,{approve:true},admin,404);
   await json('PATCH','users/'+reporter.id,{blocked:true},subAdmin,404);
@@ -750,9 +794,10 @@ try {
   await json('GET','workspaces/missing/settings',undefined,admin,404);
   const defaults=await json('GET',settingsPath,undefined,admin);
   assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
-  const settings={name:'Web QA',storageMiB:1,videoMiB:21,minLength:10,
+  assert.equal(defaults.deadline,null);
+  const settings={deadline:'2028-02-29',name:'Web QA',storageMiB:1,videoMiB:21,minLength:10,
     requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
-  for(const invalid of [{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
+  for(const invalid of [{deadline:'2027-02-29'},{deadline:'2028-13-01'},{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
     await json('PATCH',settingsPath,{...settings,...invalid},admin,400);
   }
   await json('PATCH',settingsPath,settings,admin);
@@ -760,6 +805,9 @@ try {
   await json('PATCH',settingsPath,strictPolicy,webAdmin);
   const savedPolicy=await json('GET',settingsPath,undefined,webAdmin);
   assert.deepEqual(Object.fromEntries(Object.keys(strictPolicy).map(key=>[key,savedPolicy[key]])),strictPolicy);
+  assert.equal(savedPolicy.deadline,settings.deadline);
+  await json('PATCH',settingsPath,{...strictPolicy,deadline:null},webAdmin);
+  assert.equal((await json('GET',settingsPath,undefined,webAdmin)).deadline,null);
   assert.equal(savedPolicy.storageMiB,1);assert.equal(savedPolicy.videoMiB,21);assert.equal(savedPolicy.name,'Web QA');
   await json('POST','users'+webParam,{name:'Policy fail',email:'policy-fail@example.invalid',password:'abcd'},webAdmin,400);
   await json('POST','users'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!'},webAdmin,201);

@@ -338,6 +338,7 @@ async function workspaceSettings(project) {
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
       <p class="help">MP4 and WebM videos can use up to ${maxVideoMiB} MiB each. Other files have a 5 MiB limit.</p>`:''}
+    <label>Project deadline (UTC, optional)<input type="date" name="deadline" value="${esc(settings.deadline??'')}"></label>
     <fieldset class="password-rules"><legend>Password rules</legend>
       ${inp('Minimum password length','minLength','number',`min="4" max="128" step="1" value="${policy.minLength}"`)}
       <div class="rule-options">
@@ -714,6 +715,8 @@ if(a==='more-reviews' && nextReview){
 if(a==='export-stats' && canExport()){
   modal('Export statistics',`<div class="details"><p><b data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</b></p>
     <p>All issues in this project as of download time, grouped by current status and priority.</p>
+    ${publicSample()?'':`<p>Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.</p>
+    <label class="export-ai"><input id="export-ai" type="checkbox">Include AI comments using project statistics sent to OpenAI</label>`}
     <label class="export-reviews"><input type="checkbox" id="include-reviews" checked>Include issue list and saved AI project reviews</label>
     <div class="export-options"><div>${action('download-xlsx','Download Excel','primary','download')}<span>Formatted workbook with separate worksheets.</span></div>
     <div>${action('download-csv','Download CSV','outline','download')}<span>Spreadsheet data in a single table.</span></div></div>
@@ -725,7 +728,8 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
   feedback.textContent='Preparing your report…';
   try {
     const endpoint=publicSample()?'sample/statistics?attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
-    const response=await requestApi(endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':''));
+    const response=await requestApi(endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':''),
+      {method:document.getElementById('export-ai')?.checked?'POST':'GET'});
     const expected=format==='csv'?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     if (!response.headers.get('Content-Type')?.startsWith(expected)) throw Error('The report is unavailable. Please try again shortly.');
     const link=document.createElement('a');
@@ -887,7 +891,7 @@ try{
    await navigate('api');toast('API access token revoked');
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
-   const settings={name:b.name,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
+   const settings={name:b.name,deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
      videoMiB:b.videoMiB===undefined?undefined:Number(b.videoMiB),minLength:Number(b.minLength),
      requireUpper:data.has('requireUpper'),requireLower:data.has('requireLower'),
      requireNumber:data.has('requireNumber'),requireSymbol:data.has('requireSymbol')};

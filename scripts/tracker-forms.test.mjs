@@ -52,7 +52,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
-    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
+    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),body:options.body});
     const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
@@ -324,7 +324,11 @@ test('overview offers Excel to project admins and handles a failed download with
   t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
   await action('export-stats');await action('download-xlsx');
   assert.equal(find('#export-status').textContent,'Access denied');assert.equal(filename,undefined);
+  assert.equal(calls.at(-1).method,'GET');
+  find('#export-ai').checked=true;
   denied=false;await action('download-xlsx');
+  assert.equal(calls.at(-1).method,'POST');
+  assert.equal(calls.at(-1).includeReviews,'1');
   assert.equal(filename,'mobile-statistics-2026-11-18.xlsx');
   assert.equal(calls.at(-1).format,'xlsx');assert.equal(calls.at(-1).workspace,'mobile');
 });
@@ -674,7 +678,7 @@ test('the password eye reveals and hides the value without submitting the sign-i
   assert.equal(calls.filter(call=>call.route==='login').length,0);
 });
 
-test('a project administrator can change only their workspace password policy',async t=>{
+test('a project administrator can set the deadline and password policy in their workspace',async t=>{
   const admin={...tester,role:'admin'};
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
@@ -684,10 +688,11 @@ test('a project administrator can change only their workspace password policy',a
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
+  find('[name=deadline]').value='2028-02-29';
   find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
 });
@@ -1096,7 +1101,7 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('settings-mobile');
   find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
   await submit();
-  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',storageMiB:512,videoMiB:30,
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',deadline:null,storageMiB:512,videoMiB:30,
     minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false});
   await action('cleanup-mobile');await action('remove-file-'+file.id);
   assert.match(find('dialog form').textContent,/clip <2>.mp4/);
