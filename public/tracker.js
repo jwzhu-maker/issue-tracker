@@ -269,7 +269,7 @@ function createWorkspaceForm() {
     codeField.value=suggested;
   });
 }
-const moduleChoices=['General','Web','iOS','Android','Public','Staff access','Admin access'];
+const moduleChoices=['General','Web','iOS','Android','Public','Staff access','Admin access','Backend','Database','Cache/Redis','Load Balancer'];
 async function newIssue(){
   if(!me){destination='new';auth();return;}
   const assignees=await api('assignees');
