@@ -162,19 +162,19 @@ for (const [code, values] of Object.entries(authenticationTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(authenticationKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const systemWorkspaceKeys = ['UAT workspace','UAT workspace overview'];
+export const systemWorkspaceKeys = ['UAT workspace','UAT workspace overview','Workspace ‘{code}’ was not found','Back to home'];
 const systemWorkspaceTranslations = {
-  'zh-CN':['UAT 测试工作区','UAT 测试工作区概览'],
-  'zh-TW':['UAT 測試工作區','UAT 測試工作區總覽'],
-  de:['UAT-Test-Arbeitsbereich','Übersicht des UAT-Test-Arbeitsbereichs'],
-  fr:['Espace de test UAT','Vue d’ensemble de l’espace de test UAT'],
-  es:['Espacio de trabajo UAT','Resumen del espacio de trabajo UAT'],
-  ms:['Ruang kerja UAT','Gambaran keseluruhan ruang kerja UAT'],
-  ja:['UATワークスペース','UATワークスペースの概要'],
-  ko:['UAT 작업 공간','UAT 작업 공간 개요'],
-  pt:['Espaço de trabalho UAT','Visão geral do espaço de trabalho UAT'],
-  ar:['مساحة عمل UAT','نظرة عامة على مساحة عمل UAT'],
-  hi:['UAT परीक्षण कार्यस्थान','UAT परीक्षण कार्यस्थान का अवलोकन']
+  'zh-CN':['UAT 测试工作区','UAT 测试工作区概览','找不到工作区“{code}”','返回首页'],
+  'zh-TW':['UAT 測試工作區','UAT 測試工作區總覽','找不到工作區「{code}」','返回首頁'],
+  de:['UAT-Test-Arbeitsbereich','Übersicht des UAT-Test-Arbeitsbereichs','Arbeitsbereich „{code}“ wurde nicht gefunden','Zur Startseite'],
+  fr:['Espace de test UAT','Vue d’ensemble de l’espace de test UAT','L’espace de travail « {code} » est introuvable','Retour à l’accueil'],
+  es:['Espacio de trabajo UAT','Resumen del espacio de trabajo UAT','No se encontró el espacio de trabajo «{code}»','Volver al inicio'],
+  ms:['Ruang kerja UAT','Gambaran keseluruhan ruang kerja UAT','Ruang kerja “{code}” tidak ditemui','Kembali ke laman utama'],
+  ja:['UATワークスペース','UATワークスペースの概要','ワークスペース「{code}」が見つかりません','ホームに戻る'],
+  ko:['UAT 작업 공간','UAT 작업 공간 개요','작업 공간 ‘{code}’을(를) 찾을 수 없습니다','홈으로 돌아가기'],
+  pt:['Espaço de trabalho UAT','Visão geral do espaço de trabalho UAT','O espaço de trabalho “{code}” não foi encontrado','Voltar ao início'],
+  ar:['مساحة عمل UAT','نظرة عامة على مساحة عمل UAT','تعذر العثور على مساحة العمل «{code}»','العودة إلى الصفحة الرئيسية'],
+  hi:['UAT परीक्षण कार्यस्थान','UAT परीक्षण कार्यस्थान का अवलोकन','कार्यस्थान ‘{code}’ नहीं मिला','मुखपृष्ठ पर वापस जाएँ']
 };
 for (const [code, values] of Object.entries(systemWorkspaceTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(systemWorkspaceKeys.map((key,index)=>[key,values[index]])));
