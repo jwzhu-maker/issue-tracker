@@ -643,6 +643,32 @@ test('a reporter creates a named token with a custom expiry date and revokes it 
   assert.doesNotMatch(find('.token-list').textContent,/Release assistant/);
 });
 
+test('named API token management localizes labels, dates, guidance and revocation while preserving names',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['ja']}));
+  const token={id:11,name:'Release assistant',created:Date.now()-86400000,expires:Date.now()+7*86400000};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>route==='tokens'?[token]:undefined);
+  await action('nav-api');
+  assert.equal(find('.token-manager h2').textContent,'API アクセストークン');
+  assert.match(find('.token-manager .panel-head p').textContent,/Mobile <QA>.*シークレットは作成時に一度だけ表示/);
+  assert.match(find('.token-row').textContent,/Release assistant.*作成日:.*有効期限:/);
+  assert.equal(find('[data-action="create-api-token"]').textContent.trim(),'トークンを作成');
+  assert.equal(find('[data-action="revoke-token-11"]').textContent,'無効化');
+
+  await action('create-api-token');
+  assert.equal(find('#dialog-title').textContent,'API アクセストークンを作成');
+  assert.equal(find('[name=name]').closest('label').childNodes[0].textContent,'トークン名');
+  assert.equal(find('[name=name]').placeholder,'例: リリースアシスタント');
+  assert.equal(find('[name=expiryMode]').closest('label').childNodes[0].textContent,'有効期限の指定方法');
+  assert.equal(find('[name=validity_days]').options[0].textContent,'1 日');
+  assert.match(find('dialog').textContent,/アカウントのブロック.*すべての場所からサインアウト/);
+  await action('dismiss');
+
+  await action('revoke-token-11');
+  assert.equal(find('#dialog-title').textContent,'API アクセストークンを無効化しますか？');
+  assert.match(find('dialog').textContent,/Release assistant.*直ちに機能しなくなります/);
+  assert.equal(find('dialog button.primary').textContent,'トークンを無効化');
+});
+
 test('a named project path selects the right workspace and sign-in role even with a conflicting query',async t=>{
   const {find,calls}=await app(t,'/projects/payroll/admin?workspace=uat',null);
   assert.equal(find('form').dataset.form,'admin');

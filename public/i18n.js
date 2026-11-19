@@ -276,7 +276,105 @@ for (const [code, values] of Object.entries(apiDocumentationTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(apiDocumentationKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys];
+export const apiTokenKeys = [
+  'Created {date}','Expired','Expired {date}','Expires {date}','Remove','Revoke','No API access tokens',
+  'Create a named token for an AI assistant, script, or development tool.','Your API access tokens',
+  'Tokens belong to your {workspace} account. A secret is shown only once when created.','Create token','Create an API access token',
+  'Sign in with an approved workspace account to create and manage named tokens.',
+  'Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.',
+  'Token name','Example: Release assistant','Expiration method','Validity period','Expiry date','{count} day','{count} days',
+  'You can revoke the token at any time. Account blocking, password changes, and “Sign out everywhere” also revoke it.',
+  'API access token created','{name} is ready. Copy it now—this secret will not be shown again.','Access token','New API access token',
+  'Store this token in your tool’s secret manager. Anyone with the token can use your workspace access until it expires or is revoked.',
+  'Done','Copy token','API access token copied','Token selected. Copy it before closing this window.',
+  'Refresh API access and choose a token.','Remove API access token?','Revoke API access token?',
+  '{name} will stop working immediately. This cannot be undone.','Remove token','Revoke token','API access token revoked'
+];
+const apiTokenTranslations = {
+  'zh-CN':[
+    '创建于 {date}','已过期','已于 {date} 过期','将于 {date} 过期','移除','撤销','没有 API 访问令牌',
+    '为 AI 助手、脚本或开发工具创建命名令牌。','您的 API 访问令牌','令牌属于您的 {workspace} 账户。创建后密钥仅显示一次。','创建令牌','创建 API 访问令牌',
+    '使用已获批准的工作区账户登录，以创建和管理命名令牌。','为将使用此令牌的 AI 助手、脚本或设备命名。密钥仅显示一次。','令牌名称','示例：发布助手','过期方式','有效期','过期日期','{count} 天','{count} 天',
+    '您可以随时撤销令牌。账户被阻止、密码更改和“在所有设备上退出登录”也会撤销令牌。','API 访问令牌已创建','{name} 已准备就绪。请立即复制——此密钥不会再次显示。','访问令牌','新 API 访问令牌',
+    '将此令牌存储在工具的密钥管理器中。任何拥有此令牌的人都可以使用您的工作区访问权限，直至其过期或被撤销。','完成','复制令牌','API 访问令牌已复制','令牌已选中。请在关闭此窗口前复制。','请刷新 API 访问并选择一个令牌。','移除 API 访问令牌？','撤销 API 访问令牌？','{name} 将立即停止工作。此操作无法撤销。','移除令牌','撤销令牌','API 访问令牌已撤销'
+  ],
+  'zh-TW':[
+    '建立於 {date}','已過期','已於 {date} 過期','將於 {date} 到期','移除','撤銷','沒有 API 存取權杖',
+    '為 AI 助手、指令碼或開發工具建立具名權杖。','您的 API 存取權杖','權杖屬於您的 {workspace} 帳戶。建立後密鑰只會顯示一次。','建立權杖','建立 API 存取權杖',
+    '使用已核准的工作區帳戶登入，以建立及管理具名權杖。','為將使用此權杖的 AI 助手、指令碼或裝置命名。密鑰只會顯示一次。','權杖名稱','範例：發佈助手','到期方式','有效期間','到期日期','{count} 天','{count} 天',
+    '您可以隨時撤銷權杖。帳戶遭封鎖、密碼變更及「在所有裝置上登出」也會撤銷權杖。','API 存取權杖已建立','{name} 已準備就緒。請立即複製——此密鑰不會再次顯示。','存取權杖','新的 API 存取權杖',
+    '請將此權杖儲存在工具的密鑰管理器中。任何持有權杖的人都能使用您的工作區存取權，直到權杖到期或遭撤銷。','完成','複製權杖','API 存取權杖已複製','已選取權杖。請在關閉此視窗前複製。','請重新整理 API 存取並選擇權杖。','移除 API 存取權杖？','撤銷 API 存取權杖？','{name} 將立即停止運作。此操作無法復原。','移除權杖','撤銷權杖','API 存取權杖已撤銷'
+  ],
+  de:[
+    'Erstellt am {date}','Abgelaufen','Am {date} abgelaufen','Läuft am {date} ab','Entfernen','Widerrufen','Keine API-Zugriffstokens',
+    'Erstellen Sie ein benanntes Token für einen KI-Assistenten, ein Skript oder ein Entwicklungswerkzeug.','Ihre API-Zugriffstokens','Tokens gehören zu Ihrem {workspace}-Konto. Das Geheimnis wird bei der Erstellung nur einmal angezeigt.','Token erstellen','API-Zugriffstoken erstellen',
+    'Melden Sie sich mit einem genehmigten Arbeitsbereichskonto an, um benannte Tokens zu erstellen und zu verwalten.','Benennen Sie dieses Token nach dem KI-Assistenten, Skript oder Gerät, das es verwendet. Das Geheimnis wird nur einmal angezeigt.','Tokenname','Beispiel: Release-Assistent','Ablaufmethode','Gültigkeitsdauer','Ablaufdatum','{count} Tag','{count} Tage',
+    'Sie können das Token jederzeit widerrufen. Kontosperrung, Passwortänderungen und „Überall abmelden“ widerrufen es ebenfalls.','API-Zugriffstoken erstellt','{name} ist bereit. Kopieren Sie es jetzt – dieses Geheimnis wird nicht erneut angezeigt.','Zugriffstoken','Neues API-Zugriffstoken',
+    'Speichern Sie dieses Token im Secret-Manager Ihres Werkzeugs. Jeder mit dem Token kann Ihren Arbeitsbereichszugriff verwenden, bis es abläuft oder widerrufen wird.','Fertig','Token kopieren','API-Zugriffstoken kopiert','Token ausgewählt. Kopieren Sie es, bevor Sie dieses Fenster schließen.','Aktualisieren Sie den API-Zugriff und wählen Sie ein Token.','API-Zugriffstoken entfernen?','API-Zugriffstoken widerrufen?','{name} funktioniert sofort nicht mehr. Dies kann nicht rückgängig gemacht werden.','Token entfernen','Token widerrufen','API-Zugriffstoken widerrufen'
+  ],
+  fr:[
+    'Créé le {date}','Expiré','Expiré le {date}','Expire le {date}','Supprimer','Révoquer','Aucun jeton d’accès API',
+    'Créez un jeton nommé pour un assistant IA, un script ou un outil de développement.','Vos jetons d’accès API','Les jetons appartiennent à votre compte {workspace}. Le secret n’est affiché qu’une seule fois lors de sa création.','Créer un jeton','Créer un jeton d’accès API',
+    'Connectez-vous avec un compte d’espace approuvé pour créer et gérer des jetons nommés.','Nommez ce jeton d’après l’assistant IA, le script ou l’appareil qui l’utilisera. Le secret n’est affiché qu’une seule fois.','Nom du jeton','Exemple : assistant de publication','Mode d’expiration','Durée de validité','Date d’expiration','{count} jour','{count} jours',
+    'Vous pouvez révoquer le jeton à tout moment. Le blocage du compte, les changements de mot de passe et « Se déconnecter partout » le révoquent également.','Jeton d’accès API créé','{name} est prêt. Copiez-le maintenant : ce secret ne sera plus affiché.','Jeton d’accès','Nouveau jeton d’accès API',
+    'Stockez ce jeton dans le gestionnaire de secrets de votre outil. Toute personne qui le possède peut utiliser votre accès à l’espace jusqu’à son expiration ou sa révocation.','Terminé','Copier le jeton','Jeton d’accès API copié','Jeton sélectionné. Copiez-le avant de fermer cette fenêtre.','Actualisez l’accès API et choisissez un jeton.','Supprimer le jeton d’accès API ?','Révoquer le jeton d’accès API ?','{name} cessera immédiatement de fonctionner. Cette action est irréversible.','Supprimer le jeton','Révoquer le jeton','Jeton d’accès API révoqué'
+  ],
+  es:[
+    'Creado el {date}','Caducado','Caducó el {date}','Caduca el {date}','Eliminar','Revocar','No hay tokens de acceso a la API',
+    'Crea un token con nombre para un asistente de IA, script o herramienta de desarrollo.','Tus tokens de acceso a la API','Los tokens pertenecen a tu cuenta de {workspace}. El secreto solo se muestra una vez al crearlo.','Crear token','Crear un token de acceso a la API',
+    'Inicia sesión con una cuenta aprobada del espacio para crear y gestionar tokens con nombre.','Pon a este token el nombre del asistente de IA, script o dispositivo que lo usará. El secreto solo se muestra una vez.','Nombre del token','Ejemplo: asistente de versiones','Método de caducidad','Periodo de validez','Fecha de caducidad','{count} día','{count} días',
+    'Puedes revocar el token en cualquier momento. El bloqueo de la cuenta, los cambios de contraseña y «Cerrar sesión en todas partes» también lo revocan.','Token de acceso a la API creado','{name} está listo. Cópialo ahora: este secreto no volverá a mostrarse.','Token de acceso','Nuevo token de acceso a la API',
+    'Guarda este token en el gestor de secretos de tu herramienta. Cualquiera que lo tenga podrá usar tu acceso al espacio hasta que caduque o sea revocado.','Listo','Copiar token','Token de acceso a la API copiado','Token seleccionado. Cópialo antes de cerrar esta ventana.','Actualiza el acceso a la API y elige un token.','¿Eliminar el token de acceso a la API?','¿Revocar el token de acceso a la API?','{name} dejará de funcionar de inmediato. Esta acción no se puede deshacer.','Eliminar token','Revocar token','Token de acceso a la API revocado'
+  ],
+  ms:[
+    'Dicipta pada {date}','Tamat tempoh','Tamat tempoh pada {date}','Akan tamat tempoh pada {date}','Buang','Batalkan','Tiada token akses API',
+    'Cipta token bernama untuk pembantu AI, skrip atau alat pembangunan.','Token akses API anda','Token dimiliki oleh akaun {workspace} anda. Rahsia hanya dipaparkan sekali semasa dicipta.','Cipta token','Cipta token akses API',
+    'Log masuk dengan akaun ruang kerja yang diluluskan untuk mencipta dan mengurus token bernama.','Namakan token ini untuk pembantu AI, skrip atau peranti yang akan menggunakannya. Rahsia hanya dipaparkan sekali.','Nama token','Contoh: Pembantu keluaran','Kaedah tamat tempoh','Tempoh sah','Tarikh tamat tempoh','{count} hari','{count} hari',
+    'Anda boleh membatalkan token pada bila-bila masa. Sekatan akaun, perubahan kata laluan dan “Log keluar di semua tempat” turut membatalkannya.','Token akses API dicipta','{name} sudah sedia. Salin sekarang—rahsia ini tidak akan dipaparkan lagi.','Token akses','Token akses API baharu',
+    'Simpan token ini dalam pengurus rahsia alat anda. Sesiapa yang memiliki token boleh menggunakan akses ruang kerja anda sehingga token tamat tempoh atau dibatalkan.','Selesai','Salin token','Token akses API disalin','Token dipilih. Salin sebelum menutup tetingkap ini.','Muat semula akses API dan pilih token.','Buang token akses API?','Batalkan token akses API?','{name} akan berhenti berfungsi serta-merta. Tindakan ini tidak boleh dibuat asal.','Buang token','Batalkan token','Token akses API dibatalkan'
+  ],
+  ja:[
+    '作成日: {date}','期限切れ','{date} に期限切れ','有効期限: {date}','削除','無効化','API アクセストークンはありません',
+    'AI アシスタント、スクリプト、または開発ツール用の名前付きトークンを作成します。','API アクセストークン','トークンは {workspace} アカウントに属します。シークレットは作成時に一度だけ表示されます。','トークンを作成','API アクセストークンを作成',
+    '承認済みのワークスペースアカウントでサインインして、名前付きトークンを作成・管理します。','このトークンを使用する AI アシスタント、スクリプト、またはデバイスの名前を付けます。シークレットは一度だけ表示されます。','トークン名','例: リリースアシスタント','有効期限の指定方法','有効期間','有効期限日','{count} 日','{count} 日',
+    'トークンはいつでも無効化できます。アカウントのブロック、パスワードの変更、「すべての場所からサインアウト」でも無効化されます。','API アクセストークンを作成しました','{name} の準備ができました。今すぐコピーしてください。このシークレットは再表示されません。','アクセストークン','新しい API アクセストークン',
+    'このトークンをツールのシークレットマネージャーに保存してください。トークンを持つ人は、有効期限切れまたは無効化されるまでワークスペースへのアクセスを使用できます。','完了','トークンをコピー','API アクセストークンをコピーしました','トークンを選択しました。このウィンドウを閉じる前にコピーしてください。','API アクセスを更新してトークンを選択してください。','API アクセストークンを削除しますか？','API アクセストークンを無効化しますか？','{name} は直ちに機能しなくなります。この操作は取り消せません。','トークンを削除','トークンを無効化','API アクセストークンを無効化しました'
+  ],
+  ko:[
+    '생성일: {date}','만료됨','{date}에 만료됨','만료일: {date}','제거','취소','API 액세스 토큰 없음',
+    'AI 도우미, 스크립트 또는 개발 도구용 이름 있는 토큰을 만드세요.','내 API 액세스 토큰','토큰은 {workspace} 계정에 속합니다. 비밀 값은 생성할 때 한 번만 표시됩니다.','토큰 만들기','API 액세스 토큰 만들기',
+    '승인된 작업 공간 계정으로 로그인하여 이름 있는 토큰을 만들고 관리하세요.','이 토큰을 사용할 AI 도우미, 스크립트 또는 기기의 이름을 지정하세요. 비밀 값은 한 번만 표시됩니다.','토큰 이름','예: 릴리스 도우미','만료 방식','유효 기간','만료 날짜','{count}일','{count}일',
+    '토큰은 언제든지 취소할 수 있습니다. 계정 차단, 비밀번호 변경 및 “모든 곳에서 로그아웃”도 토큰을 취소합니다.','API 액세스 토큰 생성됨','{name} 준비가 완료되었습니다. 지금 복사하세요. 이 비밀 값은 다시 표시되지 않습니다.','액세스 토큰','새 API 액세스 토큰',
+    '이 토큰을 도구의 비밀 관리자에 저장하세요. 토큰을 가진 사람은 만료되거나 취소될 때까지 작업 공간 액세스를 사용할 수 있습니다.','완료','토큰 복사','API 액세스 토큰 복사됨','토큰이 선택되었습니다. 이 창을 닫기 전에 복사하세요.','API 액세스를 새로 고치고 토큰을 선택하세요.','API 액세스 토큰을 제거할까요?','API 액세스 토큰을 취소할까요?','{name}은(는) 즉시 작동을 멈춥니다. 이 작업은 취소할 수 없습니다.','토큰 제거','토큰 취소','API 액세스 토큰 취소됨'
+  ],
+  pt:[
+    'Criado em {date}','Expirado','Expirado em {date}','Expira em {date}','Remover','Revogar','Sem tokens de acesso API',
+    'Crie um token com nome para um assistente de IA, script ou ferramenta de desenvolvimento.','Os seus tokens de acesso API','Os tokens pertencem à sua conta de {workspace}. O segredo é mostrado apenas uma vez quando é criado.','Criar token','Criar um token de acesso API',
+    'Inicie sessão com uma conta aprovada do espaço para criar e gerir tokens com nome.','Dê a este token o nome do assistente de IA, script ou dispositivo que o utilizará. O segredo é mostrado apenas uma vez.','Nome do token','Exemplo: Assistente de versões','Método de expiração','Período de validade','Data de expiração','{count} dia','{count} dias',
+    'Pode revogar o token a qualquer momento. O bloqueio da conta, alterações da palavra-passe e “Terminar sessão em todo o lado” também o revogam.','Token de acesso API criado','{name} está pronto. Copie-o agora — este segredo não voltará a ser mostrado.','Token de acesso','Novo token de acesso API',
+    'Guarde este token no gestor de segredos da sua ferramenta. Qualquer pessoa com o token pode usar o seu acesso ao espaço até este expirar ou ser revogado.','Concluído','Copiar token','Token de acesso API copiado','Token selecionado. Copie-o antes de fechar esta janela.','Atualize o acesso API e escolha um token.','Remover o token de acesso API?','Revogar o token de acesso API?','{name} deixará de funcionar imediatamente. Esta ação não pode ser anulada.','Remover token','Revogar token','Token de acesso API revogado'
+  ],
+  ar:[
+    'أُنشئ في {date}','منتهي الصلاحية','انتهت صلاحيته في {date}','تنتهي صلاحيته في {date}','إزالة','إلغاء','لا توجد رموز وصول API',
+    'أنشئ رمزًا مسمى لمساعد ذكاء اصطناعي أو برنامج نصي أو أداة تطوير.','رموز وصول API الخاصة بك','تنتمي الرموز إلى حسابك في {workspace}. لا يُعرض السر إلا مرة واحدة عند إنشائه.','إنشاء رمز','إنشاء رمز وصول API',
+    'سجّل الدخول بحساب مساحة عمل معتمد لإنشاء الرموز المسماة وإدارتها.','سمِّ هذا الرمز باسم مساعد الذكاء الاصطناعي أو البرنامج النصي أو الجهاز الذي سيستخدمه. لا يُعرض السر إلا مرة واحدة.','اسم الرمز','مثال: مساعد الإصدار','طريقة انتهاء الصلاحية','مدة الصلاحية','تاريخ انتهاء الصلاحية','{count} يوم','{count} أيام',
+    'يمكنك إلغاء الرمز في أي وقت. يؤدي حظر الحساب وتغيير كلمة المرور و«تسجيل الخروج من كل مكان» إلى إلغائه أيضًا.','تم إنشاء رمز وصول API','{name} جاهز. انسخه الآن—لن يُعرض هذا السر مرة أخرى.','رمز الوصول','رمز وصول API جديد',
+    'احفظ هذا الرمز في مدير الأسرار بأداتك. يمكن لأي شخص يملك الرمز استخدام وصولك إلى مساحة العمل حتى تنتهي صلاحيته أو يُلغى.','تم','نسخ الرمز','تم نسخ رمز وصول API','تم تحديد الرمز. انسخه قبل إغلاق هذه النافذة.','حدّث وصول API واختر رمزًا.','إزالة رمز وصول API؟','إلغاء رمز وصول API؟','سيتوقف {name} عن العمل فورًا. لا يمكن التراجع عن هذا الإجراء.','إزالة الرمز','إلغاء الرمز','تم إلغاء رمز وصول API'
+  ],
+  hi:[
+    '{date} को बनाया गया','समाप्त','{date} को समाप्त हुआ','{date} को समाप्त होगा','हटाएँ','रद्द करें','कोई API पहुँच टोकन नहीं',
+    'AI सहायक, स्क्रिप्ट या विकास टूल के लिए नामित टोकन बनाएँ।','आपके API पहुँच टोकन','टोकन आपके {workspace} खाते से संबंधित हैं। बनाते समय गुप्त मान केवल एक बार दिखाया जाता है।','टोकन बनाएँ','API पहुँच टोकन बनाएँ',
+    'नामित टोकन बनाने और प्रबंधित करने के लिए स्वीकृत कार्यस्थान खाते से साइन इन करें।','इस टोकन को उपयोग करने वाले AI सहायक, स्क्रिप्ट या डिवाइस का नाम दें। गुप्त मान केवल एक बार दिखाया जाता है।','टोकन का नाम','उदाहरण: रिलीज़ सहायक','समाप्ति विधि','वैधता अवधि','समाप्ति तिथि','{count} दिन','{count} दिन',
+    'आप किसी भी समय टोकन रद्द कर सकते हैं। खाता अवरोध, पासवर्ड बदलाव और “हर जगह से साइन आउट” भी इसे रद्द कर देते हैं।','API पहुँच टोकन बनाया गया','{name} तैयार है। इसे अभी कॉपी करें—यह गुप्त मान फिर नहीं दिखाया जाएगा।','पहुँच टोकन','नया API पहुँच टोकन',
+    'इस टोकन को अपने टूल के गुप्त प्रबंधक में रखें। टोकन वाला कोई भी व्यक्ति इसके समाप्त या रद्द होने तक आपके कार्यस्थान की पहुँच उपयोग कर सकता है।','पूर्ण','टोकन कॉपी करें','API पहुँच टोकन कॉपी किया गया','टोकन चुना गया। यह विंडो बंद करने से पहले इसे कॉपी करें।','API पहुँच रीफ़्रेश करें और एक टोकन चुनें।','API पहुँच टोकन हटाएँ?','API पहुँच टोकन रद्द करें?','{name} तुरंत काम करना बंद कर देगा। इसे पूर्ववत नहीं किया जा सकता।','टोकन हटाएँ','टोकन रद्द करें','API पहुँच टोकन रद्द किया गया'
+  ]
+};
+for (const [code, values] of Object.entries(apiTokenTranslations)) {
+  if (values.length !== apiTokenKeys.length) throw Error('Incomplete API token translations for '+code);
+  Object.assign(dictionaries[code], Object.fromEntries(apiTokenKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
