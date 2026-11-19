@@ -438,12 +438,17 @@ async function handle(req,env) {
         if(!Number.isInteger(b.minLength)||b.minLength<4||b.minLength>128) fail(400,'Choose a minimum password length between 4 and 128 characters.');
         const rules=['requireUpper','requireLower','requireNumber','requireSymbol'];
         if(rules.some(rule=>typeof b[rule]!=='boolean')) fail(400,'Choose valid password requirements.');
-        const writes=[sql(`INSERT INTO workspace_limits(workspace,storage_mib,video_mib,password_min_length,
-          password_require_upper,password_require_lower,password_require_number,password_require_symbol) VALUES(?,?,?,?,?,?,?,?)
-          ON CONFLICT(workspace) DO UPDATE SET storage_mib=excluded.storage_mib,video_mib=excluded.video_mib,
+        const conflictUpdate=siteOwner
+          ? `storage_mib=excluded.storage_mib,video_mib=excluded.video_mib,
           password_min_length=excluded.password_min_length,password_require_upper=excluded.password_require_upper,
           password_require_lower=excluded.password_require_lower,password_require_number=excluded.password_require_number,
-          password_require_symbol=excluded.password_require_symbol`,project,storageMiB,videoMiB,b.minLength,
+          password_require_symbol=excluded.password_require_symbol`
+          : `password_min_length=excluded.password_min_length,password_require_upper=excluded.password_require_upper,
+          password_require_lower=excluded.password_require_lower,password_require_number=excluded.password_require_number,
+          password_require_symbol=excluded.password_require_symbol`;
+        const writes=[sql(`INSERT INTO workspace_limits(workspace,storage_mib,video_mib,password_min_length,
+          password_require_upper,password_require_lower,password_require_number,password_require_symbol) VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(workspace) DO UPDATE SET ${conflictUpdate}`,project,storageMiB,videoMiB,b.minLength,
           Number(b.requireUpper),Number(b.requireLower),Number(b.requireNumber),Number(b.requireSymbol))];
         if(siteOwner&&project!==defaultWorkspace) writes.push(sql('UPDATE workspaces SET name=? WHERE code=?',name,project));
         await db.batch(writes);
@@ -604,8 +609,7 @@ async function handle(req,env) {
   }
   if(member&&method==='PATCH'){admin();const b=await readJSON(req);
     if(Object.hasOwn(b,'password')){
-      const password=passwordInput(b.password,'new password');
-      if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+      const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(scope));
       if(Number(member[1])===user.id) fail(400,'Use Account security to change your own password.');
       // A delegated UAT administrator may manage the project team, but the site owner's
       // credentials remain under owner recovery and Account security. Other projects have

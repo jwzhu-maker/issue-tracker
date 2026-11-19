@@ -514,7 +514,8 @@ if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
   if(!member || member.id===me.id || protectedOwner) throw Error('Refresh User management and choose a project member.');
   modal('Reset password',`<form data-form="member-password" data-id="${member.id}">
     <p>${tf('Set a new password for {name} ({email}) in {workspace}.',{name:'<b data-no-i18n>'+esc(member.name)+'</b>',email:esc(member.email),workspace:'<b data-no-i18n>'+esc(displayWorkspaceName())+'</b>'})}</p>
-    ${inp('New password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}
+    ${inp('New password','password','password',newPasswordAttrs())}
+    <p class="password-help">Password rules: ${esc(passwordHint(passwordPolicy))}</p>
     <p class="help">Resetting the password signs this account out of all browsers and API clients.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reset password</button></div></form>`);
   return;

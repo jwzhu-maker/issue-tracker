@@ -820,10 +820,12 @@ test('UAT /admin shows the slots and role actions above storage for existing rep
 
 test('a UAT project-admin can open User management and export statistics without seeing owner controls',async t=>{
   const delegated={...tester,id:2,role:'project-admin',workspace:'uat'};
+  const policy={minLength:14,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:true};
   const people=[delegated,{id:9,role:'admin',name:'Owner',email:'owner@example.invalid'},
     {id:10,role:'reporter',name:'Reporter',email:'reporter@example.invalid'},
     {id:11,role:'project-admin',name:'Peer admin',email:'peer@example.invalid'}];
   const {find,action,submit,calls}=await app(t,'/admin',delegated,(route,method)=>{
+    if(route==='session')return {user:delegated,workspace:{name:'UAT workspace',code:'uat'},passwordPolicy:policy};
     if(route==='users')return people;
     if(route==='users/10' && method==='PATCH')return {ok:true};
   });
@@ -839,9 +841,11 @@ test('a UAT project-admin can open User management and export statistics without
   assert.ok(find('[data-action="member-password-11"]'));
   await action('member-password-10');
   assert.match(find('dialog').textContent,/Reporter.*UAT workspace/);
-  find('[name=password]').value='new-reporter-password';await submit();
+  assert.equal(find('[name=password]').minLength,14);
+  assert.match(find('.password-help').textContent,/uppercase, lowercase, number, symbol/);
+  find('[name=password]').value='New-reporter-password-1!';await submit();
   const reset=calls.find(c=>c.route==='users/10'&&c.method==='PATCH');
-  assert.deepEqual(JSON.parse(reset.body),{password:'new-reporter-password'});
+  assert.deepEqual(JSON.parse(reset.body),{password:'New-reporter-password-1!'});
 });
 
 test('an additional project admin cannot offer promotion, or a password reset for the first admin',async t=>{

@@ -217,6 +217,30 @@ test('project administrators reset member passwords with a fresh hash and revoke
   assert.deepEqual(revoke.args,['8']);
 });
 
+test('member password resets enforce the workspace password policy',async()=>{
+  const strict={passwordMinLength:14,passwordRequireUpper:1,passwordRequireLower:1,
+    passwordRequireNumber:1,passwordRequireSymbol:1,storageMiB:null,videoMiB:20};
+  const {request,calls}=handler({read:query=>query.includes('FROM workspace_limits WHERE workspace=?')?strict:undefined});
+  const weak=await request('users/8',{method:'PATCH',body:{password:'replacementpassword'}});
+  assert.equal(weak.status,400);assert.match((await weak.json()).error,/uppercase letter.*number.*symbol/i);
+  assert.ok(!calls.some(call=>call.kind==='batch'));
+  assert.equal((await request('users/8',{method:'PATCH',body:{password:'Replacement-Password-1!'}})).status,200);
+  assert.ok(calls.some(call=>call.kind==='batch'));
+});
+
+test('project-admin policy updates cannot overwrite owner-managed limits on conflict',async()=>{
+  const current={storageMiB:100,videoMiB:21,passwordMinLength:10,passwordRequireUpper:0,
+    passwordRequireLower:0,passwordRequireNumber:0,passwordRequireSymbol:0};
+  const {request,calls}=handler({read:query=>query.startsWith('SELECT name FROM workspaces')?{name:'Mobile'}
+    :query.includes('FROM workspace_limits WHERE workspace=?')?current:undefined});
+  const body={minLength:12,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:false};
+  assert.equal((await request('workspaces/mobile/settings',{method:'PATCH',body})).status,200);
+  const write=calls.find(call=>call.kind==='batch').commands[0];
+  assert.match(write.query,/DO UPDATE SET password_min_length=excluded\.password_min_length/);
+  assert.doesNotMatch(write.query,/DO UPDATE SET storage_mib=excluded\.storage_mib/);
+  assert.deepEqual(write.args,['mobile',100,21,12,1,1,1,0]);
+});
+
 test('a password reset stops when the caller session is revoked before the guarded write',async()=>{
   const {request,calls}=handler({batch:commands=>commands.map(()=>({meta:{changes:0}}))});
   const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
