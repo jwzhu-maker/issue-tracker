@@ -201,7 +201,7 @@ try {
     }
     if(name==='0015_project_work_areas.sql') {
       await db.batch([
-        db.prepare("UPDATE users SET assignment_roles='["Tester"]' WHERE id=7"),
+        db.prepare('UPDATE users SET assignment_roles=? WHERE id=7').bind(JSON.stringify(['Tester'])),
         db.prepare("INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires) VALUES('migration-check','migration-check','Migration check','migration@example.invalid',1)")
       ]);
     }
