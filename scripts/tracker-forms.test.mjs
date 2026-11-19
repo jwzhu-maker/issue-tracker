@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
-import {defaultProjectType, templateAreas} from '../public/issue-options.js';
+import {defaultProjectType, projectTemplates, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 
@@ -60,15 +60,29 @@ async function app(t,path,user,onRequest=()=>undefined) {
     if (value instanceof Response) return value;
     return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
   };
+  let upload;
+  ui.window.XMLHttpRequest=class {
+    upload={};
+    open(method,url){this.method=method;this.url=url;}
+    async send(body){
+      upload=this;
+      try {
+        const response=await fetch(this.url,{method:this.method,body});
+        this.status=response.status;
+        this.responseText=JSON.stringify(await response.json());
+        this.onload();
+      } catch {this.onerror();}
+    }
+  };
   await import('../public/tracker.js?test='+ ++serial);
   await settle();
-  return {...ui,calls};
+  return {...ui,calls,getUpload:()=>upload};
 }
 
 const deferred=()=>{
-  let resolve;
-  const promise=new Promise(accept=>{resolve=accept;});
-  return {promise,resolve};
+  let resolve,reject;
+  const promise=new Promise((accept,fail)=>{resolve=accept;reject=fail;});
+  return {promise,resolve,reject};
 };
 
 test('the workspace opens on the first issue page without waiting for older issues or the activity chart',async t=>{
@@ -939,7 +953,7 @@ test('the password eye reveals and hides the value without submitting the sign-i
 });
 
 test('a project administrator can set the deadline, password policy and email verification in their workspace',async t=>{
-  const admin={...tester,role:'admin'};
+  const admin={...tester,role:'admin',locale:'zh-CN'};
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
     if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
@@ -947,6 +961,11 @@ test('a project administrator can set the deadline, password policy and email ve
   });
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
+  const rules=find('[name=minLength]').closest('fieldset');
+  assert.equal(rules.querySelector('legend').textContent,'密码规则');
+  assert.deepEqual([...rules.querySelectorAll('label')].map(label=>label.textContent.trim()),
+    ['密码最小长度','必须包含大写字母','必须包含小写字母','必须包含数字','必须包含符号']);
+  assert.equal(rules.querySelector('.help').textContent,'新规则在创建、重置或更改密码时生效。现有密码仍可使用。');
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
   assert.equal(find('[name=requireReporterVerification]').checked,true);
   find('[name=requireReporterVerification]').checked=false;
@@ -956,7 +975,7 @@ test('a project administrator can set the deadline, password policy and email ve
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
   assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
-  assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
+  assert.equal(find('[name=password]').minLength,4);assert.equal(find('.password-help').textContent,'密码规则：至少 4 个字符, 大写字母, 数字, 符号');
 });
 
 test('a reporter confirms their email before the sign-in form appears',async t=>{
@@ -995,6 +1014,55 @@ test('admins can switch project templates and save a custom work area for the is
   assert.deepEqual(JSON.parse(calls.at(-1).body),{projectType:'Museum opening',workAreas:['Exhibits','Visitor access'],revision:2});
   await action('new');
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
+});
+
+test('all built-in work areas have labels in every supported language',()=>{
+  for(const [language] of languages){
+    for(const areas of projectTemplates.values()){
+      for(const area of areas)assert.ok(hasTranslation(language,area),language+' / '+area);
+    }
+  }
+});
+
+test('Chinese work area labels round-trip through template changes, reset, save and issue reporting',async t=>{
+  let workAreas=['General','Venue','Program','活动流程','Open','自定义'];
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin',locale:'zh-CN'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile',areaSettings:{projectType:'Event planning',workAreas,revision:2}};
+    if(route==='workspaces/mobile/work-areas'){
+      workAreas=['General',...JSON.parse(body).workAreas];
+      return {workAreas};
+    }
+    if(route==='work-areas') return {workAreas};
+    if(route==='issues/1') return {...ticket,area:'Program',files:[],history:[]};
+    if(route==='issues/2') return {...ticket,id:2,area:'活动流程',files:[],history:[]};
+    if(route==='issues') return [ticket,{...ticket,id:2}];
+  });
+  await action('issue-1');
+  const detailArea=()=>find('.properties > div:nth-child(3) span').textContent;
+  assert.equal(detailArea(),'活动流程 (Program)');
+  await action('dismiss');await action('issue-2');
+  assert.equal(detailArea(),'活动流程');
+  await action('dismiss');await action('workspace-settings');
+  const fields=find('[data-form="work-areas"]').elements;
+  assert.equal(fields.workAreas.value,'场地\nProgram\n活动流程\nOpen\n自定义');
+  fields.workAreas.value+='\n餐饮';
+  change(fields.typePreset,'Construction');
+  assert.match(fields.workAreas.value,/结构工程/);
+  change(fields.typePreset,'Event planning');
+  assert.equal(fields.workAreas.value,'场地\nProgram\n活动流程\nOpen\n自定义\n餐饮');
+  await submit();
+  assert.deepEqual(workAreas,['General','Venue','Program','活动流程','Open','自定义','餐饮']);
+  await action('workspace-settings');
+  await action('reset-areas');
+  const areas=find('[name=workAreas]');
+  assert.equal(areas.value,'场地\n登记\n活动流程\n餐饮\n音响和灯光');
+  areas.value=areas.value.replace('活动流程','日程安排');
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body).workAreas,['Venue','Registration','日程安排','Catering','Audio and lighting']);
+  await action('new');
+  const field=find('[name=area]');
+  assert.equal(field.querySelector('[value="Audio and lighting"]').text,'音响和灯光');
+  assert.equal(field.querySelector('[value="日程安排"]').text,'日程安排');
 });
 
 test('project settings let admins edit multiple assignment roles and retain custom roles', async t=>{
@@ -1045,6 +1113,33 @@ test('report submission includes multiple files, shows Open even with an older W
   const request=calls.find(c=>c.route==='issues' && c.method==='POST');
   assert.deepEqual(request.body.getAll('files').map(f=>f.name),['one.txt','two.txt']);
   assert.equal(find('dialog').open,false);assert.match(find('.toast').textContent,/MOBILE-002 reported as Open/);
+});
+
+test('a video upload shows byte progress and saving feedback, and retains the selection after failure',async t=>{
+  const result=deferred();
+  const {action,find,window,drag,submit,getUpload}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1')return method==='GET'?{...ticket,status:'Fixed',history:[],files:[]}:result.promise;
+  });
+  await action('issue-1');
+  const panel=find('.upload-progress'),bar=panel.querySelector('progress');
+  assert.ok(panel.hidden);
+  drag(find('.attachment-drop'),'drop',[new window.File(['frame'],'recording.mp4',{type:'video/mp4'})]);
+  await submit();
+  assert.equal(panel.hidden,false);
+  const xhr=getUpload();
+  xhr.upload.onprogress({lengthComputable:false});
+  assert.equal(bar.hasAttribute('value'),false);
+  xhr.upload.onprogress({lengthComputable:true,loaded:2,total:5});
+  assert.equal(bar.value,40);assert.equal(panel.querySelector('[data-percent]').textContent,'40%');
+  assert.ok(find('.attachment-list button').disabled);
+  xhr.upload.onload();
+  assert.equal(panel.querySelector('[role=status]').textContent,'Saving ticket…');
+  assert.equal(bar.hasAttribute('value'),false);
+  result.reject(Error('offline'));await settle();
+  assert.ok(panel.hidden);assert.match(find('.form-error').textContent,/Upload interrupted/);
+  assert.equal(find('.attachment-list li span').textContent,'recording.mp4');
+  assert.equal(find('.attachment-list button').disabled,false);
+  assert.equal(find('form[data-form=update] button.primary').disabled,false);
 });
 
 test('the UAT owner provisions a project and its first admin, and receives distinct shareable project links',async t=>{
