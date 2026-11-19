@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "74ec0aa2-4083-49bf-ba6e-ce0c5fda304c",
+  "id": "5c229b6a-6d3d-4291-8474-e1be04d26d34",
   "prevId": "167125b9-0671-4d58-b9a0-896309f6bca2",
   "tables": {
     "api_tokens": {
@@ -475,89 +475,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "project_reviews": {
-      "name": "project_reviews",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "workspace": {
-          "name": "workspace",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created": {
-          "name": "created",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "author": {
-          "name": "author",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "context": {
-          "name": "context",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "snapshot": {
-          "name": "snapshot",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "report": {
-          "name": "report",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "project_reviews_snapshot": {
-          "name": "project_reviews_snapshot",
-          "columns": [
-            "workspace",
-            "fingerprint"
-          ],
-          "isUnique": true
-        },
-        "project_reviews_history": {
-          "name": "project_reviews_history",
-          "columns": [
-            "workspace",
-            "id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "sessions": {
       "name": "sessions",
       "columns": {
@@ -746,6 +663,13 @@
         "issue_limit": {
           "name": "issue_limit",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
