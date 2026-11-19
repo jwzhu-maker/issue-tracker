@@ -178,11 +178,11 @@ test('report form submits preset and custom modules, project assignees and optio
     if(route==='issues' && method==='POST')return ticket;
   });
   for(const [module,assigned,day,time] of [
-    ['General','','',''],['iOS','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
+    ['General','','',''],['Cache/Redis','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
   ]){
     await action('new');
     const form=find('dialog form'),fields=form.elements;
-    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Other…']);
+    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Backend','Database','Cache/Redis','Load Balancer','Other…']);
     assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned',...people.map(u=>u.name)]);
     assert.equal(fields.assignee_id.value,'');
     assert.equal(fields.area.value,'General');
@@ -197,6 +197,45 @@ test('report form submits preset and custom modules, project assignees and optio
     assert.equal(body.get('due_date'),day);assert.equal(body.get('due_time'),time);
     assert.ok(!body.has('custom_area'));
   }
+});
+
+test('AI selects editable presets from the draft and leaves issue submission to the reporter',async t=>{
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/analyze')return {area:'Cache/Redis',priority:'High'};
+    if(route==='issues' && method==='POST')return ticket;
+  });
+  await action('new');
+  const button=find('[data-analyze]'), fields=button.form.elements;
+  button.click();await settle();
+  assert.equal(calls.some(c=>c.route==='issues/analyze'),false);
+  fields.title.value='Stale cart';fields.description.value='Redis returns the old quantity.';
+  change(fields.area,'');fields.custom_area.value='Cart';
+  button.click();await settle();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description:fields.description.value});
+  assert.equal(calls.at(-1).workspace,'mobile');
+  assert.equal(fields.area.value,'Cache/Redis');assert.equal(fields.priority.value,'High');
+  assert.ok(fields.custom_area.disabled);assert.equal(find('[data-custom-module]').hidden,true);
+  assert.equal(calls.some(c=>c.route==='issues' && c.method==='POST'),false);
+  change(fields.priority,'Medium');await submit();
+  const body=calls.find(c=>c.route==='issues' && c.method==='POST').body;
+  assert.equal(body.get('priority'),'Medium');assert.equal(body.get('area'),'Cache/Redis');
+});
+
+test('analysis can be retried and a late response preserves edits made while waiting',async t=>{
+  let finish;
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/analyze') return new Promise(resolve=>{finish=resolve;});
+  });
+  await action('new');
+  const button=find('[data-analyze]'), fields=button.form.elements;
+  fields.title.value='Login';fields.description.value='Login fails';
+  button.click();assert.ok(button.disabled);
+  finish({error:'AI analysis is unavailable. Please try again later.',httpStatus:503});await settle();
+  assert.equal(fields.area.value,'General');assert.equal(fields.priority.value,'Medium');
+  assert.match(find('[data-analysis-status]').textContent,/unavailable/);assert.equal(button.disabled,false);
+  button.click();change(fields.area,'Android');
+  finish({area:'Backend',priority:'High'});await settle();
+  assert.equal(fields.area.value,'Android');assert.equal(fields.priority.value,'Medium');
 });
 
 test('administrator creates and blocks a reporter and exports the project totals in a CSV',async t=>{
@@ -266,6 +305,11 @@ test('browser language is detected for guests and a signed-in language preferenc
   assert.match(find('[data-action="nav-overview"]').textContent,/概要/);
   assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');
   await action('new');
+  for(const [value,label] of [
+    ['Backend','バックエンド'],['Database','データベース'],['Cache/Redis','キャッシュ/Redis'],['Load Balancer','ロードバランサー']
+  ]){
+    assert.equal(find(`[name=area] option[value="${value}"]`).text,label);
+  }
   assert.equal(find('[name=title]').placeholder,'課題の概要');
   assert.match(find('.attachment-drop').textContent,/ファイルを選択/);
 });
