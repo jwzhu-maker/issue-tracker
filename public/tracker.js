@@ -535,7 +535,7 @@ function showWorkspaceSettings(project,settings){
       </div>
       <p class="help">Changes apply when a password is created, reset, or changed. Existing passwords continue to work.</p>
     </fieldset>
-    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'',true);
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'project-settings-modal',true);
   const form=root.querySelector('[data-form="work-areas"]');
   if(form) configureProjectType(form);
   const usage=root.querySelector('[data-project-usage]');
