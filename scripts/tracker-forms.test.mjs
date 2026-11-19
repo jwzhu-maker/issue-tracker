@@ -304,6 +304,27 @@ test('administrator sign-in copy and API errors use the selected language',async
   assert.equal(find('.form-error').textContent,'禁止跨来源更改。');
 });
 
+test('the built-in UAT workspace and Site management controls use the selected language',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
+  const ownerUser={...tester,workspace:'uat',role:'admin'};
+  const {action,find,document}=await app(t,'/?workspace=uat',ownerUser,route=>{
+    if(route==='workspaces')return [{code:'toa',name:'TOA'}];
+  });
+  assert.equal(find('.space b').textContent,'UAT परीक्षण कार्यस्थान');
+  assert.equal(find('.hero h1').textContent,'UAT परीक्षण कार्यस्थान का अवलोकन');
+
+  await action('nav-workspaces');
+  assert.equal(find('.page-heading h1').textContent,'साइट प्रबंधन');
+  assert.equal(find('.page-heading p').textContent,'कार्यस्थान पहुँच, अटैचमेंट संग्रहण और अपलोड सीमाएँ प्रबंधित करें।');
+  assert.equal(find('[data-action="create-workspace"]').textContent.trim(),'कार्यस्थान बनाएँ');
+  assert.equal(find('.panel h2').childNodes[0].textContent,'कार्यस्थान');
+  const rows=[...document.querySelectorAll('.owner-workspace')];
+  assert.deepEqual(rows.map(row=>row.querySelector('h3').textContent),['UAT परीक्षण कार्यस्थान','TOA']);
+  assert.deepEqual([...rows[0].querySelectorAll('a')].map(link=>link.textContent),['रिपोर्टर साइन इन','व्यवस्थापक साइन इन']);
+  assert.deepEqual([...rows[0].querySelectorAll('button')].map(button=>button.textContent.trim()),
+    ['कार्यस्थान सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
+});
+
 test('issue tables show assignees and formatted deadlines without inventing missing dates',async t=>{
   const scheduled={...ticket,assignee:'Dev',assignee_id:tester.id,due_date:'2026-11-30',due_time:'17:30'};
   const {find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[scheduled,{...ticket,id:2}]:undefined);
@@ -574,7 +595,7 @@ test('a UAT project-admin can open User management and export statistics without
   assert.ok(find('[data-action="member-password-10"]'));
   assert.ok(find('[data-action="member-password-11"]'));
   await action('member-password-10');
-  assert.match(find('dialog').textContent,/Reporter.*Mobile <QA>/);
+  assert.match(find('dialog').textContent,/Reporter.*UAT workspace/);
   find('[name=password]').value='new-reporter-password';await submit();
   const reset=calls.find(c=>c.route==='users/10'&&c.method==='PATCH');
   assert.deepEqual(JSON.parse(reset.body),{password:'new-reporter-password'});
