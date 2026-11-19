@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="same-origin">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://xinquji.com/badge; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'">
   <title>Issue tracker</title>
   <meta name="description" content="Report bugs with screenshots and video, follow each fix from Open to Closed, and track testing progress in a separate workspace for every project.">
   <meta name="application-name" content="Issue tracker">
@@ -25,5 +25,13 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/tracker.css">
 </head>
-<body><div id="tracker"></div><script type="module" src="/tracker.js"></script></body>
+<body>
+  <div id="tracker"></div>
+  <footer class="directory-badge" id="directory-badge">
+    <a href="https://xinquji.com" target="_blank" rel="noopener noreferrer">
+      <img src="https://xinquji.com/badge" alt="Featured on 新趣集" width="200" height="54" loading="lazy" referrerpolicy="no-referrer">
+    </a>
+  </footer>
+  <script type="module" src="/tracker.js"></script>
+</body>
 </html>

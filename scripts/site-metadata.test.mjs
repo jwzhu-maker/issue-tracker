@@ -46,3 +46,14 @@ test('phones and chat apps get a square PNG icon, while browsers keep the SVG fa
   assert.deepEqual([icon.width, icon.height], [180, 180]);
   assert.equal(link('icon'), '/favicon.svg');
 });
+
+test('the public directory badge is discoverable in static HTML with a narrow image policy', () => {
+  const body=html.slice(html.indexOf('<body'));
+  const footer=body.match(/<footer\b[^>]*id="directory-badge"[^>]*>([\s\S]*?)<\/footer>/)?.[1];
+  assert.ok(footer);
+  assert.match(footer,/<a href="https:\/\/xinquji\.com" target="_blank" rel="noopener noreferrer">/);
+  assert.match(footer,/<img src="https:\/\/xinquji\.com\/badge" alt="Featured on 新趣集" width="200" height="54" loading="lazy" referrerpolicy="no-referrer">/);
+  const csp=tags.find(tag=>tag['http-equiv']==='Content-Security-Policy')?.content?.split(';').map(part=>part.trim());
+  assert.ok(csp.includes("img-src 'self' data: https://xinquji.com/badge"));
+  assert.deepEqual(csp.filter(part=>part.includes('xinquji.com')),["img-src 'self' data: https://xinquji.com/badge"]);
+});
