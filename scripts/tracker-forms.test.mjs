@@ -320,18 +320,32 @@ test('every core issue-flow label, placeholder and dynamic phrase is translated'
   }
 });
 
-test('sample issue details translate priority, history, help text and sign-in placeholders',async t=>{
+test('sample issue titles, descriptions and modules are localized across lists and details',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
-  const {action,find,document}=await app(t,'/?workspace=uat',null);
+  const {action,find}=await app(t,'/?workspace=uat',null);
   await action('nav-issues');
-  const lowRow=[...document.querySelectorAll('tbody tr')].find(row=>row.cells[2].textContent.includes('低'));
-  assert.ok(lowRow);
-  await action(lowRow.querySelector('[data-action]').dataset.action);
+  assert.equal(find('[data-action="issue-61"] b').textContent,'移动端结账按钮无响应');
+  assert.doesNotMatch(find('#results').textContent,/Checkout button unresponsive|Date picker overlaps/);
+  await action('issue-56');
+  assert.equal(find('.details h3').textContent,'日期选择器与页脚重叠');
+  assert.equal(find('.body-copy').textContent,'UAT 期间发现了以下问题：日期选择器与页脚重叠。测试 日历 模块时观察到了此问题。');
+  assert.equal(find('.properties > div:nth-child(3) span').textContent,'日历');
   assert.match(find('.detail-tags .pri').textContent,/低优先级/);
   assert.match(find('.history').textContent,/报告了问题/);
   assert.equal(find('.details > .help').textContent,'此问题属于示例工作区。');
   await action('dismiss');await action('new');await action('register');
   assert.equal(find('[name=password]').placeholder,'至少 10 个字符');
+});
+
+test('localizing sample fixtures does not translate user-entered issue content',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>
+    route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  assert.equal(find('[data-action="issue-1"] b').textContent,'Save failed');
+  await action('issue-1');
+  assert.equal(find('.details h3').textContent,'Save failed');
+  assert.equal(find('.body-copy').textContent,'Details');
+  assert.equal(find('.properties > div:nth-child(3) span').textContent,'UI');
 });
 
 test('administrator sign-in copy and API errors use the selected language',async t=>{
@@ -1153,6 +1167,20 @@ test('a gateway error page is reported in plain words instead of a parse error',
   await submit();
   assert.match(find('.form-error').textContent,/server could not complete/i);
   assert.doesNotMatch(find('.form-error').textContent,/JSON|Unexpected/);
+});
+
+test('the delete confirmation localizes its full explanation while preserving the issue and actor names',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>
+    route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  await action('delete-issue');
+  assert.equal(find('#dialog-title').textContent,'删除 MOBILE-001');
+  assert.match(find('dialog').textContent,/该问题将被关闭，并自动添加评论/);
+  assert.match(find('dialog').textContent,/历史记录和附件会保留，活动历史也会记录删除者/);
+  assert.deepEqual([...find('dialog').querySelectorAll('b[data-no-i18n]')].map(node=>node.textContent),['Save failed','Dev']);
+  assert.doesNotMatch(find('dialog').textContent,/It is closed|Its history and attachments/);
+  assert.equal(find('dialog [data-action="issue-1"]').textContent,'返回');
+  assert.equal(find('dialog button.primary').textContent,'删除问题');
 });
 
 test('an issue is deleted by closing it with an automatic comment, offered only to its reporter or an administrator',async t=>{
