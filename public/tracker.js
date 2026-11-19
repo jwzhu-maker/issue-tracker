@@ -28,7 +28,7 @@ try {demoAttempts=sampleAttempts(JSON.parse(window.sessionStorage.getItem('sampl
 function loadSampleReviews(){
   const now=Date.now();
   demoAttempts=sampleAttempts(demoAttempts,now);
-  reviews=sampleReviewLog(issues,demoAttempts,now);
+  reviews=sampleReviewLog(issues,demoAttempts,now,locale());
   nextReview=null;expandedReview=reviews[0].id;
 }
 const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => code === 'uat' ? t('UAT workspace') : name;
@@ -1038,7 +1038,7 @@ if(a==='new-review' && me){
   if(today.review) {openReview(today.review,'Opened the saved daily review.');return;}
   if(today.pending) {waitForDailyReview(today.day);return;}
   modal('Generate project review',`<form data-form="project-review">
-    <label>Project context (optional)<textarea name="context" rows="3" maxlength="800" placeholder="Industry, project type, current milestone or review focus">${esc(reviews[0]?.context||'')}</textarea></label>
+    <label>Project context (optional)<textarea name="context" data-no-i18n rows="3" maxlength="800" placeholder="Industry, project type, current milestone or review focus">${esc(reviews[0]?.context||'')}</textarea></label>
     <p class="help">The AI uses this context, issue counts, priority issue titles and the previous review.</p>
     <p class="help">One review per project per UTC day. Everyone in the project sees the same review.</p>
     ${err}<p class="help" role="status" data-review-status></p><div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Generate review</button></div></form>`);
@@ -1062,9 +1062,9 @@ if(a==='export-stats' && canExport()){
 if((a==='download-csv'||a==='download-xlsx') && canExport()){
   const feedback=document.getElementById('export-status');
   const format=a.slice('download-'.length);
-  feedback.textContent='Preparing your report…';
+  feedback.textContent=t('Preparing your report…');
   try {
-    const endpoint=publicSample()?'sample/statistics?attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
+    const endpoint=publicSample()?'sample/statistics?language='+encodeURIComponent(locale())+'&attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
     const response=await requestApi(endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':''),
       {method:document.getElementById('export-ai')?.checked?'POST':'GET'});
     const expected=format==='csv'?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -1074,7 +1074,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
     link.href=URL.createObjectURL(await response.blob());
     document.body.append(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-    feedback.textContent='Download started.';
+    feedback.textContent=t('Download started.');
   } catch(error) { feedback.textContent=t(error.message); }
   return;
 }
