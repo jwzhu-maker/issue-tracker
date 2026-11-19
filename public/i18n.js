@@ -160,7 +160,46 @@ for (const [code, values] of Object.entries(authenticationTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(authenticationKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys];
+export const systemWorkspaceKeys = ['UAT workspace','UAT workspace overview'];
+const systemWorkspaceTranslations = {
+  'zh-CN':['UAT 测试工作区','UAT 测试工作区概览'],
+  'zh-TW':['UAT 測試工作區','UAT 測試工作區總覽'],
+  de:['UAT-Test-Arbeitsbereich','Übersicht des UAT-Test-Arbeitsbereichs'],
+  fr:['Espace de test UAT','Vue d’ensemble de l’espace de test UAT'],
+  es:['Espacio de trabajo UAT','Resumen del espacio de trabajo UAT'],
+  ms:['Ruang kerja UAT','Gambaran keseluruhan ruang kerja UAT'],
+  ja:['UATワークスペース','UATワークスペースの概要'],
+  ko:['UAT 작업 공간','UAT 작업 공간 개요'],
+  pt:['Espaço de trabalho UAT','Visão geral do espaço de trabalho UAT'],
+  ar:['مساحة عمل UAT','نظرة عامة على مساحة عمل UAT'],
+  hi:['UAT परीक्षण कार्यस्थान','UAT परीक्षण कार्यस्थान का अवलोकन']
+};
+for (const [code, values] of Object.entries(systemWorkspaceTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(systemWorkspaceKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const siteManagementKeys = [
+  'Manage workspace access, attachment storage and upload limits.','Reporter sign-in','Admin sign-in',
+  'Workspace settings','Clean up files','Manage project-admins'
+];
+const siteManagementTranslations = {
+  'zh-CN':['管理工作区访问权限、附件存储和上传限制。','报告人登录','管理员登录','工作区设置','清理文件','管理项目管理员'],
+  'zh-TW':['管理工作區存取權、附件儲存與上傳限制。','回報者登入','管理員登入','工作區設定','清理檔案','管理專案管理員'],
+  de:['Arbeitsbereichszugriff, Anhangspeicher und Upload-Limits verwalten.','Reporter-Anmeldung','Administrator-Anmeldung','Arbeitsbereichseinstellungen','Dateien bereinigen','Projektadministratoren verwalten'],
+  fr:['Gérez l’accès aux espaces, le stockage des pièces jointes et les limites d’envoi.','Connexion rapporteur','Connexion administrateur','Paramètres de l’espace','Nettoyer les fichiers','Gérer les administrateurs du projet'],
+  es:['Gestiona el acceso a los espacios, el almacenamiento de adjuntos y los límites de carga.','Acceso de informante','Acceso de administrador','Configuración del espacio','Limpiar archivos','Gestionar administradores del proyecto'],
+  ms:['Urus akses ruang kerja, storan lampiran dan had muat naik.','Log masuk pelapor','Log masuk pentadbir','Tetapan ruang kerja','Bersihkan fail','Urus pentadbir projek'],
+  ja:['ワークスペースへのアクセス、添付ファイルの保存容量、アップロード上限を管理します。','報告者サインイン','管理者サインイン','ワークスペース設定','ファイルを整理','プロジェクト管理者を管理'],
+  ko:['작업 공간 액세스, 첨부 파일 저장 공간 및 업로드 제한을 관리합니다.','보고자 로그인','관리자 로그인','작업 공간 설정','파일 정리','프로젝트 관리자 관리'],
+  pt:['Faça a gestão do acesso aos espaços, armazenamento de anexos e limites de envio.','Início de sessão do repórter','Início de sessão do administrador','Definições do espaço','Limpar ficheiros','Gerir administradores do projeto'],
+  ar:['أدِر الوصول إلى مساحات العمل وتخزين المرفقات وحدود التحميل.','دخول المبلّغ','دخول المسؤول','إعدادات مساحة العمل','تنظيف الملفات','إدارة مسؤولي المشروع'],
+  hi:['कार्यस्थान पहुँच, अटैचमेंट संग्रहण और अपलोड सीमाएँ प्रबंधित करें।','रिपोर्टर साइन इन','व्यवस्थापक साइन इन','कार्यस्थान सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']
+};
+for (const [code, values] of Object.entries(siteManagementTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(siteManagementKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...siteManagementKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
