@@ -5,6 +5,7 @@ import {attachmentField, enableAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 let storageUsage = null, videoMiB=defaultVideoMiB;
 import {ic,brand,artwork} from './visuals.js';
+import {moduleChoices, priorities} from './issue-options.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
 setLocale(null);
@@ -309,16 +310,17 @@ function createWorkspaceForm() {
     codeField.value=suggested;
   });
 }
-const moduleChoices=['General','Web','iOS','Android','Public','Staff access','Admin access','Backend','Database','Cache/Redis','Load Balancer'];
 async function newIssue(){
   if(!me){destination='new';auth();return;}
   const assignees=await api('assignees');
   modal('Report an issue',`<form data-form="new">
     ${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}
     <label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label>
+    <div><button type="button" class="outline" data-analyze>AI analyze to determine Module &amp; Priority...</button>
+      <p class="help" role="status" data-analysis-status></p></div>
     <div class="form-grid">
       <label>Module<select name="area">${moduleChoices.map(s=>option(s,'General')).join('')}<option value="">Other…</option></select></label>
-      <label>Priority<select name="priority">${['Low','Medium','High'].map(s=>option(s,'Medium')).join('')}</select></label>
+      <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom module<input name="custom_area" maxlength="60" required disabled></label></div>
     <label>Assigned to<select name="assignee_id"><option value="">Not assigned</option>${assignees.map(u=>`<option value="${esc(u.id)}" data-no-i18n>${esc(u.name)}</option>`).join('')}</select></label>
@@ -328,11 +330,48 @@ async function newIssue(){
     </div>
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${ic('plus',16)}Report issue</button></div></form>`);
   const form=document.querySelector('form[data-form="new"]');
-  form.elements.area.addEventListener('change',()=>{
-    const custom=form.elements.area.value==='';
+  const fields=form.elements;
+  function syncCustomModule(){
+    const custom=fields.area.value==='';
     form.querySelector('[data-custom-module]').hidden=!custom;
-    form.elements.custom_area.disabled=!custom;
-    if(custom) form.elements.custom_area.focus();
+    fields.custom_area.disabled=!custom;
+    if(custom) fields.custom_area.focus();
+  }
+  fields.area.addEventListener('change',syncCustomModule);
+  const analyze=form.querySelector('[data-analyze]'), status=form.querySelector('[data-analysis-status]');
+  let revision=0;
+  function draftChanged(event){
+    if(['title','description','area','priority','custom_area'].includes(event.target.name)){
+      revision++;
+      status.textContent='';
+    }
+  }
+  form.addEventListener('input',draftChanged);
+  form.addEventListener('change',draftChanged);
+  analyze.addEventListener('click',async()=>{
+    const title=fields.title.value.trim(), description=fields.description.value.trim();
+    if(!title || !description){
+      status.textContent=t('Enter a title and description first.');
+      (title?fields.description:fields.title).focus();
+      return;
+    }
+    const requestedRevision=revision;
+    analyze.disabled=true;
+    status.textContent=t('Analyzing…');
+    try{
+      const result=await send('issues/analyze',{title,description});
+      if(!form.isConnected || !form.closest('dialog').open || requestedRevision!==revision) return;
+      if(!moduleChoices.includes(result?.area) || !priorities.includes(result?.priority)) throw Error();
+      fields.area.value=result.area;
+      fields.priority.value=result.priority;
+      syncCustomModule();
+      status.textContent=t('Module and priority updated.');
+    }catch(error){
+      if(form.isConnected && requestedRevision===revision)
+        status.textContent=t(error.status?error.message:'AI analysis is unavailable. Please try again later.');
+    }finally{
+      analyze.disabled=false;
+    }
   });
   enableAttachments(form,videoMiB);
 }

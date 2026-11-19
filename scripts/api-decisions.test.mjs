@@ -66,6 +66,30 @@ test('anonymous sessions return public workspace metadata; bearer scope mismatch
   assert.equal(calls.length,3);
 });
 
+test('draft analysis checks access and input before calling the provider, and validates both choices',async t=>{
+  const {request}=handler({env:{OPENAI_API_KEY:'fixture'}});
+  const route='issues/analyze?workspace=mobile', body={title:'Save fails',description:'Database is read-only.'};
+  let reply={area:'Database',priority:'High'};
+  const provider=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'https://api.openai.com/v1/chat/completions');
+    assert.equal(options.headers.Authorization,'Bearer fixture');
+    const payload=JSON.parse(options.body);
+    assert.deepEqual(JSON.parse(payload.messages.at(-1).content),body);
+    return Response.json({choices:[{message:{content:JSON.stringify(reply)}}]});
+  });
+  assert.equal((await request(route,{method:'POST',body,authenticated:false})).status,401);
+  assert.equal((await request(route,{method:'POST',body:{...body,description:''}})).status,400);
+  assert.equal((await handler().request(route,{method:'POST',body})).status,503);
+  assert.equal(provider.mock.callCount(),0);
+  const valid=await request(route,{method:'POST',body:{...body,assignee:'Private name'}});
+  assert.equal(valid.status,200);assert.deepEqual(await valid.json(),reply);
+  reply={area:'invented module',priority:'High'};
+  assert.equal((await request(route,{method:'POST',body})).status,503);
+  reply={area:'Database',priority:'Urgent'};
+  assert.equal((await request(route,{method:'POST',body})).status,503);
+  assert.equal(provider.mock.callCount(),3);
+});
+
 test('login throttle stops the request before authenticating or issuing a session',async()=>{
   const {request,calls}=handler({read:()=>({total:61})});
   const response=await request('login?workspace=mobile',{method:'POST',body:{identity:user.email,password},authenticated:false});
