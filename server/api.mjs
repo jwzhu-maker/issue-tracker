@@ -21,7 +21,7 @@ async function clientAddress(req, env) {
   if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
   return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded.toLowerCase() : connecting;
 }
-const PENDING_REQUEST_LIFETIME = 30*DAY, HISTORY_LIMIT = 1000;
+const PENDING_REQUEST_LIFETIME = 30*DAY, HISTORY_LIMIT = 1000, ISSUE_PAGE_LIMIT = 500;
 const MAX_API_TOKENS = 20, MAX_API_TOKEN_DAYS = 365;
 function passwordInput(value,label='password') {
   if(typeof value!=='string' || !value.trim() || value.length>256) fail(400,'Enter a valid '+label+' (up to 256 characters).');
@@ -604,20 +604,19 @@ async function handle(req,env) {
       sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
   if(p==='/api/issues'&&method==='GET'){
     const status=canonicalStatus(url.searchParams.get('status'));if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
-    if(url.searchParams.has('limit') || url.searchParams.has('before')){
-      const limit=Number(url.searchParams.get('limit'));
-      const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):null;
-      if(!Number.isInteger(limit)||limit<1||limit>100||(before!==null&&(!Number.isSafeInteger(before)||before<1))){
-        fail(400,'Choose a limit from 1 to 100 and a positive issue number for before.');
-      }
-      const conditions=['i.workspace=?'],args=[scope];
-      if(status){conditions.push(issueStatus+'=?');args.push(status);}
-      if(before!==null){conditions.push('i.number<?');args.push(before);}
-      const {results}=await sql(projection+' WHERE '+conditions.join(' AND ')+' ORDER BY i.number DESC LIMIT ?',...args,limit+1).all();
-      const items=results.slice(0,limit);
-      return json({items,nextBefore:results.length>limit?items.at(-1).id:null});
+    // Every answer is one page of up to ISSUE_PAGE_LIMIT issues, newest first. Without a limit the
+    // page is as large as allowed, and nextBefore leads to the rest, so no answer can grow without bound.
+    const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):ISSUE_PAGE_LIMIT;
+    const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):null;
+    if(!Number.isInteger(limit)||limit<1||limit>ISSUE_PAGE_LIMIT||(before!==null&&(!Number.isSafeInteger(before)||before<1))){
+      fail(400,`Choose a limit from 1 to ${ISSUE_PAGE_LIMIT} and a positive issue number for before.`);
     }
-    return json((await sql(projection+` WHERE i.workspace=? AND (? IS NULL OR ${issueStatus}=?) ORDER BY i.created DESC,i.id DESC`,scope,status,status).all()).results);
+    const conditions=['i.workspace=?'],args=[scope];
+    if(status){conditions.push(issueStatus+'=?');args.push(status);}
+    if(before!==null){conditions.push('i.number<?');args.push(before);}
+    const {results}=await sql(projection+' WHERE '+conditions.join(' AND ')+' ORDER BY i.number DESC LIMIT ?',...args,limit+1).all();
+    const items=results.slice(0,limit);
+    return json({items,nextBefore:results.length>limit?items.at(-1).id:null});
   }
   const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
