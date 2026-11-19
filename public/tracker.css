@@ -87,3 +87,21 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 .workspace-missing a.outline{color:inherit;text-decoration:none}
 
 .free-signup-btn{margin-top:12px;border-radius:6px;background:white;color:#51305e;padding:7px 12px;font-weight:600}
+
+button[data-analyze] {
+  background-color: #0f766e;
+  border-color: #0f766e;
+  color: #fff;
+}
+button[data-analyze]:enabled:hover {
+  background-color: #115e59;
+  border-color: #115e59;
+}
+button[data-analyze]:focus-visible {
+  outline-color: #115e59;
+}
+button[data-analyze]:disabled {
+  background-color: #526b69;
+  border-color: #526b69;
+  opacity: 1;
+}
