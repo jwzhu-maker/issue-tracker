@@ -21,12 +21,26 @@ const bundle = await build({
   stdin: {contents: workerSource + '\nexport default {fetch:'+fetchHandler+'};', resolveDir: resolve('server'), sourcefile: 'api.mjs'},
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
+const outbox=[];
+const confirmationAttempts=[];
 const runtime = new Miniflare(convertV4MiniflareOptions({
   modules: true,
   script: bundle.outputFiles[0].text,
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
-  bindings: {ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
+  outboundService: async request=>{
+    assert.equal(request.url,'https://api.resend.com/emails');
+    assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
+    const mail=await request.json();
+    if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
+    if(mail.subject==='Your issue tracker workspace is ready'){
+      confirmationAttempts.push(request.headers.get('Idempotency-Key'));
+      if(confirmationAttempts.length===1) return new Response(null,{status:503});
+    }
+    outbox.push(mail);
+    return Response.json({id:'fixture'});
+  },
+  bindings: {RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
 const call = (path,options) => runtime.dispatchFetch('http://localhost/api/'+path,options);
 async function json(method,path,body,token,expected=200) {
@@ -34,6 +48,66 @@ async function json(method,path,body,token,expected=200) {
   const value=await response.json();
   assert.equal(response.status,expected,method+' '+path+': '+(value.error||response.status));
   return value;
+}
+async function verifyFreeWorkspaceSignup(db,ownerEmail) {
+  const signup={code:'free-team',name:'Free team',email:'creator@example.invalid'};
+  const verify={code:signup.code,adminName:'First admin',password};
+  await json('POST','workspace-signup',{...signup,code:'uat'},null,409);
+  await json('POST','workspace-signup',{...signup,email:'fail@example.invalid'},null,503);
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM workspace_verifications').first('n'),0);
+  const requestProof=async()=>{
+    assert.deepEqual(await json('POST','workspace-signup',signup,null,202),{sent:true});
+    const mail=outbox.at(-1);
+    assert.deepEqual(mail.to,[signup.email]);
+    assert.equal(mail.cc,undefined);
+    return mail.text.match(/is ([0-9A-F]{16})\./)[1];
+  };
+  const expired=await requestProof();
+  await db.prepare('UPDATE workspace_verifications SET expires=0').run();
+  await json('POST','workspace-signup/verify',{...verify,verificationCode:expired},null,400);
+  const proof=await requestProof();
+  assert.equal((await json('GET','session?workspace=free-team')).workspace,null);
+  await json('POST','workspace-signup/verify',{...verify,code:'uat',verificationCode:proof},null,400);
+  await json('POST','workspace-signup/verify',{...verify,verificationCode:'incorrect'},null,400);
+  const finish=()=>call('v2/workspace-signup/verify',{method:'POST',body:JSON.stringify({...verify,verificationCode:proof})});
+  const attempts=await Promise.all([finish(),finish()]);
+  const success=attempts.find(r=>r.status===201);
+  assert.ok(success);
+  assert.equal(attempts.filter(r=>r.status===201).length,1);
+  const confirmations=outbox.filter(mail=>mail.cc);
+  assert.equal(confirmations.length,1);
+  assert.deepEqual(confirmations[0].cc,[ownerEmail]);
+  assert.deepEqual(confirmations[0].to,[signup.email]);
+  assert.ok(confirmations[0].text.includes(signup.code));
+  assert.ok(!JSON.stringify(confirmations[0]).includes(proof));
+  assert.deepEqual(confirmationAttempts,['workspace-created/free-team','workspace-created/free-team']);
+  const cookie=success.headers.get('set-cookie').split(';')[0];
+  assert.match(cookie,/^it_session_free-team=/);
+  const signedIn=await (await call('session?workspace=free-team',{headers:{cookie}})).json();
+  assert.equal(signedIn.user.email,signup.email);
+  assert.equal(signedIn.user.role,'admin');
+  assert.equal(signedIn.workspace.name,signup.name);
+  await json('POST','workspace-signup/verify',{...verify,verificationCode:proof},null,400);
+  await json('POST','workspace-signup',signup,null,409);
+  const freeLogin=await call('login?workspace=free-team',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.25'},
+    body:JSON.stringify({identity:signup.email,password,admin:true,api:true})});
+  assert.equal(freeLogin.status,200);
+  const {access_token:freeAdmin}=await freeLogin.json();
+  await json('GET','workspaces',undefined,freeAdmin,403);
+  assert.deepEqual(await db.prepare("SELECT storage_mib, issue_limit FROM workspace_limits WHERE workspace='free-team'").first(),{storage_mib:100,issue_limit:99});
+  await db.prepare(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<98)
+    INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
+    SELECT 'free-team',n,'free-'||n,'Test','Test','Medium','General',CASE WHEN n%2=0 THEN 'Fixed' ELSE 'Closed' END,?,1,1,1 FROM nums`).bind(signedIn.user.id).run();
+  const submit=()=>call('v2/issues',{method:'POST',headers:{Authorization:'Bearer '+freeAdmin},body:JSON.stringify({title:'Final slot',description:'Test'})});
+  const concurrent=await Promise.all([submit(),submit()]);
+  assert.deepEqual(concurrent.map(r=>r.status).sort(),[201,409]);
+  assert.match((await concurrent.find(r=>r.status===409).json()).error,/issue limit/);
+  await json('POST','issues/99/delete',{version:1},freeAdmin);
+  assert.equal((await submit()).status,409);
+  const addFile=db.prepare("INSERT INTO files(id,issue_id,name,type,size) SELECT ?,id,'file','application/octet-stream',? FROM issues WHERE workspace='free-team' AND number=1");
+  await addFile.bind('free-full',100*1024*1024).run();
+  await assert.rejects(addFile.bind('free-over',1).run(),/workspace storage quota exceeded/);
+  console.log('Passed: verified public signup, scoped administrator login, 100 MiB storage and 99 issues across statuses under concurrent creation.');
 }
 try {
   const db=await runtime.getD1Database('DB');
@@ -718,6 +792,7 @@ try {
   console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
+  await verifyFreeWorkspaceSignup(db,owner.email);
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');
     const counters=await response.json();
