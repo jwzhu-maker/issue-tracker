@@ -53,7 +53,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
-    const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
+    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -157,10 +157,39 @@ test('a workspace mismatch loads no private lists; Retry fetches the correct wor
   assert.ok(calls.some(c=>c.route==='issues'));
 });
 
+for (const path of ['/projects/tess/login', '/projects/tess/admin', '/?workspace=tess&issue=3']) {
+  test('an unknown workspace offers home and the workspace picker at '+path, async t=>{
+    const {find,action,calls}=await app(t,path,null,()=>({user:null,workspace:null}));
+    assert.equal(find('main h1').textContent,'Workspace ‘tess’ was not found');
+    assert.equal(find('main a[href="/"]').textContent,'Back to home');
+    assert.equal(find('dialog[open], .hero, [data-action=login]'),null);
+    assert.equal(find('[data-action=switch-workspace]').textContent,'Open another workspace');
+    await action('switch-workspace');
+    assert.ok(find('dialog[open] form[data-form=switch-workspace] input[name=code]'));
+    await action('dismiss');
+    assert.ok(find('main a[href="/"]'));
+    assert.deepEqual(calls.map(c=>[c.route,c.workspace]),[['session','tess']]);
+  });
+}
+
+test('retrying a failed lookup shows a confirmed missing workspace in the guest language',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  let offline=true;
+  const {find,action}=await app(t,'/projects/tess/login',null,()=>{
+    if(offline) throw Error('Offline');
+    return {user:null,workspace:null};
+  });
+  assert.ok(find('[data-action=retry]'));
+  offline=false;
+  await action('retry');
+  assert.equal(find('h1').textContent,'找不到工作区“tess”');
+  assert.equal(find('main a').textContent,'返回首页');
+});
+
 test('a guest who chooses Report issue returns to that form after sign-in, then can sign out',async t=>{
   let active=false;
   const {action,submit,find,calls}=await app(t,'/?workspace=mobile',null,(route,method)=>{
-    if(route==='session')return {user:active?tester:null,workspace:active?{name:'Mobile'}:null};
+    if(route==='session')return {user:active?tester:null,workspace:{name:'Mobile'}};
     if(route==='login' && method==='POST'){active=true;return {ok:true};}
     if(route==='logout'){active=false;return {ok:true};}
   });
