@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
-import {defaultProjectType, templateAreas} from '../public/issue-options.js';
+import {defaultProjectType, projectTemplates, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 
@@ -995,6 +995,47 @@ test('admins can switch project templates and save a custom work area for the is
   assert.deepEqual(JSON.parse(calls.at(-1).body),{projectType:'Museum opening',workAreas:['Exhibits','Visitor access'],revision:2});
   await action('new');
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
+});
+
+test('all built-in work areas have labels in every supported language',()=>{
+  for(const [language] of languages){
+    for(const areas of projectTemplates.values()){
+      for(const area of areas)assert.ok(hasTranslation(language,area),language+' / '+area);
+    }
+  }
+});
+
+test('Chinese work area labels round-trip through template changes, reset, save and issue reporting',async t=>{
+  let workAreas=['General','Venue','Program','活动流程','Open','自定义'];
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin',locale:'zh-CN'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile',areaSettings:{projectType:'Event planning',workAreas,revision:2}};
+    if(route==='workspaces/mobile/work-areas'){
+      workAreas=['General',...JSON.parse(body).workAreas];
+      return {workAreas};
+    }
+    if(route==='work-areas') return {workAreas};
+  });
+  await action('workspace-settings');
+  const fields=find('[data-form="work-areas"]').elements;
+  assert.equal(fields.workAreas.value,'场地\nProgram\n活动流程\nOpen\n自定义');
+  fields.workAreas.value+='\n餐饮';
+  change(fields.typePreset,'Construction');
+  assert.match(fields.workAreas.value,/结构工程/);
+  change(fields.typePreset,'Event planning');
+  assert.equal(fields.workAreas.value,'场地\nProgram\n活动流程\nOpen\n自定义\n餐饮');
+  await submit();
+  assert.deepEqual(workAreas,['General','Venue','Program','活动流程','Open','自定义','餐饮']);
+  await action('workspace-settings');
+  await action('reset-areas');
+  const areas=find('[name=workAreas]');
+  assert.equal(areas.value,'场地\n登记\n活动流程\n餐饮\n音响和灯光');
+  areas.value=areas.value.replace('活动流程','日程安排');
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body).workAreas,['Venue','Registration','日程安排','Catering','Audio and lighting']);
+  await action('new');
+  const field=find('[name=area]');
+  assert.equal(field.querySelector('[value="Audio and lighting"]').text,'音响和灯光');
+  assert.equal(field.querySelector('[value="日程安排"]').text,'日程安排');
 });
 
 test('project settings let admins edit multiple assignment roles and retain custom roles', async t=>{
