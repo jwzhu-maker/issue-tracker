@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
+import {defaultProjectType, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 
@@ -53,7 +54,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),body:options.body});
-    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
+    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -207,6 +208,22 @@ test('a visitor can request a free workspace from a missing project and resume e
   assert.deepEqual(calls.map(c=>c.route),['session','workspace-signup','workspace-signup/verify']);
 });
 
+test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
+  const {action,submit,find,window,calls,change}=await app(t,'/',null,route=>route==='workspace-signup'?{sent:true}:undefined);
+  await action('free-signup');
+  const type=(field,value)=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const form=find('[data-form="free-signup"]'), fields=form.elements;
+  type(fields.namedItem('name'),'Orchard Café Opening');
+  assert.equal(fields.code.value,'orchard-cafe-opening');
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/orchard-cafe-opening/login');
+  type(fields.code,'orchard-store');type(fields.namedItem('name'),'Orchard Store');
+  assert.equal(fields.code.value,'orchard-store');
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/orchard-store/login');
+  change(fields.typePreset,'Store opening');fields.email.value='owner@example.org';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{name:'Orchard Store',code:'orchard-store',email:'owner@example.org',projectType:'Store opening'});
+});
+
 test('a guest who chooses Report issue returns to that form after sign-in, then can sign out',async t=>{
   let active=false;
   const {action,submit,find,calls}=await app(t,'/?workspace=mobile',null,(route,method)=>{
@@ -298,7 +315,7 @@ test('administrator creates and blocks a reporter and exports the project totals
   });
   await action('nav-users');await action('add-member');
   for(const [key,value] of Object.entries({name:'QA',email:'qa@example.invalid',password:'tester-password'}))find('[name='+key+']').value=value;
-  await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(4)').textContent,'Active');
+  await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(5)').textContent,'Active');
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
   let exported,filename;
@@ -451,7 +468,7 @@ test('the built-in UAT workspace and Site management controls use the selected l
   assert.deepEqual(rows.map(row=>row.querySelector('h3').textContent),['UAT परीक्षण कार्यस्थान','TOA']);
   assert.deepEqual([...rows[0].querySelectorAll('a')].map(link=>link.textContent),['रिपोर्टर साइन इन','व्यवस्थापक साइन इन']);
   assert.deepEqual([...rows[0].querySelectorAll('button')].map(button=>button.textContent.trim()),
-    ['कार्यस्थान सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
+    ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
 });
 
 test('User management, storage and password reset render fully localized copy',async t=>{
@@ -472,7 +489,7 @@ test('User management, storage and password reset render fully localized copy',a
     ['आँकड़े निर्यात करें','रिपोर्टरों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
   assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
-    ['नाम','ईमेल','भूमिका','पहुँच','कार्रवाइयाँ']);
+    ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
   assert.match(find('.member-list').textContent,/प्रोजेक्ट व्यवस्थापक/);
   assert.match(find('.member-list').textContent,/साइट स्वामी/);
   assert.match(find('.member-list').textContent,/रिपोर्टर/);
@@ -538,7 +555,7 @@ test('the issue report form localizes its title, placeholders, picker and help t
   assert.equal(find('#dialog-title').textContent,'Signaler un problème');
   assert.equal(find('[name=title]').placeholder,'Résumez le problème');
   assert.match(find('[name=description]').placeholder,/Que s’est-il passé/);
-  assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Module');
+  assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Domaine');
   assert.equal(find('[name=priority]').closest('label').childNodes[0].textContent,'Priorité');
   assert.equal(find('.attachment-drop span').textContent,'Déposez les fichiers ici ou choisissez des fichiers');
   assert.match(find('#attachment-help').textContent,/Jusqu’à 10 fichiers/);
@@ -730,6 +747,56 @@ test('a reporter confirms their email before the sign-in form appears',async t=>
   assert.match(find('.form-intro').textContent,/Email verified/);
 });
 
+test('admins can switch project templates and save a custom work area for the issue picker',async t=>{
+  let settings={projectType:'Store opening',workAreas:['General','Fit-out'],revision:2};
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile QA',areaSettings:settings};
+    if(route==='workspaces/mobile/work-areas') {
+      const {projectType,workAreas,revision}=JSON.parse(body);
+      settings={projectType,workAreas:['General',...workAreas],revision:revision+1};
+      return settings;
+    }
+    if(route==='work-areas')return settings;
+  });
+  await action('workspace-settings');
+  const fields=find('[data-form="work-areas"]').elements;
+  assert.equal(fields.workAreas.value,'Fit-out');
+  change(fields.typePreset,'Construction');
+  assert.match(fields.workAreas.value,/Structural work/);
+  change(fields.typePreset,'Store opening');assert.equal(fields.workAreas.value,'Fit-out');
+  change(fields.typePreset,'');fields.customType.value='Museum opening';fields.workAreas.value='Exhibits\nVisitor access';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{projectType:'Museum opening',workAreas:['Exhibits','Visitor access'],revision:2});
+  await action('new');
+  assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
+});
+
+test('project settings let admins edit multiple assignment roles and retain custom roles', async t=>{
+  const roster=[{id:1,name:'Dev',assignment_roles:['Tester','Release engineer']},{id:2,name:'Lee',assignment_roles:[]}];
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile QA',members:roster};
+    if(route==='workspaces/mobile/member-roles') return JSON.parse(body);
+  });
+  await action('workspace-settings');
+  const form=find('[data-form="member-roles"]');
+  assert.ok(form.querySelector('button').disabled);
+  change(form.elements.member,'1');
+  const testerRole=form.querySelector('[value="Tester"]');
+  assert.ok(testerRole.checked);
+  assert.equal(form.elements.custom_roles.value,'Release engineer');
+  testerRole.checked=false;
+  form.querySelector('[value="iOS developer"]').checked=true;
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{
+    id:1,previous_roles:['Tester','Release engineer'],assignment_roles:['iOS developer','Release engineer'],
+  });
+  change(form.elements.member,'2');
+  assert.equal(form.elements.custom_roles.value,'');
+  change(form.elements.member,'1');
+  assert.ok(form.querySelector('[value="iOS developer"]').checked);
+  assert.ok(!testerRole.checked);
+});
+
 test('reporters request access in the named workspace without entering it',async t=>{
   const {action,find,submit,calls}=await app(t,'/login?workspace=mobile',null,route=>route==='register'?{pending:true}:undefined);
   assert.equal(find('[data-action=nav-workspaces]'),null);
@@ -766,7 +833,7 @@ test('the UAT owner provisions a project and its first admin, and receives disti
   for(const [key,value] of Object.entries(values))find('[name='+key+']').value=value;
   await submit();
   const post=calls.find(c=>c.route==='workspaces' && c.method==='POST');
-  assert.deepEqual(JSON.parse(post.body),{name:values.name,code:'orders',admin:{name:values.adminName,email:values.adminEmail,password:values.adminPassword}});
+  assert.deepEqual(JSON.parse(post.body),{name:values.name,code:'orders',projectType:defaultProjectType,admin:{name:values.adminName,email:values.adminEmail,password:values.adminPassword}});
   assert.equal(post.workspace,'uat');
   assert.ok(find('a[href="/projects/orders/login"]'));assert.ok(find('a[href="/projects/orders/admin"]'));
 });

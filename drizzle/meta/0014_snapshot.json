@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d7f4d8db-8705-44f5-a7ce-a3861842081e",
+  "id": "1afd668e-ab0d-45d4-8197-9c46db7c5b61",
   "prevId": "a567f3ae-d59a-41c1-9170-0547c4e721f7",
   "tables": {
     "api_tokens": {
@@ -652,13 +652,6 @@
           "autoincrement": false,
           "default": 0
         },
-        "verification_hash": {
-          "name": "verification_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "name": {
           "name": "name",
           "type": "text",
@@ -693,6 +686,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "assignment_roles": {
+          "name": "assignment_roles",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
         },
         "blocked": {
           "name": "blocked",
@@ -763,14 +764,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "require_reporter_verification": {
-          "name": "require_reporter_verification",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
         },
         "storage_mib": {
           "name": "storage_mib",
