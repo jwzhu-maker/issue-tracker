@@ -1,3 +1,4 @@
+import {assignmentRoleChoices} from './assignment-roles.js';
 export const languages = [
   ['en','English'],['zh-CN','简体中文'],['zh-TW','繁體中文'],['de','Deutsch'],
   ['fr','Français'],['es','Español'],['ms','Bahasa Melayu'],['ja','日本語'],
@@ -446,7 +447,28 @@ for (const [code, values] of Object.entries(issueDeletionTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(issueDeletionKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const assignmentKeys = [
+  'Project settings','Assignment roles','Project member','Choose a member','Custom roles (one per line)',
+  'Save roles','Assignment roles saved',...assignmentRoleChoices,
+];
+const assignmentTranslations = {
+  'zh-CN':['项目设置','分派角色','项目成员','选择成员','自定义角色（每行一个）','保存角色','已保存分派角色','测试人员','开发人员','PM（项目经理）','BA（业务分析师）','PD（项目总监）','后端开发人员','Web 开发人员','iOS 开发人员','Android 开发人员','移动开发人员'],
+  'zh-TW':['專案設定','指派角色','專案成員','選擇成員','自訂角色（每行一個）','儲存角色','已儲存指派角色','測試人員','開發人員','PM（專案經理）','BA（商業分析師）','PD（專案總監）','後端開發人員','Web 開發人員','iOS 開發人員','Android 開發人員','行動應用程式開發人員'],
+  de:['Projekteinstellungen','Aufgabenrollen','Projektmitglied','Mitglied auswählen','Eigene Rollen (eine pro Zeile)','Rollen speichern','Aufgabenrollen gespeichert','Tester','Entwickler','PM (Projektmanager)','BA (Business-Analyst)','PD (Projektdirektor)','Backend-Entwickler','Webentwickler','iOS-Entwickler','Android-Entwickler','Mobile-Entwickler'],
+  fr:['Paramètres du projet','Rôles d’attribution','Membre du projet','Choisir un membre','Rôles personnalisés (un par ligne)','Enregistrer les rôles','Rôles enregistrés','Testeur','Développeur','PM (chef de projet)','BA (analyste métier)','PD (directeur de projet)','Développeur back-end','Développeur web','Développeur iOS','Développeur Android','Développeur mobile'],
+  es:['Configuración del proyecto','Roles de asignación','Miembro del proyecto','Elegir un miembro','Roles personalizados (uno por línea)','Guardar roles','Roles guardados','Responsable de pruebas','Desarrollador','PM (gestor del proyecto)','BA (analista de negocio)','PD (director del proyecto)','Desarrollador de backend','Desarrollador web','Desarrollador iOS','Desarrollador Android','Desarrollador móvil'],
+  ms:['Tetapan projek','Peranan tugasan','Ahli projek','Pilih ahli','Peranan tersuai (satu setiap baris)','Simpan peranan','Peranan tugasan disimpan','Penguji','Pembangun','PM (pengurus projek)','BA (penganalisis perniagaan)','PD (pengarah projek)','Pembangun bahagian belakang','Pembangun web','Pembangun iOS','Pembangun Android','Pembangun mudah alih'],
+  ja:['プロジェクト設定','担当ロール','プロジェクトメンバー','メンバーを選択','カスタムロール（1行に1件）','ロールを保存','担当ロールを保存しました','テスター','開発者','PM（プロジェクトマネージャー）','BA（ビジネスアナリスト）','PD（プロジェクトディレクター）','バックエンド開発者','Web開発者','iOS開発者','Android開発者','モバイル開発者'],
+  ko:['프로젝트 설정','배정 역할','프로젝트 구성원','구성원 선택','사용자 지정 역할 (줄당 하나)','역할 저장','배정 역할을 저장했습니다','테스터','개발자','PM (프로젝트 관리자)','BA (비즈니스 분석가)','PD (프로젝트 총괄)','백엔드 개발자','웹 개발자','iOS 개발자','Android 개발자','모바일 개발자'],
+  pt:['Configurações do projeto','Funções de atribuição','Membro do projeto','Escolha um membro','Funções personalizadas (uma por linha)','Salvar funções','Funções salvas','Testador','Desenvolvedor','PM (gerente de projeto)','BA (analista de negócios)','PD (diretor de projeto)','Desenvolvedor de back-end','Desenvolvedor web','Desenvolvedor iOS','Desenvolvedor Android','Desenvolvedor mobile'],
+  ar:['إعدادات المشروع','أدوار الإسناد','عضو المشروع','اختر عضوًا','أدوار مخصصة (دور في كل سطر)','حفظ الأدوار','تم حفظ أدوار الإسناد','مختبِر','مطوّر','PM (مدير المشروع)','BA (محلل أعمال)','PD (المدير المشرف على المشروع)','مطوّر الواجهات الخلفية','مطوّر ويب','مطوّر iOS','مطوّر Android','مطوّر تطبيقات الجوال'],
+  hi:['प्रोजेक्ट सेटिंग','असाइनमेंट भूमिकाएँ','प्रोजेक्ट सदस्य','सदस्य चुनें','कस्टम भूमिकाएँ (प्रति पंक्ति एक)','भूमिकाएँ सहेजें','असाइनमेंट भूमिकाएँ सहेजी गईं','परीक्षक','डेवलपर','PM (प्रोजेक्ट मैनेजर)','BA (व्यवसाय विश्लेषक)','PD (प्रोजेक्ट निदेशक)','बैकएंड डेवलपर','वेब डेवलपर','iOS डेवलपर','Android डेवलपर','मोबाइल डेवलपर'],
+};
+for (const [code, values] of Object.entries(assignmentTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(assignmentKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...assignmentKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

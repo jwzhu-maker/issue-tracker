@@ -1,4 +1,5 @@
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
+import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {moduleChoices, priorities} from '../public/issue-options.js';
 import {statisticsDownload} from './statistics-export.mjs';
@@ -136,6 +137,19 @@ export function memberName(value) {
   }
   return name;
 }
+function assignmentRoles(value) {
+  if (!Array.isArray(value) || value.length > 24) fail(400,'Choose up to 24 assignment roles.');
+  const roles = new Map();
+  for (const entry of value) {
+    const label = field(entry,'assignment role',60);
+    if (hiddenNameCharacters.test(label)) fail(400,'Use a role name without hidden characters.');
+    const key = label.toLowerCase();
+    const preset = assignmentRoleChoices.find(choice => choice.toLowerCase() === key);
+    if (!roles.has(key)) roles.set(key, preset || label);
+  }
+  return [...roles.values()];
+}
+const withAssignmentRoles = row => ({...row, assignment_roles:JSON.parse(row.assignment_roles)});
 export async function issueBody(req, videoMiB = defaultVideoMiB) {
   const contentType=req.headers.get('content-type')||'';
   if(!contentType.startsWith('multipart/form-data')) return {b:await readJSON(req),files:[]};
@@ -487,21 +501,35 @@ async function handle(req,env) {
     if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
     return json({ok:true});
   }
-  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments)(?:\/([a-f0-9-]{36}))?$/);
+  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles)(?:\/([a-f0-9-]{36}))?$/);
   if(management) {
     const [,project,section,fileId]=management;
     const canManageSettings=isSiteOwner(user)||(project===scope&&isWorkspaceAdmin(user));
-    if(section==='settings'&&!canManageSettings) fail(403,'Workspace administrator access required.');
+    if(section!=='attachments'&&!canManageSettings) fail(403,'Workspace administrator access required.');
     if(section==='attachments'&&!isSiteOwner(user)) fail(403,'Site owner access required.');
     const workspace=project===defaultWorkspace ? {name:'UAT workspace'} :
       await sql('SELECT name FROM workspaces WHERE code=?',project).first();
     if(!workspace) fail(404,'Workspace not found.');
     const scopedFiles='FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?';
+    if(section==='member-roles' && !fileId && method==='PATCH') {
+      const b=await readJSON(req);
+      if(!Number.isSafeInteger(b.id)) fail(400,'Choose a project member.');
+      const roles=assignmentRoles(b.assignment_roles);
+      const previous=assignmentRoles(b.previous_roles);
+      const updated=await sql(`UPDATE users SET assignment_roles=? WHERE workspace=? AND id=? AND assignment_roles=?
+        AND EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
+          WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=? AND actor.blocked=0 AND actor.pending=0
+          AND (actor.role='admin' OR (actor.workspace=? AND actor.role IN ('project-admin','sub-admin'))))`,
+        JSON.stringify(roles),project,b.id,JSON.stringify(previous),key,user.id,now,scope,project).run();
+      if(!updated.meta.changes) fail(409,'Member or roles changed. Reopen Project settings and try again.');
+      return json({id:b.id,assignment_roles:roles});
+    }
     if(section==='settings' && !fileId) {
       if(method==='GET') {
         const usage=await sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project).first();
         const settings=await limitsFor(project);
-        return json({...workspace,...usage,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+        const roster=await sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? ORDER BY name COLLATE NOCASE',project).all();
+        return json({...workspace,...usage,members:roster.results.map(withAssignmentRoles),storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
@@ -606,7 +634,7 @@ async function handle(req,env) {
     `,scope).all();
     // Physical D1 pages are shared. Estimate only this project's stored row payloads.
     const {databaseBytes} = await sql(`SELECT
-      (SELECT COALESCE(SUM(length(CAST(name||email||password||salt||role AS BLOB))+32),0) FROM users WHERE workspace=?1) +
+      (SELECT COALESCE(SUM(length(CAST(name||email||password||salt||role||assignment_roles AS BLOB))+32),0) FROM users WHERE workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues WHERE workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id WHERE i.workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?1) +
@@ -642,12 +670,13 @@ async function handle(req,env) {
     return json(report);
   }
   if(p==='/api/assignees' && method==='GET') {
-    return json((await sql('SELECT id,name '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all()).results);
+    const {results}=await sql('SELECT id,name,assignment_roles '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all();
+    return json(results.map(withAssignmentRoles));
   }
   if(p==='/api/users'){admin();
     if(method==='GET') {
-      const {results}=await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all();
-      return json(results.map(u=>({...u,role:canonicalRole(u.role)})));
+      const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all();
+      return json(results.map(u=>({...withAssignmentRoles(u),role:canonicalRole(u.role)})));
     }
     if(method==='POST') return json(publicUser(await createUser(await readJSON(req),'reporter',scope)),201);}
   const promotion = p.match(/^\/api\/users\/(\d+)\/promote$/);
