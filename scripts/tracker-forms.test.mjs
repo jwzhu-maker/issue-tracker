@@ -301,6 +301,35 @@ for(const [path,field,admin] of [['/login','identity',false],['/admin','password
   });
 }
 
+test('the password eye reveals and hides the value without submitting the sign-in form',async t=>{
+  const {find,action,calls}=await app(t,'/admin',null);
+  const password=find('[name=password]');password.value='visible-password';
+  await action('toggle-password');
+  assert.equal(password.type,'text');assert.equal(find('[data-action=toggle-password]').getAttribute('aria-pressed'),'true');
+  assert.match(find('[data-action=toggle-password]').getAttribute('aria-label'),/^Hide/);
+  await action('toggle-password');
+  assert.equal(password.type,'password');assert.equal(find('[data-action=toggle-password]').getAttribute('aria-pressed'),'false');
+  assert.equal(calls.filter(call=>call.route==='login').length,0);
+});
+
+test('a project administrator can change only their workspace password policy',async t=>{
+  const admin={...tester,role:'admin'};
+  const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
+  const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
+    if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,...policy};
+  });
+  assert.ok(find('[data-action=workspace-settings]'));
+  await action('workspace-settings');
+  assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
+  find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
+  await submit();
+  const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
+  assert.deepEqual(JSON.parse(request.body),{minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  await action('account-security');
+  assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
+});
+
 test('reporters request access in the named workspace without entering it',async t=>{
   const {action,find,submit,calls}=await app(t,'/login?workspace=mobile',null,route=>route==='register'?{pending:true}:undefined);
   assert.equal(find('[data-action=nav-workspaces]'),null);
@@ -453,6 +482,7 @@ test('the owner can return an additional admin to reporter to free a full slot',
   let admins=[{id:5,name:'Additional',blocked:true},{id:2,name:'First'},{id:9,name:'Third'}];
   const {action,submit,find,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
     if(route==='workspaces')return [{code:'web',name:'Web project'}];
+    if(route==='workspaces/web/settings')return {minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
     if(route===directory)return admins;
     if(route===directory+'/5' && method==='PATCH'){admins=admins.filter(u=>u.id!==5);return {ok:true};}
   });
@@ -469,6 +499,7 @@ test('owner can manage project administrators from the directory',async t=>{
   const admin={name:'Lead',email:'lead@example.invalid',id:42,blocked:false};
   const {action,submit,find,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
     if(route==='workspaces')return [{code:'web',name:'Web project'}];
+    if(route==='workspaces/web/settings')return {minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
     if(route===endpoint&&method==='GET')return [admin];
     if(route.startsWith(endpoint))return {ok:true};
   });
@@ -603,7 +634,8 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('settings-mobile');
   find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
   await submit();
-  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',storageMiB:512,videoMiB:30});
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',storageMiB:512,videoMiB:30,
+    minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false});
   await action('cleanup-mobile');await action('remove-file-'+file.id);
   assert.match(find('dialog form').textContent,/clip <2>.mp4/);
   await action('files-page-back');assert.equal(calls.some(c=>c.method==='DELETE'),false);

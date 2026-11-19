@@ -55,13 +55,14 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
   }
 });
 
-test('anonymous sessions reveal no workspace; bearer scope mismatch and invalid codes stop requests early',async()=>{
+test('anonymous sessions reveal only the public password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
   const {request,calls}=handler();
-  assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{user:null,workspace:null});
+  assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{user:null,workspace:null,
+    passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false}});
   assert.equal((await request('session?workspace=bad%20code')).status,400);
-  assert.equal(calls.length,0);
-  assert.equal((await request('issues?workspace=other')).status,403);
   assert.equal(calls.length,1);
+  assert.equal((await request('issues?workspace=other')).status,403);
+  assert.equal(calls.length,2);
 });
 
 test('login throttle stops the request before authenticating or issuing a session',async()=>{
@@ -131,7 +132,10 @@ test('ordinary users cannot export statistics, manage users, or see storage tota
 });
 
 test('invalid reporter details and duplicate names or emails are reported without revealing the conflicting record',async()=>{
-  const {request}=handler({read:()=>{throw Error('UNIQUE constraint failed: users.email');}});
+  const {request}=handler({read:query=>{
+    if(query.includes('FROM workspace_limits'))return null;
+    throw Error('UNIQUE constraint failed: users.email');
+  }});
   const valid={name:'Reporter',email:'reporter@example.invalid',password};
   for(const fields of [{name:'qa@team'},{email:'not-an-email'},{password:'short'}]){
     assert.equal((await request('users',{method:'POST',body:{...valid,...fields}})).status,400);
