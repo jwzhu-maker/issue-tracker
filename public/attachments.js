@@ -42,6 +42,7 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
       const row = document.createElement('li');
       const name = document.createElement('span');
       name.textContent = file.name;
+      name.dataset.noI18n = '';
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'text-btn';

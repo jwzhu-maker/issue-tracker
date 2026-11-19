@@ -22,6 +22,7 @@ async function clientAddress(req, env) {
   return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded.toLowerCase() : connecting;
 }
 const PENDING_REQUEST_LIFETIME = 30*DAY, HISTORY_LIMIT = 1000;
+const MAX_API_TOKENS = 20, MAX_API_TOKEN_DAYS = 365;
 function passwordInput(value,label='password') {
   if(typeof value!=='string' || !value.trim() || value.length>256) fail(400,'Enter a valid '+label+' (up to 256 characters).');
   return value;
@@ -176,7 +177,13 @@ async function handle(req,env) {
   const token=authorization !== null ? /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1] :
     (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
   const key=token?.length===64?await digest(token):'';
-  const user=key?await sql('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0',key,now).first():null;
+  let credentialTable='sessions';
+  const sessionKindFilter=authorization?'':" AND s.kind='browser'";
+  let user=key?await sql('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0'+sessionKindFilter,key,now).first():null;
+  if(!user && key && authorization){
+    user=await sql('SELECT u.* FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.token=? AND t.expires>? AND u.blocked=0 AND u.pending=0',key,now).first();
+    if(user) credentialTable='api_tokens';
+  }
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
   const scope=user?.workspace||selected;
   const admin=()=>{if(!isWorkspaceAdmin(user)) fail(403,'Administrator access required.');};
@@ -198,7 +205,7 @@ async function handle(req,env) {
   const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
   async function session(u,api=false) {
     const raw=random(), ttl=api?1:7;
-    const created=await sql('INSERT INTO sessions(token,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=? AND role=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,u.id,u.password,u.role).run();
+    const created=await sql('INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,? FROM users WHERE id=? AND password=? AND role=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,u.role).run();
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
@@ -215,11 +222,14 @@ async function handle(req,env) {
     const workspace=scope===defaultWorkspace?{code:scope,name:'UAT workspace'}:await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first();
     return json({user:user?publicUser(user):null,workspace:workspace && {...workspace,videoMiB:(await limitsFor(scope)).videoMiB}});
   }
-  if(p==='/api/logout'&&method==='POST') {if(key) await sql('DELETE FROM sessions WHERE token=?',key).run();return json({ok:true},200,clearCookie);}
+  if(p==='/api/logout'&&method==='POST') {
+    if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
+    return json({ok:true},200,clearCookie);
+  }
   if(['/api/login','/api/register','/api/admin/setup','/api/admin/recover'].includes(p)&&method==='POST') {
     const hit = await limit('auth-ip:'+ip,60,600000);
     if(hit.first) {
-      await db.batch([sql('DELETE FROM attempts WHERE expires<=?',now),sql('DELETE FROM sessions WHERE expires<=?',now)]);
+      await db.batch([sql('DELETE FROM attempts WHERE expires<=?',now),sql('DELETE FROM sessions WHERE expires<=?',now),sql('DELETE FROM api_tokens WHERE expires<=?',now)]);
       // Unanswered access requests expire, which also releases any name or email they were holding.
       try { await db.batch([sql("DELETE FROM users WHERE pending=1 AND blocked=0 AND role='reporter' AND created<?",now-PENDING_REQUEST_LIFETIME)]); }
       catch { console.error('Expired access requests could not be removed'); }
@@ -252,6 +262,7 @@ async function handle(req,env) {
       const result=await db.batch([
         sql('UPDATE users SET password=?,salt=? WHERE '+target,hash,salt,defaultWorkspace,identity,identity),
         sql('DELETE FROM sessions WHERE changes()=1 AND user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
+        sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
       ]);
       if(!result[0].meta.changes) fail(404,'Administrator account not found.');
       return json({ok:true});
@@ -285,6 +296,44 @@ async function handle(req,env) {
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
+  const apiToken=p.match(/^\/api\/tokens(?:\/(\d+))?$/);
+  if(apiToken){
+    if(authorization) fail(403,'Manage API access tokens from a signed-in browser session.');
+    const id=apiToken[1];
+    if(!id && method==='GET'){
+      const {results}=await sql('SELECT id,name,created,expires FROM api_tokens WHERE user_id=? ORDER BY created DESC,id DESC',user.id).all();
+      return json(results);
+    }
+    if(!id && method==='POST'){
+      const b=await readJSON(req), name=field(b.name,'token name',80);
+      const hasDays=Object.hasOwn(b,'validity_days'), hasDate=Object.hasOwn(b,'expiry_date');
+      if(hasDays===hasDate) fail(400,'Choose either a validity period or an expiry date.');
+      let expires;
+      if(hasDays){
+        if(!Number.isInteger(b.validity_days)||b.validity_days<1||b.validity_days>MAX_API_TOKEN_DAYS) fail(400,`Choose a validity period from 1 to ${MAX_API_TOKEN_DAYS} days.`);
+        expires=now+b.validity_days*DAY;
+      }else{
+        if(typeof b.expiry_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.expiry_date)) fail(400,'Choose a valid expiry date.');
+        const parsed=Date.parse(b.expiry_date+'T23:59:59.999Z');
+        const maximum=new Date(now);maximum.setUTCDate(maximum.getUTCDate()+MAX_API_TOKEN_DAYS);maximum.setUTCHours(23,59,59,999);
+        if(!Number.isFinite(parsed)||new Date(parsed).toISOString().slice(0,10)!==b.expiry_date||parsed<=now||parsed>maximum.getTime()) fail(400,`Choose an expiry date within the next ${MAX_API_TOKEN_DAYS} days.`);
+        expires=parsed;
+      }
+      const raw=random(), hashed=await digest(raw);
+      const created=await sql(`INSERT INTO api_tokens(user_id,name,token,created,expires)
+        SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>? AND kind='browser')
+        AND (SELECT COUNT(*) FROM api_tokens WHERE user_id=? AND expires>?)<? RETURNING id`,
+        user.id,name,hashed,now,expires,key,user.id,now,user.id,now,MAX_API_TOKENS).first();
+      if(!created) fail(409,`You can keep up to ${MAX_API_TOKENS} active API access tokens. Revoke one or wait for it to expire.`);
+      return json({id:created.id,name,created:now,expires,access_token:raw},201);
+    }
+    if(id && method==='DELETE'){
+      const removed=await sql('DELETE FROM api_tokens WHERE id=? AND user_id=?',id,user.id).run();
+      if(!removed.meta.changes) fail(404,'API access token not found.');
+      return json({ok:true});
+    }
+    fail(405,'Unsupported token operation.');
+  }
   if(p==='/api/account/settings' && method==='PATCH') {
     const b=await readJSON(req);
     const locale=b.locale===null?null:b.locale;
@@ -294,7 +343,7 @@ async function handle(req,env) {
     return json({user:publicUser({...user,locale})});
   }
   if(p==='/api/account/logout-all' && method==='POST') {
-    await sql('DELETE FROM sessions WHERE user_id=?',user.id).run();
+    await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
     return json({ok:true},200,clearCookie);
   }
   if(p==='/api/account/password' && method==='POST') {
@@ -306,7 +355,8 @@ async function handle(req,env) {
     const salt=passwordSalt(), hash=await passwordHash(password,salt);
     const result=await db.batch([
       sql('UPDATE users SET password=?,salt=? WHERE id=? AND password=? AND blocked=0 AND pending=0',hash,salt,user.id,user.password),
-      sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',user.id)
+      sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',user.id),
+      sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',user.id,user.id,hash)
     ]);
     if(!result[0].meta.changes) fail(409,'Your account changed. Sign in again.');
     return json({ok:true},200,clearCookie);
@@ -317,6 +367,7 @@ async function handle(req,env) {
       sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${roleFilter} AND id != ${firstProjectAdmin}`,
         id, project, project),
       sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
+      sql("DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter')",id,id,project),
     ]);
     if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
     return json({ok:true});
@@ -388,7 +439,9 @@ async function handle(req,env) {
         const salt=passwordSalt();
         update=sql('UPDATE users SET password=?,salt=? WHERE '+target,await passwordHash(password,salt),salt,id,project);
       }
-      const result=await db.batch([update,sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',id,project)]);
+      const result=await db.batch([update,
+        sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',id,project),
+        sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',id,project)]);
       if(!result[0].meta.changes) fail(404,'Project administrator not found.');
       return json({ok:true});
     }
@@ -423,7 +476,8 @@ async function handle(req,env) {
       (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues WHERE workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id WHERE i.workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?1) +
-      (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.workspace=?1) AS databaseBytes`,scope).first();
+      (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.workspace=?1) +
+      (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE u.workspace=?1) AS databaseBytes`,scope).first();
     return json({
       measuredAt: new Date(now).toISOString(),
       databaseBytes: Number.isSafeInteger(databaseBytes) && databaseBytes > 0 ? databaseBytes : null,
@@ -472,9 +526,10 @@ async function handle(req,env) {
     const [changed] = await db.batch([
       sql(`UPDATE users SET role=? WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0
         AND ${projectAdminCount} < ?
-        AND EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>?)`,
+        AND EXISTS (SELECT 1 FROM ${credentialTable} WHERE token=? AND user_id=? AND expires>?)`,
         scope === defaultWorkspace ? 'project-admin' : 'admin', id, scope, scope, projectAdminLimit, key, user.id, now),
       sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
+      sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role IN (\'admin\',\'project-admin\',\'sub-admin\'))',id,id,scope),
     ]);
     if (!changed.meta.changes) {
       const target = await sql('SELECT role,blocked,pending FROM users WHERE id=? AND workspace=?',id,scope).first();
@@ -502,25 +557,33 @@ async function handle(req,env) {
       if(Number(member[1])===user.id) fail(400,'Use Account security to change your own password.');
       // A delegated UAT administrator may manage the project team, but the site owner's
       // credentials remain under owner recovery and Account security. Other projects have
-      // no site-owner account, so their administrators can reset reporters and peers.
+      // no site-owner account, so their administrators can reset reporters and peers, but
+      // never the first project administrator: that account alone promotes reporters, and
+      // a peer who could set its password could take it over and sign its owner out.
       const manageableRoles=isSiteOwner(user) ? '1=1' : scope===defaultWorkspace
         ? "role IN ('reporter','project-admin','sub-admin')"
         : "role IN ('reporter','admin')";
+      // (In UAT the site owner holds that role, and the role list above already leaves it out.)
+      const protectsFirstAdmin=!isSiteOwner(user) && scope!==defaultWorkspace;
       const administratorRole=scope===defaultWorkspace
         ? (isSiteOwner(user) ? "actor.role='admin'" : "actor.role IN ('project-admin','sub-admin')")
         : "actor.role='admin'";
-      const activeAdministrator=`SELECT 1 FROM sessions s JOIN users actor ON actor.id=s.user_id
+      const activeAdministrator=`SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
         WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=?
         AND actor.blocked=0 AND actor.pending=0 AND ${administratorRole}`;
-      const target=`id=? AND workspace=? AND ${manageableRoles}`;
+      const target=`id=? AND workspace=? AND ${manageableRoles}${protectsFirstAdmin ? ` AND id != ${firstProjectAdmin}` : ''}`;
+      const targetArgs=protectsFirstAdmin ? [member[1],scope,scope] : [member[1],scope];
       const salt=passwordSalt(), hash=await passwordHash(password,salt);
       const r=await db.batch([
         sql(`UPDATE users SET password=?,salt=? WHERE ${target} AND EXISTS (${activeAdministrator})`,
-          hash,salt,member[1],scope,key,user.id,now,scope),
+          hash,salt,...targetArgs,key,user.id,now,scope),
         sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',member[1]),
+        sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',member[1],member[1],hash),
       ]);
       if(!r[0].meta.changes) {
         if(!await sql(activeAdministrator,key,user.id,now,scope).first()) fail(409,'Your access changed. Sign in again.');
+        if(protectsFirstAdmin && (await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first())?.id===Number(member[1]))
+          fail(403,'The first project administrator changes their own password in Account security.');
         fail(404,'User not found.');
       }
       return json({ok:true});
@@ -536,7 +599,9 @@ async function handle(req,env) {
     if(typeof b.blocked!=='boolean') fail(400,'Select an account state.');
     if(Number(member[1])===user.id) fail(400,'You must keep your current administrator account active.');
     const target="id=? AND workspace=? AND role='reporter'";
-    const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),member[1],scope),sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
+    const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),member[1],scope),
+      sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope),
+      sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
   if(p==='/api/issues'&&method==='GET'){
     const status=canonicalStatus(url.searchParams.get('status'));if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
     if(url.searchParams.has('limit') || url.searchParams.has('before')){
@@ -574,7 +639,7 @@ async function handle(req,env) {
     return json((await sql(history+` ORDER BY e.id DESC LIMIT ${HISTORY_LIMIT}`,scope).all()).results);
   }
   // Check again in the write transaction. Uploads may outlive a session or an account block.
-  const activeSession = `EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+  const activeCredential = `EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users u ON u.id=s.user_id
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000)`;
   async function commitIssueChange(commands,files,ref,version) {
     const uploaded=[];
@@ -634,7 +699,7 @@ async function handle(req,env) {
       const requestId=crypto.randomUUID();
       const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time)
         SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1,?,?,? FROM issues WHERE workspace=?
-        HAVING ${activeSession} AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,
+        HAVING ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,
         scope,requestId,title,description,priority,area,user.id,now,now,assignee,dueDate,dueTime,scope,key,user.id,assignee,scope,assignee),
         sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'Open\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
       await commitIssueChange(commands,files,requestId,1);
@@ -657,7 +722,7 @@ async function handle(req,env) {
       if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
       if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
       let update, note;
-      const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeSession}`;
+      const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
       const args=[id,scope,i.version,key,user.id];
       if(operation==='comments'){
         note=field(b.comment,'comment',4000);
@@ -704,7 +769,7 @@ async function handle(req,env) {
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;
-        const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeSession,status,now,id,scope,b.version,key,user.id),
+        const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential,status,now,id,scope,b.version,key,user.id),
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,status,now,b.version+1,comment,sameStatus?'evidence':'status')];
         await commitIssueChange(commands,files,row.ref,b.version+1);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
