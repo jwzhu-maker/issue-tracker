@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import { unzipSync, strFromU8 } from 'fflate';
 import { build } from 'esbuild';
 import { api } from '../server/api.mjs';
 
@@ -23,12 +24,20 @@ const bundle = await build({
 });
 const outbox=[];
 const confirmationAttempts=[];
+const reviewInputs=[];
+const reviewFixture={health:'Two open issues need triage.',progress:'Testing is underway.',recommendations:'=Review urgent issues first'};
 const runtime = new Miniflare(convertV4MiniflareOptions({
   modules: true,
   script: bundle.outputFiles[0].text,
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   outboundService: async request=>{
+    if(request.url==='https://api.openai.com/v1/chat/completions') {
+      const input=JSON.parse((await request.json()).messages.at(-1).content);
+      reviewInputs.push(input);
+      const report=input.context==='invalid response'?{}:reviewFixture;
+      return Response.json({choices:[{message:{content:JSON.stringify(report)}}]});
+    }
     assert.equal(request.url,'https://api.resend.com/emails');
     assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
     const mail=await request.json();
@@ -40,7 +49,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     outbox.push(mail);
     return Response.json({id:'fixture'});
   },
-  bindings: {RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
+  bindings: {OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
 const call = (path,options) => runtime.dispatchFetch('http://localhost/api/'+path,options);
 async function json(method,path,body,token,expected=200) {
@@ -191,6 +200,59 @@ try {
     assert.equal(list.nextBefore,null);
     assert.deepEqual(paged.items,list.items);
   }
+  const reviewRoute='v2/project-reviews';
+  const requestReview={context:'Retail checkout UAT',language:'en'};
+  await json('GET',reviewRoute,undefined,null,401);
+  assert.deepEqual(await json('GET',reviewRoute,undefined,token),{items:[],nextBefore:null});
+  const generate=()=>call(reviewRoute,{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(requestReview)});
+  const simultaneous=await Promise.all([generate(),generate()]);
+  assert.ok(simultaneous.some(r=>r.status===201));
+  assert.ok(simultaneous.every(r=>[200,201,409].includes(r.status)));
+  const firstReview=(await simultaneous.find(r=>r.status===201).json()).review;
+  assert.equal(firstReview.author,account.name);
+  assert.equal(firstReview.snapshot.total,2);
+  assert.deepEqual(firstReview.report,reviewFixture);
+  assert.ok(firstReview.created>0);
+  const cached=await json('POST',reviewRoute,requestReview,admin);
+  assert.equal(cached.reused,true);assert.equal(cached.review.id,firstReview.id);
+  assert.deepEqual((await json('GET',reviewRoute,undefined,admin)).items,[firstReview]);
+  assert.equal(reviewInputs.length,1);
+  assert.equal(reviewInputs[0].previous,null);
+  assert.deepEqual(reviewInputs[0].priorityIssueSample.map(i=>i.number).sort(),[17,18]);
+  const next=await json('POST',reviewRoute,{context:'Release readiness'},token,201);
+  assert.equal(reviewInputs.at(-1).previous.report.recommendations,reviewFixture.recommendations);
+  assert.deepEqual((await json('GET',reviewRoute+'?before='+next.review.id,undefined,admin)).items,[firstReview]);
+  await json('POST',reviewRoute,{context:'invalid response'},token,503);
+  assert.equal(await db.prepare('SELECT COUNT(*) FROM project_reviews WHERE report IS NULL').first('COUNT(*)'),0);
+  for (const format of ['csv','xlsx']) {
+    const route='v2/statistics?includeReviews=1&format='+format;
+    await json('GET',route,undefined,token,403);
+    const file=await call(route,{headers:{Authorization:'Bearer '+admin}});
+    assert.equal(file.status,200);
+    if(format==='csv') {
+      const csv=await file.text();
+      assert.ok(csv.includes('"Issue number"') && csv.includes('"Existing UAT ticket"'));
+      assert.ok(csv.includes('"AI project review"') && csv.includes('"Retail checkout UAT"'));
+      assert.ok(csv.includes(`"'=Review urgent issues first"`));
+    } else {
+      const archive=unzipSync(new Uint8Array(await file.arrayBuffer()));
+      assert.match(strFromU8(archive['xl/workbook.xml']),/AI project reviews/);
+      assert.ok(archive['xl/worksheets/sheet4.xml']);
+      assert.match(Object.values(archive).map(str=>strFromU8(str)).join(''),/Retail checkout UAT/);
+    }
+  }
+  assert.equal(reviewInputs.length,3);
+  const attempts=encodeURIComponent(JSON.stringify([[1,Date.now()]]));
+  const sampleFile=await call('v2/sample/statistics?format=csv&includeReviews=1&attempts='+attempts);
+  assert.equal(sampleFile.status,200);
+  const sampleCsv=await sampleFile.text();
+  assert.match(sampleCsv,/Account access rollout/);
+  assert.match(sampleCsv,/Sample visitor/);
+  assert.doesNotMatch(sampleCsv,/Existing UAT ticket|Retail checkout UAT|QA reporter/);
+  const sampleExcel=await call('v2/sample/statistics?format=xlsx&includeReviews=1');
+  const demoArchive=unzipSync(new Uint8Array(await sampleExcel.arrayBuffer()));
+  assert.match(strFromU8(demoArchive['xl/workbook.xml']),/AI project reviews/);
+  assert.equal(reviewInputs.length,3);
   const totals=await json('GET','statistics',undefined,admin);
   assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
   for (const format of ['csv', 'xlsx']) {
@@ -342,6 +404,10 @@ try {
   for (const format of ['xlsx','csv']) {
     await json('GET', 'v2/statistics?workspace='+project+'&format='+format, undefined, admin, 403);
   }
+  assert.deepEqual(await json('GET',reviewRoute,undefined,subAdmin),{items:[],nextBefore:null});
+  await json('POST',reviewRoute,requestReview,subAdmin,400);
+  const scopedExport=await call('v2/statistics?includeReviews=1&format=csv',{headers:{Authorization:'Bearer '+subAdmin}});
+  assert.doesNotMatch(await scopedExport.text(),/Retail checkout UAT|Existing UAT ticket/);
   const projectCsv=await call('v2/statistics?format=csv', {headers:{Authorization:'Bearer '+subAdmin}});
   const emptyCounts=(await projectCsv.text()).trimEnd().split('\r\n').slice(1);
   assert.equal(emptyCounts.length,12);
