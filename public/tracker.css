@@ -27,6 +27,8 @@
 .issue-actions{flex-wrap:wrap;margin:16px 0}
 
 .report-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+.export-ai { display: flex; align-items: center; gap: 8px; }
+.export-ai input { width: auto; margin: 0; accent-color: var(--purple); }
 .export-options { display: grid; gap: 16px; margin-top: 18px; }
 .export-options > div { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .export-options span, #export-status { font-size: 13px; color: var(--muted); }
@@ -95,6 +97,21 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:none}
 [data-link-preview] output{overflow-wrap:anywhere}
 
+.review-log .panel-head { padding: 20px 24px; }
+.review-card { border-top: 1px solid #e7e2ec; }
+.review-card summary { display: flex; gap: 16px; align-items: center; justify-content: space-between; cursor: pointer; padding: 18px 24px; }
+.review-card summary::-webkit-details-marker { display: none; }
+.review-card time { font-weight: 650; }
+.review-card small { display: block; color: #706779; margin-top: 4px; }
+.review-count { display: flex; align-items: center; gap: 12px; color: #73548d; white-space: nowrap; }
+.review-card[open] summary .icon { transform: rotate(180deg); }
+.review-body { padding: 0 24px 22px; display: grid; gap: 16px; max-width: 90ch; overflow-wrap: anywhere; }
+.review-body h3 { font-size: .94rem; margin: 0 0 5px; }
+.review-body p { margin: 0; line-height: 1.55; color: #544b60; white-space: pre-line; }
+.review-log > button { margin: 16px 24px; }
+.export-reviews { display: flex; gap: 8px; align-items: center; }
+.export-reviews input { width: auto; }
+
 @media (max-width: 760px) {
   .issue-table th:first-child,
   .issue-table td:first-child {
@@ -108,6 +125,7 @@ dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:non
   .issue-table .issue-link b {
     overflow-wrap: anywhere;
   }
+}
 
 button[data-analyze] {
   background-color: #0f766e;

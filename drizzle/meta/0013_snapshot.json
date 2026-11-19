@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c742df4f-7d9e-492f-82c4-90a4e88e4810",
-  "prevId": "f19bd623-40ae-43ef-9732-0ebdda2add4a",
+  "id": "a567f3ae-d59a-41c1-9170-0547c4e721f7",
+  "prevId": "5c229b6a-6d3d-4291-8474-e1be04d26d34",
   "tables": {
     "api_tokens": {
       "name": "api_tokens",
@@ -475,6 +475,89 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "project_reviews": {
+      "name": "project_reviews",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "workspace": {
+          "name": "workspace",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created": {
+          "name": "created",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "author": {
+          "name": "author",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "context": {
+          "name": "context",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "snapshot": {
+          "name": "snapshot",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "report": {
+          "name": "report",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "project_reviews_snapshot": {
+          "name": "project_reviews_snapshot",
+          "columns": [
+            "workspace",
+            "fingerprint"
+          ],
+          "isUnique": true
+        },
+        "project_reviews_history": {
+          "name": "project_reviews_history",
+          "columns": [
+            "workspace",
+            "id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "sessions": {
       "name": "sessions",
       "columns": {
@@ -604,14 +687,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "assignment_roles": {
-          "name": "assignment_roles",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
         "blocked": {
           "name": "blocked",
           "type": "integer",
@@ -671,6 +746,13 @@
         "issue_limit": {
           "name": "issue_limit",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -747,14 +829,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "project_type": {
-          "name": "project_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'Software engineering'"
-        },
         "workspace": {
           "name": "workspace",
           "type": "text",
@@ -793,45 +867,6 @@
           "isUnique": false
         }
       },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "workspace_work_areas": {
-      "name": "workspace_work_areas",
-      "columns": {
-        "workspace": {
-          "name": "workspace",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "project_type": {
-          "name": "project_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "work_areas": {
-          "name": "work_areas",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        }
-      },
-      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

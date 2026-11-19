@@ -20,6 +20,7 @@ export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version
 export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
   issueLimit: integer('issue_limit'),
+  deadline: text('deadline'),
   storageMiB: integer('storage_mib'),
   videoMiB: integer('video_mib').notNull().default(20),
   passwordMinLength: integer('password_min_length').notNull().default(10),
@@ -46,3 +47,17 @@ export const workspaceWorkAreas = sqliteTable('workspace_work_areas', {
   workAreas: text('work_areas', {mode:'json'}).$type<string[]>(),
   revision: integer('revision').notNull().default(0),
 });
+
+export const projectReviews = sqliteTable('project_reviews', {
+  id: id(),
+  workspace: text('workspace').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  created: integer('created').notNull(),
+  author: text('author').notNull(),
+  context: text('context').notNull(),
+  snapshot: text('snapshot').notNull(),
+  report: text('report'),
+}, t => [
+  uniqueIndex('project_reviews_snapshot').on(t.workspace, t.fingerprint),
+  index('project_reviews_history').on(t.workspace, t.id),
+]);

@@ -486,7 +486,63 @@ for (const [code, values] of Object.entries(projectAreaTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(projectAreaKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...projectAreaKeys,...assignmentKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const projectReviewKeys = [
+  'AI project reviews','Generate review','Opened the saved daily review.',
+  'A teammate is generating the review. It will open here when ready.',
+  'The review could not be completed. Please try again.',
+  'One review per project per UTC day. Everyone in the project sees the same review.',
+];
+const projectReviewTranslations = {
+  'zh-CN':['AI 项目评估','生成评估',
+    '已打开保存的每日评估。','一位团队成员正在生成评估。完成后将在此处打开。','评估未能完成，请重试。','每个项目每天（UTC）可生成一次评估。所有项目成员都能看到同一份评估。'],
+  'zh-TW':['AI 專案評估','產生評估',
+    '已開啟儲存的每日評估。','一位團隊成員正在產生評估。完成後會在此開啟。','無法完成評估，請再試一次。','每個專案每天（UTC）可產生一次評估。所有專案成員都會看到同一份評估。'],
+  de:['KI-Projektbewertungen','Bewertung erstellen',
+    'Die gespeicherte Tagesbewertung wurde geöffnet.','Ein Teammitglied erstellt die Bewertung. Sie wird hier geöffnet, sobald sie fertig ist.','Die Bewertung konnte nicht abgeschlossen werden. Bitte erneut versuchen.','Eine Bewertung pro Projekt und UTC-Tag. Alle Projektmitglieder sehen dieselbe Bewertung.'],
+  fr:['Évaluations de projet par l’IA','Générer une évaluation',
+    'L’évaluation du jour a été ouverte.','Un membre de l’équipe génère l’évaluation. Elle s’ouvrira ici dès qu’elle sera prête.','L’évaluation a échoué. Veuillez réessayer.','Une évaluation par projet et par jour (UTC). Tous les membres du projet voient la même évaluation.'],
+  es:['Evaluaciones de proyectos con IA','Generar evaluación',
+    'Se abrió la evaluación guardada del día.','Alguien del equipo está generando la evaluación. Se abrirá aquí cuando esté lista.','No se pudo completar la evaluación. Inténtalo de nuevo.','Una evaluación por proyecto y día (UTC). Todos los miembros del proyecto ven la misma evaluación.'],
+  ms:['Penilaian projek oleh AI','Jana penilaian',
+    'Penilaian harian yang disimpan telah dibuka.','Ahli pasukan sedang menjana penilaian. Penilaian akan dibuka di sini apabila siap.','Penilaian tidak dapat diselesaikan. Sila cuba lagi.','Satu penilaian bagi setiap projek sehari (UTC). Semua ahli projek melihat penilaian yang sama.'],
+  ja:['AIプロジェクト評価','評価を生成',
+    '保存済みの本日の評価を開きました。','チームメンバーが評価を生成しています。完了するとここに表示されます。','評価を完了できませんでした。もう一度お試しください。','評価はプロジェクトごとに1日（UTC）1回です。すべてのメンバーに同じ評価が表示されます。'],
+  ko:['AI 프로젝트 평가','평가 생성',
+    '저장된 일일 평가를 열었습니다.','팀원이 평가를 생성하고 있습니다. 완료되면 여기에 표시됩니다.','평가를 완료하지 못했습니다. 다시 시도해 주세요.','프로젝트마다 하루(UTC 기준)에 한 번 평가를 생성합니다. 모든 프로젝트 구성원이 같은 평가를 봅니다.'],
+  pt:['Avaliações de projetos com IA','Gerar avaliação',
+    'A avaliação diária guardada foi aberta.','Um membro da equipa está a gerar a avaliação. Esta abrirá aqui quando estiver pronta.','Não foi possível concluir a avaliação. Tente novamente.','Uma avaliação por projeto por dia (UTC). Todos os membros do projeto veem a mesma avaliação.'],
+  ar:['تقييمات المشاريع بالذكاء الاصطناعي','إنشاء تقييم',
+    'فُتح التقييم اليومي المحفوظ.','يُنشئ أحد أعضاء الفريق التقييم. سيُفتح هنا عندما يصبح جاهزًا.','تعذّر إكمال التقييم. يُرجى المحاولة مجددًا.','تقييم واحد لكل مشروع يوميًا بالتوقيت العالمي المنسق (UTC). يرى جميع أعضاء المشروع التقييم نفسه.'],
+  hi:['एआई परियोजना समीक्षाएँ','समीक्षा तैयार करें',
+    'सहेजी गई दैनिक समीक्षा खुल गई है।','टीम का एक सदस्य समीक्षा तैयार कर रहा है। तैयार होने पर यह यहाँ खुल जाएगी।','समीक्षा पूरी नहीं हो सकी। कृपया फिर से प्रयास करें।','हर परियोजना के लिए प्रतिदिन एक समीक्षा (UTC के अनुसार)। परियोजना के सभी सदस्यों को एक ही समीक्षा दिखाई देती है।'],
+};
+for (const [code, values] of Object.entries(projectReviewTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(projectReviewKeys.map((key,index)=>[key,values[index]])));
+}
+
+const projectReportKeys = [
+  'Project deadline (UTC, optional)',
+  'Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.',
+  'Include AI comments using project statistics sent to OpenAI',
+];
+const projectReportTranslations = {
+  'zh-CN':['项目截止日期（UTC，可选）','包括项目时长、每日平均数、已修复及已关闭的问题数，以及能否按期完成的预测。','使用发送至 OpenAI 的项目统计数据生成 AI 评语'],
+  'zh-TW':['專案截止日期（UTC，選填）','包含專案時長、每日平均數、已修復及已關閉的問題數，以及能否如期完成的預測。','使用傳送至 OpenAI 的專案統計資料產生 AI 評語'],
+  de:['Projektfrist (UTC, optional)','Enthält Projektdauer, Tagesdurchschnitte, behobene und geschlossene Vorgänge sowie eine Terminprognose.','KI-Kommentare anhand von an OpenAI gesendeten Projektstatistiken einbeziehen'],
+  fr:['Échéance du projet (UTC, facultative)','Inclut la durée du projet, les moyennes quotidiennes, les totaux des tickets corrigés et clos et une prévision pour l’échéance.','Inclure des commentaires IA à partir des statistiques du projet envoyées à OpenAI'],
+  es:['Fecha límite del proyecto (UTC, opcional)','Incluye la duración del proyecto, los promedios diarios, los totales de incidencias corregidas y cerradas y una previsión de cumplimiento del plazo.','Incluir comentarios de IA a partir de las estadísticas del proyecto enviadas a OpenAI'],
+  ms:['Tarikh akhir projek (UTC, pilihan)','Termasuk tempoh projek, purata harian, jumlah isu dibaiki dan ditutup serta ramalan pencapaian tarikh akhir.','Sertakan ulasan AI menggunakan statistik projek yang dihantar ke OpenAI'],
+  ja:['プロジェクトの期限（UTC、任意）','プロジェクト期間、1日あたりの平均、修正済み・終了した課題数、期限に間に合うかの予測を含みます。','プロジェクト統計を OpenAI に送信して AI のコメントを含める'],
+  ko:['프로젝트 마감일(UTC, 선택 사항)','프로젝트 기간, 일평균, 수정 및 종료된 이슈 수, 마감일 달성 전망을 포함합니다.','프로젝트 통계를 OpenAI에 전송하여 AI 의견 포함'],
+  pt:['Prazo do projeto (UTC, opcional)','Inclui a duração do projeto, as médias diárias, os totais de problemas corrigidos e encerrados e uma previsão de cumprimento do prazo.','Incluir comentários de IA com base nas estatísticas do projeto enviadas à OpenAI'],
+  ar:['الموعد النهائي للمشروع (UTC، اختياري)','يتضمن مدة المشروع والمعدلات اليومية وعدد المشكلات التي تم إصلاحها وإغلاقها وتوقع الالتزام بالموعد النهائي.','تضمين تعليقات الذكاء الاصطناعي باستخدام إحصاءات المشروع المرسلة إلى OpenAI'],
+  hi:['प्रोजेक्ट की समय सीमा (UTC, वैकल्पिक)','इसमें प्रोजेक्ट की अवधि, दैनिक औसत, ठीक किए गए और बंद किए गए मुद्दों की संख्या और समय सीमा का अनुमान शामिल है।','OpenAI को भेजे गए प्रोजेक्ट आँकड़ों के आधार पर AI की टिप्पणियाँ शामिल करें'],
+};
+for (const [code, values] of Object.entries(projectReportTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(projectReportKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
