@@ -92,6 +92,13 @@
       "when": 1795071674573,
       "tag": "0012_member_assignment_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1795072706311,
+      "tag": "0013_project_work_areas",
+      "breakpoints": true
     }
   ]
 }
