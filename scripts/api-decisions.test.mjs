@@ -337,8 +337,27 @@ test('issue listing checks the status filter before querying and binds the logge
   const {request,calls}=handler({rows:()=>[ticket]});
   assert.equal((await request('issues?status=missing')).status,400);
   assert.ok(!calls.some(c=>c.kind==='all'));
-  assert.deepEqual(await (await request('issues?status=Open')).json(),[ticket]);
-  assert.deepEqual(calls.at(-1).args,['mobile','Open','Open']);
+  assert.deepEqual(await (await request('issues?status=Open')).json(),{items:[ticket],nextBefore:null});
+  assert.deepEqual(calls.at(-1).args,['mobile','Open',501]);
+});
+
+test('the issue list is always one page of at most 500, and its cursor leads to the rest',async()=>{
+  const rows=Array.from({length:501},(_,n)=>({...ticket,id:900-n}));
+  const {request,calls}=handler({rows:()=>rows});
+  const page=await (await request('issues')).json();
+  assert.equal(page.items.length,500);assert.equal(page.nextBefore,401);
+  assert.deepEqual(calls.at(-1).args,['mobile',501]);
+  const small=await (await request('issues?limit=2')).json();
+  assert.deepEqual([small.items.length,small.nextBefore],[2,899]);
+  const last=handler({rows:()=>rows.slice(0,3)});
+  const end=await (await last.request('issues?limit=500&before=40')).json();
+  assert.deepEqual([end.items.length,end.nextBefore],[3,null]);
+  assert.deepEqual(last.calls.at(-1).args,['mobile',40,501]);
+  const refusing=handler({rows:()=>rows});
+  for(const query of ['limit=501','limit=0','limit=1.5','limit=','limit=abc','before=0','before=-1','before=1.5','limit=10&before=x']){
+    assert.equal((await refusing.request('issues?'+query)).status,400,query);
+  }
+  assert.ok(!refusing.calls.some(c=>c.kind==='all'));
 });
 
 test('invalid reports cannot allocate an issue number or store evidence',async()=>{

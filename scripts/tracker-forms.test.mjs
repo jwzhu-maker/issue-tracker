@@ -377,10 +377,11 @@ test('API documentation descriptions are localized while endpoints stay unchange
   await action('nav-api');
   assert.equal(find('.page-heading p').textContent,'AI アシスタントまたは開発ツールを課題トラッカーに接続します。');
   assert.match(find('.docs').textContent,/UATワークスペースで承認済みの報告者アカウント/);
-  assert.match(find('.docs').textContent,/未対応のチケットを一覧表示します/);
+  assert.match(find('.docs').textContent,/未対応のチケットを新しい順に、1 ページ最大 500 件で一覧表示します/);
+  assert.match(find('.docs').textContent,/ページサイズを 1〜500 で指定します/);
   assert.match(find('.docs').textContent,/コーディングエージェントにはソフトウェアリポジトリ/);
   assert.match(find('.docs').textContent,/GET \/api\/issues\?status=Open/);
-  assert.doesNotMatch(find('.docs').textContent,/List open tickets|Retrieve the description|Revoke the current token/);
+  assert.doesNotMatch(find('.docs').textContent,/List open tickets|Choose a page size|Retrieve the description|Revoke the current token/);
 });
 
 test('account security and workspace switching localize every label and explanation',async t=>{

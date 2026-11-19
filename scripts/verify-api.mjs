@@ -86,7 +86,7 @@ try {
   assert.ok(named.expires>named.created);
   assert.deepEqual((await (await call('tokens',{headers:{cookie:browserCookie}})).json()).map(({name})=>name),['Verification agent']);
   await json('GET','tokens',undefined,token,403);
-  assert.ok(Array.isArray(await json('GET','issues',undefined,named.access_token)));
+  assert.ok(Array.isArray((await json('GET','issues',undefined,named.access_token)).items));
   await json('GET','users',undefined,token,403);
   await json('GET','admin/storage',undefined,token,403);
   const emptyStorage = await json('GET','admin/storage',undefined,admin);
@@ -113,8 +113,9 @@ try {
   for(const label of ['Open','New']){
     const list=await json('GET','issues?status='+label,undefined,token);
     const paged=await json('GET','v2/issues?limit=2&status='+label,undefined,token);
-    assert.deepEqual(list.map(i=>[i.id,i.status]),[[18,'Open'],[17,'Open']]);
-    assert.deepEqual(paged.items,list);
+    assert.deepEqual(list.items.map(i=>[i.id,i.status]),[[18,'Open'],[17,'Open']]);
+    assert.equal(list.nextBefore,null);
+    assert.deepEqual(paged.items,list.items);
   }
   const totals=await json('GET','statistics',undefined,admin);
   assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
@@ -324,9 +325,9 @@ try {
   assert.equal((await json('GET','v2/issues/1',undefined,webAdmin)).title,'Independent one');
   assert.equal((await json('GET','activity',undefined,mobileToken)).length,2);
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
-  assert.ok((await json('GET','issues',undefined,token)).every(i=>i.description!=='Mobile only'));
+  assert.ok((await json('GET','issues',undefined,token)).items.every(i=>i.description!=='Mobile only'));
   await json('PATCH','users/'+reporter.id,{blocked:true},admin);
-  assert.equal((await json('GET','issues',undefined,mobileToken)).length,2);
+  assert.equal((await json('GET','issues',undefined,mobileToken)).items.length,2);
   await json('GET','issues',undefined,token,401);
   await json('POST','login',{identity:account.email,password},null,401);
   await json('PATCH','users/'+reporter.id,{blocked:false},admin);
@@ -364,7 +365,8 @@ try {
   const lastPage=await json('GET','issues?limit=1&before='+firstPage.nextBefore,undefined,activeMobile);
   assert.deepEqual(lastPage.items.map(i=>i.id),[1]);assert.equal(lastPage.nextBefore,null);
   assert.deepEqual((await json('GET','issues?limit=3',undefined,legacyToken)).items.map(i=>i.id),[18,17]);
-  await json('GET','issues?limit=101',undefined,activeMobile,400);
+  await json('GET','issues?limit=501',undefined,activeMobile,400);
+  await json('GET','issues?limit=0',undefined,activeMobile,400);
   await json('GET','issues?limit=1&before=-1',undefined,activeMobile,400);
   assert.deepEqual(await json('GET','activity?days=30',undefined,activeMobile),[]);
   const trend=await json('GET','activity?days=30',undefined,webAdmin);
@@ -594,11 +596,11 @@ try {
     return call('issues',{method:'POST',headers:{Authorization:'Bearer '+webAdmin,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
   };
   const quotaFile=new Blob([new Uint8Array(700000)]);
-  const beforeIssues=(await json('GET','issues',undefined,webAdmin)).length;
+  const beforeIssues=(await json('GET','issues',undefined,webAdmin)).items.length;
   const uploads=await Promise.all([1,2].map(()=>makeUpload(quotaFile,'trace.bin')));
   assert.deepEqual(uploads.map(r=>r.status).sort(),[201,413]);
   assert.match((await uploads.find(r=>r.status===413).json()).error,/storage is full/);
-  assert.equal((await json('GET','issues',undefined,webAdmin)).length,beforeIssues+1);
+  assert.equal((await json('GET','issues',undefined,webAdmin)).items.length,beforeIssues+1);
   const listing=await json('GET',fileList,undefined,admin);
   const trace=listing.items.find(f=>f.name==='trace.bin');
   assert.ok(trace);assert.equal(trace.size,700000);
@@ -614,6 +616,31 @@ try {
   const largerUpload=await makeUpload(largerClip,'longer.mp4');
   assert.equal(largerUpload.status,201,await largerUpload.text());
   console.log('Passed: owner-only workspace settings, raised video size, concurrent storage limits and scoped D1/R2 cleanup.');
+  // The issue list is always a page of at most 500, and the cursor reaches every other issue exactly once.
+  await json('POST','workspaces',{code:'bulk',name:'Bulk project',admin:{name:'Bulk lead',email:'bulk-lead@example.invalid',password}},admin,201);
+  // Signs in from an address of its own: the checks above already use this run's 60 sign-ins
+  // per address (auth-ip) from the default one.
+  const bulkLogin=await call('login?workspace=bulk',{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':'192.0.2.60'},
+    body:JSON.stringify({identity:'bulk-lead@example.invalid',password,api:true})});
+  assert.equal(bulkLogin.status,200);
+  const bulk=await bulkLogin.json();
+  await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1205)
+    INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
+    SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
+  const pages=[];
+  for(let cursor=null;;){
+    const page=await json('GET','issues'+(cursor===null?'':'?before='+cursor),undefined,bulk.access_token);
+    pages.push(page);cursor=page.nextBefore;
+    if(cursor===null) break;
+  }
+  assert.deepEqual(pages.map(page=>page.items.length),[500,500,205]);
+  assert.deepEqual(pages.map(page=>page.nextBefore),[706,206,null]);
+  assert.deepEqual(pages.flatMap(page=>page.items.map(i=>i.id)),Array.from({length:1205},(_,n)=>1205-n));
+  const closedFirst=await json('GET','issues?status=Closed',undefined,bulk.access_token);
+  assert.equal(closedFirst.items.length,500);assert.equal(closedFirst.items[0].id,1204);
+  assert.equal((await json('GET','issues?status=Closed&before='+closedFirst.nextBefore,undefined,bulk.access_token)).items.length,102);
+  await json('GET','issues?limit=501',undefined,bulk.access_token,400);
+  assert.equal((await json('GET','issues?limit=500',undefined,bulk.access_token)).items.length,500);
   // Deleting closes the issue with an automatic comment. Only its reporter or an administrator may do it.
   const deleter=await json('POST','users',{name:'Delete tester',email:'delete-tester@example.invalid',password},admin,201);
   const {access_token:bystander}=await json('POST','login',{identity:deleter.email,password,api:true});
