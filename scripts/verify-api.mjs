@@ -568,7 +568,8 @@ try {
   assert.equal(assigned.assignee_id,mobileReporter.id);
   assert.equal(assigned.assignee,mobileReporter.name);
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
-  assert.equal((await json('PATCH',triagePath,{...triage,version:2},subAdmin)).version,2);
+  const unchanged=await json('PATCH',triagePath,{...triage,version:2},subAdmin);
+  assert.equal(unchanged.version,2);assert.equal(unchanged.historyEntry,null);
   await json('POST',commentsPath,{version:2,comment:'   '},activeMobile,400);
   await json('POST',commentsPath,{version:1,comment:'Old view'},activeMobile,409);
   await json('POST',commentsPath+'?workspace=web',{version:2,comment:'Wrong scope'},activeMobile,403);
@@ -585,11 +586,12 @@ try {
   assert.equal(trend.reduce((n,day)=>n+day.resolutions,0),1);
   assert.ok(trend.every(day=>day.created%86400000===0));
   const note='Confirmed on mobile <QA>';
-  await json('POST',commentsPath,{version:2,comment:note},activeMobile);
+  const commented=await json('POST',commentsPath,{version:2,comment:note},activeMobile);
   const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null},subAdmin);
   assert.equal(released.assignee,null);assert.equal(released.version,4);
   const discussed=await json('GET','issues/1',undefined,activeMobile);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
+  assert.deepEqual(discussed.history.slice(0,3),[released.historyEntry,commented.historyEntry,assigned.historyEntry]);
   assert.equal(discussed.history[1].comment,note);
   assert.equal(discussed.history[1].actor_id,mobileReporter.id);
   assert.match(discussed.history[2].comment,/Assignee: Unassigned/);
