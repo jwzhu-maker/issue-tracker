@@ -177,11 +177,11 @@ test('report form submits preset and custom modules, project assignees and optio
     if(route==='issues' && method==='POST')return ticket;
   });
   for(const [module,assigned,day,time] of [
-    ['General','','',''],['iOS','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
+    ['General','','',''],['Cache/Redis','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
   ]){
     await action('new');
     const form=find('dialog form'),fields=form.elements;
-    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Other…']);
+    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Backend','Database','Cache/Redis','Load Balancer','Other…']);
     assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned',...people.map(u=>u.name)]);
     assert.equal(fields.assignee_id.value,'');
     assert.equal(fields.area.value,'General');
@@ -264,6 +264,12 @@ test('browser language is detected for guests and a signed-in language preferenc
   assert.equal(selected,'ja');assert.equal(document.documentElement.lang,'ja');
   assert.match(find('[data-action="nav-overview"]').textContent,/概要/);
   assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');
+  await action('new');
+  for(const [value,label] of [
+    ['Backend','バックエンド'],['Database','データベース'],['Cache/Redis','キャッシュ/Redis'],['Load Balancer','ロードバランサー']
+  ]){
+    assert.equal(find(`[name=area] option[value="${value}"]`).text,label);
+  }
 });
 
 test('issue tables show assignees and formatted deadlines without inventing missing dates',async t=>{
