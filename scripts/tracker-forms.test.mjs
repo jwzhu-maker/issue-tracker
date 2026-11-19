@@ -207,11 +207,11 @@ test('report form submits preset and custom modules, project assignees and optio
     if(route==='issues' && method==='POST')return ticket;
   });
   for(const [module,assigned,day,time] of [
-    ['General','','',''],['iOS','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
+    ['General','','',''],['Cache/Redis','2','2028-02-29',''],['Other…','1','2028-03-01','00:00']
   ]){
     await action('new');
     const form=find('dialog form'),fields=form.elements;
-    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Other…']);
+    assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Android','Public','Staff access','Admin access','Backend','Database','Cache/Redis','Load Balancer','Other…']);
     assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned',...people.map(u=>u.name)]);
     assert.equal(fields.assignee_id.value,'');
     assert.equal(fields.area.value,'General');
@@ -226,6 +226,45 @@ test('report form submits preset and custom modules, project assignees and optio
     assert.equal(body.get('due_date'),day);assert.equal(body.get('due_time'),time);
     assert.ok(!body.has('custom_area'));
   }
+});
+
+test('AI selects editable presets from the draft and leaves issue submission to the reporter',async t=>{
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/analyze')return {area:'Cache/Redis',priority:'High'};
+    if(route==='issues' && method==='POST')return ticket;
+  });
+  await action('new');
+  const button=find('[data-analyze]'), fields=button.form.elements;
+  button.click();await settle();
+  assert.equal(calls.some(c=>c.route==='issues/analyze'),false);
+  fields.title.value='Stale cart';fields.description.value='Redis returns the old quantity.';
+  change(fields.area,'');fields.custom_area.value='Cart';
+  button.click();await settle();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description:fields.description.value});
+  assert.equal(calls.at(-1).workspace,'mobile');
+  assert.equal(fields.area.value,'Cache/Redis');assert.equal(fields.priority.value,'High');
+  assert.ok(fields.custom_area.disabled);assert.equal(find('[data-custom-module]').hidden,true);
+  assert.equal(calls.some(c=>c.route==='issues' && c.method==='POST'),false);
+  change(fields.priority,'Medium');await submit();
+  const body=calls.find(c=>c.route==='issues' && c.method==='POST').body;
+  assert.equal(body.get('priority'),'Medium');assert.equal(body.get('area'),'Cache/Redis');
+});
+
+test('analysis can be retried and a late response preserves edits made while waiting',async t=>{
+  let finish;
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/analyze') return new Promise(resolve=>{finish=resolve;});
+  });
+  await action('new');
+  const button=find('[data-analyze]'), fields=button.form.elements;
+  fields.title.value='Login';fields.description.value='Login fails';
+  button.click();assert.ok(button.disabled);
+  finish({error:'AI analysis is unavailable. Please try again later.',httpStatus:503});await settle();
+  assert.equal(fields.area.value,'General');assert.equal(fields.priority.value,'Medium');
+  assert.match(find('[data-analysis-status]').textContent,/unavailable/);assert.equal(button.disabled,false);
+  button.click();change(fields.area,'Android');
+  finish({area:'Backend',priority:'High'});await settle();
+  assert.equal(fields.area.value,'Android');assert.equal(fields.priority.value,'Medium');
 });
 
 test('administrator creates and blocks a reporter and exports the project totals in a CSV',async t=>{
@@ -295,6 +334,11 @@ test('browser language is detected for guests and a signed-in language preferenc
   assert.match(find('[data-action="nav-overview"]').textContent,/概要/);
   assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');
   await action('new');
+  for(const [value,label] of [
+    ['Backend','バックエンド'],['Database','データベース'],['Cache/Redis','キャッシュ/Redis'],['Load Balancer','ロードバランサー']
+  ]){
+    assert.equal(find(`[name=area] option[value="${value}"]`).text,label);
+  }
   assert.equal(find('[name=title]').placeholder,'課題の概要');
   assert.match(find('.attachment-drop').textContent,/ファイルを選択/);
 });
@@ -305,18 +349,32 @@ test('every core issue-flow label, placeholder and dynamic phrase is translated'
   }
 });
 
-test('sample issue details translate priority, history, help text and sign-in placeholders',async t=>{
+test('sample issue titles, descriptions and modules are localized across lists and details',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
-  const {action,find,document}=await app(t,'/?workspace=uat',null);
+  const {action,find}=await app(t,'/?workspace=uat',null);
   await action('nav-issues');
-  const lowRow=[...document.querySelectorAll('tbody tr')].find(row=>row.cells[2].textContent.includes('低'));
-  assert.ok(lowRow);
-  await action(lowRow.querySelector('[data-action]').dataset.action);
+  assert.equal(find('[data-action="issue-61"] b').textContent,'移动端结账按钮无响应');
+  assert.doesNotMatch(find('#results').textContent,/Checkout button unresponsive|Date picker overlaps/);
+  await action('issue-56');
+  assert.equal(find('.details h3').textContent,'日期选择器与页脚重叠');
+  assert.equal(find('.body-copy').textContent,'UAT 期间发现了以下问题：日期选择器与页脚重叠。测试 日历 模块时观察到了此问题。');
+  assert.equal(find('.properties > div:nth-child(3) span').textContent,'日历');
   assert.match(find('.detail-tags .pri').textContent,/低优先级/);
   assert.match(find('.history').textContent,/报告了问题/);
   assert.equal(find('.details > .help').textContent,'此问题属于示例工作区。');
   await action('dismiss');await action('new');await action('register');
   assert.equal(find('[name=password]').placeholder,'至少 10 个字符');
+});
+
+test('localizing sample fixtures does not translate user-entered issue content',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>
+    route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  assert.equal(find('[data-action="issue-1"] b').textContent,'Save failed');
+  await action('issue-1');
+  assert.equal(find('.details h3').textContent,'Save failed');
+  assert.equal(find('.body-copy').textContent,'Details');
+  assert.equal(find('.properties > div:nth-child(3) span').textContent,'UI');
 });
 
 test('administrator sign-in copy and API errors use the selected language',async t=>{
@@ -406,10 +464,11 @@ test('API documentation descriptions are localized while endpoints stay unchange
   await action('nav-api');
   assert.equal(find('.page-heading p').textContent,'AI アシスタントまたは開発ツールを課題トラッカーに接続します。');
   assert.match(find('.docs').textContent,/UATワークスペースで承認済みの報告者アカウント/);
-  assert.match(find('.docs').textContent,/未対応のチケットを一覧表示します/);
+  assert.match(find('.docs').textContent,/未対応のチケットを新しい順に、1 ページ最大 500 件で一覧表示します/);
+  assert.match(find('.docs').textContent,/ページサイズを 1〜500 で指定します/);
   assert.match(find('.docs').textContent,/コーディングエージェントにはソフトウェアリポジトリ/);
   assert.match(find('.docs').textContent,/GET \/api\/issues\?status=Open/);
-  assert.doesNotMatch(find('.docs').textContent,/List open tickets|Retrieve the description|Revoke the current token/);
+  assert.doesNotMatch(find('.docs').textContent,/List open tickets|Choose a page size|Retrieve the description|Revoke the current token/);
 });
 
 test('account security and workspace switching localize every label and explanation',async t=>{
@@ -583,6 +642,35 @@ for(const [path,field,admin] of [['/login','identity',false],['/admin','password
   });
 }
 
+test('the password eye reveals and hides the value without submitting the sign-in form',async t=>{
+  const {find,action,calls}=await app(t,'/admin',null);
+  const password=find('[name=password]');password.value='visible-password';
+  await action('toggle-password');
+  assert.equal(password.type,'text');assert.equal(find('[data-action=toggle-password]').getAttribute('aria-pressed'),'true');
+  assert.match(find('[data-action=toggle-password]').getAttribute('aria-label'),/^Hide/);
+  await action('toggle-password');
+  assert.equal(password.type,'password');assert.equal(find('[data-action=toggle-password]').getAttribute('aria-pressed'),'false');
+  assert.equal(calls.filter(call=>call.route==='login').length,0);
+});
+
+test('a project administrator can change only their workspace password policy',async t=>{
+  const admin={...tester,role:'admin'};
+  const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
+  const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
+    if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,...policy};
+  });
+  assert.ok(find('[data-action=workspace-settings]'));
+  await action('workspace-settings');
+  assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
+  find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
+  await submit();
+  const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
+  assert.deepEqual(JSON.parse(request.body),{minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  await action('account-security');
+  assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
+});
+
 test('reporters request access in the named workspace without entering it',async t=>{
   const {action,find,submit,calls}=await app(t,'/login?workspace=mobile',null,route=>route==='register'?{pending:true}:undefined);
   assert.equal(find('[data-action=nav-workspaces]'),null);
@@ -658,9 +746,18 @@ test('a reporter creates a named token with a custom expiry date and revokes it 
   await action('nav-api');
   assert.match(find('.token-list').textContent,/CI smoke tests/);
   await action('create-api-token');
+  assert.equal(find('[name=validity_days]').disabled,false);
+  assert.equal(find('[name=expiry_date]').disabled,true);
+  assert.equal(find('[data-token-date]').classList.contains('is-disabled'),true);
+  assert.equal(find('[data-token-date]').getAttribute('aria-disabled'),'true');
   find('[name=name]').value='Release assistant';
   change(find('#token-expiry-mode'),'date');
-  assert.equal(find('[data-token-date]').hidden,false);assert.equal(find('[name=validity_days]').disabled,true);
+  assert.equal(find('[name=validity_days]').disabled,true);
+  assert.equal(find('[data-token-validity]').classList.contains('is-disabled'),true);
+  assert.equal(find('[data-token-validity]').getAttribute('aria-disabled'),'true');
+  assert.equal(find('[name=expiry_date]').disabled,false);
+  assert.equal(find('[data-token-date]').classList.contains('is-disabled'),false);
+  assert.equal(find('[data-token-date]').getAttribute('aria-disabled'),'false');
   find('[name=expiry_date]').value='2027-01-31';
   await submit();
   assert.equal(find('[aria-label="New API access token"]').value,created.access_token);
@@ -766,10 +863,12 @@ test('UAT /admin shows the slots and role actions above storage for existing rep
 
 test('a UAT project-admin can open User management and export statistics without seeing owner controls',async t=>{
   const delegated={...tester,id:2,role:'project-admin',workspace:'uat'};
+  const policy={minLength:14,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:true};
   const people=[delegated,{id:9,role:'admin',name:'Owner',email:'owner@example.invalid'},
     {id:10,role:'reporter',name:'Reporter',email:'reporter@example.invalid'},
     {id:11,role:'project-admin',name:'Peer admin',email:'peer@example.invalid'}];
   const {find,action,submit,calls}=await app(t,'/admin',delegated,(route,method)=>{
+    if(route==='session')return {user:delegated,workspace:{name:'UAT workspace',code:'uat'},passwordPolicy:policy};
     if(route==='users')return people;
     if(route==='users/10' && method==='PATCH')return {ok:true};
   });
@@ -785,9 +884,11 @@ test('a UAT project-admin can open User management and export statistics without
   assert.ok(find('[data-action="member-password-11"]'));
   await action('member-password-10');
   assert.match(find('dialog').textContent,/Reporter.*UAT workspace/);
-  find('[name=password]').value='new-reporter-password';await submit();
+  assert.equal(find('[name=password]').minLength,14);
+  assert.match(find('.password-help').textContent,/uppercase, lowercase, number, symbol/);
+  find('[name=password]').value='New-reporter-password-1!';await submit();
   const reset=calls.find(c=>c.route==='users/10'&&c.method==='PATCH');
-  assert.deepEqual(JSON.parse(reset.body),{password:'new-reporter-password'});
+  assert.deepEqual(JSON.parse(reset.body),{password:'New-reporter-password-1!'});
 });
 
 test('an additional project admin cannot offer promotion, or a password reset for the first admin',async t=>{
@@ -805,6 +906,7 @@ test('the owner can return an additional admin to reporter to free a full slot',
   let admins=[{id:5,name:'Additional',blocked:true},{id:2,name:'First'},{id:9,name:'Third'}];
   const {action,submit,find,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
     if(route==='workspaces')return [{code:'web',name:'Web project'}];
+    if(route==='workspaces/web/settings')return {minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
     if(route===directory)return admins;
     if(route===directory+'/5' && method==='PATCH'){admins=admins.filter(u=>u.id!==5);return {ok:true};}
   });
@@ -821,6 +923,7 @@ test('owner can manage project administrators from the directory',async t=>{
   const admin={name:'Lead',email:'lead@example.invalid',id:42,blocked:false};
   const {action,submit,find,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
     if(route==='workspaces')return [{code:'web',name:'Web project'}];
+    if(route==='workspaces/web/settings')return {minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
     if(route===endpoint&&method==='GET')return [admin];
     if(route.startsWith(endpoint))return {ok:true};
   });
@@ -972,7 +1075,8 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('settings-mobile');
   find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
   await submit();
-  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',storageMiB:512,videoMiB:30});
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',storageMiB:512,videoMiB:30,
+    minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false});
   await action('cleanup-mobile');await action('remove-file-'+file.id);
   assert.match(find('dialog form').textContent,/clip <2>.mp4/);
   await action('files-page-back');assert.equal(calls.some(c=>c.method==='DELETE'),false);
@@ -1092,6 +1196,20 @@ test('a gateway error page is reported in plain words instead of a parse error',
   await submit();
   assert.match(find('.form-error').textContent,/server could not complete/i);
   assert.doesNotMatch(find('.form-error').textContent,/JSON|Unexpected/);
+});
+
+test('the delete confirmation localizes its full explanation while preserving the issue and actor names',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>
+    route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  await action('delete-issue');
+  assert.equal(find('#dialog-title').textContent,'删除 MOBILE-001');
+  assert.match(find('dialog').textContent,/该问题将被关闭，并自动添加评论/);
+  assert.match(find('dialog').textContent,/历史记录和附件会保留，活动历史也会记录删除者/);
+  assert.deepEqual([...find('dialog').querySelectorAll('b[data-no-i18n]')].map(node=>node.textContent),['Save failed','Dev']);
+  assert.doesNotMatch(find('dialog').textContent,/It is closed|Its history and attachments/);
+  assert.equal(find('dialog [data-action="issue-1"]').textContent,'返回');
+  assert.equal(find('dialog button.primary').textContent,'删除问题');
 });
 
 test('an issue is deleted by closing it with an automatic comment, offered only to its reporter or an administrator',async t=>{

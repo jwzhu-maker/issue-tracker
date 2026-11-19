@@ -55,15 +55,40 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
   }
 });
 
-test('anonymous sessions return public workspace metadata; bearer scope mismatch and invalid codes stop requests early',async()=>{
+test('anonymous sessions return public workspace metadata and password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
   const {request,calls}=handler({read:query=>query.startsWith('SELECT code,name FROM workspaces')?{code:'mobile',name:'Mobile QA'}:undefined});
   assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
     user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},
+    passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},
   });
   assert.equal((await request('session?workspace=bad%20code')).status,400);
   assert.equal(calls.length,2);
   assert.equal((await request('issues?workspace=other')).status,403);
   assert.equal(calls.length,3);
+});
+
+test('draft analysis checks access and input before calling the provider, and validates both choices',async t=>{
+  const {request}=handler({env:{OPENAI_API_KEY:'fixture'}});
+  const route='issues/analyze?workspace=mobile', body={title:'Save fails',description:'Database is read-only.'};
+  let reply={area:'Database',priority:'High'};
+  const provider=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'https://api.openai.com/v1/chat/completions');
+    assert.equal(options.headers.Authorization,'Bearer fixture');
+    const payload=JSON.parse(options.body);
+    assert.deepEqual(JSON.parse(payload.messages.at(-1).content),body);
+    return Response.json({choices:[{message:{content:JSON.stringify(reply)}}]});
+  });
+  assert.equal((await request(route,{method:'POST',body,authenticated:false})).status,401);
+  assert.equal((await request(route,{method:'POST',body:{...body,description:''}})).status,400);
+  assert.equal((await handler().request(route,{method:'POST',body})).status,503);
+  assert.equal(provider.mock.callCount(),0);
+  const valid=await request(route,{method:'POST',body:{...body,assignee:'Private name'}});
+  assert.equal(valid.status,200);assert.deepEqual(await valid.json(),reply);
+  reply={area:'invented module',priority:'High'};
+  assert.equal((await request(route,{method:'POST',body})).status,503);
+  reply={area:'Database',priority:'Urgent'};
+  assert.equal((await request(route,{method:'POST',body})).status,503);
+  assert.equal(provider.mock.callCount(),3);
 });
 
 test('login throttle stops the request before authenticating or issuing a session',async()=>{
@@ -192,6 +217,30 @@ test('project administrators reset member passwords with a fresh hash and revoke
   assert.deepEqual(revoke.args,['8']);
 });
 
+test('member password resets enforce the workspace password policy',async()=>{
+  const strict={passwordMinLength:14,passwordRequireUpper:1,passwordRequireLower:1,
+    passwordRequireNumber:1,passwordRequireSymbol:1,storageMiB:null,videoMiB:20};
+  const {request,calls}=handler({read:query=>query.includes('FROM workspace_limits WHERE workspace=?')?strict:undefined});
+  const weak=await request('users/8',{method:'PATCH',body:{password:'replacementpassword'}});
+  assert.equal(weak.status,400);assert.match((await weak.json()).error,/uppercase letter.*number.*symbol/i);
+  assert.ok(!calls.some(call=>call.kind==='batch'));
+  assert.equal((await request('users/8',{method:'PATCH',body:{password:'Replacement-Password-1!'}})).status,200);
+  assert.ok(calls.some(call=>call.kind==='batch'));
+});
+
+test('project-admin policy updates cannot overwrite owner-managed limits on conflict',async()=>{
+  const current={storageMiB:100,videoMiB:21,passwordMinLength:10,passwordRequireUpper:0,
+    passwordRequireLower:0,passwordRequireNumber:0,passwordRequireSymbol:0};
+  const {request,calls}=handler({read:query=>query.startsWith('SELECT name FROM workspaces')?{name:'Mobile'}
+    :query.includes('FROM workspace_limits WHERE workspace=?')?current:undefined});
+  const body={minLength:12,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:false};
+  assert.equal((await request('workspaces/mobile/settings',{method:'PATCH',body})).status,200);
+  const write=calls.find(call=>call.kind==='batch').commands[0];
+  assert.match(write.query,/DO UPDATE SET password_min_length=excluded\.password_min_length/);
+  assert.doesNotMatch(write.query,/DO UPDATE SET storage_mib=excluded\.storage_mib/);
+  assert.deepEqual(write.args,['mobile',100,21,12,1,1,1,0]);
+});
+
 test('a password reset stops when the caller session is revoked before the guarded write',async()=>{
   const {request,calls}=handler({batch:commands=>commands.map(()=>({meta:{changes:0}}))});
   const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
@@ -236,7 +285,10 @@ test('ordinary users cannot export statistics, manage users, or see storage tota
 });
 
 test('invalid reporter details and duplicate names or emails are reported without revealing the conflicting record',async()=>{
-  const {request}=handler({read:()=>{throw Error('UNIQUE constraint failed: users.email');}});
+  const {request}=handler({read:query=>{
+    if(query.includes('FROM workspace_limits'))return null;
+    throw Error('UNIQUE constraint failed: users.email');
+  }});
   const valid={name:'Reporter',email:'reporter@example.invalid',password};
   for(const fields of [{name:'qa@team'},{email:'not-an-email'},{password:'short'}]){
     assert.equal((await request('users',{method:'POST',body:{...valid,...fields}})).status,400);
@@ -337,8 +389,27 @@ test('issue listing checks the status filter before querying and binds the logge
   const {request,calls}=handler({rows:()=>[ticket]});
   assert.equal((await request('issues?status=missing')).status,400);
   assert.ok(!calls.some(c=>c.kind==='all'));
-  assert.deepEqual(await (await request('issues?status=Open')).json(),[ticket]);
-  assert.deepEqual(calls.at(-1).args,['mobile','Open','Open']);
+  assert.deepEqual(await (await request('issues?status=Open')).json(),{items:[ticket],nextBefore:null});
+  assert.deepEqual(calls.at(-1).args,['mobile','Open',501]);
+});
+
+test('the issue list is always one page of at most 500, and its cursor leads to the rest',async()=>{
+  const rows=Array.from({length:501},(_,n)=>({...ticket,id:900-n}));
+  const {request,calls}=handler({rows:()=>rows});
+  const page=await (await request('issues')).json();
+  assert.equal(page.items.length,500);assert.equal(page.nextBefore,401);
+  assert.deepEqual(calls.at(-1).args,['mobile',501]);
+  const small=await (await request('issues?limit=2')).json();
+  assert.deepEqual([small.items.length,small.nextBefore],[2,899]);
+  const last=handler({rows:()=>rows.slice(0,3)});
+  const end=await (await last.request('issues?limit=500&before=40')).json();
+  assert.deepEqual([end.items.length,end.nextBefore],[3,null]);
+  assert.deepEqual(last.calls.at(-1).args,['mobile',40,501]);
+  const refusing=handler({rows:()=>rows});
+  for(const query of ['limit=501','limit=0','limit=1.5','limit=','limit=abc','before=0','before=-1','before=1.5','limit=10&before=x']){
+    assert.equal((await refusing.request('issues?'+query)).status,400,query);
+  }
+  assert.ok(!refusing.calls.some(c=>c.kind==='all'));
 });
 
 test('invalid reports cannot allocate an issue number or store evidence',async()=>{
