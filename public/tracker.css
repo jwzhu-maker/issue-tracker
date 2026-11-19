@@ -22,6 +22,17 @@
 .attachment-list li span, .attachment-error { overflow-wrap: anywhere; }
 .attachment-error { color: #923e3e; font-size: 12px; margin: 6px 0; }
 .attachment-error:empty { margin: 0; }
+.upload-progress { margin-block: 12px 4px; }
+.upload-caption { display: flex; justify-content: space-between; gap: .5rem; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.upload-progress progress { display: block; width: 100%; height: 4px; border: 0; border-radius: 4px; overflow: hidden; background: var(--lav); color: var(--purple); appearance: none; }
+.upload-progress progress::-webkit-progress-bar { background: var(--lav); }
+.upload-progress progress::-webkit-progress-value { background: var(--purple); }
+.upload-progress progress::-moz-progress-bar { background: var(--purple); }
+.upload-progress progress:indeterminate { background: linear-gradient(90deg, var(--lav) 25%, var(--purple) 50%, var(--lav) 75%) 0 0 / 200% 100%; animation: upload-pulse 1.6s linear infinite; }
+.upload-progress progress:indeterminate::-webkit-progress-bar { background: transparent; }
+.upload-progress progress:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes upload-pulse { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .upload-progress progress:indeterminate { animation: none; background-position: center; } }
 .dialog-head h2, .space b, .media a, .media small { overflow-wrap: anywhere; }
 
 .issue-actions{flex-wrap:wrap;margin:16px 0}

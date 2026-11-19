@@ -401,6 +401,24 @@ for (const [code, values] of Object.entries(freeWorkspaceTranslations)) {
   Object.assign(dictionaries[code],Object.fromEntries(freeWorkspaceKeys.map((key,index)=>[key,values[index]])));
 }
 
+const uploadKeys = ["Uploading attachments…", "Saving ticket…", "Upload interrupted. Check your connection and try again."];
+const uploadTranslations = {
+  'zh-CN': ["正在上传附件…", "正在保存工单…", "上传中断。请检查网络连接后重试。"],
+  'zh-TW': ["正在上傳附件…", "正在儲存工單…", "上傳中斷。請檢查網路連線後再試一次。"],
+  'de': ["Anhänge werden hochgeladen…", "Ticket wird gespeichert…", "Der Upload wurde unterbrochen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut."],
+  'fr': ["Envoi des pièces jointes…", "Enregistrement du ticket…", "L’envoi a été interrompu. Vérifiez votre connexion et réessayez."],
+  'es': ["Subiendo archivos adjuntos…", "Guardando el ticket…", "La carga se ha interrumpido. Comprueba tu conexión e inténtalo de nuevo."],
+  'ms': ["Sedang memuat naik lampiran…", "Sedang menyimpan tiket…", "Muat naik terganggu. Semak sambungan anda dan cuba lagi."],
+  'ja': ["添付ファイルをアップロード中…", "チケットを保存中…", "アップロードが中断されました。接続を確認してもう一度お試しください。"],
+  'ko': ["첨부 파일 업로드 중…", "티켓 저장 중…", "업로드가 중단되었습니다. 연결을 확인하고 다시 시도하세요."],
+  'pt': ["Enviando anexos…", "Salvando o ticket…", "O envio foi interrompido. Verifique sua conexão e tente novamente."],
+  'ar': ["جارٍ رفع المرفقات…", "جارٍ حفظ التذكرة…", "توقف الرفع. تحقّق من اتصالك وحاول مجددًا."],
+  'hi': ["अटैचमेंट अपलोड हो रहे हैं…", "टिकट सहेजा जा रहा है…", "अपलोड रुक गया। अपना कनेक्शन जाँचें और फिर कोशिश करें।"],
+};
+for (const [code, values] of Object.entries(uploadTranslations)) {
+  Object.assign(dictionaries[code],Object.fromEntries(uploadKeys.map((key,index)=>[key,values[index]])));
+}
+
 const passwordRuleKeys = [
   "Password rules",
   "Minimum password length",
@@ -1174,7 +1192,7 @@ for(const [code,values] of Object.entries(adminLoadTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(adminLoadKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+export const requiredTranslationKeys = [...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
