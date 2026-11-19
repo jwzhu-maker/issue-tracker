@@ -446,7 +446,25 @@ for (const [code, values] of Object.entries(issueDeletionTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(issueDeletionKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const projectReviewKeys = ['AI project reviews','Generate review'];
+const projectReviewTranslations = {
+  'zh-CN':['AI 项目评估','生成评估'],
+  'zh-TW':['AI 專案評估','產生評估'],
+  de:['KI-Projektbewertungen','Bewertung erstellen'],
+  fr:['Évaluations de projet par l’IA','Générer une évaluation'],
+  es:['Evaluaciones de proyectos con IA','Generar evaluación'],
+  ms:['Penilaian projek oleh AI','Jana penilaian'],
+  ja:['AIプロジェクト評価','評価を生成'],
+  ko:['AI 프로젝트 평가','평가 생성'],
+  pt:['Avaliações de projetos com IA','Gerar avaliação'],
+  ar:['تقييمات المشاريع بالذكاء الاصطناعي','إنشاء تقييم'],
+  hi:['एआई परियोजना समीक्षाएँ','समीक्षा तैयार करें'],
+};
+for (const [code, values] of Object.entries(projectReviewTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(projectReviewKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...projectReviewKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
