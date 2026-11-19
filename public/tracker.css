@@ -144,3 +144,12 @@ button[data-analyze]:disabled {
   border-color: #526b69;
   opacity: 1;
 }
+
+/* Public listing badge: do not render or eagerly load it before session resolution. */
+.directory-badge{display:none;padding:12px 16px 24px}
+.directory-badge[data-public]{display:flex;justify-content:center}
+.directory-badge a{display:block;width:200px;max-width:100%}
+.directory-badge img{display:block;width:100%;height:auto}
+@media (scripting:none){
+  .directory-badge{display:flex;justify-content:center}
+}

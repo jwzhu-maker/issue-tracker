@@ -12,6 +12,8 @@ import {defaultProjectType, projectTemplates, moduleChoices, priorities} from '.
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
+const directoryBadge=document.getElementById('directory-badge');
+let directoryGuest=false;
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
@@ -89,6 +91,7 @@ async function requestApi(path,{isCurrent=()=>true,...options}={}) {
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
+  directoryGuest=false;
   accountEpoch++;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
@@ -222,6 +225,7 @@ async function refresh(){
     void refreshActivity(load);
   }else {
     clearAccount();
+    directoryGuest=true;
     workspaceName=resolvedWorkspaceName;
   }
   workspaceMissing = !session.user && workspaceCode !== 'uat' && session.workspace === null;
@@ -230,6 +234,8 @@ async function refresh(){
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issues.length)+'</small>':''}</button>`;}
 const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="status"></div>';
 function render(){
+  directoryBadge?.toggleAttribute('data-public',directoryGuest && publicSample() &&
+    location.pathname==='/' && !location.search && !location.hash);
   modalRevision++;
   if (workspaceMissing) {
     const title = tf('Workspace ‘{code}’ was not found', {code: workspaceCode});
@@ -977,7 +983,7 @@ if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&p
 if(a==='dismiss'){modalRevision++;document.querySelector('dialog').close();destination=null;return;}
 if(a==='menu'){document.querySelector('.sidebar').classList.toggle('shown');return;}
 if(a==='new')return newIssue();
-if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
+if(a==='logout'){await send('logout',{});clearAccount();directoryGuest=true;render();toast('Signed out');return;}
 if(a==='settings'&&me){
   const browser=languages.find(([code])=>code===browserLocale())?.[1]||'English';
   modal('Settings',`<form data-form="settings"><p class="form-intro"><b>Language preference</b><br>Choose the language used for this issue tracker.</p>

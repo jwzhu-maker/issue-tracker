@@ -9,8 +9,10 @@ import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n
 
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
+const directoryFooter=readFileSync(new URL('../app/tracker-shell.html',import.meta.url),'utf8')
+  .match(/<footer\b[^>]*id="directory-badge"[\s\S]*?<\/footer>/)?.[0] || '';
 function browser(t,path='/') {
-  const dom=new JSDOM('<div id="tracker"></div>',{url:'https://tracker.test'+path});
+  const dom=new JSDOM('<div id="tracker"></div>'+directoryFooter,{url:'https://tracker.test'+path});
   const {window}=dom;
   const {document}=window;
   const style=document.createElement('style');style.textContent=trackerCss;document.head.append(style);
@@ -70,6 +72,28 @@ const deferred=()=>{
   const promise=new Promise(accept=>{resolve=accept;});
   return {promise,resolve};
 };
+
+test('the directory badge stays hidden until the canonical landing page confirms a guest session', async t=>{
+  const session=deferred();
+  const {find}=await app(t,'/',null,route=>route==='session'?session.promise:undefined);
+  const footer=find('#directory-badge');
+  assert.equal(footer.hasAttribute('data-public'),false);
+  session.resolve({user:null,workspace:{name:'UAT workspace',code:'uat'}});await settle();
+  assert.equal(footer.hasAttribute('data-public'),true);
+});
+
+test('a signed-in root view does not reveal the directory badge',async t=>{
+  const {find,action}=await app(t,'/',{...tester,workspace:'uat'},route=>route==='logout'?{ok:true}:undefined);
+  const footer=find('#directory-badge');
+  assert.equal(footer.hasAttribute('data-public'),false);
+  await action('logout');
+  assert.equal(footer.hasAttribute('data-public'),true);
+});
+
+test('the directory badge stays hidden on a noncanonical workspace URL',async t=>{
+  const {find}=await app(t,'/projects/mobile/login',null);
+  assert.equal(find('#directory-badge').hasAttribute('data-public'),false);
+});
 
 test('the workspace opens on the first issue page without waiting for older issues or the activity chart',async t=>{
   const older=deferred(),activity=deferred();
