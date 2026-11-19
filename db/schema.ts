@@ -20,5 +20,10 @@ export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version
 export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
   storageMiB: integer('storage_mib'),
-  videoMiB: integer('video_mib').notNull().default(20)
+  videoMiB: integer('video_mib').notNull().default(20),
+  passwordMinLength: integer('password_min_length').notNull().default(10),
+  passwordRequireUpper: integer('password_require_upper').notNull().default(0),
+  passwordRequireLower: integer('password_require_lower').notNull().default(0),
+  passwordRequireNumber: integer('password_require_number').notNull().default(0),
+  passwordRequireSymbol: integer('password_require_symbol').notNull().default(0)
 });
