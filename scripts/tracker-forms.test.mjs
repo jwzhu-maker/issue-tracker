@@ -53,9 +53,9 @@ async function app(t,path,user,onRequest=()=>undefined) {
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
-    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),body:options.body});
+    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
     const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
-    const value=await onRequest(route,method,options.body) ?? defaults[route];
+    const value=await onRequest(route,method,options.body,url) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
     return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
@@ -64,6 +64,123 @@ async function app(t,path,user,onRequest=()=>undefined) {
   await settle();
   return {...ui,calls};
 }
+
+const deferred=()=>{
+  let resolve;
+  const promise=new Promise(accept=>{resolve=accept;});
+  return {promise,resolve};
+};
+
+test('the workspace opens on the first issue page without waiting for older issues or the activity chart',async t=>{
+  const older=deferred(),activity=deferred();
+  const latest={...ticket,id:3,title:'Latest issue',created:3};
+  const previous={...ticket,id:2,title:'Older issue',created:2};
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='issues')return url.searchParams.has('before')?older.promise:{items:[latest],nextBefore:3};
+    if(route==='activity')return activity.promise;
+  });
+  assert.match(find('.profile').textContent,/Dev/);
+  assert.match(find('.recent').textContent,/Latest issue/);
+  assert.match(find('[data-workspace-metrics]').textContent,/Loading remaining issues/);
+  assert.equal(find('.metric-count'),null);
+  assert.equal(find('.chart'),null);
+  await action('nav-issues');
+  const query=find('#query');
+  query.value='Older';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.match(find('#results').textContent,/Loading remaining issues/);
+  assert.doesNotMatch(find('#results').textContent,/No issues found/);
+  older.resolve({items:[previous],nextBefore:null});await settle();
+  assert.equal(find('#query'),query);
+  assert.equal(query.value,'Older');
+  assert.match(find('#results').textContent,/Older issue/);
+  assert.equal(find('[data-issue-total]').textContent,'2');
+  await action('nav-overview');
+  assert.equal(find('.metric-count strong').textContent,'2');
+  assert.equal(find('.chart'),null);
+  activity.resolve([]);await settle();
+  assert.ok(find('.chart'));
+});
+
+test('background issue and activity reads cannot restore account data or prompt sign-in after logout',async t=>{
+  const older=deferred(),activity=deferred();
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='issues')return url.searchParams.has('before')?older.promise:{items:[ticket],nextBefore:2};
+    if(route==='activity')return activity.promise;
+    if(route==='logout')return {ok:true};
+  });
+  await action('logout');
+  older.resolve({items:[{...ticket,title:'Private issue'}],nextBefore:null});
+  activity.resolve({error:'Sign in again',httpStatus:401});await settle();
+  assert.match(find('.profile').textContent,/Guest user/);
+  assert.doesNotMatch(find('#tracker').textContent,/Private issue/);
+  assert.equal(find('dialog').open,false);
+});
+
+test('comment and triage confirmations use the committed event and do not wait for chart or detail GETs',async t=>{
+  const activity=deferred(),detailRead=deferred();
+  let reads=0,version=1,priority='High';
+  const current=()=>({...ticket,version,priority});
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='activity')return activity.promise;
+    if(route==='users')return [{id:9,name:'Alex'}];
+    if(route==='issues/1'&&method==='GET')return ++reads===1?{...current(),files:[],history:[]}:detailRead.promise;
+    if(route==='issues/1/comments'||route==='issues/1/triage'){
+      const input=JSON.parse(body);
+      assert.equal(input.version,version);
+      const comment=route.endsWith('comments');
+      if(!comment)priority=input.priority;
+      version++;
+      return {...current(),historyEntry:{actor:'Dev',kind:comment?'comment':'triage',
+        comment:comment?input.comment:'Priority: High → '+priority,status:'Open',version,created:1}};
+    }
+  });
+  await action('comment');find('[name=comment]').value='Checked <b>notes</b>';await submit();
+  assert.match(find('.toast').textContent,/Comment posted/);
+  assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
+  assert.equal(find('.fix-note').children.length,0);
+  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  assert.match(find('.toast').textContent,/Triage saved/);
+  assert.match(find('.detail-tags').textContent,/Low priority/);
+  assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
+  assert.equal(reads,1);
+  assert.equal(calls.filter(c=>c.route==='activity').length,1);
+  activity.resolve([]);await settle();
+});
+
+test('a delayed older issue page cannot replace a newer saved version',async t=>{
+  const older=deferred();
+  const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,_body,url)=>{
+    if(route==='issues')return url.searchParams.has('before')?older.promise:{items:[{...ticket,id:2}],nextBefore:2};
+    if(route==='users')return [];
+    if(route==='issues/1'&&method==='GET')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/triage')return {...ticket,version:2,priority:'Low',historyEntry:{
+      kind:'triage',actor:'Dev',version:2,created:2,status:'Open',comment:'Priority: High → Low',
+    }};
+  });
+  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  older.resolve({items:[ticket],nextBefore:null});await settle();
+  assert.match(find('[data-action="issue-1"]').closest('tr').querySelector('.pri').textContent,/Low/);
+  assert.equal(find('.fix-note').textContent,'Priority: High → Low');
+});
+
+test('an older Worker history refresh does not clear a new draft or turn a saved comment into a failure',async t=>{
+  const detailRead=deferred();
+  let reads=0;
+  const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1'&&method==='GET')return ++reads===1?{...ticket,files:[],history:[]}:detailRead.promise;
+    if(route==='issues/1/comments')return {...ticket,version:2};
+  });
+  await action('comment');find('[name=comment]').value='First';await submit();
+  assert.match(find('.toast').textContent,/Comment posted/);
+  assert.match(find('[data-history-pending]').textContent,/Loading latest issue history/);
+  await action('comment');
+  const draft=find('[name=comment]');draft.value='Do not erase this';
+  detailRead.resolve({...ticket,version:2,files:[],history:[{
+    kind:'comment',actor:'Dev',version:2,created:1,status:'Open',comment:'First',
+  }]});await settle();
+  assert.equal(find('[name=comment]'),draft);
+  assert.equal(draft.value,'Do not erase this');
+});
 
 test('My reports combines reporter, search, priority and status filters, then resets them when navigating',async t=>{
   const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2},
@@ -1237,7 +1354,7 @@ test('a saved status, triage or comment updates the list row from the response i
   change(find('[name=status]'),'In progress');await submit();
   assert.equal(find('dialog').open,false);
   assert.equal(count('issues'),listReads);assert.equal(count('session'),sessionReads);
-  assert.equal(count('activity'),activityReads+3);
+  assert.equal(count('activity'),activityReads+1);
   assert.match(find('#results').textContent,/In progress/);assert.match(find('#results .pri').textContent,/Low/);
 });
 

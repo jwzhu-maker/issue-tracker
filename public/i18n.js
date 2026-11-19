@@ -575,7 +575,29 @@ for (const [code, values] of Object.entries(projectReportTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(projectReportKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const workspaceLoadKeys = [
+  'Loading remaining issues…', 'Could not load all issues.',
+  'Loading issue activity…', 'Could not load issue activity.',
+  'Loading latest issue history…', 'Could not load the latest issue history.',
+];
+const workspaceLoadTranslations = {
+  'zh-CN':['正在加载其余问题…','无法加载所有问题。','正在加载问题活动…','无法加载问题活动。','正在加载最新的问题历史…','无法加载最新的问题历史。'],
+  'zh-TW':['正在載入其餘問題…','無法載入所有問題。','正在載入問題活動…','無法載入問題活動。','正在載入最新的問題歷程…','無法載入最新的問題歷程。'],
+  de:['Weitere Vorgänge werden geladen…','Nicht alle Vorgänge konnten geladen werden.','Vorgangsaktivitäten werden geladen…','Vorgangsaktivitäten konnten nicht geladen werden.','Der neueste Verlauf wird geladen…','Der neueste Verlauf konnte nicht geladen werden.'],
+  fr:['Chargement des autres tickets…','Impossible de charger tous les tickets.','Chargement de l’activité des tickets…','Impossible de charger l’activité des tickets.','Chargement du dernier historique du ticket…','Impossible de charger le dernier historique du ticket.'],
+  es:['Cargando las incidencias restantes…','No se pudieron cargar todas las incidencias.','Cargando la actividad de las incidencias…','No se pudo cargar la actividad de las incidencias.','Cargando el historial más reciente de la incidencia…','No se pudo cargar el historial más reciente de la incidencia.'],
+  ms:['Memuatkan isu selebihnya…','Tidak dapat memuatkan semua isu.','Memuatkan aktiviti isu…','Tidak dapat memuatkan aktiviti isu.','Memuatkan sejarah isu terkini…','Tidak dapat memuatkan sejarah isu terkini.'],
+  ja:['残りの課題を読み込み中…','すべての課題を読み込めませんでした。','課題のアクティビティを読み込み中…','課題のアクティビティを読み込めませんでした。','最新の課題履歴を読み込み中…','最新の課題履歴を読み込めませんでした。'],
+  ko:['나머지 이슈 불러오는 중…','모든 이슈를 불러오지 못했습니다.','이슈 활동 불러오는 중…','이슈 활동을 불러오지 못했습니다.','최신 이슈 기록 불러오는 중…','최신 이슈 기록을 불러오지 못했습니다.'],
+  pt:['Carregando os problemas restantes…','Não foi possível carregar todos os problemas.','Carregando a atividade dos problemas…','Não foi possível carregar a atividade dos problemas.','Carregando o histórico mais recente do problema…','Não foi possível carregar o histórico mais recente do problema.'],
+  ar:['جارٍ تحميل المشكلات المتبقية…','تعذّر تحميل كل المشكلات.','جارٍ تحميل نشاط المشكلات…','تعذّر تحميل نشاط المشكلات.','جارٍ تحميل أحدث سجل للمشكلة…','تعذّر تحميل أحدث سجل للمشكلة.'],
+  hi:['बाकी मुद्दे लोड हो रहे हैं…','सभी मुद्दे लोड नहीं हो सके।','मुद्दों की गतिविधि लोड हो रही है…','मुद्दों की गतिविधि लोड नहीं हो सकी।','मुद्दे का नवीनतम इतिहास लोड हो रहा है…','मुद्दे का नवीनतम इतिहास लोड नहीं हो सका।'],
+};
+for (const [code, values] of Object.entries(workspaceLoadTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(workspaceLoadKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

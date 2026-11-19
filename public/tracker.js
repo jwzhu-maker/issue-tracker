@@ -66,15 +66,17 @@ const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperC
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','activity'],['users','User management','users'],['api','API access','code']];
 let assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
+let accountEpoch=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 async function requestApi(path,options={}) {
+  const epoch=accountEpoch;
   const jsonBody=options.body && !(options.body instanceof FormData);
   const response=await fetch(workspaceUrl('/api/v2/'+path),{
     ...options,
     headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
   });
-  if(response.status===401 && me && path!=='login'){
+  if(response.status===401 && epoch===accountEpoch && me && path!=='login'){
     clearAccount();render();auth();
   }
   if(!response.ok) {
@@ -87,6 +89,7 @@ async function requestApi(path,options={}) {
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
+  accountEpoch++;workspaceLoad=null;activityRequest++;
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
@@ -101,40 +104,122 @@ function normalizeIssue(issue) {
   }
   return issue;
 }
-async function loadIssues() {
-  const rows=[];
-  let before=null;
-  do {
-    const page=await api('issues?limit=100'+(before===null?'':'&before='+before));
-    // During a rolling release the prior API returns the complete list.
-    if(Array.isArray(page)) return page.map(normalizeIssue);
-    rows.push(...page.items.map(normalizeIssue));
-    if(page.nextBefore!==null && (!Number.isSafeInteger(page.nextBefore)||page.nextBefore<1||
-        (before!==null && page.nextBefore>=before))) throw Error('Invalid issue page.');
-    before=page.nextBefore;
-  } while(before!==null);
-  return rows.sort((a,b)=>b.created-a.created||b.id-a.id);
+async function issuePage(before=null) {
+  const page=await api('issues?limit=100'+(before===null?'':'&before='+before));
+  // An older Worker may return the entire list instead of a cursor page.
+  if(Array.isArray(page)) return {items:page.map(normalizeIssue),nextBefore:null,legacy:true};
+  if(page.nextBefore!==null && (!Number.isSafeInteger(page.nextBefore)||page.nextBefore<1||
+      (before!==null && page.nextBefore>=before))) throw Error('Invalid issue page.');
+  return {items:page.items.map(normalizeIssue),nextBefore:page.nextBefore};
 }
-// A change answers with the issue as stored, so only the activity chart needs another read.
-// Any other answer, such as one from an older Worker, falls back to reloading every issue.
+function sortIssues(rows) {
+  return [...rows].sort((a,b)=>b.created-a.created||b.id-a.id);
+}
+function rememberIssue(issue) {
+  const at=issues.findIndex(i=>i.id===issue.id);
+  if(at<0) issues.unshift(issue);
+  else if((issues[at].version??0)<=(issue.version??0)) issues[at]=issue;
+}
+function updateWorkspacePanels() {
+  const counter=root.querySelector('[data-issue-total]');
+  if(counter) counter.textContent=workspaceLoad?.issues==='ready'||!workspaceLoad?issues.length:'';
+  const recent=root.querySelector('[data-recent-issues]');
+  if(recent){
+    recent.innerHTML=recentIssues();
+    translateTree(recent);
+  }
+  const overview=root.querySelector('[data-workspace-metrics]');
+  if(overview){
+    overview.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?loadNotice('issues'):metrics();
+    translateTree(overview);
+  }
+  const breakdown=root.querySelector('[data-workspace-breakdown]');
+  if(breakdown){
+    breakdown.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut();
+    translateTree(breakdown);
+  }
+  if(root.querySelector('#results'))updateResults();
+  updateActivityPanel();
+}
+function updateActivityPanel(){
+  const element=root.querySelector('[data-workspace-activity]');
+  if(element){
+    element.innerHTML=activityPanel();
+    translateTree(element);
+  }
+}
+function loadNotice(type){
+  const state=workspaceLoad?.[type];
+  const message=type==='issues'
+    ? state==='failed'?'Could not load all issues.':'Loading remaining issues…'
+    : state==='failed'?'Could not load issue activity.':'Loading issue activity…';
+  return '<p class="help" role="status">'+esc(t(message))+' '+(state==='failed'?action('retry-'+type,'Retry','text-btn'):'')+'</p>';
+}
+function activityPanel(){
+  if(!workspaceLoad || (workspaceLoad.issues==='ready'&&workspaceLoad.activity==='ready')) return chart();
+  return workspaceLoad.issues==='failed'&&workspaceLoad.activity!=='failed'?'':loadNotice('activity');
+}
+async function finishIssues(load) {
+  try {
+    const older=[];
+    let before=load.before;
+    while(before!==null){
+      const next=await issuePage(before);
+      if(workspaceLoad!==load)return;
+      older.push(...next.items);
+      before=next.nextBefore;
+    }
+    // A save made during paging has a newer version than a delayed page.
+    const combined=new Map(older.map(i=>[i.id,i]));
+    for(const i of issues){
+      if((combined.get(i.id)?.version??0)<=(i.version??0))combined.set(i.id,i);
+    }
+    issues=sortIssues(combined.values());
+    load.issues='ready';
+  }catch{
+    if(workspaceLoad!==load)return;
+    load.issues='failed';
+  }
+  updateWorkspacePanels();
+}
+async function refreshActivity(load=workspaceLoad){
+  if(!load)return;
+  const request=++activityRequest;
+  try {
+    const latest=await api('activity?days=30');
+    if(workspaceLoad!==load||request!==activityRequest)return;
+    events=latest;load.activity='ready';
+  }catch{
+    if(workspaceLoad!==load||request!==activityRequest)return;
+    load.activity='failed';
+  }
+  updateActivityPanel();
+}
 async function applyIssueChange(updated) {
   if(!Number.isInteger(updated?.id) || typeof updated.status!=='string') {await refresh();return;}
-  const issue=normalizeIssue(updated), at=issues.findIndex(i=>i.id===issue.id);
-  if(at>=0) issues[at]=issue; else issues.unshift(issue);
-  events=await api('activity?days=30');
+  rememberIssue(normalizeIssue(updated));
+  await refreshActivity();
 }
 async function refresh(){
+  const epoch=++accountEpoch;
+  workspaceLoad=null;
   const session=await api('session');
+  if(epoch!==accountEpoch)return;
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
   if(session.user && (session.user.workspace || 'uat') !== workspaceCode) throw Error('Workspace mismatch.');
   const resolvedWorkspaceName=session.workspace?.name||workspaceCode;
   if(session.user){
-    const lists=await Promise.all([loadIssues(),api('activity?days=30')]);
+    const first=await issuePage();
+    if(epoch!==accountEpoch)return;
     me=session.user;
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
     workspaceName=resolvedWorkspaceName;
-    [issues,events]=lists;
+    issues=first.legacy?first.items:sortIssues(first.items);
+    events=[];
+    const load=workspaceLoad={before:first.nextBefore,issues:first.nextBefore===null?'ready':'loading',activity:'loading'};
+    if(load.issues==='loading')void finishIssues(load);
+    void refreshActivity(load);
   }else {
     clearAccount();
     workspaceName=resolvedWorkspaceName;
@@ -142,9 +227,10 @@ async function refresh(){
   workspaceMissing = !session.user && workspaceCode !== 'uat' && session.workspace === null;
   sessionError='';
 }
-function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small>'+issues.length+'</small>':''}</button>`;}
+function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issues.length)+'</small>':''}</button>`;}
 const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="status"></div>';
 function render(){
+  modalRevision++;
   if (workspaceMissing) {
     const title = tf('Workspace ‘{code}’ was not found', {code: workspaceCode});
     root.innerHTML = `<main class="workspace-missing panel">
@@ -205,7 +291,14 @@ function reviewsView() {
 function metrics(){const total=issues.length,open=issues.filter(i=>i.status==='Open').length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>`;}
-function dashboard(){const title=workspaceCode==='uat'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${workspaceCode==='uat'?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${metrics()}${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
+function recentIssues(){
+  const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
+  return '<div class="panel-head"><div class="title-row"><h2>Recent issues</h2>'+
+    (loading?'':'<span class="count">'+issues.length+'</span>')+'</div><div class="actions">'+
+    action('nav-issues','View all','text-btn')+action('new','Report issue','primary','plus')+
+    '</div></div>'+table(issues.slice(0,5));
+}
+function dashboard(){const title=workspaceCode==='uat'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${workspaceCode==='uat'?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section><div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -227,7 +320,8 @@ function results(){
       .some(s=>s?.toLowerCase().includes(query)));
   rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
     (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
-  return table(rows.slice(0,visibleRows))+(rows.length>visibleRows?action('more-issues','Show more issues','outline'): '');
+  const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
+  return (incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?action('more-issues','Show more issues','outline'): '');
 }
 function updateResults(){const element=document.getElementById('results');element.innerHTML=results();translateTree(element);}
 function roleLabel(role) {
@@ -267,7 +361,7 @@ function apiView(){
 
 
 let destination=null,detail=null,busy=false;
-function modal(title,body,dialogClass='',keepOpen=false){const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
+function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
 function toast(msg){const el=document.querySelector('.toast');el.textContent=t(msg);el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),3200);}
 const inp=(label,name,type='text',attrs='')=>{
   const input=`<input name="${name}" type="${type}" required ${attrs}>`;
@@ -626,9 +720,51 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
   const visibleEvidence=!form.querySelector('[data-evidence]').hidden && attachmentCount>0;
   form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence;
 }
-async function openIssue(id,{keepOpen=false}={}){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=normalizeIssue(detail);
-modal(esc(code(i.id))+' · '+esc(displayWorkspaceName()),`<div class="details"><h3 data-no-i18n>${esc(issueText(i,'title'))}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div><p class="body-copy">${esc(issueText(i,'description'))}</p><div class="properties"><div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div><div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div><div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}<div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4><div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
-if(me){const form=document.querySelector('form[data-form="update"]');enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));}}
+async function openIssue(id,{keepOpen=false}={}){
+  const epoch=accountEpoch, request=++issueRequest, revision=modalRevision;
+  const selected=me?await api('issues/'+id):issues.find(i=>i.id===id);
+  if(epoch!==accountEpoch||request!==issueRequest||revision!==modalRevision)return;
+  if(!selected)throw Error('Issue unavailable.');
+  showIssueDetail(normalizeIssue(selected),keepOpen);
+}
+function showIssueDetail(i,keepOpen=false){
+  detail=i;
+modal(esc(code(i.id))+' · '+esc(displayWorkspaceName()),`<div class="details"><h3 data-no-i18n>${esc(issueText(i,'title'))}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div><p class="body-copy">${esc(issueText(i,'description'))}</p><div class="properties"><div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div><div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div><div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}<div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me&&!i.awaitingVersion?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4>${i.historyPending||i.historyFailed?'<p class="help" role="status" data-history-pending>'+historyLoadNotice(i)+'</p>':''}<div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?(i.awaitingVersion?'':statusForm(i.status)):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
+if(me&&!i.awaitingVersion){const form=document.querySelector('form[data-form="update"]');enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));}}
+async function reconcileIssueDetail(display,epoch,hasSummary){
+  let fresh;
+  try{fresh=normalizeIssue(await api('issues/'+display.id));}
+  catch{
+    if(epoch!==accountEpoch||detail!==display)return;
+    display.historyPending=false;display.historyFailed=true;
+    const pending=root.querySelector('[data-history-pending]');
+    if(pending){pending.innerHTML=historyLoadNotice(display);translateTree(pending);}
+    return;
+  }
+  if(epoch!==accountEpoch)return;
+  rememberIssue(fresh);
+  updateWorkspacePanels();
+  if(detail!==display)return;
+  const pending=root.querySelector('[data-history-pending]');
+  if(!hasSummary&&pending&&pending.closest('dialog').open){
+    // With an acknowledgement-only Worker, editing stays disabled until the
+    // authoritative version arrives. No editable draft is replaced here.
+    showIssueDetail(fresh,true);
+  }else if(fresh.version===display.version){
+    display.history=fresh.history;
+    display.historyPending=false;
+    const history=root.querySelector('.history');
+    if(history&&pending){pending.remove();history.innerHTML=fresh.history.map(event=>historyEntry(event,display.files)).join('');}
+  }else{
+    display.historyPending=false;display.historyFailed=true;
+    if(pending){pending.innerHTML=historyLoadNotice(display);translateTree(pending);}
+  }
+}
+function historyLoadNotice(i){
+  return i.historyFailed
+    ? esc(t('Could not load the latest issue history.'))+' '+action('issue-'+i.id,'Reload issue','text-btn')
+    : esc(t('Loading latest issue history…'));
+}
 async function navigate(target){
   if(target==='reviews'){
     if(publicSample()) loadSampleReviews();
@@ -640,6 +776,12 @@ async function navigate(target){
   }
   if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);if(target==='api'&&me)apiTokens=await api('tokens');page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
 async function click(a,trigger){
+if(a==='retry-issues'&&workspaceLoad?.issues==='failed'){
+  workspaceLoad.issues='loading';updateWorkspacePanels();void finishIssues(workspaceLoad);return;
+}
+if(a==='retry-activity'&&workspaceLoad?.activity==='failed'){
+  workspaceLoad.activity='loading';updateActivityPanel();void refreshActivity();return;
+}
 if(a==='toggle-password'){
   const input=trigger.closest('.password-input').querySelector('input');
   const showing=input.type==='text';
@@ -741,7 +883,7 @@ if(a.startsWith('reject-')){
 if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');await navigate('users');toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
-if(a==='dismiss'){document.querySelector('dialog').close();destination=null;return;}
+if(a==='dismiss'){modalRevision++;document.querySelector('dialog').close();destination=null;return;}
 if(a==='menu'){document.querySelector('.sidebar').classList.toggle('shown');return;}
 if(a==='new')return newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
@@ -779,7 +921,9 @@ if(a==='comment' && detail && me){
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Post comment</button></div></form>`);return;
 }
 if(a==='triage' && detail && isWorkspaceAdmin(me)){
+  const epoch=accountEpoch, revision=modalRevision, selected=detail;
   const accounts=await api('users');
+  if(epoch!==accountEpoch||revision!==modalRevision||detail!==selected)return;
   const eligible=accounts.filter(u=>!u.pending && !u.blocked);
   const inactive=detail.assignee_id!=null && !eligible.some(u=>u.id===detail.assignee_id);
   modal(esc(t('Edit triage'))+' · '+esc(code(detail.id)),`<form data-form="triage">
@@ -920,7 +1064,7 @@ root.addEventListener('change', e => {
   form.elements.comment.required = fixing;
   syncStatusSubmit(form);
 });
-root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);render();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
+root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);updateActivityPanel();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
  if(mode==='verify-reporter'){
@@ -966,20 +1110,32 @@ try{
    await navigate(next==='new'?'overview':next);
    if(next==='new')await newIssue();else toast('Signed in');
  }else if(mode==='comment'||mode==='triage'){
-   const id=detail.id,version=detail.version;
+   const previous=detail, epoch=accountEpoch, {id,version}=previous;
    let updated;
    if(mode==='comment') updated=await send('issues/'+id+'/comments',{comment:b.comment,version});
    else {
      if(!Object.hasOwn(b,'assignee_id')) throw Error('Choose an active assignee or Unassigned.');
      updated=await send('issues/'+id+'/triage',{assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,version},'PATCH');
    }
-   await applyIssueChange(updated);
-   if(mode==='comment'){
-     const resultsElement=document.getElementById('results');
-     if(resultsElement)updateResults();
-     await openIssue(id,{keepOpen:true});
+   if(epoch!==accountEpoch)return;
+   const {historyEntry,...fields}=updated??{};
+   const hasSummary=fields.id===id&&typeof fields.status==='string'&&Number.isSafeInteger(fields.version);
+   if(hasSummary)rememberIssue(normalizeIssue(fields));
+   const visible=form.isConnected&&form.closest('dialog')?.open&&detail===previous;
+   const complete=hasSummary&&!previous.historyPending&&!previous.historyFailed&&(historyEntry===null&&fields.version===version||
+     historyEntry?.version===version+1&&fields.version===historyEntry.version);
+   if(visible){
+     const display={...previous,...(hasSummary?fields:{}),historyFailed:false,historyPending:false,awaitingVersion:false};
+     if(complete&&historyEntry)display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
+     if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
+     showIssueDetail(display,true);
+     if(!complete)void reconcileIssueDetail(display,epoch,hasSummary);
+   }else if(!hasSummary){
+     // An older Worker returned only an acknowledgement. Update the list from
+     // the authoritative detail without reopening an issue the user closed.
+     void reconcileIssueDetail({id},epoch,false);
    }
-   else {render();await openIssue(id);}
+   if(hasSummary)updateWorkspacePanels();
    toast(mode==='comment'?'Comment posted':'Triage saved');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
