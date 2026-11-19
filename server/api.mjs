@@ -1,4 +1,5 @@
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
+import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {moduleChoices, priorities} from '../public/issue-options.js';
 import {statisticsDownload} from './statistics-export.mjs';
 
@@ -185,6 +186,21 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
+async function sendSignupEmail(env, message, idempotencyKey) {
+  const headers = {Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'};
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  const body = JSON.stringify({from:env.WORKSPACE_EMAIL_FROM,...message});
+  // A confirmation follows a committed signup. Retry a transient failure once with the same key.
+  const attempts = idempotencyKey ? 2 : 1;
+  for (let attempt=0; attempt<attempts; attempt++) {
+    try {
+      const response = await fetch('https://api.resend.com/emails',{method:'POST',headers,body,signal:AbortSignal.timeout(5000)});
+      if (response.ok) return true;
+      if (response.status < 500 && response.status !== 429) return false;
+    } catch { /* The provider may have accepted the request before the connection failed. */ }
+  }
+  return false;
+}
 async function handle(req,env) {
   const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
   const origin = req.headers.get('origin');
@@ -331,6 +347,67 @@ async function handle(req,env) {
       if(!u) fail(409,workspace === defaultWorkspace ? 'The administrator account has already been set up.' : adminLimitMessage);
       return u;
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
+  }
+  if (p === '/api/workspace-signup' && method === 'POST') {
+    if (!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
+    await limit('workspace-signup:'+ip,20,600000);
+    const b=await readJSON(req), code=workspaceCode(b.code);
+    const name=field(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
+    if (!/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(email)) fail(400,'Enter a valid email address.');
+    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspaces WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
+    await limit('workspace-signup-email:'+email,3,600000);
+    const proof=random().slice(0,16).toUpperCase(), tokenHash=await digest(proof);
+    await db.batch([
+      sql('DELETE FROM workspace_verifications WHERE expires<=?',now),
+      sql('DELETE FROM attempts WHERE expires<=?',now),
+      sql('INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires) VALUES(?,?,?,?,?)',tokenHash,code,name,email,now+15*60000)
+    ]);
+    const delivered=await sendSignupEmail(env,{to:[email],subject:'Verify your issue tracker workspace',
+      text:`Your verification code for the “${code}” workspace is ${proof}. It expires in 15 minutes. Enter it in the tracker to choose your administrator name and password. If you did not request this workspace, you can ignore this email.`});
+    if (!delivered) {
+      await sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash).run();
+      fail(503,'Verification email is unavailable. Please try again later.');
+    }
+    return json({sent:true},202);
+  }
+  if (p === '/api/workspace-signup/verify' && method === 'POST') {
+    await limit('workspace-verify:'+ip,30,600000);
+    const b=await readJSON(req), code=workspaceCode(b.code);
+    const tokenHash=await digest(field(b.verificationCode,'verification code',32).toUpperCase());
+    const invalid='Verification code is invalid or expired.';
+    const pending=await sql('SELECT email FROM workspace_verifications WHERE token_hash=? AND workspace=? AND expires>?',tokenHash,code,now).first();
+    if (!pending) fail(400,invalid);
+    const firstAdmin=await userInsert({name:b.adminName,password:b.password,email:pending.email},'admin',code);
+    const raw=random();
+    try {
+      // The required name comes from the unexpired proof inside the same transaction.
+      // A consumed or expired proof fails the NOT NULL constraint before any account is created.
+      await db.batch([
+        sql(`INSERT INTO workspaces(code,name,created) VALUES(?,(SELECT name FROM workspace_verifications
+          WHERE token_hash=? AND workspace=? AND expires>unixepoch('subsec')*1000),?)`,code,tokenHash,code,now),
+        firstAdmin,
+        sql('INSERT INTO workspace_limits(workspace,storage_mib,issue_limit) VALUES(?,?,?)',code,freeStorageMiB,freeIssueLimit),
+        sql("INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,'browser' FROM users WHERE workspace=? AND role='admin'",await digest(raw),now+7*DAY,code),
+        sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash)
+      ]);
+    } catch (error) {
+      const reason=String(error.message)+' '+String(error.cause?.message);
+      if (reason.includes('workspaces.name')) fail(400,invalid);
+      if (reason.includes('workspaces.code')) fail(409,'This workspace code is already in use.');
+      throw error;
+    }
+    try {
+      const ownerEmail=await sql("SELECT email FROM users WHERE workspace=? AND role='admin' ORDER BY id LIMIT 1",defaultWorkspace).first('email');
+      const adminUrl=new URL('/projects/'+code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+      const confirmation={to:[pending.email],subject:'Your issue tracker workspace is ready',
+        text:`The “${code}” workspace has been created. Its first administrator is ${pending.email}. Administrator sign-in: ${adminUrl.href}`};
+      if (ownerEmail && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
+      const sent=await sendSignupEmail(env,confirmation,'workspace-created/'+code);
+      if (!sent) console.error('Workspace creation confirmation could not be delivered',code);
+    } catch {
+      console.error('Workspace creation confirmation could not be prepared',code);
+    }
+    return json({code},201,{'Set-Cookie':'it_session_'+code+'='+raw+cookie+'; Max-Age='+7*86400});
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
   const apiToken=p.match(/^\/api\/tokens(?:\/(\d+))?$/);
@@ -728,6 +805,7 @@ async function handle(req,env) {
         }catch{console.error('Attachment cleanup could not be confirmed');}
       }
       const reason=String(e.message)+' '+String(e.cause?.message);
+      if(reason.includes('workspace issue limit reached')) fail(409,'This workspace has reached its issue limit. Fixed and closed issues count toward the limit.');
       if(reason.includes('workspace storage quota exceeded')) fail(413,'Workspace attachment storage is full. Ask the site owner to free space or raise the quota.');
       if(reason.includes('workspace video limit exceeded')) fail(413,'The workspace video limit changed. Refresh the page and check the file size.');
       throw e;
