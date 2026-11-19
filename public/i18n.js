@@ -597,7 +597,25 @@ for (const [code, values] of Object.entries(workspaceLoadTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(workspaceLoadKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const adminLoadKeys = ['Loading storage usage…','Loading project settings…','Project settings could not be loaded.','Loading attachment usage…'];
+const adminLoadTranslations = {
+  'zh-CN':['正在加载存储用量…','正在加载项目设置…','无法加载项目设置。','正在加载附件用量…'],
+  'zh-TW':['正在載入儲存用量…','正在載入專案設定…','無法載入專案設定。','正在載入附件用量…'],
+  de:['Speichernutzung wird geladen…','Projekteinstellungen werden geladen…','Projekteinstellungen konnten nicht geladen werden.','Speichernutzung für Anhänge wird geladen…'],
+  fr:['Chargement de l’utilisation du stockage…','Chargement des paramètres du projet…','Impossible de charger les paramètres du projet.','Chargement du stockage des pièces jointes…'],
+  es:['Cargando el uso del almacenamiento…','Cargando los ajustes del proyecto…','No se pudieron cargar los ajustes del proyecto.','Cargando el uso de almacenamiento de los archivos adjuntos…'],
+  ms:['Memuatkan penggunaan storan…','Memuatkan tetapan projek…','Tetapan projek tidak dapat dimuatkan.','Memuatkan penggunaan storan lampiran…'],
+  ja:['ストレージ使用量を読み込み中…','プロジェクト設定を読み込み中…','プロジェクト設定を読み込めませんでした。','添付ファイルの使用量を読み込み中…'],
+  ko:['저장 공간 사용량 불러오는 중…','프로젝트 설정 불러오는 중…','프로젝트 설정을 불러오지 못했습니다.','첨부 파일 사용량 불러오는 중…'],
+  pt:['Carregando o uso do armazenamento…','Carregando as configurações do projeto…','Não foi possível carregar as configurações do projeto.','Carregando o uso de armazenamento dos anexos…'],
+  ar:['جارٍ تحميل استخدام التخزين…','جارٍ تحميل إعدادات المشروع…','تعذّر تحميل إعدادات المشروع.','جارٍ تحميل استخدام تخزين المرفقات…'],
+  hi:['संग्रहण उपयोग लोड हो रहा है…','प्रोजेक्ट सेटिंग लोड हो रही हैं…','प्रोजेक्ट सेटिंग लोड नहीं हो सकीं।','अटैचमेंट संग्रहण उपयोग लोड हो रहा है…'],
+};
+for(const [code,values] of Object.entries(adminLoadTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(adminLoadKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

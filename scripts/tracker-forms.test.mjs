@@ -759,6 +759,115 @@ test('the workspace creation deep link resumes the creation form after the owner
   assert.ok(!calls.some(c=>c.route==='workspaces'&&c.method==='POST'));
 });
 
+const managementUsage={measuredAt:'2027-01-05',databaseBytes:55,imageBytes:0,videoBytes:0,imageCount:0,videoCount:0};
+
+test('User management renders the roster before its storage estimate and refresh does not reset inputs or dialogs',async t=>{
+  const first=deferred(),again=deferred();
+  let reads=0;
+  const {action,find,document,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='users')return [{...tester,id:5,name:'Roster member'}];
+    if(route==='admin/storage')return (++reads===1?first:again).promise;
+  });
+  await action('nav-users');
+  assert.match(find('.member-list').textContent,/Roster member/);
+  assert.match(find('[data-user-storage]').textContent,/Loading storage usage/);
+  await action('add-member');
+  const form=find('dialog form'), name=form.elements.name;
+  name.value='Unsubmitted reporter';
+  first.resolve(managementUsage);await settle();
+  assert.equal(find('dialog form'),form);
+  assert.equal(name.value,'Unsubmitted reporter');
+  assert.ok(find('#storage-estimate'));
+  await action('dismiss');
+  const estimate=find('#storage-requests');
+  estimate.value='74391';estimate.focus();
+  await action('refresh-storage');
+  assert.equal(find('#storage-requests'),estimate);
+  again.resolve({...managementUsage,databaseBytes:65});await settle();
+  assert.equal(find('#storage-requests'),estimate);
+  assert.equal(estimate.value,'74391');assert.equal(document.activeElement,estimate);
+  assert.equal(calls.filter(c=>c.route==='users').length,1);
+  assert.match(find('.storage-cards').textContent,/65 B/);
+});
+
+test('late storage errors do not replace another page and a current failure can be retried',async t=>{
+  const stale=deferred();
+  let reads=0;
+  const {action,find}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='admin/storage'){
+      reads++;
+      return reads===1?stale.promise:reads===2?{error:'Temporary failure',httpStatus:500}:managementUsage;
+    }
+  });
+  await action('nav-users');
+  await action('nav-overview');
+  stale.resolve({error:'Expired request',httpStatus:401});await settle();
+  assert.match(find('.hero').textContent,/overview/);
+  assert.equal(find('dialog').open,false);
+  await action('nav-users');
+  assert.match(find('.storage').textContent,/Usage could not be loaded/);
+  await action('refresh-storage');
+  assert.match(find('.storage-cards').textContent,/55 B/);
+});
+
+test('Project settings opens before its read, ignores a closed dialog reply and retries errors in place',async t=>{
+  const stale=deferred(),slow=deferred();
+  let reads=0;
+  const {action,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,_method,_body,url)=>{
+    if(route!=='workspaces/mobile/settings')return;
+    assert.equal(url.searchParams.get('view'),'editor');
+    reads++;
+    return reads===1?stale.promise:reads===2?{error:'Network issue',httpStatus:500}:slow.promise;
+  });
+  await action('workspace-settings');
+  assert.equal(find('dialog').open,true);
+  assert.match(find('dialog').textContent,/Loading project settings/);
+  assert.equal(find('dialog form'),null);
+  await action('dismiss');
+  await action('settings');
+  const personal=find('dialog form');
+  stale.resolve({error:'Expired request',httpStatus:401});await settle();
+  assert.equal(find('dialog form'),personal);
+  await action('dismiss');
+  await action('workspace-settings');
+  assert.match(find('dialog [role="alert"]').textContent,/Project settings could not be loaded/);
+  await action('retry-project-settings:mobile');
+  assert.match(find('dialog').textContent,/Loading project settings/);
+  slow.resolve({name:'Mobile',minLength:12,members:[],areaSettings:{projectType:'Operations',workAreas:['General'],revision:4}});
+  await settle();
+  assert.equal(find('[name=minLength]').value,'12');
+  assert.equal(find('[data-form="work-areas"]').dataset.revision,'4');
+  assert.equal(find('[data-project-usage]'),null);
+  assert.equal(calls.filter(c=>c.route==='workspaces/mobile/settings').length,3);
+});
+
+test('site owner can edit project settings while optional attachment usage is delayed',async t=>{
+  const attachmentUsage=deferred();
+  const admin={...tester,role:'admin',workspace:'uat'};
+  const {action,find}=await app(t,'/?workspace=uat',admin,(route,_method,_body,url)=>{
+    if(route==='workspaces/uat/settings'){
+      if(url.searchParams.get('view')==='editor')return {name:'UAT workspace',videoMiB:20,minLength:10};
+      if(url.searchParams.get('view')==='usage')return attachmentUsage.promise;
+    }
+  });
+  await action('workspace-settings');
+  assert.match(find('[data-project-usage]').textContent,/Loading attachment usage/);
+  const storage=find('[name=storageMiB]');storage.value='23';
+  attachmentUsage.resolve({usedBytes:2048,fileCount:2});await settle();
+  assert.equal(find('[name=storageMiB]'),storage);
+  assert.equal(storage.value,'23');
+  assert.match(find('[data-project-usage]').textContent,/2 KiB.*2 attachments/);
+});
+
+test('Project settings accepts usage included in an older Worker response without fetching it again',async t=>{
+  const {action,find,calls}=await app(t,'/?workspace=uat',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces/uat/settings')return {name:'UAT workspace',videoMiB:20,minLength:10,usedBytes:1024,fileCount:1};
+  });
+  await action('workspace-settings');
+  assert.match(find('[data-project-usage]').textContent,/1 KiB.*1 attachment/);
+  assert.equal(calls.filter(c=>c.route==='workspaces/uat/settings').length,1);
+});
+
 test('storage forecast recalculates as the administrator changes traffic, price and allowance, and flags incomplete inputs',async t=>{
   const usage={measuredAt:'2027-01-05',databaseBytes:0,imageBytes:0,videoBytes:0,imageCount:0,videoCount:0};
   const {action,find,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>route==='admin/storage'?usage:undefined);
