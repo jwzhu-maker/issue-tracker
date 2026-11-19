@@ -160,6 +160,21 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
+async function sendSignupEmail(env, message, idempotencyKey) {
+  const headers = {Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'};
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  const body = JSON.stringify({from:env.WORKSPACE_EMAIL_FROM,...message});
+  // A confirmation follows a committed signup. Retry a transient failure once with the same key.
+  const attempts = idempotencyKey ? 2 : 1;
+  for (let attempt=0; attempt<attempts; attempt++) {
+    try {
+      const response = await fetch('https://api.resend.com/emails',{method:'POST',headers,body,signal:AbortSignal.timeout(5000)});
+      if (response.ok) return true;
+      if (response.status < 500 && response.status !== 429) return false;
+    } catch { /* The provider may have accepted the request before the connection failed. */ }
+  }
+  return false;
+}
 async function handle(req,env) {
   const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
   const origin = req.headers.get('origin');
@@ -311,15 +326,8 @@ async function handle(req,env) {
       sql('DELETE FROM attempts WHERE expires<=?',now),
       sql('INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires) VALUES(?,?,?,?,?)',tokenHash,code,name,email,now+15*60000)
     ]);
-    let delivered=false;
-    try {
-      const response=await fetch('https://api.resend.com/emails',{
-        method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({from:env.WORKSPACE_EMAIL_FROM,to:[email],subject:'Verify your issue tracker workspace',
-          text:`Your verification code for the “${code}” workspace is ${proof}. It expires in 15 minutes. Enter it in the tracker to choose your administrator name and password. If you did not request this workspace, you can ignore this email.`})
-      });
-      delivered=response.ok;
-    } catch { /* Delivery can fail before the provider responds. */ }
+    const delivered=await sendSignupEmail(env,{to:[email],subject:'Verify your issue tracker workspace',
+      text:`Your verification code for the “${code}” workspace is ${proof}. It expires in 15 minutes. Enter it in the tracker to choose your administrator name and password. If you did not request this workspace, you can ignore this email.`});
     if (!delivered) {
       await sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash).run();
       fail(503,'Verification email is unavailable. Please try again later.');
@@ -351,6 +359,17 @@ async function handle(req,env) {
       if (reason.includes('workspaces.name')) fail(400,invalid);
       if (reason.includes('workspaces.code')) fail(409,'This workspace code is already in use.');
       throw error;
+    }
+    try {
+      const ownerEmail=await sql("SELECT email FROM users WHERE workspace=? AND role='admin' ORDER BY id LIMIT 1",defaultWorkspace).first('email');
+      const adminUrl=new URL('/projects/'+code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+      const confirmation={to:[pending.email],subject:'Your issue tracker workspace is ready',
+        text:`The “${code}” workspace has been created. Its first administrator is ${pending.email}. Administrator sign-in: ${adminUrl.href}`};
+      if (ownerEmail && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
+      const sent=await sendSignupEmail(env,confirmation,'workspace-created/'+code);
+      if (!sent) console.error('Workspace creation confirmation could not be delivered',code);
+    } catch {
+      console.error('Workspace creation confirmation could not be prepared',code);
     }
     return json({code},201,{'Set-Cookie':'it_session_'+code+'='+raw+cookie+'; Max-Age='+7*86400});
   }
