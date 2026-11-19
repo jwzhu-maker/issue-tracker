@@ -1093,7 +1093,7 @@ Initial password: ${b.password}`},
         }
         const assignee=b.assignee_id===null?null:await sql(eligibleAssignee,scope,b.assignee_id).first();
         if(b.assignee_id!==null && !assignee) fail(400,'Choose an active workspace member.');
-        if(b.priority===i.priority && b.assignee_id===i.assignee_id) return json(i);
+        if(b.priority===i.priority && b.assignee_id===i.assignee_id) return json({...i,historyEntry:null});
         const changes=[];
         if(b.priority!==i.priority) changes.push('Priority: '+i.priority+' → '+b.priority);
         if(b.assignee_id!==i.assignee_id) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
@@ -1101,11 +1101,19 @@ Initial password: ${b.password}`},
         update=sql(`UPDATE issues SET assignee_id=?,priority=?,updated=?,version=version+1 ${guard}
           AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,b.assignee_id,b.priority,now,...args,b.assignee_id,scope,b.assignee_id);
       }
+      const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
+      const status=operation==='delete'?'Closed':i.status;
+      const version=i.version+1;
       const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
-        SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,operation==='delete'?'Closed':i.status,now,i.version+1,note,
-        operation==='comments'?'comment':operation==='delete'?'deletion':'triage');
-      await commitIssueChange([update,event],[],row.ref,i.version+1);
-      return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
+        SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
+      await commitIssueChange([update,event],[],row.ref,version);
+      const stored=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
+      if(operation==='delete')return json(stored);
+      // These writes don't change attachments. Let the client append the committed event
+      // without another database round trip for the issue's full detail.
+      return json({...stored,historyEntry:{
+        issue_id:number,actor_id:user.id,status,kind,comment:note,created:now,version,actor:user.name,
+      }});
     }
     if(method==='GET')return json({...i,files:(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id).all()).results,history:(await sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id).all()).results});
     if(method==='PATCH'){
