@@ -91,3 +91,6 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 .assignment-settings{margin:0 0 1rem;padding:0.75rem 1rem;border:1px solid var(--line);border-radius:8px}
 .assignment-settings summary{cursor:pointer;font-weight:600}
 .assignment-settings[open] summary{margin-bottom:0.75rem}
+
+dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:none}
+[data-link-preview] output{overflow-wrap:anywhere}

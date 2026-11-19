@@ -50,7 +50,7 @@ async function json(method,path,body,token,expected=200) {
   return value;
 }
 async function verifyFreeWorkspaceSignup(db,ownerEmail) {
-  const signup={code:'free-team',name:'Free team',email:'creator@example.invalid'};
+  const signup={code:'free-team',name:'Free team',email:'creator@example.invalid',projectType:'Store opening'};
   const verify={code:signup.code,adminName:'First admin',password};
   await json('POST','workspace-signup',{...signup,code:'uat'},null,409);
   await json('POST','workspace-signup',{...signup,email:'fail@example.invalid'},null,503);
@@ -87,6 +87,10 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   assert.equal(signedIn.user.email,signup.email);
   assert.equal(signedIn.user.role,'admin');
   assert.equal(signedIn.workspace.name,signup.name);
+  const freeAreas=await (await call('work-areas?workspace=free-team',{headers:{cookie}})).json();
+  assert.equal(freeAreas.projectType,'Store opening');
+  assert.ok(freeAreas.workAreas.includes('Fit-out'));
+
   await json('POST','workspace-signup/verify',{...verify,verificationCode:proof},null,400);
   await json('POST','workspace-signup',signup,null,409);
   const freeLogin=await call('login?workspace=free-team',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.25'},
@@ -381,10 +385,26 @@ try {
   const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
   assert.ok(createdIssues.every(i=>i.due_date==='2028-02-29' && i.due_time===null && i.assignee_id===null));
   assert.deepEqual(createdIssues.map(i=>i.id).sort(),[1,2]);
-  await json('POST','workspaces',{code:'web',name:'Web project',admin:otherOwner},admin,201);
+  await json('POST','workspaces',{code:'web',name:'Web project',projectType:'Construction',admin:otherOwner},admin,201);
   const {access_token:webAdmin}=await json('POST','v2/login?workspace=web',{identity:otherOwner.email,password,admin:true,api:true});
   const webIssue=await json('POST','v2/issues',{title:'Independent one',description:'Web only'},webAdmin,201);
   assert.equal(webIssue.id,1);
+  const configPath='workspaces/web/work-areas';
+  const initialAreas=await json('GET','work-areas',undefined,webAdmin);
+  assert.equal(initialAreas.projectType,'Construction');
+  assert.ok(initialAreas.workAreas.includes('Inspections'));
+  const areaChange={projectType:'Tunnel construction',workAreas:['Boring','boring','Track laying'],revision:initialAreas.revision};
+  await json('PATCH',configPath,areaChange,subAdmin,403);
+  await json('PATCH','workspaces/'+project+'/work-areas',areaChange,mobileToken,403);
+  await json('PATCH',configPath,{...areaChange,workAreas:['A'.repeat(61)]},webAdmin,400);
+  const savedAreas=await json('PATCH',configPath,areaChange,webAdmin);
+  assert.deepEqual(savedAreas.workAreas,['General','Boring','Track laying']);
+  assert.deepEqual(await json('GET','work-areas',undefined,webAdmin),savedAreas);
+  assert.deepEqual((await json('GET','workspaces/web/settings',undefined,webAdmin)).areaSettings,savedAreas);
+  await json('PATCH',configPath,areaChange,webAdmin,409);
+  assert.equal((await json('GET','work-areas',undefined,mobileToken)).projectType,'Software engineering');
+  assert.equal((await json('GET','issues/1',undefined,webAdmin)).area,webIssue.area);
+
   await json('PATCH','v2/issues/1',{status:'Closed',version:1},webAdmin);
   const adminsRoute='workspaces/'+project+'/admins';
   await json('GET',adminsRoute,undefined,subAdmin,403);

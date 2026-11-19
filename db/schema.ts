@@ -32,8 +32,17 @@ export const workspaceLimits = sqliteTable('workspace_limits', {
 
 export const workspaceVerifications = sqliteTable('workspace_verifications', {
   tokenHash: text('token_hash').primaryKey(),
+  projectType: text('project_type').notNull().default('Software engineering'),
   workspace: text('workspace').notNull(),
   name: text('name').notNull(),
   email: text('email').notNull(),
   expires: integer('expires').notNull()
 },t=>[index('workspace_verifications_expiry').on(t.expires)]);
+
+
+export const workspaceWorkAreas = sqliteTable('workspace_work_areas', {
+  workspace: text('workspace').primaryKey(),
+  projectType: text('project_type').notNull(),
+  workAreas: text('work_areas', {mode:'json'}).$type<string[]>(),
+  revision: integer('revision').notNull().default(0),
+});

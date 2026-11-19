@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
+import {defaultProjectType, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 
@@ -53,7 +54,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
-    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
+    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -205,6 +206,22 @@ test('a visitor can request a free workspace from a missing project and resume e
   await submit();
   assert.match(find('[role=alert]').textContent,/invalid or expired/);
   assert.deepEqual(calls.map(c=>c.route),['session','workspace-signup','workspace-signup/verify']);
+});
+
+test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
+  const {action,submit,find,window,calls,change}=await app(t,'/',null,route=>route==='workspace-signup'?{sent:true}:undefined);
+  await action('free-signup');
+  const type=(field,value)=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const form=find('[data-form="free-signup"]'), fields=form.elements;
+  type(fields.namedItem('name'),'Orchard Café Opening');
+  assert.equal(fields.code.value,'orchard-cafe-opening');
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/orchard-cafe-opening/login');
+  type(fields.code,'orchard-store');type(fields.namedItem('name'),'Orchard Store');
+  assert.equal(fields.code.value,'orchard-store');
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/orchard-store/login');
+  change(fields.typePreset,'Store opening');fields.email.value='owner@example.org';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{name:'Orchard Store',code:'orchard-store',email:'owner@example.org',projectType:'Store opening'});
 });
 
 test('a guest who chooses Report issue returns to that form after sign-in, then can sign out',async t=>{
@@ -517,7 +534,7 @@ test('the issue report form localizes its title, placeholders, picker and help t
   assert.equal(find('#dialog-title').textContent,'Signaler un problème');
   assert.equal(find('[name=title]').placeholder,'Résumez le problème');
   assert.match(find('[name=description]').placeholder,/Que s’est-il passé/);
-  assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Module');
+  assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Domaine');
   assert.equal(find('[name=priority]').closest('label').childNodes[0].textContent,'Priorité');
   assert.equal(find('.attachment-drop span').textContent,'Déposez les fichiers ici ou choisissez des fichiers');
   assert.match(find('#attachment-help').textContent,/Jusqu’à 10 fichiers/);
@@ -692,6 +709,30 @@ test('a project administrator can change only their workspace password policy',a
   assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
 });
 
+test('admins can switch project templates and save a custom work area for the issue picker',async t=>{
+  let settings={projectType:'Store opening',workAreas:['General','Fit-out'],revision:2};
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile QA',areaSettings:settings};
+    if(route==='workspaces/mobile/work-areas') {
+      const {projectType,workAreas,revision}=JSON.parse(body);
+      settings={projectType,workAreas:['General',...workAreas],revision:revision+1};
+      return settings;
+    }
+    if(route==='work-areas')return settings;
+  });
+  await action('workspace-settings');
+  const fields=find('[data-form="work-areas"]').elements;
+  assert.equal(fields.workAreas.value,'Fit-out');
+  change(fields.typePreset,'Construction');
+  assert.match(fields.workAreas.value,/Structural work/);
+  change(fields.typePreset,'Store opening');assert.equal(fields.workAreas.value,'Fit-out');
+  change(fields.typePreset,'');fields.customType.value='Museum opening';fields.workAreas.value='Exhibits\nVisitor access';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{projectType:'Museum opening',workAreas:['Exhibits','Visitor access'],revision:2});
+  await action('new');
+  assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
+});
+
 test('project settings let admins edit multiple assignment roles and retain custom roles', async t=>{
   const roster=[{id:1,name:'Dev',assignment_roles:['Tester','Release engineer']},{id:2,name:'Lee',assignment_roles:[]}];
   const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
@@ -754,7 +795,7 @@ test('the UAT owner provisions a project and its first admin, and receives disti
   for(const [key,value] of Object.entries(values))find('[name='+key+']').value=value;
   await submit();
   const post=calls.find(c=>c.route==='workspaces' && c.method==='POST');
-  assert.deepEqual(JSON.parse(post.body),{name:values.name,code:'orders',admin:{name:values.adminName,email:values.adminEmail,password:values.adminPassword}});
+  assert.deepEqual(JSON.parse(post.body),{name:values.name,code:'orders',projectType:defaultProjectType,admin:{name:values.adminName,email:values.adminEmail,password:values.adminPassword}});
   assert.equal(post.workspace,'uat');
   assert.ok(find('a[href="/projects/orders/login"]'));assert.ok(find('a[href="/projects/orders/admin"]'));
 });
