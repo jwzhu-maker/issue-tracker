@@ -780,8 +780,11 @@ function historyEntry(event,files) {
   const message = event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
-  return `<div><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
-    <span><b data-no-i18n>${esc(event.actor)}</b> ${esc(message)}${note}${evidenceCount ? `<small> · ${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : ''}</span><small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small></div>`;
+  const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
+  return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
+    <span class="history-action"><b data-no-i18n>${esc(event.actor)}</b> ${esc(message)}</span>
+    <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
+    ${note}${attachments}</div>`;
 }
 function statusForm(currentStatus) {
   return `<form data-form="update">
