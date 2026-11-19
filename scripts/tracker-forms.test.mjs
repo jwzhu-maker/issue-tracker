@@ -330,6 +330,23 @@ test('administrator creates and blocks a reporter and exports the project totals
   assert.ok(calls.every(c=>c.workspace==='mobile'));
 });
 
+test('an administrator can replace an unverified invitation without approving the address',async t=>{
+  const invited={id:25,name:'New reporter',role:'reporter',email:'qa@example.invalid',pending:2,awaitingVerification:true};
+  let people=[invited];
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/25/invitation' && method==='DELETE'){people=[];return {ok:true};}
+  });
+  await action('nav-users');
+  assert.match(find('tbody').textContent,/Awaiting email verification/);
+  assert.equal(find('[data-action=approve-25]'),null);
+  await action('cancel-invitation-25');
+  assert.match(find('dialog').textContent,/qa@example.invalid/);
+  await submit();
+  assert.ok(calls.some(call=>call.method==='DELETE' && call.workspace==='mobile'));
+  assert.equal(find('tbody tr'),null);
+});
+
 test('overview offers Excel to project admins and handles a failed download without saving a file',async t=>{
   let denied=true;
   const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
@@ -695,7 +712,7 @@ test('the password eye reveals and hides the value without submitting the sign-i
   assert.equal(calls.filter(call=>call.route==='login').length,0);
 });
 
-test('a project administrator can set the deadline and password policy in their workspace',async t=>{
+test('a project administrator can set the deadline, password policy and email verification in their workspace',async t=>{
   const admin={...tester,role:'admin'};
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
@@ -705,13 +722,29 @@ test('a project administrator can set the deadline and password policy in their 
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
+  assert.equal(find('[name=requireReporterVerification]').checked,true);
+  find('[name=requireReporterVerification]').checked=false;
   find('[name=deadline]').value='2028-02-29';
   find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
+});
+
+test('a reporter confirms their email before the sign-in form appears',async t=>{
+  const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-reporter=8.proof',null,
+    route=>route==='reporter-verification'?{ok:true}:undefined);
+  assert.equal(find('dialog form').dataset.form,'verify-reporter');
+  assert.ok(calls.every(call=>call.method==='GET'));
+  await submit();
+  const verify=calls.find(call=>call.route==='reporter-verification');
+  assert.equal(verify.workspace,'mobile');
+  assert.deepEqual(JSON.parse(verify.body),{invitation:'8.proof'});
+  assert.equal(window.location.hash,'');
+  assert.equal(find('dialog form').dataset.form,'login');
+  assert.match(find('.form-intro').textContent,/Email verified/);
 });
 
 test('admins can switch project templates and save a custom work area for the issue picker',async t=>{
@@ -1168,7 +1201,7 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('settings-mobile');
   find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
   await submit();
-  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',deadline:null,storageMiB:512,videoMiB:30,
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',deadline:null,requireReporterVerification:true,storageMiB:512,videoMiB:30,
     minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false});
   await action('cleanup-mobile');await action('remove-file-'+file.id);
   assert.match(find('dialog form').textContent,/clip <2>.mp4/);

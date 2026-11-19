@@ -401,6 +401,39 @@ for (const [code, values] of Object.entries(freeWorkspaceTranslations)) {
   Object.assign(dictionaries[code],Object.fromEntries(freeWorkspaceKeys.map((key,index)=>[key,values[index]])));
 }
 
+const reporterVerificationKeys = [
+  "Email verification",
+  "Require email verification for new reporters",
+  "When on, reporters added by an administrator receive their initial password by email and must verify their address before signing in.",
+  "Awaiting email verification",
+  "Open the verification email before signing in.",
+  "This verification link is invalid or expired. Ask your administrator for a new invitation.",
+  "Cancel invitation",
+  "You can add this reporter again to send a new invitation.",
+  "Pending invitation not found.",
+  "Confirm your email address to sign in to this project.",
+  "Email verified. Sign in with your initial password.",
+  "Verification email sent",
+  "Choose a valid email verification setting.",
+  "Enter a single email address."
+];
+const reporterVerificationTranslations = {
+  "zh-CN":["邮箱验证", "要求新报告者验证邮箱", "开启后，管理员添加的报告者会通过邮件收到初始密码，须验证邮箱后才能登录。", "待验证邮箱", "请先打开验证邮件，再登录。", "验证链接无效或已过期。请联系管理员重新邀请。", "取消邀请", "你可以重新添加此报告者以发送新邀请。", "找不到待处理的邀请。", "请确认邮箱以登录此项目。", "邮箱已验证。请使用初始密码登录。", "验证邮件已发送", "请选择有效的邮箱验证设置。", "请输入单个邮箱地址。"],
+  "zh-TW":["電子郵件驗證", "要求新回報者驗證電子郵件", "啟用後，管理員新增的回報者會透過電子郵件收到初始密碼，必須驗證信箱才能登入。", "等待驗證信箱", "請先開啟驗證郵件再登入。", "驗證連結無效或已過期。請管理員重新邀請。", "取消邀請", "你可以重新新增此回報者以寄送新邀請。", "找不到待處理的邀請。", "請確認電子郵件地址以登入此專案。", "信箱已驗證。請使用初始密碼登入。", "已寄出驗證郵件", "請選擇有效的電子郵件驗證設定。", "請輸入一個電子郵件地址。"],
+  "de":["E-Mail-Bestätigung", "E-Mail-Bestätigung für neue Meldende verlangen", "Wenn aktiviert, erhalten vom Administrator hinzugefügte Meldende ihr erstes Passwort per E-Mail und müssen ihre Adresse vor der Anmeldung bestätigen.", "E-Mail-Bestätigung ausstehend", "Öffne vor der Anmeldung die Bestätigungsmail.", "Der Bestätigungslink ist ungültig oder abgelaufen. Bitte die Administration um eine neue Einladung.", "Einladung zurückziehen", "Du kannst diese Person erneut hinzufügen und einladen.", "Keine ausstehende Einladung gefunden.", "Bestätige deine E-Mail-Adresse, um dich bei diesem Projekt anzumelden.", "E-Mail-Adresse bestätigt. Melde dich mit deinem ersten Passwort an.", "Bestätigungsmail gesendet", "Wähle eine gültige Einstellung für die E-Mail-Bestätigung.", "Gib eine einzelne E-Mail-Adresse ein."],
+  "fr":["Vérification de l’adresse e-mail", "Exiger la vérification de l’adresse des nouveaux rapporteurs", "Si cette option est activée, les rapporteurs ajoutés par un administrateur reçoivent leur mot de passe initial par e-mail et doivent confirmer leur adresse avant de se connecter.", "Adresse e-mail à vérifier", "Ouvrez l’e-mail de vérification avant de vous connecter.", "Ce lien est invalide ou a expiré. Demandez une nouvelle invitation à votre administrateur.", "Annuler l’invitation", "Vous pouvez ajouter à nouveau ce rapporteur pour envoyer une nouvelle invitation.", "Invitation en attente introuvable.", "Confirmez votre adresse e-mail pour accéder à ce projet.", "Adresse vérifiée. Connectez-vous avec votre mot de passe initial.", "E-mail de vérification envoyé", "Choisissez une option de vérification valide.", "Saisissez une seule adresse e-mail."],
+  "es":["Verificación del correo", "Exigir la verificación del correo a los nuevos informantes", "Al activar esta opción, los informantes añadidos por un administrador reciben su contraseña inicial por correo y deben verificar su dirección antes de iniciar sesión.", "Correo pendiente de verificación", "Abre el correo de verificación antes de iniciar sesión.", "El enlace no es válido o ha caducado. Pide una nueva invitación al administrador.", "Cancelar invitación", "Puedes volver a añadir al informante para enviar una nueva invitación.", "No se encontró la invitación pendiente.", "Confirma tu correo para iniciar sesión en este proyecto.", "Correo verificado. Inicia sesión con tu contraseña inicial.", "Correo de verificación enviado", "Selecciona una opción válida de verificación del correo.", "Introduce una sola dirección de correo."],
+  "ms":["Pengesahan e-mel", "Wajibkan pengesahan e-mel untuk pelapor baharu", "Apabila dihidupkan, pelapor yang ditambah oleh pentadbir menerima kata laluan awal melalui e-mel dan mesti mengesahkan alamat sebelum log masuk.", "Menunggu pengesahan e-mel", "Buka e-mel pengesahan sebelum log masuk.", "Pautan pengesahan tidak sah atau telah tamat tempoh. Minta jemputan baharu daripada pentadbir.", "Batalkan jemputan", "Anda boleh menambah semula pelapor ini untuk menghantar jemputan baharu.", "Jemputan tertunda tidak ditemui.", "Sahkan alamat e-mel anda untuk log masuk ke projek ini.", "E-mel disahkan. Log masuk dengan kata laluan awal anda.", "E-mel pengesahan dihantar", "Pilih tetapan pengesahan e-mel yang sah.", "Masukkan satu alamat e-mel sahaja."],
+  "ja":["メールアドレスの確認", "新しい報告者にメールアドレスの確認を求める", "有効にすると、管理者が追加した報告者には初期パスワードがメールで届き、サインインにはメールアドレスの確認が必要になります。", "メール確認待ち", "サインインする前に確認メールを開いてください。", "確認リンクが無効か期限切れです。管理者に再招待を依頼してください。", "招待を取り消す", "この報告者をもう一度追加すると、新しい招待が送信されます。", "保留中の招待が見つかりません。", "メールアドレスを確認して、このプロジェクトにサインインしてください。", "メールアドレスを確認しました。初期パスワードでサインインしてください。", "確認メールを送信しました", "有効なメール確認設定を選択してください。", "メールアドレスを1件入力してください。"],
+  "ko":["이메일 인증", "새 보고자의 이메일 인증 요구", "활성화하면 관리자가 추가한 보고자는 이메일로 초기 비밀번호를 받으며 로그인 전에 이메일 주소를 인증해야 합니다.", "이메일 인증 대기 중", "로그인하기 전에 인증 이메일을 여세요.", "인증 링크가 잘못되었거나 만료되었습니다. 관리자에게 새 초대를 요청하세요.", "초대 취소", "이 보고자를 다시 추가하여 새 초대를 보낼 수 있습니다.", "대기 중인 초대를 찾을 수 없습니다.", "이 프로젝트에 로그인하려면 이메일 주소를 인증하세요.", "이메일이 인증되었습니다. 초기 비밀번호로 로그인하세요.", "인증 이메일을 보냈습니다", "유효한 이메일 인증 설정을 선택하세요.", "이메일 주소 하나를 입력하세요."],
+  "pt":["Verificação do e-mail", "Exigir a verificação do e-mail dos novos relatores", "Quando esta opção está ativa, os relatores adicionados por um administrador recebem a palavra-passe inicial por e-mail e têm de confirmar o endereço antes de iniciar sessão.", "A aguardar verificação do e-mail", "Abra o e-mail de verificação antes de iniciar sessão.", "A ligação é inválida ou expirou. Peça um novo convite ao administrador.", "Cancelar convite", "Pode voltar a adicionar este relator para enviar um novo convite.", "Convite pendente não encontrado.", "Confirme o seu endereço de e-mail para iniciar sessão neste projeto.", "E-mail verificado. Inicie sessão com a sua palavra-passe inicial.", "E-mail de verificação enviado", "Selecione uma opção de verificação válida.", "Introduza um único endereço de e-mail."],
+  "ar":["التحقق من البريد الإلكتروني", "طلب التحقق من البريد الإلكتروني للمبلّغين الجدد", "عند التفعيل، يتلقى المبلّغون الذين يضيفهم المسؤول كلمة المرور الأولية عبر البريد الإلكتروني ويجب عليهم تأكيد عنوانهم قبل تسجيل الدخول.", "بانتظار التحقق من البريد الإلكتروني", "افتح رسالة التحقق قبل تسجيل الدخول.", "رابط التحقق غير صالح أو منتهي الصلاحية. اطلب دعوة جديدة من المسؤول.", "إلغاء الدعوة", "يمكنك إضافة المبلّغ مجددًا لإرسال دعوة جديدة.", "لم يتم العثور على دعوة معلقة.", "أكّد عنوان بريدك الإلكتروني لتسجيل الدخول إلى هذا المشروع.", "تم التحقق من البريد الإلكتروني. سجّل الدخول بكلمة المرور الأولية.", "تم إرسال رسالة التحقق", "اختر إعدادًا صالحًا للتحقق من البريد الإلكتروني.", "أدخل عنوان بريد إلكتروني واحدًا."],
+  "hi":["ईमेल सत्यापन", "नए रिपोर्टरों के लिए ईमेल सत्यापन आवश्यक करें", "इसे चालू करने पर व्यवस्थापक द्वारा जोड़े गए रिपोर्टरों को शुरुआती पासवर्ड ईमेल से मिलता है और साइन इन करने से पहले उन्हें अपना ईमेल पता सत्यापित करना होता है।", "ईमेल सत्यापन की प्रतीक्षा है", "साइन इन करने से पहले सत्यापन ईमेल खोलें।", "सत्यापन लिंक अमान्य है या उसकी अवधि समाप्त हो गई है। व्यवस्थापक से नया आमंत्रण माँगें।", "आमंत्रण रद्द करें", "नया आमंत्रण भेजने के लिए आप इस रिपोर्टर को दोबारा जोड़ सकते हैं।", "लंबित आमंत्रण नहीं मिला।", "इस प्रोजेक्ट में साइन इन करने के लिए अपने ईमेल पते की पुष्टि करें।", "ईमेल सत्यापित हो गया। अपने शुरुआती पासवर्ड से साइन इन करें।", "सत्यापन ईमेल भेजा गया", "ईमेल सत्यापन की मान्य सेटिंग चुनें।", "एक ईमेल पता दर्ज करें।"]
+};
+for (const [code, values] of Object.entries(reporterVerificationTranslations)) {
+  Object.assign(dictionaries[code],Object.fromEntries(reporterVerificationKeys.map((key,index)=>[key,values[index]])));
+}
+
 export const sampleIssueKeys = [
   'Checkout button unresponsive on mobile','Password reset email arrives late','Dashboard filters reset after refresh',
   'Incorrect total in exported report','Profile image appears stretched','Date picker overlaps the footer',
@@ -542,7 +575,7 @@ for (const [code, values] of Object.entries(projectReportTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(projectReportKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+export const requiredTranslationKeys = [...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

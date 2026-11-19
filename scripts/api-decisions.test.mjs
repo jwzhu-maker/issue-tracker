@@ -299,7 +299,7 @@ test('ordinary users cannot export statistics, manage users, or see storage tota
 });
 
 test('invalid reporter details and duplicate names or emails are reported without revealing the conflicting record',async()=>{
-  const {request}=handler({read:query=>{
+  const {request}=handler({env:{RESEND_API_KEY:'fixture',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'},read:query=>{
     if(query.includes('FROM workspace_limits'))return null;
     throw Error('UNIQUE constraint failed: users.email');
   }});
