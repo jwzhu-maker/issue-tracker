@@ -1,3 +1,5 @@
+import {t, tf} from './i18n.js';
+
 // Public scenarios use only the fictional tickets returned by sample().
 export const sampleScenarios = [
   {context:'Retail checkout launch', area:'Checkout',
@@ -22,7 +24,7 @@ export function sampleAttempts(value, now) {
   return first?[first]:[];
 }
 
-export function sampleReviewLog(issues, attempts, now) {
+export function sampleReviewLog(issues, attempts, now, language='en') {
   const midnight=dayStart(now);
   return [[0,midnight-5*day],[2,midnight-day],...attempts].map(([index,created],position)=>{
     const scenario=sampleScenarios[index];
@@ -32,12 +34,14 @@ export function sampleReviewLog(issues, attempts, now) {
     const active=atReview.filter(i=>i.status==='Open'||i.status==='In progress');
     const focus=active.filter(i=>i.area===scenario.area);
     const resolved=atReview.length-active.length;
-    return {id:position+1,created,author:position<2?'Sample team':'Sample visitor',
-      context:scenario.context,snapshot:{total:atReview.length},
+    return {id:position+1,created,author:t(position<2?'Sample team':'Sample visitor',language),
+      context:t(scenario.context,language),snapshot:{total:atReview.length},
       report:{
-        health:`${focus.length} active ${scenario.area.toLowerCase()} issues need attention ahead of this milestone.`,
-        progress:`${resolved} of ${atReview.length} reported issues were fixed or closed at the time of this review. ${active.length} remained open or in progress.`,
-        recommendations:scenario.action,
+        health:tf('Before this milestone, review the active issues in {area} ({count}).',
+          {area:t(scenario.area,language),count:focus.length},language),
+        progress:tf('{resolved} of {total} reported issues were fixed or closed at the time of this review. {active} remained open or in progress.',
+          {resolved,total:atReview.length,active:active.length},language),
+        recommendations:t(scenario.action,language),
       }};
   }).reverse();
 }
