@@ -190,9 +190,12 @@ const err='<p class="form-error" role="alert" hidden></p>';
 const localDateValue=value=>{const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
 function syncTokenExpiryForm(form){
   const byDate=form.elements.expiryMode.value==='date';
-  form.querySelector('[data-token-validity]').hidden=byDate;
+  const validity=form.querySelector('[data-token-validity]'), expiryDate=form.querySelector('[data-token-date]');
+  validity.classList.toggle('is-disabled',byDate);
+  validity.setAttribute('aria-disabled',String(byDate));
   form.elements.validity_days.disabled=byDate;
-  form.querySelector('[data-token-date]').hidden=!byDate;
+  expiryDate.classList.toggle('is-disabled',!byDate);
+  expiryDate.setAttribute('aria-disabled',String(!byDate));
   form.elements.expiry_date.disabled=!byDate;
   form.elements.expiry_date.required=byDate;
 }
@@ -201,8 +204,8 @@ function createApiTokenForm(){
   modal('Create an API access token',`<form data-form="api-token"><p class="form-intro">Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.</p>
     ${inp('Token name','name','text','maxlength="80" placeholder="Example: Release assistant" autocomplete="off"')}
     <label>Expiration method<select name="expiryMode" id="token-expiry-mode"><option value="period">Validity period</option><option value="date">Expiry date</option></select></label>
-    <label data-token-validity>Validity period<select name="validity_days">${[1,7,30,90,180,365].map(value=>`<option value="${value}" ${value===30?'selected':''}>${esc(tf(value===1?'{count} day':'{count} days',{count:value}))}</option>`).join('')}</select></label>
-    <label data-token-date hidden>Expiry date<input name="expiry_date" type="date" min="${tomorrow}" max="${maximum}" value="${tomorrow}" disabled></label>
+    <label class="token-expiry-option" data-token-validity aria-disabled="false">Validity period <span class="token-disabled-note">Unavailable</span><select name="validity_days">${[1,7,30,90,180,365].map(value=>`<option value="${value}" ${value===30?'selected':''}>${esc(tf(value===1?'{count} day':'{count} days',{count:value}))}</option>`).join('')}</select></label>
+    <label class="token-expiry-option is-disabled" data-token-date aria-disabled="true">Expiry date <span class="token-disabled-note">Unavailable</span><input name="expiry_date" type="date" min="${tomorrow}" max="${maximum}" value="${tomorrow}" disabled></label>
     <p class="help">You can revoke the token at any time. Account blocking, password changes, and “Sign out everywhere” also revoke it.</p>${err}
     <div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Create token</button></div></form>`);
 }
