@@ -417,17 +417,18 @@ test('issue tables show assignees and formatted deadlines without inventing miss
 });
 
 test('a signed-out project preserves its display name in the clickable sign-in card and overview',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
   const {find,action}=await app(t,'/?workspace=toa',null,route=>{
-    if(route==='session')return {user:null,workspace:{code:'toa',name:'TOA UAT'}};
+    if(route==='session')return {user:null,workspace:{code:'toa',name:'UAT workspace'}};
   });
   const card=find('button.space[data-action="login"]');
   assert.ok(card);
-  assert.equal(card.querySelector('b').textContent,'TOA UAT');
-  assert.equal(card.querySelector('small').textContent,'Project sign-in');
-  assert.equal(find('.hero h1').textContent,'TOA UAT overview');
+  assert.equal(card.querySelector('b').textContent,'UAT workspace');
+  assert.equal(card.querySelector('small').textContent,'प्रोजेक्ट साइन इन');
+  assert.equal(find('.hero h1').textContent,'UAT workspace का अवलोकन');
   await action('dismiss');await action('login');
   assert.equal(find('dialog form').dataset.form,'login');
-  assert.match(find('.form-intro').textContent,/TOA UAT/);
+  assert.equal(find('.form-intro b').textContent,'UAT workspace');
 });
 
 for(const available of [true,false]){
