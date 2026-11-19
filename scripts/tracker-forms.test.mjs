@@ -939,7 +939,7 @@ test('the password eye reveals and hides the value without submitting the sign-i
 });
 
 test('a project administrator can set the deadline, password policy and email verification in their workspace',async t=>{
-  const admin={...tester,role:'admin'};
+  const admin={...tester,role:'admin',locale:'zh-CN'};
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
     if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
@@ -947,6 +947,11 @@ test('a project administrator can set the deadline, password policy and email ve
   });
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
+  const rules=find('[name=minLength]').closest('fieldset');
+  assert.equal(rules.querySelector('legend').textContent,'密码规则');
+  assert.deepEqual([...rules.querySelectorAll('label')].map(label=>label.textContent.trim()),
+    ['密码最小长度','必须包含大写字母','必须包含小写字母','必须包含数字','必须包含符号']);
+  assert.equal(rules.querySelector('.help').textContent,'新规则在创建、重置或更改密码时生效。现有密码仍可使用。');
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
   assert.equal(find('[name=requireReporterVerification]').checked,true);
   find('[name=requireReporterVerification]').checked=false;
@@ -956,7 +961,7 @@ test('a project administrator can set the deadline, password policy and email ve
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
   assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
-  assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
+  assert.equal(find('[name=password]').minLength,4);assert.equal(find('.password-help').textContent,'密码规则：至少 4 个字符, 大写字母, 数字, 符号');
 });
 
 test('a reporter confirms their email before the sign-in form appears',async t=>{

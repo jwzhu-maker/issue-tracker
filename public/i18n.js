@@ -401,6 +401,38 @@ for (const [code, values] of Object.entries(freeWorkspaceTranslations)) {
   Object.assign(dictionaries[code],Object.fromEntries(freeWorkspaceKeys.map((key,index)=>[key,values[index]])));
 }
 
+const passwordRuleKeys = [
+  "Password rules",
+  "Minimum password length",
+  "Require an uppercase letter",
+  "Require a lowercase letter",
+  "Require a number",
+  "Require a symbol",
+  "Changes apply when a password is created, reset, or changed. Existing passwords continue to work.",
+  "Password rules: {rules}",
+  "At least {count} characters",
+  "uppercase",
+  "lowercase",
+  "number",
+  "symbol"
+];
+const passwordRuleTranslations = {
+  'zh-CN':["密码规则","密码最小长度","必须包含大写字母","必须包含小写字母","必须包含数字","必须包含符号","新规则在创建、重置或更改密码时生效。现有密码仍可使用。","密码规则：{rules}","至少 {count} 个字符","大写字母","小写字母","数字","符号"],
+  'zh-TW':["密碼規則","密碼最短長度","必須包含大寫字母","必須包含小寫字母","必須包含數字","必須包含符號","新規則會在建立、重設或變更密碼時生效。現有密碼仍可使用。","密碼規則：{rules}","至少 {count} 個字元","大寫字母","小寫字母","數字","符號"],
+  'de':["Passwortregeln","Mindestlänge des Passworts","Großbuchstaben verlangen","Kleinbuchstaben verlangen","Ziffer verlangen","Sonderzeichen verlangen","Änderungen gelten beim Erstellen, Zurücksetzen oder Ändern eines Passworts. Bestehende Passwörter bleiben gültig.","Passwortregeln: {rules}","Mindestens {count} Zeichen","Großbuchstabe","Kleinbuchstabe","Ziffer","Sonderzeichen"],
+  'fr':["Règles de mot de passe","Longueur minimale du mot de passe","Exiger une majuscule","Exiger une minuscule","Exiger un chiffre","Exiger un caractère spécial","Les changements s’appliquent lors de la création, de la réinitialisation ou de la modification d’un mot de passe. Les mots de passe existants restent valides.","Règles de mot de passe : {rules}","Au moins {count} caractères","majuscule","minuscule","chiffre","caractère spécial"],
+  'es':["Reglas de contraseña","Longitud mínima de la contraseña","Exigir una letra mayúscula","Exigir una letra minúscula","Exigir un número","Exigir un símbolo","Los cambios se aplican al crear, restablecer o cambiar una contraseña. Las contraseñas existentes siguen siendo válidas.","Reglas de contraseña: {rules}","Al menos {count} caracteres","mayúscula","minúscula","número","símbolo"],
+  'ms':["Peraturan kata laluan","Panjang minimum kata laluan","Wajibkan huruf besar","Wajibkan huruf kecil","Wajibkan nombor","Wajibkan simbol","Perubahan berkuat kuasa apabila kata laluan dicipta, ditetapkan semula atau ditukar. Kata laluan sedia ada masih boleh digunakan.","Peraturan kata laluan: {rules}","Sekurang-kurangnya {count} aksara","huruf besar","huruf kecil","nombor","simbol"],
+  'ja':["パスワードのルール","パスワードの最小文字数","英大文字を必須にする","英小文字を必須にする","数字を必須にする","記号を必須にする","変更はパスワードの作成、再設定、変更時に適用されます。既存のパスワードは引き続き使用できます。","パスワードのルール：{rules}","{count} 文字以上","英大文字","英小文字","数字","記号"],
+  'ko':["비밀번호 규칙","비밀번호 최소 길이","영문 대문자 필수","영문 소문자 필수","숫자 필수","기호 필수","변경 사항은 비밀번호를 만들거나 재설정하거나 변경할 때 적용됩니다. 기존 비밀번호는 계속 사용할 수 있습니다.","비밀번호 규칙: {rules}","최소 {count}자","영문 대문자","영문 소문자","숫자","기호"],
+  'pt':["Regras de senha","Comprimento mínimo da senha","Exigir uma letra maiúscula","Exigir uma letra minúscula","Exigir um número","Exigir um símbolo","As alterações se aplicam ao criar, redefinir ou alterar uma senha. As senhas existentes continuam válidas.","Regras de senha: {rules}","Pelo menos {count} caracteres","maiúscula","minúscula","número","símbolo"],
+  'ar':["قواعد كلمة المرور","الحد الأدنى لطول كلمة المرور","اشتراط حرف كبير","اشتراط حرف صغير","اشتراط رقم","اشتراط رمز","تُطبَّق التغييرات عند إنشاء كلمة مرور أو إعادة تعيينها أو تغييرها. وتظل كلمات المرور الحالية صالحة.","قواعد كلمة المرور: {rules}","{count} أحرف على الأقل","حرف كبير","حرف صغير","رقم","رمز"],
+  'hi':["पासवर्ड के नियम","पासवर्ड की न्यूनतम लंबाई","अंग्रेज़ी का एक बड़ा अक्षर अनिवार्य करें","अंग्रेज़ी का एक छोटा अक्षर अनिवार्य करें","एक अंक अनिवार्य करें","एक विशेष चिह्न अनिवार्य करें","बदले हुए नियम पासवर्ड बनाने, रीसेट करने या बदलने पर लागू होते हैं। मौजूदा पासवर्ड काम करते रहेंगे।","पासवर्ड के नियम: {rules}","कम से कम {count} वर्ण","बड़ा अक्षर","छोटा अक्षर","अंक","विशेष चिह्न"],
+};
+for (const [code, values] of Object.entries(passwordRuleTranslations)) {
+  Object.assign(dictionaries[code],Object.fromEntries(passwordRuleKeys.map((key,index)=>[key,values[index]])));
+}
+
 const reporterVerificationKeys = [
   "Email verification",
   "Require email verification for new reporters",
@@ -1142,7 +1174,7 @@ for(const [code,values] of Object.entries(adminLoadTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(adminLoadKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+export const requiredTranslationKeys = [...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
