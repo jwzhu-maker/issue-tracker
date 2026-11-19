@@ -1512,11 +1512,34 @@ test('members generate a contextual review once and can reopen its saved history
   assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
 });
 
+test('the Chinese sample review translates the full assessment, counts and scenario picker',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find}=await app(t,'/',null);
+  await action('nav-reviews');
+  const card=find('.review-card[open]');
+  assert.equal(find('.review-log h2').textContent,'评估日志');
+  assert.match(find('.page-heading p').textContent,/虚构问题/);
+  assert.match(card.querySelector('.review-count').textContent,/\d+ 个问题/);
+  assert.equal(card.querySelector('small').textContent,'示例团队');
+  assert.deepEqual([...card.querySelectorAll('h3')].map(h=>h.textContent),['项目背景','项目健康状况','项目进展','建议措施']);
+  assert.match(card.textContent,/报表功能发布/);
+  assert.match(card.textContent,/仍需处理的 \d+ 个问题/);
+  assert.match(card.textContent,/\d+ 个已修复或关闭/);
+  assert.match(card.textContent,/检查是否有重复行/);
+  assert.doesNotMatch(card.textContent,/[a-zA-Z{}]/);
+  await action('new-review');
+  assert.equal(find('dialog h2').textContent,'生成示例评估');
+  assert.deepEqual([...find('dialog select').options].map(o=>o.text),['零售结账功能上线','账户访问功能分批上线','报表功能发布']);
+});
+
 test('signed-out sample visitors can read, try, reopen and export reviews without using workspace APIs',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['fr-CA']}));
   let downloaded;
-  const {action,find,submit,window,calls}=await app(t,'/',null,route=>{
-    if(route==='sample/statistics')return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
+  const {action,find,submit,window,calls}=await app(t,'/',null,(route,method,body,url)=>{
+    if(route==='sample/statistics'){
+      assert.equal(url.searchParams.get('language'),'fr');
+      return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
+    }
   });
   t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});
   await action('nav-reviews');
@@ -1527,11 +1550,11 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
   assert.equal(find('dialog button.primary').textContent,'Générer une évaluation');
   find('[name=scenario]').value='1';
   await submit();
-  assert.match(find('.review-card[open]').textContent,/Account access rollout/);
+  assert.match(find('.review-card[open]').textContent,/Déploiement de l’accès aux comptes/);
   await action('nav-overview');await action('nav-reviews');
   await action('new-review');
   assert.equal(find('dialog').open,false);
-  assert.match(find('.review-card[open]').textContent,/Account access rollout/);
+  assert.match(find('.review-card[open]').textContent,/Déploiement de l’accès aux comptes/);
   assert.equal(find('main').querySelectorAll('.review-card').length,3);
   await action('export-stats');await action('download-csv');
   assert.ok(downloaded);

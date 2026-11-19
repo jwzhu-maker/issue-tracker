@@ -257,6 +257,8 @@ async function handle(req,env) {
     const format=url.searchParams.get('format');
     if (!['csv','xlsx'].includes(format)) fail(400,'Choose Excel or CSV.');
     const now=Date.now();
+    const language=url.searchParams.get('language')||'en';
+    if (!locales.includes(language)) fail(400,'Choose a supported display language.');
     const entries=url.searchParams.get('attempts')||'[]';
     if (entries.length>160) fail(400,'Invalid sample review selection.');
     let attempts;
@@ -265,7 +267,7 @@ async function handle(req,env) {
     const counts=Object.fromEntries(statuses.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
     for (const issue of issues) counts[issue.status][issue.priority]++;
     const details=url.searchParams.get('includeReviews')==='1'?{
-      issues:issues.map(i=>({...i,number:i.id})),reviews:sampleReviewLog(issues,attempts,now),
+      issues:issues.map(i=>({...i,number:i.id})),reviews:sampleReviewLog(issues,attempts,now,language),
     }:undefined;
     return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
   }
