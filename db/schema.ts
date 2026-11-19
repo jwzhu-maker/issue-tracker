@@ -6,7 +6,7 @@ export const workspaces = sqliteTable('workspaces', {
   code:text('code').primaryKey(), name:text('name').notNull(), created:integer('created').notNull()
 });
 export const users = sqliteTable('users', {
-  id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
+  id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
 },t=>[uniqueIndex('workspace_users_name').on(t.workspace,sql`${t.name} COLLATE NOCASE`),uniqueIndex('workspace_users_email').on(t.workspace,t.email)]);
 export const sessions=sqliteTable('sessions',{token:text('token').primaryKey(),user_id:integer('user_id').notNull().references(()=>users.id),expires:integer('expires').notNull(),kind:text('kind').notNull().default('api')},t=>[index('sessions_expiry').on(t.expires),index('sessions_user').on(t.user_id)]);
 export const apiTokens=sqliteTable('api_tokens',{
@@ -21,6 +21,7 @@ export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
   issueLimit: integer('issue_limit'),
   deadline: text('deadline'),
+  requireReporterVerification: integer('require_reporter_verification').notNull().default(1),
   storageMiB: integer('storage_mib'),
   videoMiB: integer('video_mib').notNull().default(20),
   passwordMinLength: integer('password_min_length').notNull().default(10),

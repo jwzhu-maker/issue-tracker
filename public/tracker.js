@@ -243,11 +243,11 @@ function usersView(){
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Assignment roles</th><th>Access</th><th>Actions</th></tr></thead>
   <tbody>${members.map(u=>`<tr><td data-no-i18n>${esc(u.name)}</td><td data-no-i18n>${esc(u.email)}</td><td>${esc(roleLabel(u.role))}</td><td data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
-    <td>${u.blocked?'Blocked':u.pending?'Pending approval':'Active'}</td><td>
-    ${u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
+    <td>${u.blocked?'Blocked':u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td><td>
+    ${u.awaitingVerification?action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
-    ${u.id!==me.id && (owner() || (workspaceCode==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
+    ${!u.awaitingVerification && u.id!==me.id && (owner() || (workspaceCode==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
     ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${storagePanel(storageUsage)}`;
 }
 function apiView(){
@@ -396,6 +396,10 @@ async function workspaceSettings(project) {
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
       <p class="help">MP4 and WebM videos can use up to ${maxVideoMiB} MiB each. Other files have a 5 MiB limit.</p>`:''}
     <label>Project deadline (UTC, optional)<input type="date" name="deadline" value="${esc(settings.deadline??'')}"></label>
+    <fieldset class="password-rules"><legend>Email verification</legend>
+      <div class="rule-options"><label><input type="checkbox" name="requireReporterVerification" ${settings.requireReporterVerification!==false?'checked':''}>Require email verification for new reporters</label></div>
+      <p class="help">When on, reporters added by an administrator receive their initial password by email and must verify their address before signing in.</p>
+    </fieldset>
     <fieldset class="password-rules"><legend>Password rules</legend>
       ${inp('Minimum password length','minLength','number',`min="4" max="128" step="1" value="${policy.minLength}"`)}
       <div class="rule-options">
@@ -721,6 +725,13 @@ if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reset password</button></div></form>`);
   return;
 }
+if(a.startsWith('cancel-invitation-')){
+  const id=Number(a.slice('cancel-invitation-'.length));
+  const u=members.find(u=>u.id===id && u.awaitingVerification);
+  if(!u) throw Error('Pending invitation not found.');
+  modal('Cancel invitation',`<form data-form="cancel-invitation" data-id="${id}"><p data-no-i18n>${esc(u.email)}</p><p>You can add this reporter again to send a new invitation.</p>${err}<div class="modal-actions">${action('dismiss','Back','outline')}<button class="primary">Cancel invitation</button></div></form>`);
+  return;
+}
 if(a.startsWith('reject-')){
   const u=members.find(u=>u.id===Number(a.slice('reject-'.length)) && u.pending && !u.blocked);
   if(!u) throw Error('Refresh User management and choose a pending request.');
@@ -912,7 +923,12 @@ root.addEventListener('change', e => {
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);render();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
- if(mode==='sample-review' && publicSample()){
+ if(mode==='verify-reporter'){
+   await send('reporter-verification',{invitation:new URLSearchParams(location.hash.slice(1)).get('verify-reporter')});
+   window.history.replaceState(null,'',location.pathname+location.search);
+   auth();
+   document.querySelector('.form-intro').textContent=t('Email verified. Sign in with your initial password.');
+ }else if(mode==='sample-review' && publicSample()){
    const now=Date.now(), scenario=Number(b.scenario);
    demoAttempts=sampleAttempts(demoAttempts,now);
    const existing=demoAttempts.length>0;
@@ -1006,7 +1022,7 @@ try{
    toast('Work areas saved');
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
-   const settings={name:b.name,deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
+   const settings={requireReporterVerification:data.has('requireReporterVerification'),name:b.name,deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
      videoMiB:b.videoMiB===undefined?undefined:Number(b.videoMiB),minLength:Number(b.minLength),
      requireUpper:data.has('requireUpper'),requireLower:data.has('requireLower'),
      requireNumber:data.has('requireNumber'),requireSymbol:data.has('requireSymbol')};
@@ -1072,6 +1088,10 @@ try{
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
    await applyIssueChange(updated);render();await openIssue(id);toast('Issue deleted and closed');
  }
+ else if(mode==='cancel-invitation'){
+   await api('users/'+form.dataset.id+'/invitation',{method:'DELETE'});
+   await navigate('users');
+ }
  else if(mode==='reject'){
    await api('users/'+form.dataset.id,{method:'DELETE'});
    await navigate('users');toast('Request rejected');
@@ -1084,7 +1104,7 @@ try{
    await send('users/'+form.dataset.id,{password:b.password},'PATCH');
    await navigate('users');toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){await send('users',b);await navigate('users');toast('Reporter created');}
+ else if(mode==='add-member'){const reporter=await send('users',b);await navigate('users');toast(reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');await navigate('users');toast('Account access updated');}
 }catch(error){
   if(!form.isConnected){toast(error.message);return;}
@@ -1101,7 +1121,9 @@ async function boot(){try{await refresh();}catch{clearAccount();sessionError='Wo
 render();
 if(workspaceMissing || sessionError)return;
 const route=projectRoute?'/'+projectRoute[2]:location.pathname;const linked=new URLSearchParams(location.search).get('issue');
-if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
+if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-reporter')){
+  modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${err}<button class="primary">Verify email</button></form>`);
+}else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
   if(me){await navigate('issues');await openIssue(Number(linked));}
   else{destination='issue-'+linked;auth();}
 }else if(route==='/admin'&&workspaceCode==='uat'&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users');}else if(route==='/login'||(!me&&workspaceCode!=='uat')){auth();}}
