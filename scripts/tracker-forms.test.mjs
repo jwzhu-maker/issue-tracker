@@ -276,18 +276,32 @@ test('every core issue-flow label, placeholder and dynamic phrase is translated'
   }
 });
 
-test('sample issue details translate priority, history, help text and sign-in placeholders',async t=>{
+test('sample issue titles, descriptions and modules are localized across lists and details',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
-  const {action,find,document}=await app(t,'/?workspace=uat',null);
+  const {action,find}=await app(t,'/?workspace=uat',null);
   await action('nav-issues');
-  const lowRow=[...document.querySelectorAll('tbody tr')].find(row=>row.cells[2].textContent.includes('低'));
-  assert.ok(lowRow);
-  await action(lowRow.querySelector('[data-action]').dataset.action);
+  assert.equal(find('[data-action="issue-61"] b').textContent,'移动端结账按钮无响应');
+  assert.doesNotMatch(find('#results').textContent,/Checkout button unresponsive|Date picker overlaps/);
+  await action('issue-56');
+  assert.equal(find('.details h3').textContent,'日期选择器与页脚重叠');
+  assert.equal(find('.body-copy').textContent,'UAT 期间发现了以下问题：日期选择器与页脚重叠。测试 日历 模块时观察到了此问题。');
+  assert.equal(find('.properties > div:nth-child(3) span').textContent,'日历');
   assert.match(find('.detail-tags .pri').textContent,/低优先级/);
   assert.match(find('.history').textContent,/报告了问题/);
   assert.equal(find('.details > .help').textContent,'此问题属于示例工作区。');
   await action('dismiss');await action('new');await action('register');
   assert.equal(find('[name=password]').placeholder,'至少 10 个字符');
+});
+
+test('localizing sample fixtures does not translate user-entered issue content',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>
+    route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
+  assert.equal(find('[data-action="issue-1"] b').textContent,'Save failed');
+  await action('issue-1');
+  assert.equal(find('.details h3').textContent,'Save failed');
+  assert.equal(find('.body-copy').textContent,'Details');
+  assert.equal(find('.properties > div:nth-child(3) span').textContent,'UI');
 });
 
 test('administrator sign-in copy and API errors use the selected language',async t=>{
