@@ -1260,3 +1260,47 @@ test('an issue is deleted by closing it with an automatic comment, offered only 
   const lead=await app(t,'/?issue=1&workspace=mobile',{...tester,id:2,role:'admin'},route=>route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
   assert.ok(lead.find('[data-action="delete-issue"]'));
 });
+
+test('members generate a contextual review once and can reopen its saved history',async t=>{
+  const saved={id:4,author:'Dev',created:Date.now(),context:'Retail launch',snapshot:{total:1},
+    report:{health:'Test <script> text',progress:'Testing started',recommendations:'Verify checkout'}};
+  let generated=false;
+  const {action,find,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route!=='project-reviews')return;
+    if(method==='GET')return {items:generated?[saved]:[],nextBefore:null};
+    assert.deepEqual(JSON.parse(body),{context:saved.context,language:'en'});
+    generated=true;
+    return {review:saved,reused:false};
+  });
+  await action('nav-reviews');
+  assert.match(find('main').textContent,/No reviews yet/);
+  await action('new-review');
+  find('[name=context]').value=saved.context;
+  await submit();
+  assert.match(find('.review-card[open]').textContent,/Verify checkout/);
+  assert.equal(find('.review-body script'),null);
+  await action('nav-overview');await action('nav-reviews');await action('new-review');
+  assert.equal(find('[name=context]').value,saved.context);
+  assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
+});
+
+test('signed-out sample visitors can read, try, reopen and export reviews without using workspace APIs',async t=>{
+  let downloaded;
+  const {action,find,submit,window,calls}=await app(t,'/',null,route=>{
+    if(route==='sample/statistics')return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
+  });
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});
+  await action('nav-reviews');
+  assert.equal(find('main').querySelectorAll('.review-card').length,2);
+  await action('new-review');
+  find('[name=scenario]').value='1';
+  await submit();
+  assert.match(find('.review-card[open]').textContent,/Account access rollout/);
+  await action('nav-overview');await action('nav-reviews');
+  await action('new-review');find('[name=scenario]').value='1';await submit();
+  assert.equal(find('main').querySelectorAll('.review-card').length,3);
+  await action('export-stats');await action('download-csv');
+  assert.ok(downloaded);
+  assert.ok(calls.some(c=>c.route==='sample/statistics'));
+  assert.ok(!calls.some(c=>['project-reviews','statistics','login'].includes(c.route)));
+});
