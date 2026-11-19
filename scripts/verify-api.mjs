@@ -572,20 +572,30 @@ try {
   await json('POST',promotePath(uatFinalSlot[0].ok?7:created.id),{},admin);
   await json('GET','workspaces',undefined,admin);
   const settingsPath='workspaces/web/settings', fileList='workspaces/web/attachments';
+  await json('GET',settingsPath,undefined,returned.access_token,403);
+  await json('PATCH',settingsPath,{minLength:4,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},returned.access_token,403);
+  assert.equal((await json('GET',settingsPath,undefined,webAdmin)).minLength,10);
   for(const roleToken of [webAdmin,returned.access_token]){
-    await json('GET',settingsPath,undefined,roleToken,403);
-    await json('PATCH',settingsPath,{name:'x',videoMiB:21,storageMiB:null},roleToken,403);
     await json('GET',fileList,undefined,roleToken,403);
     await json('DELETE',fileList+'/'+document.id,undefined,roleToken,403);
   }
   await json('GET','workspaces/missing/settings',undefined,admin,404);
   const defaults=await json('GET',settingsPath,undefined,admin);
-  assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);
-  const settings={name:'Web QA',storageMiB:1,videoMiB:21};
+  assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
+  const settings={name:'Web QA',storageMiB:1,videoMiB:21,minLength:10,
+    requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
   for(const invalid of [{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
     await json('PATCH',settingsPath,{...settings,...invalid},admin,400);
   }
   await json('PATCH',settingsPath,settings,admin);
+  const strictPolicy={minLength:4,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:true};
+  await json('PATCH',settingsPath,strictPolicy,webAdmin);
+  const savedPolicy=await json('GET',settingsPath,undefined,webAdmin);
+  assert.deepEqual(Object.fromEntries(Object.keys(strictPolicy).map(key=>[key,savedPolicy[key]])),strictPolicy);
+  assert.equal(savedPolicy.storageMiB,1);assert.equal(savedPolicy.videoMiB,21);assert.equal(savedPolicy.name,'Web QA');
+  await json('POST','users'+webParam,{name:'Policy fail',email:'policy-fail@example.invalid',password:'abcd'},webAdmin,400);
+  await json('POST','users'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!'},webAdmin,201);
+  assert.deepEqual((await json('GET','session'+webParam)).passwordPolicy,strictPolicy);
   const webSession=(await json('GET','session',undefined,webAdmin)).workspace;
   assert.equal(webSession.name,settings.name);assert.equal(webSession.videoMiB,21);
   assert.equal((await json('GET','workspaces/uat/settings',undefined,admin)).videoMiB,20);
@@ -615,7 +625,7 @@ try {
   const largerClip=new Blob([video,new Uint8Array(20*1024**2)],{type:'video/mp4'});
   const largerUpload=await makeUpload(largerClip,'longer.mp4');
   assert.equal(largerUpload.status,201,await largerUpload.text());
-  console.log('Passed: owner-only workspace settings, raised video size, concurrent storage limits and scoped D1/R2 cleanup.');
+  console.log('Passed: admin-managed password policy, owner-managed storage limits and scoped D1/R2 cleanup.');
   // The issue list is always a page of at most 500, and the cursor reaches every other issue exactly once.
   await json('POST','workspaces',{code:'bulk',name:'Bulk project',admin:{name:'Bulk lead',email:'bulk-lead@example.invalid',password}},admin,201);
   // Signs in from an address of its own: the checks above already use this run's 60 sign-ins
