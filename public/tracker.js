@@ -3,7 +3,7 @@ import {assignmentRoleChoices} from './assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
-import {attachmentField, enableAttachments} from './attachments.js';
+import {attachmentField, enableAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
@@ -41,13 +41,25 @@ function workspaceUrl(path, code = workspaceCode) {
 const slug=s=>s.toLowerCase().replaceAll(' ','-'), code=id=>workspaceCode.toUpperCase()+'-'+ String(id).padStart(3,'0');
 const date=(value,options={month:'short',day:'numeric'})=>new Date(value).toLocaleDateString(locale(),options);
 const shortTime=value=>new Date(value).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const builtInAreas=new Set(['General', ...[...projectTemplates.values()].flat()]);
+function workAreaLabel(area,configuredAreas=[]) {
+  if(!builtInAreas.has(area))return area;
+  const label=t(area);
+  // Keep the built-in and custom names distinguishable when their labels coincide.
+  return label!==area&&configuredAreas.includes(label)?area:label;
+}
 function issueText(issue,field) {
+  if(field==='area'){
+    const area=issue.area||'';
+    if(issue.sample===true)return t(area);
+    const label=workAreaLabel(area);
+    return label===area?area:`${label} (${area})`;
+  }
   if(issue.sample!==true||locale()==='en') return issue[field]||'';
   if(field==='title') return t(issue.sample_title)+(issue.sample_platform?' · '+issue.sample_platform:'');
   if(field==='description') return tf('During UAT, {issue}. This was observed while testing the {module} module.',{
     issue:t(issue.sample_title),module:t(issue.area),
   });
-  if(field==='area') return t(issue.area);
   return issue[field]||'';
 }
 function dueBy(issue) {
@@ -69,13 +81,16 @@ let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]}
 let accountEpoch=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
-async function requestApi(path,{isCurrent=()=>true,...options}={}) {
+async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
   const epoch=accountEpoch;
   const jsonBody=options.body && !(options.body instanceof FormData);
-  const response=await fetch(workspaceUrl('/api/v2/'+path),{
-    ...options,
-    headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
-  });
+  const url=workspaceUrl('/api/v2/'+path);
+  const response=uploadForm && options.body.has('files')
+    ? await uploadAttachments(url,options.method,options.body,uploadForm)
+    : await fetch(url,{
+      ...options,
+      headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
+    });
   if(response.status===401 && epoch===accountEpoch && isCurrent() && me && path!=='login'){
     clearAccount();render();auth();
   }
@@ -369,10 +384,11 @@ const inp=(label,name,type='text',attrs='')=>{
   return `<label>${label}<span class="password-input">${input}<button type="button" class="password-toggle" data-action="toggle-password" aria-label="Show ${label.toLowerCase()}" aria-pressed="false">${ic('eye')}</button></span></label>`;
 };
 const passwordHint=policy=>{
-  const length=policy.minLength===10?t('At least 10 characters'):`${policy.minLength}+ ${t('characters')}`;
+  const length=tf('At least {count} characters',{count:policy.minLength});
   const rules=[length,policy.requireUpper&&t('uppercase'),policy.requireLower&&t('lowercase'),policy.requireNumber&&t('number'),policy.requireSymbol&&t('symbol')].filter(Boolean);
   return rules.join(', ');
 };
+const passwordHelp=policy=>esc(tf('Password rules: {rules}',{rules:passwordHint(policy)}));
 const newPasswordAttrs=(policy=passwordPolicy)=>`minlength="${policy.minLength}" maxlength="256" autocomplete="new-password" placeholder="${esc(passwordHint(policy))}"`;
 const err='<p class="form-error" role="alert" hidden></p>';
 const localDateValue=value=>{const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
@@ -404,7 +420,7 @@ function showCreatedApiToken(token){
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">Password rules: ${esc(passwordHint(passwordPolicy))}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${workspaceCode==='uat'?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${workspaceCode==='uat'?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   const all = [{code:'uat',name:'UAT workspace'}, ...projects];
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
@@ -459,20 +475,47 @@ function workAreaForm(project,settings) {
   return `<details class="assignment-settings"><summary>Project type and work areas</summary>
     <form data-form="work-areas" data-project="${esc(project)}" data-revision="${settings.revision}">
       ${projectTypeFields(settings.projectType)}
-      <label>Work areas (one per line)<textarea name="workAreas" rows="6" data-no-i18n>${esc(settings.workAreas.filter(area=>area!=='General').join('\n'))}</textarea></label>
+      <label>Work areas (one per line)<textarea name="workAreas" rows="6" data-no-i18n></textarea></label>
       <p class="help">General and Other are always available.</p>
       ${err}<div class="modal-actions">${action('reset-areas','Use template areas','outline')}<button class="primary">Save work areas</button></div>
     </form></details>`;
 }
 function configureProjectType(form) {
-  let selected=form.elements.typePreset.value;
-  const drafts=new Map(), areas=form.elements.workAreas;
-  form.elements.typePreset.addEventListener('change',()=>{
-    if(areas) drafts.set(selected,areas.value);
-    selected=form.elements.typePreset.value;
-    form.querySelector('[data-custom-type]').hidden=Boolean(selected);
-    form.elements.customType.disabled=Boolean(selected);
-    if(areas) areas.value=drafts.get(selected)??(projectTemplates.get(selected)||[]).join('\n');
+  const preset=form.elements.typePreset;
+  preset.addEventListener('change',()=>{
+    form.querySelector('[data-custom-type]').hidden=Boolean(preset.value);
+    form.elements.customType.disabled=Boolean(preset.value);
+  });
+}
+function configureWorkAreas(form,initialAreas) {
+  configureProjectType(form);
+  const {typePreset,workAreas}=form.elements;
+  const drafts=new Map();
+  let selected=typePreset.value, keysByLabel;
+  function display(areas) {
+    keysByLabel=new Map();
+    workAreas.value=areas.map(area=>{
+      const label=workAreaLabel(area,areas);
+      if(label!==area) keysByLabel.set(label,area);
+      return label;
+    }).join('\n');
+  }
+  display(initialAreas.filter(area=>area!=='General'));
+  typePreset.addEventListener('change',()=>{
+    drafts.set(selected,{text:workAreas.value,keysByLabel});
+    selected=typePreset.value;
+    const draft=drafts.get(selected);
+    if(draft){
+      workAreas.value=draft.text;
+      keysByLabel=draft.keysByLabel;
+    }else display(projectTemplates.get(selected)||[]);
+  });
+  form.querySelector('[data-action="reset-areas"]').addEventListener('click',()=>{
+    display(projectTemplates.get(selected)||[]);
+  });
+  form.addEventListener('formdata',event=>{
+    const lines=workAreas.value.split('\n').map(line=>keysByLabel.get(line.trim())??line);
+    event.formData.set('workAreas',lines.join('\n'));
   });
 }
 function currentDialog(dialog=document.getElementById('modal')){
@@ -535,9 +578,9 @@ function showWorkspaceSettings(project,settings){
       </div>
       <p class="help">Changes apply when a password is created, reset, or changed. Existing passwords continue to work.</p>
     </fieldset>
-    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'',true);
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'project-settings-modal',true);
   const form=root.querySelector('[data-form="work-areas"]');
-  if(form) configureProjectType(form);
+  if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
 }
@@ -587,7 +630,7 @@ function adminAccountForm(operation,id){
     <p>${esc(managingProject)}${account?' · '+esc(account.name):''}</p>
     ${adding?inp('Name','name','text','maxlength="60"')+inp('Email','email','email','maxlength="254"'):''}
     ${operation==='demote'?'<p>This account will lose project administrator access and must sign in again. This frees one slot.</p>':''}
-    ${adding || operation==='password' ? inp('New password','password','password',newPasswordAttrs(managingPasswordPolicy))+`<p class="password-help">Password rules: ${esc(passwordHint(managingPasswordPolicy))}</p>` : ''}
+    ${adding || operation==='password' ? inp('New password','password','password',newPasswordAttrs(managingPasswordPolicy))+`<p class="password-help">${passwordHelp(managingPasswordPolicy)}</p>` : ''}
     ${err}<div class="modal-actions">${action('admins-'+managingProject,'Back','outline')}<button class="primary">${title}</button></div></form>`);
 }
 async function startWorkspaceCreation() {
@@ -668,7 +711,7 @@ async function newIssue(){
     <div><button type="button" class="outline" data-analyze>Suggest work area and priority</button>
       <p class="help" role="status" data-analysis-status></p></div>
     <div class="form-grid">
-      <label>Work area<select name="area">${workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(moduleChoices.includes(area)?t(area):area)}</option>`).join('')}<option value="">Other…</option></select></label>
+      <label>Work area<select name="area">${workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(workAreaLabel(area,workAreas))}</option>`).join('')}<option value="">Other…</option></select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
@@ -737,8 +780,11 @@ function historyEntry(event,files) {
   const message = event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
-  return `<div><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
-    <span><b data-no-i18n>${esc(event.actor)}</b> ${esc(message)}${note}${evidenceCount ? `<small> · ${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : ''}</span><small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small></div>`;
+  const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
+  return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
+    <span class="history-action"><b data-no-i18n>${esc(event.actor)}</b> ${esc(message)}</span>
+    <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
+    ${note}${attachments}</div>`;
 }
 function statusForm(currentStatus) {
   return `<form data-form="update">
@@ -889,11 +935,6 @@ if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved'){await navigate('issues');filter='Resolved';render();return;}
 if(a==='more-issues'){visibleRows+=50;updateResults();return;}
 if(a.startsWith('issue-'))return openIssue(Number(a.slice(6)));
-if(a==='reset-areas'){
-  const fields=trigger.closest('form').elements;
-  fields.workAreas.value=(projectTemplates.get(fields.typePreset.value)||[]).join('\n');
-  return;
-}
 if(a==='workspace-settings'&&isWorkspaceAdmin(me))return workspaceSettings(workspaceCode);
 if(a==='create-workspace'&&owner())return createWorkspaceForm();
 if(owner() && a.startsWith('settings-'))return workspaceSettings(a.slice(9));
@@ -953,7 +994,7 @@ if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
   modal('Reset password',`<form data-form="member-password" data-id="${member.id}">
     <p>${tf('Set a new password for {name} ({email}) in {workspace}.',{name:'<b data-no-i18n>'+esc(member.name)+'</b>',email:esc(member.email),workspace:'<b data-no-i18n>'+esc(displayWorkspaceName())+'</b>'})}</p>
     ${inp('New password','password','password',newPasswordAttrs())}
-    <p class="password-help">Password rules: ${esc(passwordHint(passwordPolicy))}</p>
+    <p class="password-help">${passwordHelp(passwordPolicy)}</p>
     <p class="help">Resetting the password signs this account out of all browsers and API clients.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reset password</button></div></form>`);
   return;
@@ -988,7 +1029,7 @@ if(a==='account-security'&&me){
   modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>
     ${inp('Current password','currentPassword','password','maxlength="256" autocomplete="current-password"')}
     ${inp('New password','password','password',newPasswordAttrs())}
-    <p class="password-help">Password rules: ${esc(passwordHint(passwordPolicy))}</p>
+    <p class="password-help">${passwordHelp(passwordPolicy)}</p>
     <p class="help">Changing your password signs out all browsers and API clients for this workspace account.</p>
     ${err}<button class="primary">Change password</button></form>
     <div class="details">${action('confirm-logout-all','Sign out everywhere','outline')}</div>`);return;
@@ -1078,7 +1119,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
   } catch(error) { feedback.textContent=t(error.message); }
   return;
 }
-if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password',newPasswordAttrs())}<p class="password-help">Password rules: ${esc(passwordHint(passwordPolicy))}</p>${err}<button class="primary">Create account</button></form>`);}
+if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password',newPasswordAttrs())}<p class="password-help">${passwordHelp(passwordPolicy)}</p>${err}<button class="primary">Create account</button></form>`);}
 function placeGraphTooltip(wrap,tooltip,clientX,clientY) {
   const bounds=wrap.getBoundingClientRect(),preferredX=clientX-bounds.left;
   tooltip.style.left=(bounds.width<140?bounds.width/2:Math.min(bounds.width-70,Math.max(70,preferredX)))+'px';
@@ -1308,7 +1349,7 @@ try{
     data.set('area',b.custom_area);
     data.delete('custom_area');
   }
-  const issue = normalizeIssue(await api('issues', {method:'POST', body:data}));
+  const issue = normalizeIssue(await api('issues', {method:'POST', body:data, uploadForm:form}));
   issues.unshift(issue);
   events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
   await navigate('issues');
@@ -1323,7 +1364,7 @@ try{
   let updated;
   if (data.has('files')) {
     data.set('version', String(detail.version));
-    updated=await api('issues/'+detail.id,{method:'PATCH',body:data});
+    updated=await api('issues/'+detail.id,{method:'PATCH',body:data,uploadForm:form});
   } else updated=await send('issues/'+detail.id, update, 'PATCH');
   await applyIssueChange(updated);detail=null;render();toast('Status saved');
  }

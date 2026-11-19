@@ -401,6 +401,56 @@ for (const [code, values] of Object.entries(freeWorkspaceTranslations)) {
   Object.assign(dictionaries[code],Object.fromEntries(freeWorkspaceKeys.map((key,index)=>[key,values[index]])));
 }
 
+const uploadKeys = ["Uploading attachments…", "Saving ticket…", "Upload interrupted. Check your connection and try again."];
+const uploadTranslations = {
+  'zh-CN': ["正在上传附件…", "正在保存工单…", "上传中断。请检查网络连接后重试。"],
+  'zh-TW': ["正在上傳附件…", "正在儲存工單…", "上傳中斷。請檢查網路連線後再試一次。"],
+  'de': ["Anhänge werden hochgeladen…", "Ticket wird gespeichert…", "Der Upload wurde unterbrochen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut."],
+  'fr': ["Envoi des pièces jointes…", "Enregistrement du ticket…", "L’envoi a été interrompu. Vérifiez votre connexion et réessayez."],
+  'es': ["Subiendo archivos adjuntos…", "Guardando el ticket…", "La carga se ha interrumpido. Comprueba tu conexión e inténtalo de nuevo."],
+  'ms': ["Sedang memuat naik lampiran…", "Sedang menyimpan tiket…", "Muat naik terganggu. Semak sambungan anda dan cuba lagi."],
+  'ja': ["添付ファイルをアップロード中…", "チケットを保存中…", "アップロードが中断されました。接続を確認してもう一度お試しください。"],
+  'ko': ["첨부 파일 업로드 중…", "티켓 저장 중…", "업로드가 중단되었습니다. 연결을 확인하고 다시 시도하세요."],
+  'pt': ["Enviando anexos…", "Salvando o ticket…", "O envio foi interrompido. Verifique sua conexão e tente novamente."],
+  'ar': ["جارٍ رفع المرفقات…", "جارٍ حفظ التذكرة…", "توقف الرفع. تحقّق من اتصالك وحاول مجددًا."],
+  'hi': ["अटैचमेंट अपलोड हो रहे हैं…", "टिकट सहेजा जा रहा है…", "अपलोड रुक गया। अपना कनेक्शन जाँचें और फिर कोशिश करें।"],
+};
+for (const [code, values] of Object.entries(uploadTranslations)) {
+  Object.assign(dictionaries[code],Object.fromEntries(uploadKeys.map((key,index)=>[key,values[index]])));
+}
+
+const passwordRuleKeys = [
+  "Password rules",
+  "Minimum password length",
+  "Require an uppercase letter",
+  "Require a lowercase letter",
+  "Require a number",
+  "Require a symbol",
+  "Changes apply when a password is created, reset, or changed. Existing passwords continue to work.",
+  "Password rules: {rules}",
+  "At least {count} characters",
+  "uppercase",
+  "lowercase",
+  "number",
+  "symbol"
+];
+const passwordRuleTranslations = {
+  'zh-CN':["密码规则","密码最小长度","必须包含大写字母","必须包含小写字母","必须包含数字","必须包含符号","新规则在创建、重置或更改密码时生效。现有密码仍可使用。","密码规则：{rules}","至少 {count} 个字符","大写字母","小写字母","数字","符号"],
+  'zh-TW':["密碼規則","密碼最短長度","必須包含大寫字母","必須包含小寫字母","必須包含數字","必須包含符號","新規則會在建立、重設或變更密碼時生效。現有密碼仍可使用。","密碼規則：{rules}","至少 {count} 個字元","大寫字母","小寫字母","數字","符號"],
+  'de':["Passwortregeln","Mindestlänge des Passworts","Großbuchstaben verlangen","Kleinbuchstaben verlangen","Ziffer verlangen","Sonderzeichen verlangen","Änderungen gelten beim Erstellen, Zurücksetzen oder Ändern eines Passworts. Bestehende Passwörter bleiben gültig.","Passwortregeln: {rules}","Mindestens {count} Zeichen","Großbuchstabe","Kleinbuchstabe","Ziffer","Sonderzeichen"],
+  'fr':["Règles de mot de passe","Longueur minimale du mot de passe","Exiger une majuscule","Exiger une minuscule","Exiger un chiffre","Exiger un caractère spécial","Les changements s’appliquent lors de la création, de la réinitialisation ou de la modification d’un mot de passe. Les mots de passe existants restent valides.","Règles de mot de passe : {rules}","Au moins {count} caractères","majuscule","minuscule","chiffre","caractère spécial"],
+  'es':["Reglas de contraseña","Longitud mínima de la contraseña","Exigir una letra mayúscula","Exigir una letra minúscula","Exigir un número","Exigir un símbolo","Los cambios se aplican al crear, restablecer o cambiar una contraseña. Las contraseñas existentes siguen siendo válidas.","Reglas de contraseña: {rules}","Al menos {count} caracteres","mayúscula","minúscula","número","símbolo"],
+  'ms':["Peraturan kata laluan","Panjang minimum kata laluan","Wajibkan huruf besar","Wajibkan huruf kecil","Wajibkan nombor","Wajibkan simbol","Perubahan berkuat kuasa apabila kata laluan dicipta, ditetapkan semula atau ditukar. Kata laluan sedia ada masih boleh digunakan.","Peraturan kata laluan: {rules}","Sekurang-kurangnya {count} aksara","huruf besar","huruf kecil","nombor","simbol"],
+  'ja':["パスワードのルール","パスワードの最小文字数","英大文字を必須にする","英小文字を必須にする","数字を必須にする","記号を必須にする","変更はパスワードの作成、再設定、変更時に適用されます。既存のパスワードは引き続き使用できます。","パスワードのルール：{rules}","{count} 文字以上","英大文字","英小文字","数字","記号"],
+  'ko':["비밀번호 규칙","비밀번호 최소 길이","영문 대문자 필수","영문 소문자 필수","숫자 필수","기호 필수","변경 사항은 비밀번호를 만들거나 재설정하거나 변경할 때 적용됩니다. 기존 비밀번호는 계속 사용할 수 있습니다.","비밀번호 규칙: {rules}","최소 {count}자","영문 대문자","영문 소문자","숫자","기호"],
+  'pt':["Regras de senha","Comprimento mínimo da senha","Exigir uma letra maiúscula","Exigir uma letra minúscula","Exigir um número","Exigir um símbolo","As alterações se aplicam ao criar, redefinir ou alterar uma senha. As senhas existentes continuam válidas.","Regras de senha: {rules}","Pelo menos {count} caracteres","maiúscula","minúscula","número","símbolo"],
+  'ar':["قواعد كلمة المرور","الحد الأدنى لطول كلمة المرور","اشتراط حرف كبير","اشتراط حرف صغير","اشتراط رقم","اشتراط رمز","تُطبَّق التغييرات عند إنشاء كلمة مرور أو إعادة تعيينها أو تغييرها. وتظل كلمات المرور الحالية صالحة.","قواعد كلمة المرور: {rules}","{count} أحرف على الأقل","حرف كبير","حرف صغير","رقم","رمز"],
+  'hi':["पासवर्ड के नियम","पासवर्ड की न्यूनतम लंबाई","अंग्रेज़ी का एक बड़ा अक्षर अनिवार्य करें","अंग्रेज़ी का एक छोटा अक्षर अनिवार्य करें","एक अंक अनिवार्य करें","एक विशेष चिह्न अनिवार्य करें","बदले हुए नियम पासवर्ड बनाने, रीसेट करने या बदलने पर लागू होते हैं। मौजूदा पासवर्ड काम करते रहेंगे।","पासवर्ड के नियम: {rules}","कम से कम {count} वर्ण","बड़ा अक्षर","छोटा अक्षर","अंक","विशेष चिह्न"],
+};
+for (const [code, values] of Object.entries(passwordRuleTranslations)) {
+  Object.assign(dictionaries[code],Object.fromEntries(passwordRuleKeys.map((key,index)=>[key,values[index]])));
+}
+
 const reporterVerificationKeys = [
   "Email verification",
   "Require email verification for new reporters",
@@ -499,6 +549,24 @@ const assignmentTranslations = {
 };
 for (const [code, values] of Object.entries(assignmentTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(assignmentKeys.map((key,index)=>[key,values[index]])));
+}
+
+const workAreaKeys = ["Site preparation","Structural work","Electrical","Plumbing","Inspections","Fit-out","Inventory","Point of sale","Staffing","Signage","Registration","Banking","Legal","Hiring","Office setup","Facility layout","Utilities","Equipment installation","Safety","Commissioning","Venue","Program","Catering","Audio and lighting","Repairs","Cleaning","HVAC","Access control","Preventive maintenance","Receiving","Warehousing","Packing","Dispatch","Delivery"];
+const workAreaTranslations = {
+  'zh-CN':["场地准备","结构工程","电气工程","给排水工程","检查验收","装修","库存","收银","人员配置","标识标牌","登记","银行事务","法务","招聘","办公室筹备","厂区布局","公用设施","设备安装","安全","调试投产","场地","活动流程","餐饮","音响和灯光","维修","清洁","暖通空调","门禁管理","预防性维护","收货","仓储","包装","发货","配送"],
+  'zh-TW':["場地準備","結構工程","電氣工程","給排水工程","檢查驗收","裝修","庫存","收銀","人力配置","標示牌","登記","銀行業務","法務","招募","辦公室籌備","廠區配置","公用設施","設備安裝","安全","試運轉","場地","活動流程","餐飲","音響與燈光","維修","清潔","暖通空調","門禁管理","預防性維護","收貨","倉儲","包裝","出貨","配送"],
+  'de':["Baustellenvorbereitung","Rohbau","Elektroinstallation","Sanitärinstallation","Bauabnahmen","Innenausbau","Warenbestand","Kasse","Personalplanung","Beschilderung","Registrierung","Bankgeschäfte","Rechtsfragen","Personalbeschaffung","Büroeinrichtung","Anlagenlayout","Versorgungsanlagen","Geräteinstallation","Sicherheit","Inbetriebnahme","Veranstaltungsort","Programm","Verpflegung","Ton und Beleuchtung","Reparaturen","Reinigung","Heizung, Lüftung und Klimatechnik","Zutrittskontrolle","Vorbeugende Wartung","Wareneingang","Lagerhaltung","Verpackung","Versand","Zustellung"],
+  'fr':["Préparation du chantier","Gros œuvre","Électricité","Plomberie","Inspections","Aménagement intérieur","Stocks","Point de vente","Gestion des effectifs","Signalétique","Inscription","Opérations bancaires","Affaires juridiques","Recrutement","Installation des bureaux","Agencement du site","Réseaux de distribution","Installation des équipements","Sécurité","Mise en service","Lieu de l’événement","Programme","Restauration","Sonorisation et éclairage","Réparations","Nettoyage","Chauffage, ventilation et climatisation","Contrôle d’accès","Maintenance préventive","Réception des marchandises","Entreposage","Emballage","Expédition","Livraison"],
+  'es':["Preparación del terreno","Obra estructural","Instalación eléctrica","Fontanería","Inspecciones","Acondicionamiento del local","Inventario","Punto de venta","Dotación de personal","Señalización","Registro","Gestiones bancarias","Asuntos legales","Contratación","Instalación de la oficina","Distribución de la planta","Servicios básicos","Instalación de equipos","Seguridad","Puesta en marcha","Sede del evento","Programa","Servicio de comidas","Sonido e iluminación","Reparaciones","Limpieza","Climatización y ventilación","Control de acceso","Mantenimiento preventivo","Recepción de mercancías","Almacenamiento","Embalaje","Despacho","Entrega"],
+  'ms':["Penyediaan tapak","Kerja struktur","Kerja elektrik","Kerja paip","Pemeriksaan","Kelengkapan dalaman","Inventori","Tempat jualan","Penempatan kakitangan","Papan tanda","Pendaftaran","Perbankan","Hal ehwal undang-undang","Pengambilan pekerja","Penyediaan pejabat","Susun atur kemudahan","Utiliti","Pemasangan peralatan","Keselamatan","Pentauliahan","Lokasi acara","Atur cara","Katering","Audio dan pencahayaan","Pembaikan","Pembersihan","Pemanasan, pengudaraan dan penyaman udara","Kawalan akses","Penyelenggaraan pencegahan","Penerimaan barang","Pergudangan","Pembungkusan","Penghantaran keluar","Penyerahan barang"],
+  'ja':["敷地整備","躯体工事","電気工事","給排水工事","検査","内装工事","在庫管理","販売時点管理","人員配置","看板・案内表示","登録","銀行手続き","法務","採用","オフィスの準備","施設レイアウト","用役設備","設備の設置","安全管理","試運転","会場","プログラム","飲食の手配","音響・照明","修繕","清掃","空調・換気","入退室管理","予防保全","入荷","保管","梱包","出荷","配送"],
+  'ko':["부지 준비","골조 공사","전기 공사","배관 공사","검사","실내 공사","재고 관리","판매 시점 관리","인력 배치","안내 표지","등록","은행 업무","법무","채용","사무실 준비","시설 배치","기반 설비","장비 설치","안전","시운전","행사장","행사 프로그램","식음료 제공","음향 및 조명","수리","청소","냉난방 및 환기","출입 통제","예방 정비","입고","보관","포장","출고","배송"],
+  'pt':["Preparação do terreno","Obras estruturais","Instalações elétricas","Instalações hidráulicas","Inspeções","Acabamento da loja","Estoque","Ponto de venda","Alocação de pessoal","Sinalização","Registro","Serviços bancários","Assuntos jurídicos","Contratação","Montagem do escritório","Layout das instalações","Serviços de utilidade pública","Instalação de equipamentos","Segurança","Comissionamento","Local do evento","Programação","Serviço de alimentação","Som e iluminação","Reparos","Limpeza","Aquecimento, ventilação e ar-condicionado","Controle de acesso","Manutenção preventiva","Recebimento","Armazenagem","Embalagem","Expedição","Entrega"],
+  'ar':["تجهيز الموقع","الأعمال الإنشائية","الأعمال الكهربائية","أعمال السباكة","أعمال التفتيش","التجهيز الداخلي","المخزون","نقطة البيع","توزيع الموظفين","اللافتات","التسجيل","المعاملات المصرفية","الشؤون القانونية","التوظيف","تجهيز المكتب","تخطيط المنشأة","المرافق الخدمية","تركيب المعدات","السلامة","التشغيل التجريبي","مكان الفعالية","برنامج الفعالية","خدمات الطعام","الصوت والإضاءة","الإصلاحات","التنظيف","التدفئة والتهوية والتكييف","التحكم في الدخول","الصيانة الوقائية","استلام البضائع","التخزين","التعبئة والتغليف","إرسال الشحنات","التسليم"],
+  'hi':["निर्माण स्थल की तैयारी","संरचनात्मक कार्य","बिजली का काम","प्लंबिंग","निरीक्षण","आंतरिक सज्जा","मालसूची","बिक्री केंद्र","कर्मचारी तैनाती","संकेत-पट्ट","पंजीकरण","बैंकिंग","कानूनी कार्य","भर्ती","कार्यालय की स्थापना","संयंत्र का विन्यास","बुनियादी सेवाएँ","उपकरण स्थापना","सुरक्षा","परीक्षण और चालू करना","आयोजन स्थल","कार्यक्रम की रूपरेखा","खानपान","ध्वनि और प्रकाश व्यवस्था","मरम्मत","सफाई","तापन, वेंटिलेशन और वातानुकूलन","प्रवेश नियंत्रण","निवारक रखरखाव","माल की प्राप्ति","भंडारण","पैकिंग","माल की रवानगी","वितरण"],
+};
+for (const [code, values] of Object.entries(workAreaTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(workAreaKeys.map((key,index)=>[key,values[index]])));
 }
 
 const projectAreaKeys = ["Project type","Custom project type","Project type and work areas","Work areas (one per line)","General and Other are always available.","Use template areas","Save work areas","Work areas saved","Sign-in link","Work area","Custom work area","Suggest work area and priority","Work area and priority updated.","Software engineering","Construction","Store opening","Company setup","Factory setup","Event planning","Facilities maintenance","Logistics and distribution","Your team sees this name in the tracker.","The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens."];
@@ -1124,7 +1192,7 @@ for(const [code,values] of Object.entries(adminLoadTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(adminLoadKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+export const requiredTranslationKeys = [...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

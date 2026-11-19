@@ -13,6 +13,10 @@ export function attachmentField(videoMiB = defaultVideoMiB) { return `<fieldset 
   <p class="attachment-error" role="alert"></p>
   <ul aria-label="${t('Selected attachments')}" class="attachment-list"></ul>
   <span class="attachment-count" role="status"></span>
+  <div class="upload-progress" hidden>
+    <div class="upload-caption"><span role="status"></span><span data-percent aria-hidden="true"></span></div>
+    <progress max="100" aria-label="${t('Uploading attachments…')}"></progress>
+  </div>
 </fieldset>`; }
 
 export function selectionError(files, videoMiB = defaultVideoMiB) {
@@ -61,7 +65,7 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
   }
 
   function addFiles(incoming) {
-    if (!incoming.length) return;
+    if (picker.disabled || !incoming.length) return;
     const next = [...files, ...incoming];
     const problem = selectionError(next, videoMiB);
     error.textContent = problem ? tf('No files added. {problem}', {problem}) : '';
@@ -94,4 +98,45 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
     if (!zone.closest('[hidden]')) for (const file of files) event.formData.append('files', file);
   });
   onChange(0);
+}
+
+// XMLHttpRequest exposes byte progress for the complete multipart request.
+export async function uploadAttachments(url, method, body, form) {
+  const panel = form.querySelector('.upload-progress');
+  const bar = panel.querySelector('progress');
+  const status = panel.querySelector('[role="status"]');
+  const percent = panel.querySelector('[data-percent]');
+  const controls = [...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled,button:enabled')];
+  const uploading = t('Uploading attachments…');
+  panel.hidden = false;
+  status.textContent = uploading;
+  bar.setAttribute('aria-label', uploading);
+  bar.removeAttribute('value');
+  percent.textContent = '';
+  form.querySelector('.form-error').hidden = true;
+  for (const control of controls) control.disabled = true;
+  try {
+    return await new Promise((resolve, reject) => {
+      const xhr = new window.XMLHttpRequest();
+      xhr.upload.onprogress = event => {
+        if (!event.lengthComputable || !event.total) return;
+        bar.value = Math.floor(100 * event.loaded / event.total);
+        percent.textContent = bar.value + '%';
+      };
+      xhr.upload.onload = () => {
+        const saving = t('Saving ticket…');
+        status.textContent = saving;
+        bar.setAttribute('aria-label', saving);
+        bar.removeAttribute('value');
+        percent.textContent = '';
+      };
+      xhr.onload = () => resolve(new Response(xhr.responseText || null, {status:xhr.status}));
+      xhr.onerror = xhr.onabort = () => reject(new Error('Upload interrupted. Check your connection and try again.'));
+      xhr.open(method, url);
+      xhr.send(body);
+    });
+  } finally {
+    panel.hidden = true;
+    for (const control of controls) control.disabled = false;
+  }
 }
