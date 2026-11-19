@@ -3,7 +3,7 @@ import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {moduleChoices, priorities} from '../public/issue-options.js';
 import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
-import {generateReview, readReviews} from './project-reviews.mjs';
+import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {statisticsDownload} from './statistics-export.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
@@ -638,6 +638,11 @@ async function handle(req,env) {
       ...usage.results[0]
     });
   }
+  if (p==='/api/project-reviews/daily' && method==='GET') {
+    const day=url.searchParams.get('day')??new Date(now).toISOString().slice(0,10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day+'T00:00:00Z'))) fail(400,'Invalid review date.');
+    return json(await dailyReview(sql,scope,day,now));
+  }
   if (p==='/api/project-reviews' && method==='GET') {
     const before=url.searchParams.has('before') ? Number(url.searchParams.get('before')) : null;
     if (before!==null && (!Number.isSafeInteger(before)||before<1)) fail(400,'Invalid review cursor.');
@@ -650,8 +655,8 @@ async function handle(req,env) {
     const language=b.language||user.locale||'en';
     if (!locales.includes(language)) fail(400,'Choose a supported display language.');
     const result=await generateReview({sql,db,workspace:scope,user,key:env.OPENAI_API_KEY,
-      context,language,now,digest,limit,fail});
-    return json(result,result.reused?200:201);
+      context,language,now,limit,fail});
+    return json(result,result.pending?202:result.reused?200:201);
   }
   if(p==='/api/statistics'&&method==='GET'){
     admin();

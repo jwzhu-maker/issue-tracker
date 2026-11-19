@@ -1266,6 +1266,7 @@ test('members generate a contextual review once and can reopen its saved history
     report:{health:'Test <script> text',progress:'Testing started',recommendations:'Verify checkout'}};
   let generated=false;
   const {action,find,submit,calls}=await app(t,'/?workspace=mobile',{...tester,locale:'zh-CN'},(route,method,body)=>{
+    if(route==='project-reviews/daily')return {review:generated?saved:null,pending:false};
     if(route!=='project-reviews')return;
     if(method==='GET')return {items:generated?[saved]:[],nextBefore:null};
     assert.deepEqual(JSON.parse(body),{context:saved.context,language:'zh-CN'});
@@ -1284,7 +1285,8 @@ test('members generate a contextual review once and can reopen its saved history
   assert.match(find('.review-card[open]').textContent,/Verify checkout/);
   assert.equal(find('.review-body script'),null);
   await action('nav-overview');await action('nav-reviews');await action('new-review');
-  assert.equal(find('[name=context]').value,saved.context);
+  assert.equal(find('dialog').open,false);
+  assert.match(find('.review-card[open]').textContent,/Verify checkout/);
   assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
 });
 
@@ -1305,10 +1307,30 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
   await submit();
   assert.match(find('.review-card[open]').textContent,/Account access rollout/);
   await action('nav-overview');await action('nav-reviews');
-  await action('new-review');find('[name=scenario]').value='1';await submit();
+  await action('new-review');
+  assert.equal(find('dialog').open,false);
+  assert.match(find('.review-card[open]').textContent,/Account access rollout/);
   assert.equal(find('main').querySelectorAll('.review-card').length,3);
   await action('export-stats');await action('download-csv');
   assert.ok(downloaded);
   assert.ok(calls.some(c=>c.route==='sample/statistics'));
   assert.ok(!calls.some(c=>['project-reviews','statistics','login'].includes(c.route)));
+});
+
+test('a member sees a teammate’s completed review when generation finishes',async t=>{
+  const saved={id:9,author:'Teammate',created:Date.now(),context:'',snapshot:{total:1},
+    report:{health:'On track',progress:'Testing',recommendations:'Retest checkout'}};
+  let pending=true;
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='project-reviews')return {items:[],nextBefore:null};
+    if(route==='project-reviews/daily')return {day:'2026-11-19',pending,review:pending?null:saved};
+  });
+  await action('nav-reviews');
+  t.mock.timers.enable({apis:['setTimeout']});
+  await action('new-review');
+  assert.ok(find('[data-pending-review]'));
+  pending=false;
+  t.mock.timers.tick(2000);await settle();
+  assert.match(find('.review-card[open]').textContent,/Teammate/);
+  assert.equal(calls.filter(c=>c.method==='POST').length,0);
 });

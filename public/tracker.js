@@ -161,6 +161,27 @@ const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase
 const workspaceCardElement=!me&&workspaceCode!=='uat'?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
 root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Workspace settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='reviews'?reviewsView():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');}
+function openReview(review, message) {
+  reviews=[review,...reviews.filter(r=>r.id!==review.id)].sort((a,b)=>b.id-a.id);
+  expandedReview=review.id;
+  render();toast(message);
+}
+function waitForDailyReview(day) {
+  modal('AI project reviews',`<p class="details" data-pending-review role="status">A teammate is generating the review. It will open here when ready.</p>`);
+  const status=document.querySelector('[data-pending-review]');
+  const visible=()=>status.isConnected && status.closest('dialog').open;
+  async function poll() {
+    if(!visible()) return;
+    try {
+      const state=await api('project-reviews/daily?day='+encodeURIComponent(day));
+      if(!visible()) return;
+      if(state.review) openReview(state.review,'Opened the saved daily review.');
+      else if(state.pending) setTimeout(poll,2000);
+      else status.textContent=t('The review could not be completed. Please try again.');
+    } catch(error) {if(visible()) status.textContent=t(error.message);}
+  }
+  setTimeout(poll,2000);
+}
 function reviewsView() {
   const cards=reviews.map(review=>{
     const when=new Date(review.created);
@@ -666,6 +687,8 @@ if(a==='triage' && detail && isWorkspaceAdmin(me)){
 }
 if(a==='retry')return boot();
 if(a==='new-review' && publicSample()){
+  loadSampleReviews();
+  if(demoAttempts.length) {openReview(reviews[0],'Opened the saved daily review.');return;}
   modal('Generate sample review',`<form data-form="sample-review">
     <label>Project scenario<select name="scenario">${sampleScenarios.map((s,i)=>`<option value="${i}">${esc(s.context)}</option>`).join('')}</select></label>
     <p class="help">This demo uses example recommendations and fictional issues. It does not call the AI service.</p>
@@ -673,9 +696,13 @@ if(a==='new-review' && publicSample()){
   return;
 }
 if(a==='new-review' && me){
+  const today=await api('project-reviews/daily');
+  if(today.review) {openReview(today.review,'Opened the saved daily review.');return;}
+  if(today.pending) {waitForDailyReview(today.day);return;}
   modal('Generate project review',`<form data-form="project-review">
     <label>Project context (optional)<textarea name="context" rows="3" maxlength="800" placeholder="Industry, project type, current milestone or review focus">${esc(reviews[0]?.context||'')}</textarea></label>
-    <p class="help">The AI uses this context, issue counts, priority issue titles and the previous review. Workspace members can read the saved result.</p>
+    <p class="help">The AI uses this context, issue counts, priority issue titles and the previous review.</p>
+    <p class="help">One review per project per UTC day. Everyone in the project sees the same review.</p>
     ${err}<p class="help" role="status" data-review-status></p><div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Generate review</button></div></form>`);
   return;
 }
@@ -792,12 +819,11 @@ try{
  if(mode==='sample-review' && publicSample()){
    const now=Date.now(), scenario=Number(b.scenario);
    demoAttempts=sampleAttempts(demoAttempts,now);
-   const existing=demoAttempts.find(([index])=>index===scenario);
+   const existing=demoAttempts.length>0;
    if(!existing)demoAttempts.push([scenario,now]);
    try {window.sessionStorage.setItem('sample-project-reviews',JSON.stringify(demoAttempts));} catch { /* Keep the in-memory log. */ }
    loadSampleReviews();
-   expandedReview=reviews.find(r=>r.context===sampleScenarios[scenario].context).id;
-   render();toast(existing?'Opened the saved review for this snapshot.':'Sample review saved.');
+   openReview(reviews[0],existing?'Opened the saved daily review.':'Sample review saved.');
  }else if(mode==='project-review'){
    const feedback=form.querySelector('[data-review-status]');
    feedback.textContent=t('Reviewing project issues…');
@@ -805,9 +831,8 @@ try{
    let result;
    try {result=await send('project-reviews',{context:b.context.trim(),language:locale()});}
    finally {feedback.textContent='';}
-   reviews=[result.review,...reviews.filter(r=>r.id!==result.review.id)].sort((a,b)=>b.id-a.id);
-   expandedReview=result.review.id;
-   render();toast(result.reused?'Opened the saved review for this snapshot.':'Project review saved.');
+   if(result.pending) waitForDailyReview(result.day);
+   else openReview(result.review,result.reused?'Opened the saved daily review.':'Project review saved.');
  }else if(mode==='free-signup'){
    await send('workspace-signup',b);
    freeWorkspaceForm(true,b.code);
