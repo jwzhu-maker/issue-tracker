@@ -446,7 +446,29 @@ for (const [code, values] of Object.entries(issueDeletionTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(issueDeletionKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const projectReportKeys = [
+  'Project deadline (UTC, optional)',
+  'Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.',
+  'Include AI comments using project statistics sent to OpenAI',
+];
+const projectReportTranslations = {
+  'zh-CN':['项目截止日期（UTC，可选）','包括项目时长、每日平均数、已修复及已关闭的问题数，以及能否按期完成的预测。','使用发送至 OpenAI 的项目统计数据生成 AI 评语'],
+  'zh-TW':['專案截止日期（UTC，選填）','包含專案時長、每日平均數、已修復及已關閉的問題數，以及能否如期完成的預測。','使用傳送至 OpenAI 的專案統計資料產生 AI 評語'],
+  de:['Projektfrist (UTC, optional)','Enthält Projektdauer, Tagesdurchschnitte, behobene und geschlossene Vorgänge sowie eine Terminprognose.','KI-Kommentare anhand von an OpenAI gesendeten Projektstatistiken einbeziehen'],
+  fr:['Échéance du projet (UTC, facultative)','Inclut la durée du projet, les moyennes quotidiennes, les totaux des tickets corrigés et clos et une prévision pour l’échéance.','Inclure des commentaires IA à partir des statistiques du projet envoyées à OpenAI'],
+  es:['Fecha límite del proyecto (UTC, opcional)','Incluye la duración del proyecto, los promedios diarios, los totales de incidencias corregidas y cerradas y una previsión de cumplimiento del plazo.','Incluir comentarios de IA a partir de las estadísticas del proyecto enviadas a OpenAI'],
+  ms:['Tarikh akhir projek (UTC, pilihan)','Termasuk tempoh projek, purata harian, jumlah isu dibaiki dan ditutup serta ramalan pencapaian tarikh akhir.','Sertakan ulasan AI menggunakan statistik projek yang dihantar ke OpenAI'],
+  ja:['プロジェクトの期限（UTC、任意）','プロジェクト期間、1日あたりの平均、修正済み・終了した課題数、期限に間に合うかの予測を含みます。','プロジェクト統計を OpenAI に送信して AI のコメントを含める'],
+  ko:['프로젝트 마감일(UTC, 선택 사항)','프로젝트 기간, 일평균, 수정 및 종료된 이슈 수, 마감일 달성 전망을 포함합니다.','프로젝트 통계를 OpenAI에 전송하여 AI 의견 포함'],
+  pt:['Prazo do projeto (UTC, opcional)','Inclui a duração do projeto, as médias diárias, os totais de problemas corrigidos e encerrados e uma previsão de cumprimento do prazo.','Incluir comentários de IA com base nas estatísticas do projeto enviadas à OpenAI'],
+  ar:['الموعد النهائي للمشروع (UTC، اختياري)','يتضمن مدة المشروع والمعدلات اليومية وعدد المشكلات التي تم إصلاحها وإغلاقها وتوقع الالتزام بالموعد النهائي.','تضمين تعليقات الذكاء الاصطناعي باستخدام إحصاءات المشروع المرسلة إلى OpenAI'],
+  hi:['प्रोजेक्ट की समय सीमा (UTC, वैकल्पिक)','इसमें प्रोजेक्ट की अवधि, दैनिक औसत, ठीक किए गए और बंद किए गए मुद्दों की संख्या और समय सीमा का अनुमान शामिल है।','OpenAI को भेजे गए प्रोजेक्ट आँकड़ों के आधार पर AI की टिप्पणियाँ शामिल करें'],
+};
+for (const [code, values] of Object.entries(projectReportTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(projectReportKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
