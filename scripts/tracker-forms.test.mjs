@@ -325,6 +325,86 @@ test('the built-in UAT workspace and Site management controls use the selected l
     ['कार्यस्थान सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
 });
 
+test('User management, storage and password reset render fully localized copy',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
+  const ownerUser={...tester,id:1,name:'William',workspace:'uat',role:'admin'};
+  const people=[ownerUser,{id:2,name:'Luyan',email:'luyan@example.invalid',role:'project-admin'},
+    {id:3,name:'Nila',email:'nila@example.invalid',role:'reporter'}];
+  const usage={measuredAt:'2026-11-19T10:13:44Z',databaseBytes:1310,imageBytes:2703,videoBytes:0,
+    otherBytes:0,imageCount:1,videoCount:0,otherCount:0};
+  const {action,find,document}=await app(t,'/?workspace=uat',ownerUser,route=>{
+    if(route==='users')return people;
+    if(route==='admin/storage')return usage;
+  });
+  await action('nav-users');
+  assert.match(find('.page-heading p').textContent,/UAT परीक्षण कार्यस्थान/);
+  assert.match(find('.page-heading p').textContent,/पहुँच स्वीकृत करें/);
+  assert.deepEqual([...document.querySelectorAll('.page-heading .actions button')].map(button=>button.textContent.trim()),
+    ['आँकड़े निर्यात करें','रिपोर्टरों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
+  assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
+  assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
+    ['नाम','ईमेल','भूमिका','पहुँच','कार्रवाइयाँ']);
+  assert.match(find('.member-list').textContent,/प्रोजेक्ट व्यवस्थापक/);
+  assert.match(find('.member-list').textContent,/साइट स्वामी/);
+  assert.doesNotMatch(find('.member-list').textContent,/\b(?:Active|Reset password|Return to reporter)\b/);
+  assert.match(find('.storage').textContent,/संग्रहण सारांश/);
+  assert.match(find('.storage').textContent,/डेटाबेस/);
+  assert.match(find('.storage').textContent,/स्क्रीनशॉट और चित्र/);
+  assert.match(find('.storage').textContent,/मासिक होस्टिंग अनुमान/);
+  assert.match(find('#storage-estimate').textContent,/क्रेडिट\/माह/);
+  assert.doesNotMatch(find('.storage').textContent,/Storage summary|Refresh usage|Estimated workspace row data|Other files/);
+
+  await action('member-password-3');
+  assert.equal(find('#dialog-title').textContent,'पासवर्ड रीसेट करें');
+  assert.match(find('dialog').textContent,/UAT परीक्षण कार्यस्थान.*Nila/);
+  assert.match(find('dialog').textContent,/सभी ब्राउज़र और API क्लाइंट से साइन आउट/);
+  assert.equal(find('dialog button.primary').textContent,'पासवर्ड रीसेट करें');
+});
+
+test('API documentation descriptions are localized while endpoints stay unchanged',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['ja']}));
+  const {action,find}=await app(t,'/?workspace=uat',{...tester,workspace:'uat'});
+  await action('nav-api');
+  assert.equal(find('.page-heading p').textContent,'AI アシスタントまたは開発ツールを課題トラッカーに接続します。');
+  assert.match(find('.docs').textContent,/UATワークスペースで承認済みの報告者アカウント/);
+  assert.match(find('.docs').textContent,/未対応のチケットを一覧表示します/);
+  assert.match(find('.docs').textContent,/コーディングエージェントにはソフトウェアリポジトリ/);
+  assert.match(find('.docs').textContent,/GET \/api\/issues\?status=Open/);
+  assert.doesNotMatch(find('.docs').textContent,/List open tickets|Retrieve the description|Revoke the current token/);
+});
+
+test('account security and workspace switching localize every label and explanation',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['ja']}));
+  const {action,find}=await app(t,'/?workspace=uat',{...tester,workspace:'uat'});
+  await action('account-security');
+  assert.equal(find('#dialog-title').textContent,'アカウントのセキュリティ');
+  assert.match(find('dialog').textContent,/UATワークスペース/);
+  assert.equal(find('[name=currentPassword]').closest('label').childNodes[0].textContent,'現在のパスワード');
+  assert.equal(find('[name=password]').closest('label').childNodes[0].textContent,'新しいパスワード');
+  assert.match(find('dialog .help').textContent,/すべてのブラウザと API クライアントからサインアウト/);
+  assert.equal(find('dialog button.primary').textContent,'パスワードを変更');
+  assert.equal(find('[data-action="confirm-logout-all"]').textContent,'すべての場所からサインアウト');
+  await action('dismiss');await action('switch-workspace');
+  assert.equal(find('#dialog-title').textContent,'ワークスペースを開く');
+  assert.equal(find('[name=code]').placeholder,'プロジェクトコードを入力');
+  assert.equal(find('dialog button.primary').textContent,'ワークスペースを開く');
+});
+
+test('the issue report form localizes its title, placeholders, picker and help text',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['fr']}));
+  const {action,find}=await app(t,'/?workspace=mobile',tester);
+  await action('new');
+  assert.equal(find('#dialog-title').textContent,'Signaler un problème');
+  assert.equal(find('[name=title]').placeholder,'Résumez le problème');
+  assert.match(find('[name=description]').placeholder,/Que s’est-il passé/);
+  assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Module');
+  assert.equal(find('[name=priority]').closest('label').childNodes[0].textContent,'Priorité');
+  assert.equal(find('.attachment-drop span').textContent,'Déposez les fichiers ici ou choisissez des fichiers');
+  assert.match(find('#attachment-help').textContent,/Jusqu’à 10 fichiers/);
+  assert.equal(find('dialog button.primary').textContent.trim(),'Signaler un problème');
+  assert.doesNotMatch(find('dialog').textContent,/Summarize the issue|What happened|Drop files here|Up to 10 files/);
+});
+
 test('issue tables show assignees and formatted deadlines without inventing missing dates',async t=>{
   const scheduled={...ticket,assignee:'Dev',assignee_id:tester.id,due_date:'2026-11-30',due_time:'17:30'};
   const {find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[scheduled,{...ticket,id:2}]:undefined);
