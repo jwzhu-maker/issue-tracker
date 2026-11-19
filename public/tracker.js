@@ -5,6 +5,7 @@ import {attachmentField, enableAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 let storageUsage = null, videoMiB=defaultVideoMiB;
 import {ic,brand,artwork} from './visuals.js';
+import {moduleChoices, priorities} from './issue-options.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
 setLocale(null);
@@ -188,7 +189,7 @@ function apiView(){
   const manager=me?`<section class="panel token-manager"><div class="panel-head"><div><h2>Your API access tokens</h2><p>${tf('Tokens belong to your {workspace} account. A secret is shown only once when created.',{workspace})}</p></div>${action('create-api-token','Create token','primary','plus')}</div>${tokenRows}</section>`:
     `<section class="panel token-manager signed-out-token"><div><h2>Create an API access token</h2><p>Sign in with an approved workspace account to create and manage named tokens.</p></div>${action('login','Sign in','primary','arrow')}</section>`;
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${manager}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets.</dd><dt>GET /api/issues?limit=100</dt><dd>Page through issue numbers in descending order. Supply nextBefore as the next request’s before value.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre></details></section></div>`;
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${manager}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name.</dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre></details></section></div>`;
 }
 
 
@@ -200,9 +201,12 @@ const err='<p class="form-error" role="alert" hidden></p>';
 const localDateValue=value=>{const d=new Date(value);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
 function syncTokenExpiryForm(form){
   const byDate=form.elements.expiryMode.value==='date';
-  form.querySelector('[data-token-validity]').hidden=byDate;
+  const validity=form.querySelector('[data-token-validity]'), expiryDate=form.querySelector('[data-token-date]');
+  validity.classList.toggle('is-disabled',byDate);
+  validity.setAttribute('aria-disabled',String(byDate));
   form.elements.validity_days.disabled=byDate;
-  form.querySelector('[data-token-date]').hidden=!byDate;
+  expiryDate.classList.toggle('is-disabled',!byDate);
+  expiryDate.setAttribute('aria-disabled',String(!byDate));
   form.elements.expiry_date.disabled=!byDate;
   form.elements.expiry_date.required=byDate;
 }
@@ -211,8 +215,8 @@ function createApiTokenForm(){
   modal('Create an API access token',`<form data-form="api-token"><p class="form-intro">Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.</p>
     ${inp('Token name','name','text','maxlength="80" placeholder="Example: Release assistant" autocomplete="off"')}
     <label>Expiration method<select name="expiryMode" id="token-expiry-mode"><option value="period">Validity period</option><option value="date">Expiry date</option></select></label>
-    <label data-token-validity>Validity period<select name="validity_days">${[1,7,30,90,180,365].map(value=>`<option value="${value}" ${value===30?'selected':''}>${esc(tf(value===1?'{count} day':'{count} days',{count:value}))}</option>`).join('')}</select></label>
-    <label data-token-date hidden>Expiry date<input name="expiry_date" type="date" min="${tomorrow}" max="${maximum}" value="${tomorrow}" disabled></label>
+    <label class="token-expiry-option" data-token-validity aria-disabled="false">Validity period <span class="token-disabled-note">Unavailable</span><select name="validity_days">${[1,7,30,90,180,365].map(value=>`<option value="${value}" ${value===30?'selected':''}>${esc(tf(value===1?'{count} day':'{count} days',{count:value}))}</option>`).join('')}</select></label>
+    <label class="token-expiry-option is-disabled" data-token-date aria-disabled="true">Expiry date <span class="token-disabled-note">Unavailable</span><input name="expiry_date" type="date" min="${tomorrow}" max="${maximum}" value="${tomorrow}" disabled></label>
     <p class="help">You can revoke the token at any time. Account blocking, password changes, and “Sign out everywhere” also revoke it.</p>${err}
     <div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Create token</button></div></form>`);
 }
@@ -319,16 +323,17 @@ function createWorkspaceForm() {
     codeField.value=suggested;
   });
 }
-const moduleChoices=['General','Web','iOS','Android','Public','Staff access','Admin access'];
 async function newIssue(){
   if(!me){destination='new';auth();return;}
   const assignees=await api('assignees');
   modal('Report an issue',`<form data-form="new">
     ${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}
     <label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label>
+    <div><button type="button" class="outline" data-analyze>AI analyze to determine Module &amp; Priority...</button>
+      <p class="help" role="status" data-analysis-status></p></div>
     <div class="form-grid">
       <label>Module<select name="area">${moduleChoices.map(s=>option(s,'General')).join('')}<option value="">Other…</option></select></label>
-      <label>Priority<select name="priority">${['Low','Medium','High'].map(s=>option(s,'Medium')).join('')}</select></label>
+      <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom module<input name="custom_area" maxlength="60" required disabled></label></div>
     <label>Assigned to<select name="assignee_id"><option value="">Not assigned</option>${assignees.map(u=>`<option value="${esc(u.id)}" data-no-i18n>${esc(u.name)}</option>`).join('')}</select></label>
@@ -338,11 +343,48 @@ async function newIssue(){
     </div>
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${ic('plus',16)}Report issue</button></div></form>`);
   const form=document.querySelector('form[data-form="new"]');
-  form.elements.area.addEventListener('change',()=>{
-    const custom=form.elements.area.value==='';
+  const fields=form.elements;
+  function syncCustomModule(){
+    const custom=fields.area.value==='';
     form.querySelector('[data-custom-module]').hidden=!custom;
-    form.elements.custom_area.disabled=!custom;
-    if(custom) form.elements.custom_area.focus();
+    fields.custom_area.disabled=!custom;
+    if(custom) fields.custom_area.focus();
+  }
+  fields.area.addEventListener('change',syncCustomModule);
+  const analyze=form.querySelector('[data-analyze]'), status=form.querySelector('[data-analysis-status]');
+  let revision=0;
+  function draftChanged(event){
+    if(['title','description','area','priority','custom_area'].includes(event.target.name)){
+      revision++;
+      status.textContent='';
+    }
+  }
+  form.addEventListener('input',draftChanged);
+  form.addEventListener('change',draftChanged);
+  analyze.addEventListener('click',async()=>{
+    const title=fields.title.value.trim(), description=fields.description.value.trim();
+    if(!title || !description){
+      status.textContent=t('Enter a title and description first.');
+      (title?fields.description:fields.title).focus();
+      return;
+    }
+    const requestedRevision=revision;
+    analyze.disabled=true;
+    status.textContent=t('Analyzing…');
+    try{
+      const result=await send('issues/analyze',{title,description});
+      if(!form.isConnected || !form.closest('dialog').open || requestedRevision!==revision) return;
+      if(!moduleChoices.includes(result?.area) || !priorities.includes(result?.priority)) throw Error();
+      fields.area.value=result.area;
+      fields.priority.value=result.priority;
+      syncCustomModule();
+      status.textContent=t('Module and priority updated.');
+    }catch(error){
+      if(form.isConnected && requestedRevision===revision)
+        status.textContent=t(error.status?error.message:'AI analysis is unavailable. Please try again later.');
+    }finally{
+      analyze.disabled=false;
+    }
   });
   enableAttachments(form,videoMiB);
 }
