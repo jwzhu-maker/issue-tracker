@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f19bd623-40ae-43ef-9732-0ebdda2add4a",
+  "id": "5c229b6a-6d3d-4291-8474-e1be04d26d34",
   "prevId": "167125b9-0671-4d58-b9a0-896309f6bca2",
   "tables": {
     "api_tokens": {
@@ -604,14 +604,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "assignment_roles": {
-          "name": "assignment_roles",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
         "blocked": {
           "name": "blocked",
           "type": "integer",
@@ -671,6 +663,13 @@
         "issue_limit": {
           "name": "issue_limit",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
