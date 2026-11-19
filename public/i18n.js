@@ -446,19 +446,35 @@ for (const [code, values] of Object.entries(issueDeletionTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(issueDeletionKeys.map((key,index)=>[key,values[index]])));
 }
 
-const projectReviewKeys = ['AI project reviews','Generate review'];
+const projectReviewKeys = [
+  'AI project reviews','Generate review','Opened the saved daily review.',
+  'A teammate is generating the review. It will open here when ready.',
+  'The review could not be completed. Please try again.',
+  'One review per project per UTC day. Everyone in the project sees the same review.',
+];
 const projectReviewTranslations = {
-  'zh-CN':['AI 项目评估','生成评估'],
-  'zh-TW':['AI 專案評估','產生評估'],
-  de:['KI-Projektbewertungen','Bewertung erstellen'],
-  fr:['Évaluations de projet par l’IA','Générer une évaluation'],
-  es:['Evaluaciones de proyectos con IA','Generar evaluación'],
-  ms:['Penilaian projek oleh AI','Jana penilaian'],
-  ja:['AIプロジェクト評価','評価を生成'],
-  ko:['AI 프로젝트 평가','평가 생성'],
-  pt:['Avaliações de projetos com IA','Gerar avaliação'],
-  ar:['تقييمات المشاريع بالذكاء الاصطناعي','إنشاء تقييم'],
-  hi:['एआई परियोजना समीक्षाएँ','समीक्षा तैयार करें'],
+  'zh-CN':['AI 项目评估','生成评估',
+    '已打开保存的每日评估。','一位团队成员正在生成评估。完成后将在此处打开。','评估未能完成，请重试。','每个项目每天（UTC）可生成一次评估。所有项目成员都能看到同一份评估。'],
+  'zh-TW':['AI 專案評估','產生評估',
+    '已開啟儲存的每日評估。','一位團隊成員正在產生評估。完成後會在此開啟。','無法完成評估，請再試一次。','每個專案每天（UTC）可產生一次評估。所有專案成員都會看到同一份評估。'],
+  de:['KI-Projektbewertungen','Bewertung erstellen',
+    'Die gespeicherte Tagesbewertung wurde geöffnet.','Ein Teammitglied erstellt die Bewertung. Sie wird hier geöffnet, sobald sie fertig ist.','Die Bewertung konnte nicht abgeschlossen werden. Bitte erneut versuchen.','Eine Bewertung pro Projekt und UTC-Tag. Alle Projektmitglieder sehen dieselbe Bewertung.'],
+  fr:['Évaluations de projet par l’IA','Générer une évaluation',
+    'L’évaluation du jour a été ouverte.','Un membre de l’équipe génère l’évaluation. Elle s’ouvrira ici dès qu’elle sera prête.','L’évaluation a échoué. Veuillez réessayer.','Une évaluation par projet et par jour (UTC). Tous les membres du projet voient la même évaluation.'],
+  es:['Evaluaciones de proyectos con IA','Generar evaluación',
+    'Se abrió la evaluación guardada del día.','Alguien del equipo está generando la evaluación. Se abrirá aquí cuando esté lista.','No se pudo completar la evaluación. Inténtalo de nuevo.','Una evaluación por proyecto y día (UTC). Todos los miembros del proyecto ven la misma evaluación.'],
+  ms:['Penilaian projek oleh AI','Jana penilaian',
+    'Penilaian harian yang disimpan telah dibuka.','Ahli pasukan sedang menjana penilaian. Penilaian akan dibuka di sini apabila siap.','Penilaian tidak dapat diselesaikan. Sila cuba lagi.','Satu penilaian bagi setiap projek sehari (UTC). Semua ahli projek melihat penilaian yang sama.'],
+  ja:['AIプロジェクト評価','評価を生成',
+    '保存済みの本日の評価を開きました。','チームメンバーが評価を生成しています。完了するとここに表示されます。','評価を完了できませんでした。もう一度お試しください。','評価はプロジェクトごとに1日（UTC）1回です。すべてのメンバーに同じ評価が表示されます。'],
+  ko:['AI 프로젝트 평가','평가 생성',
+    '저장된 일일 평가를 열었습니다.','팀원이 평가를 생성하고 있습니다. 완료되면 여기에 표시됩니다.','평가를 완료하지 못했습니다. 다시 시도해 주세요.','프로젝트마다 하루(UTC 기준)에 한 번 평가를 생성합니다. 모든 프로젝트 구성원이 같은 평가를 봅니다.'],
+  pt:['Avaliações de projetos com IA','Gerar avaliação',
+    'A avaliação diária guardada foi aberta.','Um membro da equipa está a gerar a avaliação. Esta abrirá aqui quando estiver pronta.','Não foi possível concluir a avaliação. Tente novamente.','Uma avaliação por projeto por dia (UTC). Todos os membros do projeto veem a mesma avaliação.'],
+  ar:['تقييمات المشاريع بالذكاء الاصطناعي','إنشاء تقييم',
+    'فُتح التقييم اليومي المحفوظ.','يُنشئ أحد أعضاء الفريق التقييم. سيُفتح هنا عندما يصبح جاهزًا.','تعذّر إكمال التقييم. يُرجى المحاولة مجددًا.','تقييم واحد لكل مشروع يوميًا بالتوقيت العالمي المنسق (UTC). يرى جميع أعضاء المشروع التقييم نفسه.'],
+  hi:['एआई परियोजना समीक्षाएँ','समीक्षा तैयार करें',
+    'सहेजी गई दैनिक समीक्षा खुल गई है।','टीम का एक सदस्य समीक्षा तैयार कर रहा है। तैयार होने पर यह यहाँ खुल जाएगी।','समीक्षा पूरी नहीं हो सकी। कृपया फिर से प्रयास करें।','हर परियोजना के लिए प्रतिदिन एक समीक्षा (UTC के अनुसार)। परियोजना के सभी सदस्यों को एक ही समीक्षा दिखाई देती है।'],
 };
 for (const [code, values] of Object.entries(projectReviewTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(projectReviewKeys.map((key,index)=>[key,values[index]])));

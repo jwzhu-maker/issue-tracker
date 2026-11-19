@@ -25,6 +25,8 @@ const bundle = await build({
 const outbox=[];
 const confirmationAttempts=[];
 const reviewInputs=[];
+const providerStarted=Promise.withResolvers();
+const finishFirstReview=Promise.withResolvers();
 const reviewFixture={health:'Two open issues need triage.',progress:'Testing is underway.',recommendations:'=Review urgent issues first'};
 const runtime = new Miniflare(convertV4MiniflareOptions({
   modules: true,
@@ -35,6 +37,10 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     if(request.url==='https://api.openai.com/v1/chat/completions') {
       const input=JSON.parse((await request.json()).messages.at(-1).content);
       reviewInputs.push(input);
+      if(reviewInputs.length===1) {
+        providerStarted.resolve();
+        await finishFirstReview.promise;
+      }
       const report=input.context==='invalid response'?{}:reviewFixture;
       return Response.json({choices:[{message:{content:JSON.stringify(report)}}]});
     }
@@ -204,26 +210,44 @@ try {
   const requestReview={context:'Retail checkout UAT',language:'en'};
   await json('GET',reviewRoute,undefined,null,401);
   assert.deepEqual(await json('GET',reviewRoute,undefined,token),{items:[],nextBefore:null});
-  const generate=()=>call(reviewRoute,{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(requestReview)});
-  const simultaneous=await Promise.all([generate(),generate()]);
-  assert.ok(simultaneous.some(r=>r.status===201));
-  assert.ok(simultaneous.every(r=>[200,201,409].includes(r.status)));
-  const firstReview=(await simultaneous.find(r=>r.status===201).json()).review;
+  const daily=reviewRoute+'/daily';
+  await json('GET',daily,undefined,null,401);
+  const generation=json('POST',reviewRoute,requestReview,token,201);
+  await Promise.race([providerStarted.promise,generation.then(()=>assert.fail('Provider was never called'))]);
+  const otherRequest={context:'Release readiness',language:'fr'};
+  try {
+    assert.equal((await json('GET',daily,undefined,admin)).pending,true);
+    const waiting=await json('POST',reviewRoute,otherRequest,admin,202);
+    assert.equal(waiting.pending,true);
+    assert.equal(reviewInputs.length,1);
+  } finally {finishFirstReview.resolve();}
+  const {review:firstReview}=await generation;
   assert.equal(firstReview.author,account.name);
   assert.equal(firstReview.snapshot.total,2);
   assert.deepEqual(firstReview.report,reviewFixture);
-  assert.ok(firstReview.created>0);
-  const cached=await json('POST',reviewRoute,requestReview,admin);
-  assert.equal(cached.reused,true);assert.equal(cached.review.id,firstReview.id);
-  assert.deepEqual((await json('GET',reviewRoute,undefined,admin)).items,[firstReview]);
-  assert.equal(reviewInputs.length,1);
+  const today=reviewInputs[0].day;
+  assert.equal((await json('GET',daily+'?day='+today,undefined,admin)).review.id,firstReview.id);
   assert.equal(reviewInputs[0].previous,null);
   assert.deepEqual(reviewInputs[0].priorityIssueSample.map(i=>i.number).sort(),[17,18]);
-  const next=await json('POST',reviewRoute,{context:'Release readiness'},token,201);
-  assert.equal(reviewInputs.at(-1).previous.report.recommendations,reviewFixture.recommendations);
-  assert.deepEqual((await json('GET',reviewRoute+'?before='+next.review.id,undefined,admin)).items,[firstReview]);
+
+  // A changed ticket, requester, language or focus must not spend a second call.
+  await db.prepare("UPDATE issues SET status='In progress' WHERE id=17").run();
+  assert.deepEqual(await json('POST',reviewRoute,otherRequest,admin),{reused:true,review:firstReview});
+  await db.prepare("UPDATE issues SET status='New' WHERE id=17").run();
+  await db.prepare("UPDATE project_reviews SET fingerprint='old-evidence-hash' WHERE id=?").bind(firstReview.id).run();
+  assert.deepEqual(await json('POST',reviewRoute,requestReview,token),{reused:true,review:firstReview});
+  assert.equal(reviewInputs.length,1);
+
+  // Move the existing review just before UTC midnight, preserving its history.
+  const yesterday=Date.parse(today+'T00:00:00Z')-1;
+  await db.prepare('UPDATE project_reviews SET created=? WHERE id=?').bind(yesterday,firstReview.id).run();
+  assert.equal((await json('GET',daily,undefined,admin)).review,null);
   await json('POST',reviewRoute,{context:'invalid response'},token,503);
   assert.equal(await db.prepare('SELECT COUNT(*) FROM project_reviews WHERE report IS NULL').first('COUNT(*)'),0);
+  const next=await json('POST',reviewRoute,otherRequest,admin,201);
+  assert.notEqual(next.review.id,firstReview.id);
+  assert.equal(reviewInputs.at(-1).previous.report.recommendations,reviewFixture.recommendations);
+  assert.deepEqual((await json('GET',reviewRoute+'?before='+next.review.id,undefined,admin)).items,[{...firstReview,created:yesterday}]);
   for (const format of ['csv','xlsx']) {
     const route='v2/statistics?includeReviews=1&format='+format;
     await json('GET',route,undefined,token,403);
@@ -432,6 +456,10 @@ try {
   const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
   assert.ok(createdIssues.every(i=>i.due_date==='2028-02-29' && i.due_time===null && i.assignee_id===null));
   assert.deepEqual(createdIssues.map(i=>i.id).sort(),[1,2]);
+  const separate=await json('POST',reviewRoute,requestReview,mobileToken,201);
+  assert.notEqual(separate.review.id,next.review.id);
+  assert.equal((await json('POST',reviewRoute,otherRequest,subAdmin)).review.id,separate.review.id);
+  assert.equal(reviewInputs.length,4);
   await json('POST','workspaces',{code:'web',name:'Web project',admin:otherOwner},admin,201);
   const {access_token:webAdmin}=await json('POST','v2/login?workspace=web',{identity:otherOwner.email,password,admin:true,api:true});
   const webIssue=await json('POST','v2/issues',{title:'Independent one',description:'Web only'},webAdmin,201);

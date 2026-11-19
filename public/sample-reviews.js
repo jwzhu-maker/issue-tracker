@@ -10,18 +10,16 @@ export const sampleScenarios = [
 const day = 86400000;
 const dayStart = time => Math.floor(time/day)*day;
 
-// The compact log contains only a scenario index and its timestamp. Each scenario can be tried once per day.
+// Older tabs may contain several scenarios. Keep the first valid choice for today.
 export function sampleAttempts(value, now) {
   if (!Array.isArray(value)) return [];
-  const scenarios = new Set();
-  return value.slice(0,sampleScenarios.length).filter(entry=>{
+  const first=value.find(entry=>{
     if (!Array.isArray(entry) || entry.length!==2) return false;
     const [index,time]=entry;
-    if (!Number.isInteger(index) || !sampleScenarios[index] || scenarios.has(index)
-        || !Number.isSafeInteger(time) || time>now || dayStart(time)!==dayStart(now)) return false;
-    scenarios.add(index);
-    return true;
+    return Number.isInteger(index) && Boolean(sampleScenarios[index])
+      && Number.isSafeInteger(time) && time<=now && dayStart(time)===dayStart(now);
   });
+  return first?[first]:[];
 }
 
 export function sampleReviewLog(issues, attempts, now) {

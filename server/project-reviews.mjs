@@ -19,6 +19,18 @@ export async function readReviews(sql, workspace, before, limit) {
   return rows.results.map(unpack);
 }
 
+const dayMs = 86400000;
+const claimLifetime = 120000;
+
+export async function dailyReview(sql, workspace, day, now) {
+  const start = Date.parse(day+'T00:00:00Z');
+  // Use creation time so reviews saved with the former evidence hash are also reused.
+  const row = await sql(`SELECT ${reviewColumns} FROM project_reviews
+    WHERE workspace=? AND created>=? AND created<? AND (report IS NOT NULL OR created>?)
+    ORDER BY (report IS NULL),id DESC LIMIT 1`, workspace,start,start+dayMs,now-claimLifetime).first();
+  return {day, review: row?.report ? unpack(row) : null, pending: Boolean(row && !row.report)};
+}
+
 async function analyze(key, evidence) {
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST', signal: AbortSignal.timeout(30000),
@@ -40,8 +52,12 @@ async function analyze(key, evidence) {
   return Object.fromEntries(fields.map(k => [k, result[k].trim()]));
 }
 
-export async function generateReview({sql, db, workspace, user, key, context, language, now, digest, limit, fail}) {
+export async function generateReview({sql, db, workspace, user, key, context, language, now, limit, fail}) {
   const day = new Date(now).toISOString().slice(0,10);
+  const existing = () => dailyReview(sql, workspace, day, Date.now());
+  const cached = await existing();
+  if (cached.review) return {review: cached.review, reused: true};
+  if (cached.pending) return cached;
   const [counts, risks, project] = await db.batch([
     sql(`SELECT COUNT(*) AS total,
       COUNT(CASE WHEN status IN ('New','Open') THEN 1 END) AS open,
@@ -62,21 +78,18 @@ export async function generateReview({sql, db, workspace, user, key, context, la
   const snapshot = counts.results[0];
   if (!snapshot.total) fail(400, 'Report an issue before generating a project review.');
   const evidence = {project: project.results[0]?.name || workspace, context, language, day, snapshot, priorityIssueSample: risks.results};
-  const fingerprint = await digest(JSON.stringify(evidence));
-  const existing = () => sql(`SELECT ${reviewColumns} FROM project_reviews WHERE workspace=? AND fingerprint=?`, workspace, fingerprint).first();
-  const cached = await existing();
-  if (cached?.report) return {review: unpack(cached), reused: true};
   if (!key) fail(503, 'AI analysis is unavailable. Please try again later.');
   await limit('project-review:'+user.id, 10, 600000);
-  // A pending row reserves this snapshot across Workers. Reclaim abandoned attempts.
-  await sql('DELETE FROM project_reviews WHERE workspace=? AND report IS NULL AND created<?', workspace, now-120000).run();
+  // The existing unique (workspace, fingerprint) index reserves one UTC day across Workers.
+  await sql('DELETE FROM project_reviews WHERE workspace=? AND report IS NULL AND created<=?', workspace, now-claimLifetime).run();
   const claim = await sql(`INSERT INTO project_reviews(workspace,fingerprint,created,author,context,snapshot)
     VALUES(?,?,?,?,?,?) ON CONFLICT(workspace,fingerprint) DO NOTHING RETURNING id`,
-    workspace, fingerprint, now, user.name, context, JSON.stringify(snapshot)).first();
+    workspace, day, now, user.name, context, JSON.stringify(snapshot)).first();
   if (!claim) {
     const concurrent = await existing();
-    if (concurrent?.report) return {review: unpack(concurrent), reused: true};
-    fail(409, 'A review of this snapshot is in progress. Open the log again shortly.');
+    if (concurrent.review) return {review: concurrent.review, reused: true};
+    if (concurrent.pending) return concurrent;
+    fail(409, 'The review could not be completed. Please try again.');
   }
   try {
     const [previous] = await readReviews(sql, workspace, null, 1);
