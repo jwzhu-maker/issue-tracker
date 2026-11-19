@@ -49,6 +49,27 @@ async function json(method,path,body,token,expected=200) {
   assert.equal(response.status,expected,method+' '+path+': '+(value.error||response.status));
   return value;
 }
+async function invitedReporterLogin(credentials,workspace,expected) {
+  const response=await call('v2/login?workspace='+workspace,{method:'POST',
+    headers:{'cf-connecting-ip':'192.0.2.116'},body:JSON.stringify(credentials)});
+  const body=await response.json();
+  assert.equal(response.status,expected,body.error);
+  if(expected===403){
+    assert.equal(response.headers.get('Set-Cookie'),null);
+    assert.equal(body.access_token,undefined);
+  }
+  return body;
+}
+function reporterInvitation(email,workspace='uat',initialPassword=password) {
+  const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
+  assert.deepEqual(mail.to,[email]);
+  assert.equal(mail.cc,undefined);
+  assert.equal(mail.bcc,undefined);
+  assert.ok(mail.text.endsWith('Initial password: '+initialPassword));
+  const link=new URL(mail.text.match(/https?:\/\/[^\s]+/)[0]);
+  assert.equal(link.pathname,'/projects/'+workspace+'/login');
+  return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter')};
+}
 async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const signup={code:'free-team',name:'Free team',email:'creator@example.invalid'};
   const verify={code:signup.code,adminName:'First admin',password};
@@ -310,6 +331,34 @@ try {
   assert.equal(withDocuments.otherBytes,3*Buffer.byteLength('Verified steps')+Buffer.byteLength('Initial log'));
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
   const created=await json('POST','users',{name:'New tester',email:'new@example.invalid',password},admin,201);assert.equal(created.role,'reporter');
+  const invite=reporterInvitation(created.email);
+  assert.equal(created.pending,true);
+  const credentials={identity:created.email,password};
+  for(const api of [false,true]){
+    const denied=await invitedReporterLogin({...credentials,api},'uat',403);
+    assert.match(denied.error,/verification email/);
+  }
+  await json('PATCH','users/'+created.id,{approve:true},admin,404);
+  await json('POST','reporter-verification?workspace=elsewhere',invite,null,400);
+  await json('POST','reporter-verification',{invitation:invite.invitation.slice(0,-4)+'xxxx'},null,400);
+  await json('PATCH','users/'+created.id,{blocked:true},admin);
+  await json('POST','reporter-verification',invite,null,400);
+  await json('PATCH','users/'+created.id,{blocked:false},admin);
+  await json('POST','reporter-verification',invite);
+  await json('POST','reporter-verification',invite,null,400);
+  assert.ok((await invitedReporterLogin({...credentials,api:true},'uat',200)).access_token);
+  const failed={name:'Mail failure',email:'fail@example.invalid',password};
+  await json('POST','users',failed,admin,503);
+  assert.equal(await db.prepare('SELECT id FROM users WHERE email=?').bind(failed.email).first(),null);
+  const old={name:'Expired invite',email:'expired@example.invalid',password};
+  const expired=await json('POST','users',old,admin,201);
+  const stale=reporterInvitation(old.email);
+  await db.prepare('UPDATE users SET created=1 WHERE id=?').bind(expired.id).run();
+  await json('POST','reporter-verification',stale,null,400);
+  await json('DELETE','users/'+expired.id+'/invitation',undefined,admin);
+  const newInvitation=await json('POST','users',old,admin,201);
+  await json('POST','reporter-verification',stale,null,400);
+  await json('DELETE','users/'+newInvitation.id+'/invitation',undefined,admin);
   const project='mobile-app', param='?workspace='+project;
   const otherOwner={name:'Mobile admin',email:owner.email,password};
   await json('POST','workspaces',{code:project,name:'Mobile App',admin:otherOwner},admin,201);
@@ -520,7 +569,9 @@ try {
   const promotePath=id=>'v2/users/'+id+'/promote';
   const candidates=[];
   for (const name of ['Robin','Kim','Ari']) {
-    candidates.push(await json('POST','users',{name,email:name+'@example.invalid',password},webAdmin,201));
+    const candidate=await json('POST','users',{name,email:name+'@example.invalid',password},webAdmin,201);
+    await json('POST','reporter-verification'+webParam,reporterInvitation(candidate.email,'web'));
+    candidates.push(candidate);
   }
   const [robin,kim,ari]=candidates;
   const signInWeb=(u,asAdmin=false)=>json('POST','login'+webParam,{identity:u.email,password,api:true,admin:asAdmin});
@@ -658,7 +709,8 @@ try {
   assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
   const settings={name:'Web QA',storageMiB:1,videoMiB:21,minLength:10,
     requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
-  for(const invalid of [{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
+  assert.equal(defaults.requireReporterVerification,true);
+  for(const invalid of [{requireReporterVerification:0},{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
     await json('PATCH',settingsPath,{...settings,...invalid},admin,400);
   }
   await json('PATCH',settingsPath,settings,admin);
@@ -669,6 +721,20 @@ try {
   assert.equal(savedPolicy.storageMiB,1);assert.equal(savedPolicy.videoMiB,21);assert.equal(savedPolicy.name,'Web QA');
   await json('POST','users'+webParam,{name:'Policy fail',email:'policy-fail@example.invalid',password:'abcd'},webAdmin,400);
   await json('POST','users'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!'},webAdmin,201);
+  const pendingWebInvitation=reporterInvitation('policy-pass@example.invalid','web','Aa1!');
+  await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:false},webAdmin);
+  // Older clients saving unrelated settings must preserve the current policy.
+  await json('PATCH',settingsPath,strictPolicy,webAdmin);
+  assert.equal((await json('GET',settingsPath,undefined,webAdmin)).requireReporterVerification,false);
+  assert.equal((await json('GET','workspaces/uat/settings',undefined,admin)).requireReporterVerification,true);
+  await invitedReporterLogin({identity:'policy-pass@example.invalid',password:'Aa1!'},'web',403);
+  const beforeInvite=outbox.length;
+  const immediate=await json('POST','users'+webParam,{name:'No invitation',email:'no-invite@example.invalid',password:'Aa1!'},webAdmin,201);
+  assert.equal(immediate.pending,false);
+  assert.equal(outbox.length,beforeInvite);
+  await invitedReporterLogin({identity:immediate.email,password:'Aa1!'},'web',200);
+  await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
+  await json('POST','reporter-verification'+webParam,pendingWebInvitation);
   assert.deepEqual((await json('GET','session'+webParam)).passwordPolicy,strictPolicy);
   const webSession=(await json('GET','session',undefined,webAdmin)).workspace;
   assert.equal(webSession.name,settings.name);assert.equal(webSession.videoMiB,21);
@@ -727,6 +793,7 @@ try {
   assert.equal((await json('GET','issues?limit=500',undefined,bulk.access_token)).items.length,500);
   // Deleting closes the issue with an automatic comment. Only its reporter or an administrator may do it.
   const deleter=await json('POST','users',{name:'Delete tester',email:'delete-tester@example.invalid',password},admin,201);
+  await json('POST','reporter-verification',reporterInvitation(deleter.email));
   const {access_token:bystander}=await json('POST','login',{identity:deleter.email,password,api:true});
   const owned=await json('POST','issues',{title:'Duplicate report',description:'Not a defect'},returned.access_token,201);
   const resolutionsBefore=(await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0);
