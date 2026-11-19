@@ -49,7 +49,12 @@ function workAreaLabel(area,configuredAreas=[]) {
   return label!==area&&configuredAreas.includes(label)?area:label;
 }
 function issueText(issue,field) {
-  if(field==='area') return (issue.sample===true?t(issue.area):workAreaLabel(issue.area))||'';
+  if(field==='area'){
+    const area=issue.area||'';
+    if(issue.sample===true)return t(area);
+    const label=workAreaLabel(area);
+    return label===area?area:`${label} (${area})`;
+  }
   if(issue.sample!==true||locale()==='en') return issue[field]||'';
   if(field==='title') return t(issue.sample_title)+(issue.sample_platform?' · '+issue.sample_platform:'');
   if(field==='description') return tf('During UAT, {issue}. This was observed while testing the {module} module.',{

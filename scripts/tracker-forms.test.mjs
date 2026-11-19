@@ -1019,8 +1019,16 @@ test('Chinese work area labels round-trip through template changes, reset, save 
       return {workAreas};
     }
     if(route==='work-areas') return {workAreas};
+    if(route==='issues/1') return {...ticket,area:'Program',files:[],history:[]};
+    if(route==='issues/2') return {...ticket,id:2,area:'活动流程',files:[],history:[]};
+    if(route==='issues') return [ticket,{...ticket,id:2}];
   });
-  await action('workspace-settings');
+  await action('issue-1');
+  const detailArea=()=>find('.properties > div:nth-child(3) span').textContent;
+  assert.equal(detailArea(),'活动流程 (Program)');
+  await action('dismiss');await action('issue-2');
+  assert.equal(detailArea(),'活动流程');
+  await action('dismiss');await action('workspace-settings');
   const fields=find('[data-form="work-areas"]').elements;
   assert.equal(fields.workAreas.value,'场地\nProgram\n活动流程\nOpen\n自定义');
   fields.workAreas.value+='\n餐饮';
