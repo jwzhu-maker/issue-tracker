@@ -69,7 +69,7 @@ Run `npm run test:coverage` to measure statements, branches, functions and lines
 
 ## Local development
 
-Use Node.js 22.13 or later and install the locked dependencies with `npm run install:ci`. Set up the Sites portable execution profile if this is a fresh checkout. To configure administrator setup, put the SHA-256 hex digest of a private, randomly generated setup key into `ADMIN_SETUP_HASH` in the ignored `.dev.vars` file. For hosted environments, configure that value as a Site secret.
+Use Node.js 22 (22.13 or later; the Vercel build uses the newest 22.x) and install the locked dependencies with `npm run install:ci`. Set up the Sites portable execution profile if this is a fresh checkout. To configure administrator setup, put the SHA-256 hex digest of a private, randomly generated setup key into `ADMIN_SETUP_HASH` in the ignored `.dev.vars` file. For hosted environments, configure that value as a Site secret.
 
 Build with `npm run build`. Apply each SQL file in `drizzle/` in order to a fresh local database using the following command, substituting the migration filename as needed.
 
