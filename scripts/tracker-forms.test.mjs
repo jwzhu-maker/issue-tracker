@@ -1499,12 +1499,20 @@ test('members generate a contextual review once and can reopen its saved history
   assert.equal(find('[data-action="nav-reviews"]').textContent.trim(),'AI 项目评估');
   assert.equal(find('main h1').textContent,'AI 项目评估');
   assert.equal(find('[data-action="new-review"]').textContent.trim(),'生成评估');
-  assert.match(find('main').textContent,/No reviews yet/);
+  assert.equal(find('.page-heading p').textContent,'持续跟踪项目健康状况、进展和建议措施。');
+  assert.equal(find('.review-log h2').textContent,'评估日志');
+  assert.match(find('main').textContent,/暂无评估/);
   await action('new-review');
   assert.equal(find('dialog button.primary').textContent,'生成评估');
+  assert.equal(find('dialog h2').textContent,'生成项目评估');
+  assert.equal(find('[name=context]').placeholder,'行业、项目类型、当前里程碑或评估重点');
   find('[name=context]').value=saved.context;
   await submit();
   assert.match(find('.review-card[open]').textContent,/Verify checkout/);
+  assert.deepEqual([...find('.review-body').querySelectorAll('h3')].map(h=>h.textContent),
+    ['项目背景','项目健康状况','项目进展','建议措施']);
+  assert.equal(find('.review-body p').textContent,saved.context);
+  assert.equal(find('.review-count').textContent.trim(),'1 个问题');
   assert.equal(find('.review-body script'),null);
   await action('nav-overview');await action('nav-reviews');await action('new-review');
   assert.equal(find('dialog').open,false);
