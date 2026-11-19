@@ -495,6 +495,9 @@ try {
   const created=await json('POST','users',{name:'New tester',email:'new@example.invalid',password},admin,201);assert.equal(created.role,'reporter');
   const invite=reporterInvitation(created.email);
   assert.equal(created.pending,true);
+  const awaiting=(await json('GET','users',undefined,admin)).find(user=>user.id===created.id);
+  assert.equal(awaiting.awaitingVerification,true);
+  assert.deepEqual(awaiting.assignment_roles,[]);
   const credentials={identity:created.email,password};
   for(const api of [false,true]){
     const denied=await invitedReporterLogin({...credentials,api},'uat',403);
@@ -507,6 +510,9 @@ try {
   await json('POST','reporter-verification',invite,null,400);
   await json('PATCH','users/'+created.id,{blocked:false},admin);
   await json('POST','reporter-verification',invite);
+  const verified=(await json('GET','users',undefined,admin)).find(user=>user.id===created.id);
+  assert.equal(verified.awaitingVerification,false);
+  assert.deepEqual(verified.assignment_roles,[]);
   await json('POST','reporter-verification',invite,null,400);
   assert.ok((await invitedReporterLogin({...credentials,api:true},'uat',200)).access_token);
   const failed={name:'Mail failure',email:'fail@example.invalid',password};
