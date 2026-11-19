@@ -568,6 +568,29 @@ try {
   assert.equal((await json('GET','work-areas',undefined,mobileToken)).projectType,'Software engineering');
   assert.equal((await json('GET','issues/1',undefined,webAdmin)).area,webIssue.area);
 
+  const maxCustomAreas=Array.from({length:100},(_,i)=>'Construction area '+(i+1));
+  maxCustomAreas[0]='electrical';
+  const maxAreasChange={projectType:savedAreas.projectType,workAreas:maxCustomAreas,revision:savedAreas.revision};
+  await json('PATCH',configPath,{...maxAreasChange,workAreas:[...maxCustomAreas,'Too many']},webAdmin,400);
+  const maxAreas=await json('PATCH',configPath,maxAreasChange,webAdmin);
+  assert.deepEqual(maxAreas.workAreas,['General',...maxCustomAreas]);
+  assert.deepEqual((await json('GET','work-areas',undefined,webAdmin)).workAreas,maxAreas.workAreas);
+  const largestArea=maxCustomAreas.at(-1);
+  const extra=await json('POST','v2/issues',{title:'Maximum area list test',description:'Web only',area:largestArea},webAdmin,201);
+  for (const format of ['csv','xlsx']) {
+    const file=await call('v2/statistics?format='+format,{headers:{Authorization:'Bearer '+webAdmin}});
+    assert.equal(file.status,200,'Export works with 100 custom areas and General');
+    const contents=format==='csv' ? await file.text()
+      : strFromU8(unzipSync(new Uint8Array(await file.arrayBuffer()))['xl/sharedStrings.xml']);
+    assert.ok(contents.includes('Largest outstanding module groups: '+largestArea+' (1), Other (1).'));
+  }
+  // Remove the disposable fixture so later activity assertions see only the original issue.
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE issue_id IN (SELECT id FROM issues WHERE workspace='web' AND number=?)").bind(extra.id),
+    db.prepare("DELETE FROM issues WHERE workspace='web' AND number=?").bind(extra.id)
+  ]);
+  await json('PATCH',configPath,{...areaChange,revision:maxAreas.revision},webAdmin);
+
   await json('PATCH','v2/issues/1',{status:'Closed',version:1},webAdmin);
   const adminsRoute='workspaces/'+project+'/admins';
   await json('GET',adminsRoute,undefined,subAdmin,403);

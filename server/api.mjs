@@ -747,8 +747,9 @@ async function handle(req,env) {
       const [metadata, breakdown, history, modules]=await db.batch([
         sql(projectQuery,scope),groups,
         sql(`SELECT COUNT(*) AS n FROM issues i JOIN events e ON e.issue_id=i.id WHERE i.workspace=? AND ${resolutionTransition}`,scope),
-        sql(`SELECT CASE WHEN area IN (${workAreas.map(()=>'?').join(',')}) THEN area ELSE 'Other' END AS module, COUNT(*) AS n
-          FROM issues WHERE workspace=? AND status IN ('New','Open','In progress') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,...workAreas,scope),
+        // The configured list can exceed D1's 100 bind parameters. Bind it as one JSON value.
+        sql(`SELECT CASE WHEN area IN (SELECT value FROM json_each(?)) THEN area ELSE 'Other' END AS module, COUNT(*) AS n
+          FROM issues WHERE workspace=? AND status IN ('New','Open','In progress') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,JSON.stringify(workAreas),scope),
       ]);
       const project=metadata.results[0];
       if (!project) fail(404, 'Project not found.');
