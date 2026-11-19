@@ -298,7 +298,7 @@ test('administrator creates and blocks a reporter and exports the project totals
   });
   await action('nav-users');await action('add-member');
   for(const [key,value] of Object.entries({name:'QA',email:'qa@example.invalid',password:'tester-password'}))find('[name='+key+']').value=value;
-  await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(4)').textContent,'Active');
+  await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(5)').textContent,'Active');
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
   let exported,filename;
@@ -430,7 +430,7 @@ test('the built-in UAT workspace and Site management controls use the selected l
   assert.deepEqual(rows.map(row=>row.querySelector('h3').textContent),['UAT परीक्षण कार्यस्थान','TOA']);
   assert.deepEqual([...rows[0].querySelectorAll('a')].map(link=>link.textContent),['रिपोर्टर साइन इन','व्यवस्थापक साइन इन']);
   assert.deepEqual([...rows[0].querySelectorAll('button')].map(button=>button.textContent.trim()),
-    ['कार्यस्थान सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
+    ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
 });
 
 test('User management, storage and password reset render fully localized copy',async t=>{
@@ -451,7 +451,7 @@ test('User management, storage and password reset render fully localized copy',a
     ['आँकड़े निर्यात करें','रिपोर्टरों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
   assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
-    ['नाम','ईमेल','भूमिका','पहुँच','कार्रवाइयाँ']);
+    ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
   assert.match(find('.member-list').textContent,/प्रोजेक्ट व्यवस्थापक/);
   assert.match(find('.member-list').textContent,/साइट स्वामी/);
   assert.match(find('.member-list').textContent,/रिपोर्टर/);
@@ -690,6 +690,32 @@ test('a project administrator can change only their workspace password policy',a
   assert.deepEqual(JSON.parse(request.body),{minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
+});
+
+test('project settings let admins edit multiple assignment roles and retain custom roles', async t=>{
+  const roster=[{id:1,name:'Dev',assignment_roles:['Tester','Release engineer']},{id:2,name:'Lee',assignment_roles:[]}];
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile QA',members:roster};
+    if(route==='workspaces/mobile/member-roles') return JSON.parse(body);
+  });
+  await action('workspace-settings');
+  const form=find('[data-form="member-roles"]');
+  assert.ok(form.querySelector('button').disabled);
+  change(form.elements.member,'1');
+  const testerRole=form.querySelector('[value="Tester"]');
+  assert.ok(testerRole.checked);
+  assert.equal(form.elements.custom_roles.value,'Release engineer');
+  testerRole.checked=false;
+  form.querySelector('[value="iOS developer"]').checked=true;
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{
+    id:1,previous_roles:['Tester','Release engineer'],assignment_roles:['iOS developer','Release engineer'],
+  });
+  change(form.elements.member,'2');
+  assert.equal(form.elements.custom_roles.value,'');
+  change(form.elements.member,'1');
+  assert.ok(form.querySelector('[value="iOS developer"]').checked);
+  assert.ok(!testerRole.checked);
 });
 
 test('reporters request access in the named workspace without entering it',async t=>{
