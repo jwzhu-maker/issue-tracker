@@ -346,6 +346,8 @@ test('User management, storage and password reset render fully localized copy',a
     ['नाम','ईमेल','भूमिका','पहुँच','कार्रवाइयाँ']);
   assert.match(find('.member-list').textContent,/प्रोजेक्ट व्यवस्थापक/);
   assert.match(find('.member-list').textContent,/साइट स्वामी/);
+  assert.match(find('.member-list').textContent,/रिपोर्टर/);
+  assert.equal(find('.profile small').textContent,'साइट स्वामी');
   assert.doesNotMatch(find('.member-list').textContent,/\b(?:Active|Reset password|Return to reporter)\b/);
   assert.match(find('.storage').textContent,/संग्रहण सारांश/);
   assert.match(find('.storage').textContent,/डेटाबेस/);
@@ -353,6 +355,14 @@ test('User management, storage and password reset render fully localized copy',a
   assert.match(find('.storage').textContent,/मासिक होस्टिंग अनुमान/);
   assert.match(find('#storage-estimate').textContent,/क्रेडिट\/माह/);
   assert.doesNotMatch(find('.storage').textContent,/Storage summary|Refresh usage|Estimated workspace row data|Other files/);
+
+  await action('export-stats');
+  assert.equal(find('#dialog-title').textContent,'आँकड़े निर्यात करें');
+  assert.match(find('dialog').textContent,/वर्तमान स्थिति और प्राथमिकता के अनुसार समूहित/);
+  assert.equal(find('[data-action="download-xlsx"]').textContent.trim(),'Excel डाउनलोड करें');
+  assert.equal(find('[data-action="download-csv"]').textContent.trim(),'CSV डाउनलोड करें');
+  assert.doesNotMatch(find('dialog').textContent,/All issues in this project|Formatted summary|One row per status/);
+  await action('dismiss');
 
   await action('member-password-3');
   assert.equal(find('#dialog-title').textContent,'पासवर्ड रीसेट करें');
@@ -393,6 +403,7 @@ test('account security and workspace switching localize every label and explanat
 test('the issue report form localizes its title, placeholders, picker and help text',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['fr']}));
   const {action,find}=await app(t,'/?workspace=mobile',tester);
+  assert.equal(find('.profile small').textContent,'Auteur');
   await action('new');
   assert.equal(find('#dialog-title').textContent,'Signaler un problème');
   assert.equal(find('[name=title]').placeholder,'Résumez le problème');
