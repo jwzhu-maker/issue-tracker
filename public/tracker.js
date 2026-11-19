@@ -147,8 +147,8 @@ function results(){
 }
 function updateResults(){const element=document.getElementById('results');element.innerHTML=results();translateTree(element);}
 function roleLabel(role) {
-  if (role === 'admin') return workspaceCode === 'uat' ? 'Site owner' : 'project-admin';
-  return canonicalRole(role);
+  if (role === 'admin') return t(workspaceCode === 'uat' ? 'Site owner' : 'project-admin');
+  return t(canonicalRole(role) === 'project-admin' ? 'project-admin' : 'Reporter');
 }
 const adminSeatSummary = count => tf('{count} of {limit} project administrator slots used.',{count,limit:projectAdminLimit});
 function usersView(){
@@ -445,7 +445,7 @@ if(a==='triage' && detail && isWorkspaceAdmin(me)){
 }
 if(a==='retry'){await refresh();render();return;}
 if(a==='export-stats' && isWorkspaceAdmin(me)){
-  modal('Export statistics',`<div class="details"><p><b>${esc(displayWorkspaceName())}</b></p>
+  modal('Export statistics',`<div class="details"><p><b data-no-i18n>${esc(displayWorkspaceName())}</b></p>
     <p>All issues in this project as of download time, grouped by current status and priority.</p>
     <div class="export-options"><div>${action('download-xlsx','Download Excel','primary','download')}<span>Formatted summary and a worksheet of issue counts.</span></div>
     <div>${action('download-csv','Download CSV','outline','download')}<span>One row per status and priority, ready to combine across projects.</span></div></div>
