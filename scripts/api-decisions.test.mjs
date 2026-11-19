@@ -181,10 +181,12 @@ test('project administrators reset member passwords with a fresh hash and revoke
   const [update,revoke]=calls.find(c=>c.kind==='batch').commands;
   assert.match(update.query,/UPDATE users SET password=\?,salt=\? WHERE id=\? AND workspace=\? AND role IN \('reporter','admin'\).*EXISTS \(SELECT 1 FROM sessions/s);
   assert.match(update.query,/actor\.role='admin'/);
-  const [hash,salt,id,workspace,sessionKey,actorId,,actorWorkspace]=update.args;
+  // A peer administrator can never set the first administrator's password.
+  assert.match(update.query,/AND id != \(SELECT MIN\(id\) FROM users WHERE workspace=\? AND role='admin'\) AND EXISTS/);
+  const [hash,salt,id,workspace,firstAdminWorkspace,sessionKey,actorId,,actorWorkspace]=update.args;
   assert.equal(salt.startsWith('v2:'),true);
   assert.equal(hash,pbkdf2Sync(replacement,salt,100000,32,'sha256').toString('hex'));
-  assert.deepEqual([id,workspace],['8','mobile']);
+  assert.deepEqual([id,workspace,firstAdminWorkspace],['8','mobile','mobile']);
   assert.deepEqual([sessionKey,actorId,actorWorkspace],[digest(token),user.id,'mobile']);
   assert.match(revoke.query,/DELETE FROM sessions WHERE user_id=\? AND changes\(\)=1/);
   assert.deepEqual(revoke.args,['8']);
@@ -199,6 +201,16 @@ test('a password reset stops when the caller session is revoked before the guard
   assert.match(update.query,/EXISTS \(SELECT 1 FROM sessions/);
   assert.match(revoke.query,/changes\(\)=1/);
   assert.ok(calls.some(c=>c.kind==='first' && c.query.startsWith('SELECT 1 FROM sessions s JOIN users actor')));
+});
+
+test('an additional project administrator is told the first administrator manages their own password',async()=>{
+  const {request}=handler({
+    read:query=>query.startsWith('SELECT 1 FROM sessions s JOIN users actor')?{present:1}
+      :query.startsWith('SELECT (SELECT MIN(id) FROM users')?{id:8}:undefined,
+    batch:commands=>commands.map(()=>({meta:{changes:0}}))});
+  const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
+  assert.equal(response.status,403);
+  assert.match((await response.json()).error,/first project administrator/i);
 });
 
 test('a delegated UAT administrator cannot reset the site owner, while the owner reset covers every UAT role',async()=>{
