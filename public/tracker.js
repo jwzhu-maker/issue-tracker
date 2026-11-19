@@ -41,13 +41,20 @@ function workspaceUrl(path, code = workspaceCode) {
 const slug=s=>s.toLowerCase().replaceAll(' ','-'), code=id=>workspaceCode.toUpperCase()+'-'+ String(id).padStart(3,'0');
 const date=(value,options={month:'short',day:'numeric'})=>new Date(value).toLocaleDateString(locale(),options);
 const shortTime=value=>new Date(value).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const builtInAreas=new Set(['General', ...[...projectTemplates.values()].flat()]);
+function workAreaLabel(area,configuredAreas=[]) {
+  if(!builtInAreas.has(area))return area;
+  const label=t(area);
+  // Keep the built-in and custom names distinguishable when their labels coincide.
+  return label!==area&&configuredAreas.includes(label)?area:label;
+}
 function issueText(issue,field) {
+  if(field==='area') return (issue.sample===true?t(issue.area):workAreaLabel(issue.area))||'';
   if(issue.sample!==true||locale()==='en') return issue[field]||'';
   if(field==='title') return t(issue.sample_title)+(issue.sample_platform?' · '+issue.sample_platform:'');
   if(field==='description') return tf('During UAT, {issue}. This was observed while testing the {module} module.',{
     issue:t(issue.sample_title),module:t(issue.area),
   });
-  if(field==='area') return t(issue.area);
   return issue[field]||'';
 }
 function dueBy(issue) {
@@ -459,20 +466,47 @@ function workAreaForm(project,settings) {
   return `<details class="assignment-settings"><summary>Project type and work areas</summary>
     <form data-form="work-areas" data-project="${esc(project)}" data-revision="${settings.revision}">
       ${projectTypeFields(settings.projectType)}
-      <label>Work areas (one per line)<textarea name="workAreas" rows="6" data-no-i18n>${esc(settings.workAreas.filter(area=>area!=='General').join('\n'))}</textarea></label>
+      <label>Work areas (one per line)<textarea name="workAreas" rows="6" data-no-i18n></textarea></label>
       <p class="help">General and Other are always available.</p>
       ${err}<div class="modal-actions">${action('reset-areas','Use template areas','outline')}<button class="primary">Save work areas</button></div>
     </form></details>`;
 }
 function configureProjectType(form) {
-  let selected=form.elements.typePreset.value;
-  const drafts=new Map(), areas=form.elements.workAreas;
-  form.elements.typePreset.addEventListener('change',()=>{
-    if(areas) drafts.set(selected,areas.value);
-    selected=form.elements.typePreset.value;
-    form.querySelector('[data-custom-type]').hidden=Boolean(selected);
-    form.elements.customType.disabled=Boolean(selected);
-    if(areas) areas.value=drafts.get(selected)??(projectTemplates.get(selected)||[]).join('\n');
+  const preset=form.elements.typePreset;
+  preset.addEventListener('change',()=>{
+    form.querySelector('[data-custom-type]').hidden=Boolean(preset.value);
+    form.elements.customType.disabled=Boolean(preset.value);
+  });
+}
+function configureWorkAreas(form,initialAreas) {
+  configureProjectType(form);
+  const {typePreset,workAreas}=form.elements;
+  const drafts=new Map();
+  let selected=typePreset.value, keysByLabel;
+  function display(areas) {
+    keysByLabel=new Map();
+    workAreas.value=areas.map(area=>{
+      const label=workAreaLabel(area,areas);
+      if(label!==area) keysByLabel.set(label,area);
+      return label;
+    }).join('\n');
+  }
+  display(initialAreas.filter(area=>area!=='General'));
+  typePreset.addEventListener('change',()=>{
+    drafts.set(selected,{text:workAreas.value,keysByLabel});
+    selected=typePreset.value;
+    const draft=drafts.get(selected);
+    if(draft){
+      workAreas.value=draft.text;
+      keysByLabel=draft.keysByLabel;
+    }else display(projectTemplates.get(selected)||[]);
+  });
+  form.querySelector('[data-action="reset-areas"]').addEventListener('click',()=>{
+    display(projectTemplates.get(selected)||[]);
+  });
+  form.addEventListener('formdata',event=>{
+    const lines=workAreas.value.split('\n').map(line=>keysByLabel.get(line.trim())??line);
+    event.formData.set('workAreas',lines.join('\n'));
   });
 }
 function currentDialog(dialog=document.getElementById('modal')){
@@ -537,7 +571,7 @@ function showWorkspaceSettings(project,settings){
     </fieldset>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'',true);
   const form=root.querySelector('[data-form="work-areas"]');
-  if(form) configureProjectType(form);
+  if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
 }
@@ -668,7 +702,7 @@ async function newIssue(){
     <div><button type="button" class="outline" data-analyze>Suggest work area and priority</button>
       <p class="help" role="status" data-analysis-status></p></div>
     <div class="form-grid">
-      <label>Work area<select name="area">${workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(moduleChoices.includes(area)?t(area):area)}</option>`).join('')}<option value="">Other…</option></select></label>
+      <label>Work area<select name="area">${workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(workAreaLabel(area,workAreas))}</option>`).join('')}<option value="">Other…</option></select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
@@ -889,11 +923,6 @@ if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved'){await navigate('issues');filter='Resolved';render();return;}
 if(a==='more-issues'){visibleRows+=50;updateResults();return;}
 if(a.startsWith('issue-'))return openIssue(Number(a.slice(6)));
-if(a==='reset-areas'){
-  const fields=trigger.closest('form').elements;
-  fields.workAreas.value=(projectTemplates.get(fields.typePreset.value)||[]).join('\n');
-  return;
-}
 if(a==='workspace-settings'&&isWorkspaceAdmin(me))return workspaceSettings(workspaceCode);
 if(a==='create-workspace'&&owner())return createWorkspaceForm();
 if(owner() && a.startsWith('settings-'))return workspaceSettings(a.slice(9));
