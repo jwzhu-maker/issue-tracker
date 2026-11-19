@@ -1,0 +1,1 @@
+ALTER TABLE `users` ADD `assignment_roles` text DEFAULT '[]' NOT NULL;
