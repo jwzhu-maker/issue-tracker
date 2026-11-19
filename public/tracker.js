@@ -947,7 +947,7 @@ if(a==='new-review' && me){
   if(today.review) {openReview(today.review,'Opened the saved daily review.');return;}
   if(today.pending) {waitForDailyReview(today.day);return;}
   modal('Generate project review',`<form data-form="project-review">
-    <label>Project context (optional)<textarea name="context" rows="3" maxlength="800" placeholder="Industry, project type, current milestone or review focus">${esc(reviews[0]?.context||'')}</textarea></label>
+    <label>Project context (optional)<textarea name="context" data-no-i18n rows="3" maxlength="800" placeholder="Industry, project type, current milestone or review focus">${esc(reviews[0]?.context||'')}</textarea></label>
     <p class="help">The AI uses this context, issue counts, priority issue titles and the previous review.</p>
     <p class="help">One review per project per UTC day. Everyone in the project sees the same review.</p>
     ${err}<p class="help" role="status" data-review-status></p><div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Generate review</button></div></form>`);
