@@ -1,3 +1,5 @@
+import { locale, t, tf } from './i18n.js';
+
 const gibibyte = 1024 ** 3;
 const credits = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
@@ -19,21 +21,21 @@ export function size(bytes) {
 }
 
 export function storagePanel(usage) {
-  if (!usage) return '<section class="panel storage"><h2>Storage summary</h2><p>Usage could not be loaded.</p><button class="outline" data-action="nav-users">Retry</button></section>';
+  if (!usage) return `<section class="panel storage"><h2>${t('Storage summary')}</h2><p>${t('Usage could not be loaded.')}</p><button class="outline" data-action="nav-users">${t('Retry')}</button></section>`;
   const cards = [
     ['Database', usage.databaseBytes, 'Estimated workspace row data'],
-    ['Screenshots and images', usage.imageBytes, usage.imageCount + ' files'],
-    ['Videos', usage.videoBytes, usage.videoCount + ' files'],
-    ['Other files', usage.otherBytes || 0, (usage.otherCount || 0) + ' files']
+    ['Screenshots and images', usage.imageBytes, tf(usage.imageCount === 1 ? '{count} file' : '{count} files',{count:usage.imageCount})],
+    ['Videos', usage.videoBytes, tf(usage.videoCount === 1 ? '{count} file' : '{count} files',{count:usage.videoCount})],
+    ['Other files', usage.otherBytes || 0, tf((usage.otherCount || 0) === 1 ? '{count} file' : '{count} files',{count:usage.otherCount || 0})]
   ];
   const freePeriod = Date.parse(usage.measuredAt) < Date.UTC(2027, 0, 1);
   return `<section class="panel storage" aria-labelledby="storage-title">
     <div class="storage-heading"><h2 id="storage-title">Storage summary</h2>
     <button type="button" class="outline" data-action="nav-users">Refresh usage</button></div>
-    <p>Workspace attachment sizes and estimated database usage as of ${new Date(usage.measuredAt).toLocaleString()}.</p>
-    <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${name}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
+    <p>${tf('Workspace attachment sizes and estimated database usage as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale())})}</p>
+    <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${t(name)}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
     <h3>Monthly hosting estimate</h3>
-    ${freePeriod ? '<p class="free-period">Current Sites hosting charge: <b>US$0 through December 31, 2026.</b></p>' : ''}
+    ${freePeriod ? `<p class="free-period">${t('Current Sites hosting charge: US$0 through December 31, 2026.')}</p>` : ''}
     <p>Forecast at the proposed January 2027 Sites rates, holding today’s storage constant for a full month. Enter expected traffic and the credits available to this site after other sites use their share.</p>
     <div class="storage-inputs">
       <label>Expected requests / month<input id="storage-requests" type="number" min="0" step="1" value="50000"></label>
@@ -42,8 +44,8 @@ export function storagePanel(usage) {
     </div>
     <output id="storage-estimate" aria-live="polite"></output>
     <details><summary>Rates and assumptions</summary>
-      <p>25 base credits + 150 per GiB-month of database space + 3.75 per GiB-month of files + 16 per 100,000 requests. The database estimate excludes shared indexes and database overhead. The base fee is shared across projects and should be counted once for the entire site. The shared monthly allowances are 125 credits for Plus, 375 for Pro and 125 per Business seat. Enterprise terms vary. This forecast excludes subscription fees, taxes, custom domains and Vercel charges.</p>
-      <a href="https://learn.chatgpt.com/docs/sites#pricing" target="_blank" rel="noopener noreferrer">OpenAI Sites pricing</a></details>
+      <p>${t('25 base credits + 150 per GiB-month of database space + 3.75 per GiB-month of files + 16 per 100,000 requests. The database estimate excludes shared indexes and database overhead. The base fee is shared across projects and should be counted once for the entire site. The shared monthly allowances are 125 credits for Plus, 375 for Pro and 125 per Business seat. Enterprise terms vary. This forecast excludes subscription fees, taxes, custom domains and Vercel charges.')}</p>
+      <a href="https://learn.chatgpt.com/docs/sites#pricing" target="_blank" rel="noopener noreferrer">${t('OpenAI Sites pricing')}</a></details>
     </section>`;
 }
 
@@ -53,12 +55,12 @@ export function updateEstimate(usage) {
   const fields = ['requests','allowance','price'].map(name => document.getElementById('storage-' + name));
   const [requests, allowance, price] = fields;
   if (fields.some(input => !input.validity.valid) || !requests.value || !allowance.value) {
-    out.textContent = 'Enter nonnegative values for requests and available credits.'; return;
+    out.textContent = t('Enter nonnegative values for requests and available credits.'); return;
   }
   const estimate = storageEstimate(usage, Number(requests.value), Number(allowance.value), Number(price.value));
-  if (!estimate) { out.textContent = 'The database measurement is unavailable. Refresh usage to calculate a forecast.'; return; }
+  if (!estimate) { out.textContent = t('The database measurement is unavailable. Refresh usage to calculate a forecast.'); return; }
   const formatted = n => credits.format(n);
-  const costs = [formatted(estimate.total) + ' credits/month', formatted(estimate.storage) + ' for storage and base fee', formatted(estimate.overage) + ' above allowance'];
-  if (price.value || estimate.overage === 0) costs.push('US$' + estimate.dollars.toFixed(2) + ' estimated overage');
+  const costs = [tf('{total} credits/month',{total:formatted(estimate.total)}), tf('{storage} for storage and base fee',{storage:formatted(estimate.storage)}), tf('{overage} above allowance',{overage:formatted(estimate.overage)})];
+  if (price.value || estimate.overage === 0) costs.push(tf('US${dollars} estimated overage',{dollars:estimate.dollars.toFixed(2)}));
   out.textContent = costs.join(' · ');
 }
