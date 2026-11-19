@@ -475,7 +475,8 @@ if(a==='share-issue' && detail && me){
     ${action('copy-issue-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
 }
 if(a==='delete-issue' && detail && canDelete(detail)){
-  modal(esc(tf('Delete {issue}',{issue:code(detail.id)})),`<form data-form="delete-issue"><p>Delete <b data-no-i18n>${esc(detail.title)}</b>? It is closed with an automatic comment saying it does not need a fix because it was deleted by <b data-no-i18n>${esc(me.name)}</b>. Its history and attachments are kept, and the activity history records who deleted it.</p>
+  const title='<b data-no-i18n>'+esc(detail.title)+'</b>', actor='<b data-no-i18n>'+esc(me.name)+'</b>';
+  modal(esc(tf('Delete {issue}',{issue:code(detail.id)})),`<form data-form="delete-issue"><p>${tf('Delete {title}? It is closed with an automatic comment saying it does not need a fix because it was deleted by {actor}. Its history and attachments are kept, and the activity history records who deleted it.',{title,actor})}</p>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Delete issue</button></div></form>`);return;
 }
 if(a==='comment' && detail && me){
