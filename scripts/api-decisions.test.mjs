@@ -50,7 +50,7 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
       assert.equal(response.status,403);assert.deepEqual(calls,[]);
     }else{
       assert.equal(response.status,200);assert.match(response.headers.get('Set-Cookie'),/Max-Age=0/);
-      assert.equal(calls.find(c=>c.kind==='run').args[0],digest(token));
+      assert.equal(calls.find(c=>c.kind==='batch').commands[0].args[0],digest(token));
     }
   }
 });
@@ -107,8 +107,9 @@ for(const isAPI of [true,false]){
     const data=await response.json(),cookie=response.headers.get('Set-Cookie');
     assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','locale','name','pending','role','workspace']);
     assert.equal(data.user.locale,null);
-    const [hashed,expires]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
+    const [hashed,expires,kind]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
     assert.ok(expires>=before+duration && expires<=Date.now()+duration);
+    assert.equal(kind,isAPI?'api':'browser');
     if(isAPI){assert.equal(cookie,null);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
     else{
       assert.match(cookie,/^it_session_mobile=([a-f0-9]{64}); Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800$/);
@@ -116,6 +117,38 @@ for(const isAPI of [true,false]){
     }
   });
 }
+
+test('named API access tokens are created only from a browser session and store only a digest',async()=>{
+  const createdId=31;
+  const {request,raw,calls}=handler({read:query=>query.startsWith('INSERT INTO api_tokens')?{id:createdId}:undefined});
+  assert.equal((await request('tokens')).status,403);
+  const cookie='it_session_mobile='+token;
+  const create=await raw('tokens?workspace=mobile',{method:'POST',headers:{cookie,origin:'https://tracker.test','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Release assistant',validity_days:30})});
+  assert.equal(create.status,201);
+  const body=await create.json();
+  assert.equal(body.id,createdId);assert.equal(body.name,'Release assistant');assert.equal(body.access_token.length,64);
+  assert.ok(body.expires>=body.created+30*86400000-10 && body.expires<=body.created+30*86400000+10);
+  const insert=calls.find(call=>call.query?.startsWith('INSERT INTO api_tokens'));
+  assert.match(insert.query,/kind='browser'/);
+  assert.deepEqual(insert.args.slice(0,2),[user.id,'Release assistant']);
+  assert.equal(insert.args[2],digest(body.access_token));assert.notEqual(insert.args[2],body.access_token);
+  assert.equal(insert.args.at(-1),20);
+  const removed=await raw('tokens/'+createdId+'?workspace=mobile',{method:'DELETE',headers:{cookie,origin:'https://tracker.test'}});
+  assert.equal(removed.status,200);
+  const deletion=calls.find(call=>call.query?.startsWith('DELETE FROM api_tokens WHERE id='));
+  assert.deepEqual(deletion.args,[String(createdId),user.id]);
+});
+
+test('named token expiry input requires one supported method and a future bounded date',async()=>{
+  const {raw}=handler();
+  const headers={cookie:'it_session_mobile='+token,origin:'https://tracker.test','Content-Type':'application/json'};
+  const create=body=>raw('tokens?workspace=mobile',{method:'POST',headers,body:JSON.stringify({name:'Assistant',...body})});
+  for(const body of [{},{validity_days:0},{validity_days:366},{expiry_date:'not-a-date'},
+    {validity_days:7,expiry_date:'2030-01-01'},{expiry_date:'2000-01-01'}]){
+    assert.equal((await create(body)).status,400);
+  }
+});
 
 test('account settings accept supported locales, clear browser-default preference, and reject unknown locales',async()=>{
   const {request,calls}=handler();
@@ -236,7 +269,7 @@ test('a project-admin cannot manage peers through owner routes and owner changes
   exists=true;assert.equal((await reset({password:'short'})).status,400);
   assert.ok(!calls.some(c=>c.kind==='batch'));
   assert.equal((await reset({password})).status,404);
-  assert.equal(calls.at(-1).commands.length,2);
+  assert.equal(calls.at(-1).commands.length,3);
 });
 
 test('a same-status resolution is a no-op, and a racing status save returns a conflict',async()=>{
