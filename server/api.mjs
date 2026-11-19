@@ -24,10 +24,36 @@ async function clientAddress(req, env) {
   return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded.toLowerCase() : connecting;
 }
 const PENDING_REQUEST_LIFETIME = 30*DAY, HISTORY_LIMIT = 1000, ISSUE_PAGE_LIMIT = 500;
+const defaultPasswordPolicy = Object.freeze({
+  minLength:10,
+  requireUpper:false,
+  requireLower:false,
+  requireNumber:false,
+  requireSymbol:false,
+});
 const MAX_API_TOKENS = 20, MAX_API_TOKEN_DAYS = 365;
 function passwordInput(value,label='password') {
   if(typeof value!=='string' || !value.trim() || value.length>256) fail(400,'Enter a valid '+label+' (up to 256 characters).');
   return value;
+}
+function passwordPolicyFromSettings(settings={}) {
+  return {
+    minLength:settings.passwordMinLength??defaultPasswordPolicy.minLength,
+    requireUpper:Boolean(settings.passwordRequireUpper),
+    requireLower:Boolean(settings.passwordRequireLower),
+    requireNumber:Boolean(settings.passwordRequireNumber),
+    requireSymbol:Boolean(settings.passwordRequireSymbol),
+  };
+}
+function enforcePasswordPolicy(password,policy) {
+  const missing=[];
+  if(password.length<policy.minLength) missing.push(`at least ${policy.minLength} characters`);
+  if(policy.requireUpper&&!/\p{Lu}/u.test(password)) missing.push('an uppercase letter');
+  if(policy.requireLower&&!/\p{Ll}/u.test(password)) missing.push('a lowercase letter');
+  if(policy.requireNumber&&!/\p{N}/u.test(password)) missing.push('a number');
+  if(policy.requireSymbol&&!/[^\p{L}\p{N}\s]/u.test(password)) missing.push('a symbol');
+  if(missing.length) fail(400,'Use a password with '+missing.join(', ')+'.');
+  return password;
 }
 async function passwordHash(password,salt) {
   // Older accounts hashed a trimmed password. New credentials preserve every character.
@@ -227,9 +253,17 @@ async function handle(req,env) {
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
   async function limitsFor(project) {
-    return await sql('SELECT storage_mib AS storageMiB, video_mib AS videoMiB FROM workspace_limits WHERE workspace=?',project).first()
-      || {storageMiB:null, videoMiB:defaultVideoMiB};
+    return await sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB,
+      password_min_length AS passwordMinLength,
+      password_require_upper AS passwordRequireUpper,
+      password_require_lower AS passwordRequireLower,
+      password_require_number AS passwordRequireNumber,
+      password_require_symbol AS passwordRequireSymbol
+      FROM workspace_limits WHERE workspace=?`,project).first()
+      || {storageMiB:null, videoMiB:defaultVideoMiB, passwordMinLength:defaultPasswordPolicy.minLength,
+        passwordRequireUpper:0, passwordRequireLower:0, passwordRequireNumber:0, passwordRequireSymbol:0};
   }
+  const passwordPolicyFor=async project=>passwordPolicyFromSettings(await limitsFor(project));
   async function readIssueBody() {
     const videoMiB = req.headers.get('content-type')?.startsWith('multipart/form-data')
       ? (await limitsFor(scope)).videoMiB : defaultVideoMiB;
@@ -237,7 +271,8 @@ async function handle(req,env) {
   }
   if(p==='/api/session'&&method==='GET') {
     const workspace=scope===defaultWorkspace?{code:scope,name:'UAT workspace'}:await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first();
-    return json({user:user?publicUser(user):null,workspace:workspace && {...workspace,videoMiB:(await limitsFor(scope)).videoMiB}});
+    const settings=await limitsFor(scope);
+    return json({user:user?publicUser(user):null,workspace:workspace && {...workspace,videoMiB:settings.videoMiB},passwordPolicy:passwordPolicyFromSettings(settings)});
   }
   if(p==='/api/logout'&&method==='POST') {
     if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
@@ -272,8 +307,8 @@ async function handle(req,env) {
       // restores the owner's access. Nothing else can reset the owner's password.
       if(selected!==defaultWorkspace) fail(403,'Only the site owner can recover the administrator account.');
       if(!await setupKeyIsValid()) fail(403,'The administrator setup key is incorrect.');
-      const identity=field(b.identity,'administrator name or email',254), password=passwordInput(b.password,'new password');
-      if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+      const identity=field(b.identity,'administrator name or email',254);
+      const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(defaultWorkspace));
       const salt=passwordSalt(), hash=await passwordHash(password,salt);
       const target="workspace=? AND role='admin' AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)";
       const result=await db.batch([
@@ -295,7 +330,8 @@ async function handle(req,env) {
   }
   async function userInsert(b,role,workspace,pending=false,adminLimit=null) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase(), pw=passwordInput(b.password);
-    if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)||pw.length<10) fail(400,'Use a name without @, a valid email, and a password of at least 10 characters.');
+    if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)) fail(400,'Use a name without @ and a valid email.');
+    enforcePasswordPolicy(pw,await passwordPolicyFor(workspace));
     memberName(name);
     const salt=passwordSalt(), hash=await passwordHash(pw,salt);
     const condition = adminLimit === null ? '' : ` WHERE ${projectAdminCount} < ?`;
@@ -427,8 +463,9 @@ async function handle(req,env) {
   if(p==='/api/account/password' && method==='POST') {
     const b=await readJSON(req);
     await limit('change-password:'+user.id,10,600000);
-    const current=passwordInput(b.currentPassword,'current password'), password=passwordInput(b.password,'new password');
-    if(password.length<10 || password===current) fail(400,'Choose a different password of at least 10 characters.');
+    const current=passwordInput(b.currentPassword,'current password');
+    const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(scope));
+    if(password===current) fail(400,'Choose a different password.');
     if(await passwordHash(current,user.salt)!==user.password) fail(403,'Check your current password.');
     const salt=passwordSalt(), hash=await passwordHash(password,salt);
     const result=await db.batch([
@@ -452,8 +489,10 @@ async function handle(req,env) {
   }
   const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments)(?:\/([a-f0-9-]{36}))?$/);
   if(management) {
-    if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     const [,project,section,fileId]=management;
+    const canManageSettings=isSiteOwner(user)||(project===scope&&isWorkspaceAdmin(user));
+    if(section==='settings'&&!canManageSettings) fail(403,'Workspace administrator access required.');
+    if(section==='attachments'&&!isSiteOwner(user)) fail(403,'Site owner access required.');
     const workspace=project===defaultWorkspace ? {name:'UAT workspace'} :
       await sql('SELECT name FROM workspaces WHERE code=?',project).first();
     if(!workspace) fail(404,'Workspace not found.');
@@ -461,16 +500,34 @@ async function handle(req,env) {
     if(section==='settings' && !fileId) {
       if(method==='GET') {
         const usage=await sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project).first();
-        return json({...workspace,...usage,...await limitsFor(project)});
+        const settings=await limitsFor(project);
+        return json({...workspace,...usage,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+          ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
         const b=await readJSON(req);
-        const name=project===defaultWorkspace ? workspace.name : field(b.name,'workspace name',80);
-        if(b.storageMiB!==null && (!Number.isSafeInteger(b.storageMiB) || b.storageMiB<1 || !Number.isSafeInteger(b.storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
-        if(!Number.isInteger(b.videoMiB) || b.videoMiB<1 || b.videoMiB>maxVideoMiB) fail(400,`Choose a video limit between 1 and ${maxVideoMiB} MiB.`);
-        const writes=[sql(`INSERT INTO workspace_limits(workspace,storage_mib,video_mib) VALUES(?,?,?)
-          ON CONFLICT(workspace) DO UPDATE SET storage_mib=excluded.storage_mib,video_mib=excluded.video_mib`,project,b.storageMiB,b.videoMiB)];
-        if(project!==defaultWorkspace) writes.push(sql('UPDATE workspaces SET name=? WHERE code=?',name,project));
+        const current=await limitsFor(project), siteOwner=isSiteOwner(user);
+        const name=siteOwner&&project!==defaultWorkspace ? field(b.name,'workspace name',80) : workspace.name;
+        const storageMiB=siteOwner?b.storageMiB:current.storageMiB;
+        const videoMiB=siteOwner?b.videoMiB:current.videoMiB;
+        if(storageMiB!==null && (!Number.isSafeInteger(storageMiB) || storageMiB<1 || !Number.isSafeInteger(storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
+        if(!Number.isInteger(videoMiB) || videoMiB<1 || videoMiB>maxVideoMiB) fail(400,`Choose a video limit between 1 and ${maxVideoMiB} MiB.`);
+        if(!Number.isInteger(b.minLength)||b.minLength<4||b.minLength>128) fail(400,'Choose a minimum password length between 4 and 128 characters.');
+        const rules=['requireUpper','requireLower','requireNumber','requireSymbol'];
+        if(rules.some(rule=>typeof b[rule]!=='boolean')) fail(400,'Choose valid password requirements.');
+        const conflictUpdate=siteOwner
+          ? `storage_mib=excluded.storage_mib,video_mib=excluded.video_mib,
+          password_min_length=excluded.password_min_length,password_require_upper=excluded.password_require_upper,
+          password_require_lower=excluded.password_require_lower,password_require_number=excluded.password_require_number,
+          password_require_symbol=excluded.password_require_symbol`
+          : `password_min_length=excluded.password_min_length,password_require_upper=excluded.password_require_upper,
+          password_require_lower=excluded.password_require_lower,password_require_number=excluded.password_require_number,
+          password_require_symbol=excluded.password_require_symbol`;
+        const writes=[sql(`INSERT INTO workspace_limits(workspace,storage_mib,video_mib,password_min_length,
+          password_require_upper,password_require_lower,password_require_number,password_require_symbol) VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(workspace) DO UPDATE SET ${conflictUpdate}`,project,storageMiB,videoMiB,b.minLength,
+          Number(b.requireUpper),Number(b.requireLower),Number(b.requireNumber),Number(b.requireSymbol))];
+        if(siteOwner&&project!==defaultWorkspace) writes.push(sql('UPDATE workspaces SET name=? WHERE code=?',name,project));
         await db.batch(writes);
         return json({ok:true});
       }
@@ -512,8 +569,7 @@ async function handle(req,env) {
       if(typeof b.blocked==='boolean'){
         update=sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),id,project);
       }else{
-        const password=passwordInput(b.password,'new password');
-        if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+        const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(project));
         const salt=passwordSalt();
         update=sql('UPDATE users SET password=?,salt=? WHERE '+target,await passwordHash(password,salt),salt,id,project);
       }
@@ -630,8 +686,7 @@ async function handle(req,env) {
   }
   if(member&&method==='PATCH'){admin();const b=await readJSON(req);
     if(Object.hasOwn(b,'password')){
-      const password=passwordInput(b.password,'new password');
-      if(password.length<10) fail(400,'Use a password of at least 10 characters.');
+      const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(scope));
       if(Number(member[1])===user.id) fail(400,'Use Account security to change your own password.');
       // A delegated UAT administrator may manage the project team, but the site owner's
       // credentials remain under owner recovery and Account security. Other projects have
