@@ -3,7 +3,7 @@ import {assignmentRoleChoices} from './assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
-import {attachmentField, enableAttachments} from './attachments.js';
+import {attachmentField, enableAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
@@ -81,13 +81,16 @@ let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]}
 let accountEpoch=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
-async function requestApi(path,{isCurrent=()=>true,...options}={}) {
+async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
   const epoch=accountEpoch;
   const jsonBody=options.body && !(options.body instanceof FormData);
-  const response=await fetch(workspaceUrl('/api/v2/'+path),{
-    ...options,
-    headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
-  });
+  const url=workspaceUrl('/api/v2/'+path);
+  const response=uploadForm && options.body.has('files')
+    ? await uploadAttachments(url,options.method,options.body,uploadForm)
+    : await fetch(url,{
+      ...options,
+      headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
+    });
   if(response.status===401 && epoch===accountEpoch && isCurrent() && me && path!=='login'){
     clearAccount();render();auth();
   }
@@ -1343,7 +1346,7 @@ try{
     data.set('area',b.custom_area);
     data.delete('custom_area');
   }
-  const issue = normalizeIssue(await api('issues', {method:'POST', body:data}));
+  const issue = normalizeIssue(await api('issues', {method:'POST', body:data, uploadForm:form}));
   issues.unshift(issue);
   events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
   await navigate('issues');
@@ -1358,7 +1361,7 @@ try{
   let updated;
   if (data.has('files')) {
     data.set('version', String(detail.version));
-    updated=await api('issues/'+detail.id,{method:'PATCH',body:data});
+    updated=await api('issues/'+detail.id,{method:'PATCH',body:data,uploadForm:form});
   } else updated=await send('issues/'+detail.id, update, 'PATCH');
   await applyIssueChange(updated);detail=null;render();toast('Status saved');
  }

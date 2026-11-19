@@ -60,15 +60,29 @@ async function app(t,path,user,onRequest=()=>undefined) {
     if (value instanceof Response) return value;
     return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
   };
+  let upload;
+  ui.window.XMLHttpRequest=class {
+    upload={};
+    open(method,url){this.method=method;this.url=url;}
+    async send(body){
+      upload=this;
+      try {
+        const response=await fetch(this.url,{method:this.method,body});
+        this.status=response.status;
+        this.responseText=JSON.stringify(await response.json());
+        this.onload();
+      } catch {this.onerror();}
+    }
+  };
   await import('../public/tracker.js?test='+ ++serial);
   await settle();
-  return {...ui,calls};
+  return {...ui,calls,getUpload:()=>upload};
 }
 
 const deferred=()=>{
-  let resolve;
-  const promise=new Promise(accept=>{resolve=accept;});
-  return {promise,resolve};
+  let resolve,reject;
+  const promise=new Promise((accept,fail)=>{resolve=accept;reject=fail;});
+  return {promise,resolve,reject};
 };
 
 test('the workspace opens on the first issue page without waiting for older issues or the activity chart',async t=>{
@@ -1099,6 +1113,33 @@ test('report submission includes multiple files, shows Open even with an older W
   const request=calls.find(c=>c.route==='issues' && c.method==='POST');
   assert.deepEqual(request.body.getAll('files').map(f=>f.name),['one.txt','two.txt']);
   assert.equal(find('dialog').open,false);assert.match(find('.toast').textContent,/MOBILE-002 reported as Open/);
+});
+
+test('a video upload shows byte progress and saving feedback, and retains the selection after failure',async t=>{
+  const result=deferred();
+  const {action,find,window,drag,submit,getUpload}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1')return method==='GET'?{...ticket,status:'Fixed',history:[],files:[]}:result.promise;
+  });
+  await action('issue-1');
+  const panel=find('.upload-progress'),bar=panel.querySelector('progress');
+  assert.ok(panel.hidden);
+  drag(find('.attachment-drop'),'drop',[new window.File(['frame'],'recording.mp4',{type:'video/mp4'})]);
+  await submit();
+  assert.equal(panel.hidden,false);
+  const xhr=getUpload();
+  xhr.upload.onprogress({lengthComputable:false});
+  assert.equal(bar.hasAttribute('value'),false);
+  xhr.upload.onprogress({lengthComputable:true,loaded:2,total:5});
+  assert.equal(bar.value,40);assert.equal(panel.querySelector('[data-percent]').textContent,'40%');
+  assert.ok(find('.attachment-list button').disabled);
+  xhr.upload.onload();
+  assert.equal(panel.querySelector('[role=status]').textContent,'Saving ticket…');
+  assert.equal(bar.hasAttribute('value'),false);
+  result.reject(Error('offline'));await settle();
+  assert.ok(panel.hidden);assert.match(find('.form-error').textContent,/Upload interrupted/);
+  assert.equal(find('.attachment-list li span').textContent,'recording.mp4');
+  assert.equal(find('.attachment-list button').disabled,false);
+  assert.equal(find('form[data-form=update] button.primary').disabled,false);
 });
 
 test('the UAT owner provisions a project and its first admin, and receives distinct shareable project links',async t=>{
