@@ -71,6 +71,13 @@
       "when": 1795028390814,
       "tag": "0009_api_access_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1795056241023,
+      "tag": "0010_nifty_caretaker",
+      "breakpoints": true
     }
   ]
 }
