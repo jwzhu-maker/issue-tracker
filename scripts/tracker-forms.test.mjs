@@ -52,7 +52,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
-    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
+    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),body:options.body});
     const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
@@ -341,7 +341,11 @@ test('overview offers Excel to project admins and handles a failed download with
   t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
   await action('export-stats');await action('download-xlsx');
   assert.equal(find('#export-status').textContent,'Access denied');assert.equal(filename,undefined);
+  assert.equal(calls.at(-1).method,'GET');
+  find('#export-ai').checked=true;
   denied=false;await action('download-xlsx');
+  assert.equal(calls.at(-1).method,'POST');
+  assert.equal(calls.at(-1).includeReviews,'1');
   assert.equal(filename,'mobile-statistics-2026-11-18.xlsx');
   assert.equal(calls.at(-1).format,'xlsx');assert.equal(calls.at(-1).workspace,'mobile');
 });
@@ -691,7 +695,7 @@ test('the password eye reveals and hides the value without submitting the sign-i
   assert.equal(calls.filter(call=>call.route==='login').length,0);
 });
 
-test('a project administrator can change the workspace password and email verification settings',async t=>{
+test('a project administrator can set the deadline, password policy and email verification in their workspace',async t=>{
   const admin={...tester,role:'admin'};
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
@@ -703,10 +707,11 @@ test('a project administrator can change the workspace password and email verifi
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
   assert.equal(find('[name=requireReporterVerification]').checked,true);
   find('[name=requireReporterVerification]').checked=false;
+  find('[name=deadline]').value='2028-02-29';
   find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
 });
@@ -1129,7 +1134,7 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('settings-mobile');
   find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
   await submit();
-  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',requireReporterVerification:true,storageMiB:512,videoMiB:30,
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',deadline:null,requireReporterVerification:true,storageMiB:512,videoMiB:30,
     minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false});
   await action('cleanup-mobile');await action('remove-file-'+file.id);
   assert.match(find('dialog form').textContent,/clip <2>.mp4/);
@@ -1292,4 +1297,78 @@ test('an issue is deleted by closing it with an automatic comment, offered only 
   assert.equal(stranger.find('[data-action="delete-issue"]'),null);
   const lead=await app(t,'/?issue=1&workspace=mobile',{...tester,id:2,role:'admin'},route=>route==='issues/1'?{...ticket,files:[],history:[]}:undefined);
   assert.ok(lead.find('[data-action="delete-issue"]'));
+});
+
+test('members generate a contextual review once and can reopen its saved history',async t=>{
+  const saved={id:4,author:'Dev',created:Date.now(),context:'Retail launch',snapshot:{total:1},
+    report:{health:'Test <script> text',progress:'Testing started',recommendations:'Verify checkout'}};
+  let generated=false;
+  const {action,find,submit,calls}=await app(t,'/?workspace=mobile',{...tester,locale:'zh-CN'},(route,method,body)=>{
+    if(route==='project-reviews/daily')return {review:generated?saved:null,pending:false};
+    if(route!=='project-reviews')return;
+    if(method==='GET')return {items:generated?[saved]:[],nextBefore:null};
+    assert.deepEqual(JSON.parse(body),{context:saved.context,language:'zh-CN'});
+    generated=true;
+    return {review:saved,reused:false};
+  });
+  await action('nav-reviews');
+  assert.equal(find('[data-action="nav-reviews"]').textContent.trim(),'AI 项目评估');
+  assert.equal(find('main h1').textContent,'AI 项目评估');
+  assert.equal(find('[data-action="new-review"]').textContent.trim(),'生成评估');
+  assert.match(find('main').textContent,/No reviews yet/);
+  await action('new-review');
+  assert.equal(find('dialog button.primary').textContent,'生成评估');
+  find('[name=context]').value=saved.context;
+  await submit();
+  assert.match(find('.review-card[open]').textContent,/Verify checkout/);
+  assert.equal(find('.review-body script'),null);
+  await action('nav-overview');await action('nav-reviews');await action('new-review');
+  assert.equal(find('dialog').open,false);
+  assert.match(find('.review-card[open]').textContent,/Verify checkout/);
+  assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
+});
+
+test('signed-out sample visitors can read, try, reopen and export reviews without using workspace APIs',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['fr-CA']}));
+  let downloaded;
+  const {action,find,submit,window,calls}=await app(t,'/',null,route=>{
+    if(route==='sample/statistics')return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
+  });
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});
+  await action('nav-reviews');
+  assert.equal(find('main h1').textContent,'Évaluations de projet par l’IA');
+  assert.equal(find('[data-action="new-review"]').textContent.trim(),'Générer une évaluation');
+  assert.equal(find('main').querySelectorAll('.review-card').length,2);
+  await action('new-review');
+  assert.equal(find('dialog button.primary').textContent,'Générer une évaluation');
+  find('[name=scenario]').value='1';
+  await submit();
+  assert.match(find('.review-card[open]').textContent,/Account access rollout/);
+  await action('nav-overview');await action('nav-reviews');
+  await action('new-review');
+  assert.equal(find('dialog').open,false);
+  assert.match(find('.review-card[open]').textContent,/Account access rollout/);
+  assert.equal(find('main').querySelectorAll('.review-card').length,3);
+  await action('export-stats');await action('download-csv');
+  assert.ok(downloaded);
+  assert.ok(calls.some(c=>c.route==='sample/statistics'));
+  assert.ok(!calls.some(c=>['project-reviews','statistics','login'].includes(c.route)));
+});
+
+test('a member sees a teammate’s completed review when generation finishes',async t=>{
+  const saved={id:9,author:'Teammate',created:Date.now(),context:'',snapshot:{total:1},
+    report:{health:'On track',progress:'Testing',recommendations:'Retest checkout'}};
+  let pending=true;
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='project-reviews')return {items:[],nextBefore:null};
+    if(route==='project-reviews/daily')return {day:'2026-11-19',pending,review:pending?null:saved};
+  });
+  await action('nav-reviews');
+  t.mock.timers.enable({apis:['setTimeout']});
+  await action('new-review');
+  assert.ok(find('[data-pending-review]'));
+  pending=false;
+  t.mock.timers.tick(2000);await settle();
+  assert.match(find('.review-card[open]').textContent,/Teammate/);
+  assert.equal(calls.filter(c=>c.method==='POST').length,0);
 });
