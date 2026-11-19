@@ -38,3 +38,17 @@ export const workspaceVerifications = sqliteTable('workspace_verifications', {
   email: text('email').notNull(),
   expires: integer('expires').notNull()
 },t=>[index('workspace_verifications_expiry').on(t.expires)]);
+
+export const projectReviews = sqliteTable('project_reviews', {
+  id: id(),
+  workspace: text('workspace').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  created: integer('created').notNull(),
+  author: text('author').notNull(),
+  context: text('context').notNull(),
+  snapshot: text('snapshot').notNull(),
+  report: text('report'),
+}, t => [
+  uniqueIndex('project_reviews_snapshot').on(t.workspace, t.fingerprint),
+  index('project_reviews_history').on(t.workspace, t.id),
+]);

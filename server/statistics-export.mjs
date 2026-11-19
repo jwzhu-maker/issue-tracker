@@ -28,7 +28,7 @@ function workbookFeatures(rowCount) {
   }}}];
 }
 
-function excelWorkbook(project, snapshot, counts, rows, priorities, metrics) {
+function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, details) {
   const total = rows.reduce((sum, row) => sum + row[5], 0);
   const data = [
     [{value: 'Project statistics', columnSpan: 6, height: 32, fontSize: 18, fontWeight: 'bold', textColor: '#4F377A'}],
@@ -49,7 +49,7 @@ function excelWorkbook(project, snapshot, counts, rows, priorities, metrics) {
   data.push(['All issues', ...totals, total, total ? 1 : 0].map((value, index) => ({
     value, fontWeight: 'bold', backgroundColor: '#EDE7F4', format: index === 5 ? '0.0%' : undefined,
   })));
-  data.push([], [{...header('Project outlook'), columnSpan: 6}]);
+  if (Object.keys(metrics).length) data.push([], [{...header('Project outlook'), columnSpan: 6}]);
   for (const [label, value] of Object.entries(metrics)) {
     const numeric = typeof value === 'number';
     const height = numeric ? 22 : Math.max(22, Math.ceil(value.length / 52) * 18 + 6);
@@ -62,6 +62,14 @@ function excelWorkbook(project, snapshot, counts, rows, priorities, metrics) {
     {sheet: 'Issue counts', stickyRowsCount: 1, columns: widths(24, 36, 24, 18, 15, 16),
       data: [dataHeaders.map(header), ...rows.map(([code, name, time, status, priority, count]) =>
         [code, name, {value: time, format: excelTime}, status, priority, {value: count, format: integer}])]},
+    ...(details ? [
+      {sheet:'Issues', stickyRowsCount:1, columns:widths(15,58,18,14,25),
+        data:[issueHeaders.map(header), ...details.issues]},
+      {sheet:'AI project reviews', stickyRowsCount:1, columns:widths(24,22,42,16,65,65,65),
+        data:[reviewHeaders.map(header), ...details.reviews.map(([time,...values]) => [
+          {value:time,format:excelTime},...values.map(value=>({value,wrap:true,alignVertical:'top'})),
+        ])]},
+    ] : []),
   ], {features: workbookFeatures(rows.length)}).toBlob();
 }
 
@@ -74,11 +82,35 @@ function csvCell(value) {
   return '"' + text.replaceAll('"', '""') + '"';
 }
 
-export async function statisticsDownload(format, project, snapshot, counts, priorities, metrics) {
+const issueHeaders = ['Issue number','Title','Status','Priority','Module'];
+const reviewHeaders = ['Reviewed (UTC)','Requested by','Project context','Issues at review','Project health','Progress','Recommended actions'];
+
+function combinedCsv(project, snapshot, counts, details, metrics) {
+  const metricValues = Object.values(metrics);
+  const emptyMetrics = metricValues.map(()=>'');
+  const headers = ['Record type', ...dataHeaders, 'Issue number','Title','Module',...reviewHeaders,...Object.keys(metrics)];
+  const base = [project.code,project.name,snapshot];
+  return [headers,
+    ...counts.map(row=>['Issue count',...row,...Array(10).fill(''),...metricValues]),
+    ...details.issues.map(([id,title,status,priority,area])=>[
+      'Issue',...base,status,priority,'',id,title,area,...Array(7).fill(''),...emptyMetrics,
+    ]),
+    ...details.reviews.map(row=>['AI project review',...base,...Array(6).fill(''),...row,...emptyMetrics]),
+  ];
+}
+
+export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records}={}) {
   const rows = Object.entries(counts).flatMap(([status, group]) => priorities.map(priority =>
     [project.code, project.name, snapshot, status, priority, group[priority]]));
-  const file = format === 'xlsx' ? await excelWorkbook(project, snapshot, counts, rows, priorities, metrics)
-    : new Blob(['\uFEFF', [[...dataHeaders, ...Object.keys(metrics)], ...rows.map(row => [...row, ...Object.values(metrics)])].map(row => row.map(csvCell).join(',')).join('\r\n'), '\r\n'],
+  const details = records && {
+    issues:records.issues.map(i=>[i.number,i.title,i.status,i.priority,i.area]),
+    reviews:records.reviews.map(r=>[new Date(r.created),r.author,r.context,r.snapshot.total,
+      r.report.health,r.report.progress,r.report.recommendations]),
+  };
+  const csv = () => details ? combinedCsv(project,snapshot,rows,details,metrics)
+    : [[...dataHeaders,...Object.keys(metrics)], ...rows.map(row=>[...row,...Object.values(metrics)])];
+  const file = format === 'xlsx' ? await excelWorkbook(project, snapshot, counts, rows, priorities, metrics, details)
+    : new Blob(['\uFEFF', csv().map(row => row.map(csvCell).join(',')).join('\r\n'), '\r\n'],
       {type: 'text/csv;charset=utf-8'});
   return new Response(file, {headers: {
     'Content-Type': file.type,
