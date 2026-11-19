@@ -665,7 +665,7 @@ async function newIssue(){
   modal('Report an issue',`<form data-form="new">
     ${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}
     <label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label>
-    <div><button type="button" class="outline" data-analyze>${ic('sparkles',16)}Suggest work area and priority</button>
+    <div><button type="button" class="outline" data-analyze>${ic('sparkles',16)}Use AI to analyze the issue and select its work area and priority...</button>
       <p class="help" role="status" data-analysis-status></p></div>
     <div class="form-grid">
       <label>Work area<select name="area">${workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(moduleChoices.includes(area)?t(area):area)}</option>`).join('')}<option value="">Other…</option></select></label>
