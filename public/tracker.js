@@ -6,7 +6,7 @@ import {storagePanel, updateEstimate, size} from './storage.js';
 import {attachmentField, enableAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
-let storageUsage = null, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
+let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
 import {ic,brand,artwork} from './visuals.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
@@ -69,14 +69,14 @@ let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]}
 let accountEpoch=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
-async function requestApi(path,options={}) {
+async function requestApi(path,{isCurrent=()=>true,...options}={}) {
   const epoch=accountEpoch;
   const jsonBody=options.body && !(options.body instanceof FormData);
   const response=await fetch(workspaceUrl('/api/v2/'+path),{
     ...options,
     headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
   });
-  if(response.status===401 && epoch===accountEpoch && me && path!=='login'){
+  if(response.status===401 && epoch===accountEpoch && isCurrent() && me && path!=='login'){
     clearAccount();render();auth();
   }
   if(!response.ok) {
@@ -89,7 +89,7 @@ async function requestApi(path,options={}) {
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
-  accountEpoch++;workspaceLoad=null;activityRequest++;
+  accountEpoch++;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
@@ -342,7 +342,7 @@ function usersView(){
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${!u.awaitingVerification && u.id!==me.id && (owner() || (workspaceCode==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
-    ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${storagePanel(storageUsage)}`;
+    ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section><div data-user-storage>${storagePanel(storageUsage,storageState)}</div>`;
 }
 function apiView(){
   const now=Date.now();
@@ -475,8 +475,42 @@ function configureProjectType(form) {
     if(areas) areas.value=drafts.get(selected)??(projectTemplates.get(selected)||[]).join('\n');
   });
 }
-async function workspaceSettings(project) {
-  const settings=await api('workspaces/'+project+'/settings');
+function currentDialog(dialog=document.getElementById('modal')){
+  const epoch=accountEpoch, revision=modalRevision;
+  return ()=>epoch===accountEpoch&&revision===modalRevision&&dialog.isConnected&&dialog.open;
+}
+function workspaceSettings(project) {
+  modal('Project settings',`<div class="details"><p role="status">Loading project settings…</p></div>`);
+  void loadProjectSettings(project,currentDialog());
+}
+async function loadProjectSettings(project,isCurrent){
+  let settings;
+  try {
+    settings=await api('workspaces/'+encodeURIComponent(project)+'/settings?view=editor',{isCurrent});
+    if(typeof settings?.name!=='string')throw Error();
+  } catch {
+    if(isCurrent())modal('Project settings',`<div class="details"><p role="alert">Project settings could not be loaded.</p>
+      ${action('retry-project-settings:'+esc(project),'Retry','outline')}</div>`,'',true);
+    return;
+  }
+  if(isCurrent())showWorkspaceSettings(project,settings);
+}
+function projectUsageMarkup(usage){
+  return `<strong>${size(usage.usedBytes)}</strong> · ${esc(tf(usage.fileCount===1?'{count} attachment':'{count} attachments',{count:usage.fileCount}))}`;
+}
+async function loadProjectUsage(project,element,active){
+  const isCurrent=()=>active()&&element.isConnected;
+  element.textContent=t('Loading attachment usage…');
+  try {
+    const usage=await api('workspaces/'+encodeURIComponent(project)+'/settings?view=usage',{isCurrent});
+    if(!Number.isSafeInteger(usage?.usedBytes)||!Number.isSafeInteger(usage?.fileCount))throw Error();
+    if(isCurrent())element.innerHTML=projectUsageMarkup(usage);
+  } catch {
+    if(isCurrent())element.innerHTML=esc(t('Usage could not be loaded.'))+' '+action('retry-project-usage:'+esc(project),'Retry','text-btn');
+  }
+  if(isCurrent())translateTree(element);
+}
+function showWorkspaceSettings(project,settings){
   const policy={...defaultPasswordPolicy,minLength:settings.minLength??defaultPasswordPolicy.minLength,
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
     requireNumber:Boolean(settings.requireNumber),requireSymbol:Boolean(settings.requireSymbol)};
@@ -484,7 +518,7 @@ async function workspaceSettings(project) {
   modal('Project settings',`${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}">
     <p class="form-intro"><b data-no-i18n>${esc(settings.name)}</b> · ${esc(project)}</p>
     ${fullAccess?`${project==='uat'?'':inp('Workspace name','name','text',`maxlength="80" value="${esc(settings.name)}"`)}
-      <p><strong>${size(settings.usedBytes)}</strong> in ${settings.fileCount} attachment${settings.fileCount===1?'':'s'}</p>
+      <p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
@@ -501,9 +535,11 @@ async function workspaceSettings(project) {
       </div>
       <p class="help">Changes apply when a password is created, reset, or changed. Existing passwords continue to work.</p>
     </fieldset>
-    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'',true);
   const form=root.querySelector('[data-form="work-areas"]');
   if(form) configureProjectType(form);
+  const usage=root.querySelector('[data-project-usage]');
+  if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
 }
 let cleanup=null;
 async function showCleanup(project,offset=0) {
@@ -528,7 +564,7 @@ async function showProjectAdmins(code) {
   const project=code==='uat'?{name:'UAT workspace'}:projects.find(p=>p.code===code);
   if(!owner()||!project)throw Error('Site owner access required.');
   managingProject=code;
-  const [administrators,settings]=await Promise.all([api('workspaces/'+code+'/admins'),api('workspaces/'+code+'/settings')]);
+  const [administrators,settings]=await Promise.all([api('workspaces/'+code+'/admins'),api('workspaces/'+code+'/settings?view=policy')]);
   projectAdministrators=administrators;
   managingPasswordPolicy={...defaultPasswordPolicy,minLength:settings.minLength??defaultPasswordPolicy.minLength,
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
@@ -774,8 +810,63 @@ async function navigate(target){
       reviews=log.items;nextReview=log.nextBefore;expandedReview=reviews[0]?.id;
     }
   }
-  if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);if(target==='api'&&me)apiTokens=await api('tokens');page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
+  if(target==='workspaces'){
+    if(!owner())throw Error('Site owner access required.');
+    projects=await api('workspaces');
+  }
+  if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}
+  if(target==='mine'&&!me){destination='mine';auth();return;}
+  if(target==='users'){
+    const epoch=accountEpoch;
+    const roster=await api('users');
+    if(epoch!==accountEpoch)return;
+    members=roster;
+    storageState='loading';
+  }
+  if(target==='api'&&me)apiTokens=await api('tokens');
+  page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;
+  if(target!=='users'){
+    storageRequest++;storageUsage=null;storageState='loading';
+  }
+  render();
+  if(target==='users')void refreshStorageSummary();
+  window.scrollTo(0,0);
+}
+function updateStorageSummary(){
+  const host=root.querySelector('[data-user-storage]');
+  if(!host)return;
+  const html=storagePanel(storageUsage,storageState);
+  if(storageUsage&&host.querySelector('.storage-inputs')){
+    const next=document.createElement('div');
+    next.innerHTML=html;
+    // Keep the estimate inputs, focus and disclosure in place between refreshes.
+    for(const selector of ['.storage-heading','[data-storage-refresh-state]','[data-storage-measured]','.storage-cards','[data-storage-period]'])
+      host.querySelector(selector).replaceWith(next.querySelector(selector));
+  }else host.innerHTML=html;
+  translateTree(host);
+  updateEstimate(storageUsage);
+}
+async function refreshStorageSummary(){
+  const epoch=accountEpoch, request=++storageRequest;
+  const isCurrent=()=>epoch===accountEpoch&&request===storageRequest&&page==='users'&&isWorkspaceAdmin(me);
+  storageState='loading';updateStorageSummary();
+  try {
+    const usage=await api('admin/storage',{isCurrent});
+    if(!isCurrent())return;
+    if(!usage)throw Error();
+    storageUsage=usage;storageState='ready';
+  } catch {
+    if(!isCurrent())return;
+    storageState='failed';
+  }
+  updateStorageSummary();
+}
 async function click(a,trigger){
+if(a==='refresh-storage'&&page==='users'&&isWorkspaceAdmin(me)){void refreshStorageSummary();return;}
+if(a.startsWith('retry-project-settings:')&&isWorkspaceAdmin(me))return workspaceSettings(a.slice('retry-project-settings:'.length));
+if(a.startsWith('retry-project-usage:')&&owner()){
+  void loadProjectUsage(a.slice('retry-project-usage:'.length),trigger.closest('[data-project-usage]'),currentDialog());return;
+}
 if(a==='retry-issues'&&workspaceLoad?.issues==='failed'){
   workspaceLoad.issues='loading';updateWorkspacePanels();void finishIssues(workspaceLoad);return;
 }

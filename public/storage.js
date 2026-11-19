@@ -20,8 +20,11 @@ export function size(bytes) {
   return credits.format(bytes) + ' ' + units[i];
 }
 
-export function storagePanel(usage) {
-  if (!usage) return `<section class="panel storage"><h2>${t('Storage summary')}</h2><p>${t('Usage could not be loaded.')}</p><button class="outline" data-action="nav-users">${t('Retry')}</button></section>`;
+export function storagePanel(usage, state='ready') {
+  const loading=state==='loading', failed=state==='failed'||(!usage&&!loading);
+  const feedback=loading?'Loading storage usage…':failed?'Usage could not be loaded.':'';
+  const button=`<button type="button" class="outline" data-action="refresh-storage" ${loading?'disabled':''}>${failed?t('Retry'):t('Refresh usage')}</button>`;
+  if (!usage) return `<section class="panel storage"><h2>${t('Storage summary')}</h2><p role="status">${t(feedback)}</p>${failed?button:''}</section>`;
   const cards = [
     ['Database', usage.databaseBytes, 'Estimated workspace row data'],
     ['Screenshots and images', usage.imageBytes, tf(usage.imageCount === 1 ? '{count} file' : '{count} files',{count:usage.imageCount})],
@@ -31,11 +34,12 @@ export function storagePanel(usage) {
   const freePeriod = Date.parse(usage.measuredAt) < Date.UTC(2027, 0, 1);
   return `<section class="panel storage" aria-labelledby="storage-title">
     <div class="storage-heading"><h2 id="storage-title">Storage summary</h2>
-    <button type="button" class="outline" data-action="nav-users">Refresh usage</button></div>
-    <p>${tf('Workspace attachment sizes and estimated database usage as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale())})}</p>
+    ${button}</div>
+    <p data-storage-refresh-state role="status" ${feedback?'':'hidden'}>${t(feedback)}</p>
+    <p data-storage-measured>${tf('Workspace attachment sizes and estimated database usage as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale())})}</p>
     <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${t(name)}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
     <h3>Monthly hosting estimate</h3>
-    ${freePeriod ? `<p class="free-period">${t('Current Sites hosting charge: US$0 through December 31, 2026.')}</p>` : ''}
+    <div data-storage-period>${freePeriod ? `<p class="free-period">${t('Current Sites hosting charge: US$0 through December 31, 2026.')}</p>` : ''}</div>
     <p>Forecast at the proposed January 2027 Sites rates, holding today’s storage constant for a full month. Enter expected traffic and the credits available to this site after other sites use their share.</p>
     <div class="storage-inputs">
       <label>Expected requests / month<input id="storage-requests" type="number" min="0" step="1" value="50000"></label>

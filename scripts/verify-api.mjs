@@ -946,6 +946,19 @@ try {
   const defaults=await json('GET',settingsPath,undefined,admin);
   assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
   assert.equal(defaults.deadline,null);
+  const scopedEditor=await json('GET',settingsPath+'?view=editor',undefined,webAdmin);
+  const {usedBytes,fileCount,...editorFields}=defaults;
+  assert.deepEqual(scopedEditor,editorFields);
+  assert.deepEqual(await json('GET',settingsPath+'?view=usage',undefined,admin),{usedBytes,fileCount});
+  const {minLength,requireUpper,requireLower,requireNumber,requireSymbol}=defaults;
+  assert.deepEqual(await json('GET',settingsPath+'?view=policy',undefined,admin),
+    {minLength,requireUpper,requireLower,requireNumber,requireSymbol});
+  await json('GET',settingsPath+'?view=editor',undefined,null,401);
+  await json('GET',settingsPath+'?view=usage',undefined,webAdmin,403);
+  for(const view of ['editor','policy','usage']){
+    await json('GET',settingsPath+'?view='+view,undefined,subAdmin,403);
+    await json('GET',settingsPath+'?view='+view,undefined,returned.access_token,403);
+  }
   const settings={deadline:'2028-02-29',name:'Web QA',storageMiB:1,videoMiB:21,minLength:10,
     requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
   assert.equal(defaults.requireReporterVerification,true);

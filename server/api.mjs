@@ -310,22 +310,23 @@ async function handle(req,env) {
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
-  async function workAreaSettings(project) {
-    const row=await sql('SELECT project_type,work_areas,revision FROM workspace_work_areas WHERE workspace=?',project).first();
+  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision FROM workspace_work_areas WHERE workspace=?',project);
+  function workAreaSettingsFrom(row) {
     const projectType=row?.project_type??defaultProjectType;
     return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0};
   }
-  async function limitsFor(project) {
-    return await sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, require_reporter_verification AS requireReporterVerification,
-      password_min_length AS passwordMinLength,
-      password_require_upper AS passwordRequireUpper,
-      password_require_lower AS passwordRequireLower,
-      password_require_number AS passwordRequireNumber,
-      password_require_symbol AS passwordRequireSymbol
-      FROM workspace_limits WHERE workspace=?`,project).first()
-      || {storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1, passwordMinLength:defaultPasswordPolicy.minLength,
-        passwordRequireUpper:0, passwordRequireLower:0, passwordRequireNumber:0, passwordRequireSymbol:0};
-  }
+  const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
+  const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, require_reporter_verification AS requireReporterVerification,
+    password_min_length AS passwordMinLength,
+    password_require_upper AS passwordRequireUpper,
+    password_require_lower AS passwordRequireLower,
+    password_require_number AS passwordRequireNumber,
+    password_require_symbol AS passwordRequireSymbol
+    FROM workspace_limits WHERE workspace=?`,project);
+  const limitsFrom=row=>row||{storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
+    passwordMinLength:defaultPasswordPolicy.minLength,passwordRequireUpper:0, passwordRequireLower:0,
+    passwordRequireNumber:0, passwordRequireSymbol:0};
+  const limitsFor=async project=>limitsFrom(await limitsStatement(project).first());
   const passwordPolicyFor=async project=>passwordPolicyFromSettings(await limitsFor(project));
   async function readIssueBody() {
     const videoMiB = req.headers.get('content-type')?.startsWith('multipart/form-data')
@@ -600,10 +601,24 @@ async function handle(req,env) {
     }
     if(section==='settings' && !fileId) {
       if(method==='GET') {
-        const usage=await sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project).first();
-        const settings=await limitsFor(project);
-        const roster=await sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? ORDER BY name COLLATE NOCASE',project).all();
-        return json({...workspace,...usage,areaSettings:await workAreaSettings(project),members:roster.results.map(withAssignmentRoles),deadline:settings.deadline??null,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+        const view=url.searchParams.get('view');
+        const usageStatement=()=>sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project);
+        if(view==='usage'){
+          if(!isSiteOwner(user))fail(403,'Site owner access required.');
+          return json(await usageStatement().first());
+        }
+        if(view==='policy')return json(passwordPolicyFromSettings(await limitsFor(project)));
+        // Keep the original complete response for clients that don't opt in.
+        const includeUsage=view!=='editor';
+        const [limits,roster,areas,usage]=await db.batch([
+          limitsStatement(project),
+          sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? ORDER BY name COLLATE NOCASE',project),
+          workAreaStatement(project),
+          ...(includeUsage?[usageStatement()]:[]),
+        ]);
+        const settings=limitsFrom(limits.results[0]);
+        return json({...workspace,...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
+          deadline:settings.deadline??null,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
@@ -704,7 +719,7 @@ async function handle(req,env) {
   }
   if (p === '/api/admin/storage' && method === 'GET') {
     admin();
-    const usage = await sql(`
+    const usageStatement = sql(`
       SELECT
         COUNT(CASE WHEN type LIKE 'image/%' THEN 1 END) AS imageCount,
         COALESCE(SUM(CASE WHEN type LIKE 'image/%' THEN size END), 0) AS imageBytes,
@@ -713,16 +728,18 @@ async function handle(req,env) {
         COUNT(CASE WHEN type='application/octet-stream' THEN 1 END) AS otherCount,
         COALESCE(SUM(CASE WHEN type='application/octet-stream' THEN size END),0) AS otherBytes
       FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?
-    `,scope).all();
+    `,scope);
     // Physical D1 pages are shared. Estimate only this project's stored row payloads.
-    const {databaseBytes} = await sql(`SELECT
+    const estimateStatement = sql(`SELECT
       (SELECT COALESCE(SUM(length(CAST(name||email||password||salt||role||assignment_roles AS BLOB))+32),0) FROM users WHERE workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues WHERE workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id WHERE i.workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?1) +
       (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews WHERE workspace=?1) +
-      (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE u.workspace=?1) AS databaseBytes`,scope).first();
+      (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE u.workspace=?1) AS databaseBytes`,scope);
+    const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
+    const {databaseBytes}=estimate.results[0];
     return json({
       measuredAt: new Date(now).toISOString(),
       databaseBytes: Number.isSafeInteger(databaseBytes) && databaseBytes > 0 ? databaseBytes : null,
