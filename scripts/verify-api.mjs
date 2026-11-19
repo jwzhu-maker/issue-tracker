@@ -482,6 +482,12 @@ try {
   await json('GET','issues',undefined,waitingSession,401);
   await json('POST','login'+webParam,{identity:waiting.email,password,api:true},null,401);
   await json('POST','login'+webParam,{identity:waiting.email,password:memberPassword,api:true});
+  // Peers reset reporters and each other, never the first administrator: that account alone
+  // promotes reporters, and a peer who set its password could take it over and sign it out.
+  const firstWebCredential=await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(firstWeb.id).first();
+  assert.match((await json('PATCH','v2/users/'+firstWeb.id,{password:'takeover-'+password},promoted,403)).error,/first project administrator/i);
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(firstWeb.id).first(),firstWebCredential);
+  await json('GET','users',undefined,webAdmin);
   assert.equal((await json('GET',webDirectory,undefined,admin)).length,3);
   const extraAdmin={name:'Extra lead',email:'extra-lead@example.invalid',password};
   await json('POST',webDirectory,extraAdmin,admin,409);

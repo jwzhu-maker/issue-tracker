@@ -557,26 +557,33 @@ async function handle(req,env) {
       if(Number(member[1])===user.id) fail(400,'Use Account security to change your own password.');
       // A delegated UAT administrator may manage the project team, but the site owner's
       // credentials remain under owner recovery and Account security. Other projects have
-      // no site-owner account, so their administrators can reset reporters and peers.
+      // no site-owner account, so their administrators can reset reporters and peers, but
+      // never the first project administrator: that account alone promotes reporters, and
+      // a peer who could set its password could take it over and sign its owner out.
       const manageableRoles=isSiteOwner(user) ? '1=1' : scope===defaultWorkspace
         ? "role IN ('reporter','project-admin','sub-admin')"
         : "role IN ('reporter','admin')";
+      // (In UAT the site owner holds that role, and the role list above already leaves it out.)
+      const protectsFirstAdmin=!isSiteOwner(user) && scope!==defaultWorkspace;
       const administratorRole=scope===defaultWorkspace
         ? (isSiteOwner(user) ? "actor.role='admin'" : "actor.role IN ('project-admin','sub-admin')")
         : "actor.role='admin'";
       const activeAdministrator=`SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
         WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=?
         AND actor.blocked=0 AND actor.pending=0 AND ${administratorRole}`;
-      const target=`id=? AND workspace=? AND ${manageableRoles}`;
+      const target=`id=? AND workspace=? AND ${manageableRoles}${protectsFirstAdmin ? ` AND id != ${firstProjectAdmin}` : ''}`;
+      const targetArgs=protectsFirstAdmin ? [member[1],scope,scope] : [member[1],scope];
       const salt=passwordSalt(), hash=await passwordHash(password,salt);
       const r=await db.batch([
         sql(`UPDATE users SET password=?,salt=? WHERE ${target} AND EXISTS (${activeAdministrator})`,
-          hash,salt,member[1],scope,key,user.id,now,scope),
+          hash,salt,...targetArgs,key,user.id,now,scope),
         sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',member[1]),
         sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',member[1],member[1],hash),
       ]);
       if(!r[0].meta.changes) {
         if(!await sql(activeAdministrator,key,user.id,now,scope).first()) fail(409,'Your access changed. Sign in again.');
+        if(protectsFirstAdmin && (await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first())?.id===Number(member[1]))
+          fail(403,'The first project administrator changes their own password in Account security.');
         fail(404,'User not found.');
       }
       return json({ok:true});
