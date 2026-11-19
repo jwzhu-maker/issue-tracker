@@ -87,3 +87,18 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 .workspace-missing a.outline{color:inherit;text-decoration:none}
 
 .free-signup-btn{margin-top:12px;border-radius:6px;background:white;color:#51305e;padding:7px 12px;font-weight:600}
+
+@media (max-width: 760px) {
+  .issue-table th:first-child,
+  .issue-table td:first-child {
+    min-width: min(60vw, 20rem);
+  }
+
+  .issue-table .issue-link small {
+    white-space: nowrap;
+  }
+
+  .issue-table .issue-link b {
+    overflow-wrap: anywhere;
+  }
+}
