@@ -73,6 +73,20 @@ try {
   await json('PATCH','users/'+reporter.id,{approve:true},admin);
   await json('POST','login',{identity:account.name,password,admin:true},null,401);
   const {access_token:token}=await json('POST','login',{identity:account.email,password,api:true});
+  const cookieWithApiCredential=await call('tokens',{method:'POST',headers:{cookie:'it_session='+token,origin:'http://localhost','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Cookie bypass attempt',validity_days:30})});
+  assert.equal(cookieWithApiCredential.status,401);
+  const browserSecret=randomBytes(32).toString('hex');
+  await db.prepare('INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,?)').bind(createHash('sha256').update(browserSecret).digest('hex'),reporter.id,Date.now()+600000,'browser').run();
+  const browserCookie='it_session='+browserSecret;
+  const namedResponse=await call('tokens',{method:'POST',headers:{cookie:browserCookie,origin:'http://localhost','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Verification agent',validity_days:30})});
+  const named=await namedResponse.json();assert.equal(namedResponse.status,201,named.error);
+  assert.equal(named.name,'Verification agent');assert.equal(named.access_token.length,64);
+  assert.ok(named.expires>named.created);
+  assert.deepEqual((await (await call('tokens',{headers:{cookie:browserCookie}})).json()).map(({name})=>name),['Verification agent']);
+  await json('GET','tokens',undefined,token,403);
+  assert.ok(Array.isArray(await json('GET','issues',undefined,named.access_token)));
   await json('GET','users',undefined,token,403);
   await json('GET','admin/storage',undefined,token,403);
   const emptyStorage = await json('GET','admin/storage',undefined,admin);
@@ -87,8 +101,10 @@ try {
   form.append('files', new Blob([video], {type:'video/mp4'}), 'clip.mp4');
   form.append('files', new Blob(['Initial log'],{type:'text/plain'}),'initial.log');
   const upload=new Request('http://localhost/api/issues',{method:'POST',body:form});
-  const response=await call('issues',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
+  const response=await call('issues',{method:'POST',headers:{Authorization:'Bearer '+named.access_token,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
   const issue=await response.json();assert.equal(response.status,201,issue.error);
+  assert.equal((await call('tokens/'+named.id,{method:'DELETE',headers:{cookie:browserCookie,origin:'http://localhost'}})).status,200);
+  await json('GET','issues',undefined,named.access_token,401);
   const path='issues/'+issue.id;
   assert.equal(issue.id,18);
   assert.equal(issue.status,'Open');
@@ -228,6 +244,9 @@ try {
   await json('POST','admin/setup'+param,{...otherOwner,setupKey},null,403);
   await json('POST','register?workspace=unknown',account,null,404);
   await json('POST','workspaces',{code:'UAT',name:'Reserved',admin:otherOwner},admin,409);
+  const guestProjectSession=await json('GET','session'+param);
+  assert.equal(guestProjectSession.user,null);
+  assert.equal(guestProjectSession.workspace.name,'Mobile App');
   const {access_token:subAdmin}=await json('POST','login'+param,{identity:owner.email,password,admin:true,api:true});
   assert.equal((await json('GET','session'+param,undefined,subAdmin)).workspace.name,'Mobile App');
   await json('GET','workspaces',undefined,subAdmin,403);
@@ -449,13 +468,52 @@ try {
   const post=(path,body,token)=>call(path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
   const raced=await Promise.all([kim,ari].map(u=>post(promotePath(u.id),{},webAdmin)));
   assert.deepEqual(raced.map(r=>r.status).sort(),[200,409]);
+  const additional=raced[0].ok?kim:ari;
   const waiting=raced[0].ok?ari:kim;
+  const additionalSession=(await signInWeb(additional,true)).access_token;
+  const peerPassword='peer-'+password;
+  await json('PATCH','v2/users/'+additional.id,{password:peerPassword},webAdmin);
+  await json('GET','users',undefined,additionalSession,401);
+  await json('POST','login'+webParam,{identity:additional.email,password,api:true,admin:true},null,401);
+  await json('POST','login'+webParam,{identity:additional.email,password:peerPassword,api:true,admin:true});
+  const waitingSession=(await signInWeb(waiting)).access_token;
+  const memberPassword='member-'+password;
+  await json('PATCH','v2/users/'+waiting.id,{password:memberPassword},promoted);
+  await json('GET','issues',undefined,waitingSession,401);
+  await json('POST','login'+webParam,{identity:waiting.email,password,api:true},null,401);
+  await json('POST','login'+webParam,{identity:waiting.email,password:memberPassword,api:true});
+  // Peers reset reporters and each other, never the first administrator: that account alone
+  // promotes reporters, and a peer who set its password could take it over and sign it out.
+  const firstWebCredential=await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(firstWeb.id).first();
+  assert.match((await json('PATCH','v2/users/'+firstWeb.id,{password:'takeover-'+password},promoted,403)).error,/first project administrator/i);
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(firstWeb.id).first(),firstWebCredential);
+  await json('GET','users',undefined,webAdmin);
   assert.equal((await json('GET',webDirectory,undefined,admin)).length,3);
   const extraAdmin={name:'Extra lead',email:'extra-lead@example.invalid',password};
   await json('POST',webDirectory,extraAdmin,admin,409);
   await json('PATCH',webDirectory+'/'+firstWeb.id,{role:'reporter'},admin,409);
   await json('PATCH',webDirectory+'/'+robin.id,{role:'reporter'},webAdmin,403);
+  const waitingCredential=await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(waiting.id).first();
+  let releaseResetBody,markResetBodyRead;
+  const resetBodyReleased=new Promise(resolve=>{releaseResetBody=resolve;});
+  const resetBodyRead=new Promise(resolve=>{markResetBodyRead=resolve;});
+  const resetBytes=new TextEncoder().encode(JSON.stringify({password:'stale-'+password}));
+  let resetBodySent=false;
+  const delayedReset=api(new Request('http://localhost/api/v2/users/'+waiting.id,{
+    method:'PATCH',headers:{Authorization:'Bearer '+promoted,'Content-Type':'application/json'},duplex:'half',
+    body:new ReadableStream({async pull(controller){
+      if(resetBodySent)return;
+      resetBodySent=true;markResetBodyRead();await resetBodyReleased;
+      controller.enqueue(resetBytes);controller.close();
+    }},{highWaterMark:0}),
+  }),{DB:db,BUCKET:bucket});
+  await resetBodyRead;
   await json('PATCH',webDirectory+'/'+robin.id,{blocked:true},admin);
+  releaseResetBody();
+  const revokedReset=await delayedReset;
+  assert.equal(revokedReset.status,409);
+  assert.match((await revokedReset.json()).error,/access changed/i);
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(waiting.id).first(),waitingCredential);
   await json('POST',promotePath(waiting.id),{},webAdmin,409);
   await json('PATCH',webDirectory+'/'+robin.id,{blocked:false},admin);
   const demotedSession=(await signInWeb(robin,true)).access_token;
@@ -488,6 +546,7 @@ try {
   await json('GET',webDirectory,undefined,delegated,403);
   await json('PATCH',webDirectory+'/'+firstWeb.id,{blocked:true},delegated,403);
   await json('GET','users?workspace=web',undefined,delegated,403);
+  await json('PATCH','users/'+uatOwner.id,{password:'forbidden-'+password},delegated,404);
   await json('POST',promotePath(created.id),{},delegated,403);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},delegated,403);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},admin,409);
@@ -532,8 +591,8 @@ try {
   const savedPolicy=await json('GET',settingsPath,undefined,webAdmin);
   assert.deepEqual(Object.fromEntries(Object.keys(strictPolicy).map(key=>[key,savedPolicy[key]])),strictPolicy);
   assert.equal(savedPolicy.storageMiB,1);assert.equal(savedPolicy.videoMiB,21);assert.equal(savedPolicy.name,'Web QA');
-  await json('POST','register'+webParam,{name:'Policy fail',email:'policy-fail@example.invalid',password:'abcd'},null,400);
-  await json('POST','register'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!'},null,202);
+  await json('POST','users'+webParam,{name:'Policy fail',email:'policy-fail@example.invalid',password:'abcd'},webAdmin,400);
+  await json('POST','users'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!'},webAdmin,201);
   assert.deepEqual((await json('GET','session'+webParam)).passwordPolicy,strictPolicy);
   const webSession=(await json('GET','session',undefined,webAdmin)).workspace;
   assert.equal(webSession.name,settings.name);assert.equal(webSession.videoMiB,21);

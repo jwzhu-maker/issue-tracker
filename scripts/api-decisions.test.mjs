@@ -50,19 +50,21 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
       assert.equal(response.status,403);assert.deepEqual(calls,[]);
     }else{
       assert.equal(response.status,200);assert.match(response.headers.get('Set-Cookie'),/Max-Age=0/);
-      assert.equal(calls.find(c=>c.kind==='run').args[0],digest(token));
+      assert.equal(calls.find(c=>c.kind==='batch').commands[0].args[0],digest(token));
     }
   }
 });
 
-test('anonymous sessions reveal only the public password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
-  const {request,calls}=handler();
-  assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{user:null,workspace:null,
-    passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false}});
+test('anonymous sessions return public workspace metadata and password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
+  const {request,calls}=handler({read:query=>query.startsWith('SELECT code,name FROM workspaces')?{code:'mobile',name:'Mobile QA'}:undefined});
+  assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
+    user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},
+    passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},
+  });
   assert.equal((await request('session?workspace=bad%20code')).status,400);
-  assert.equal(calls.length,1);
-  assert.equal((await request('issues?workspace=other')).status,403);
   assert.equal(calls.length,2);
+  assert.equal((await request('issues?workspace=other')).status,403);
+  assert.equal(calls.length,3);
 });
 
 test('login throttle stops the request before authenticating or issuing a session',async()=>{
@@ -104,9 +106,11 @@ for(const isAPI of [true,false]){
     const response=await request('login?workspace=mobile',{method:'POST',body:{...credentials,api:isAPI},authenticated:false});
     assert.equal(response.status,200);
     const data=await response.json(),cookie=response.headers.get('Set-Cookie');
-    assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','name','pending','role','workspace']);
-    const [hashed,expires]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
+    assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','locale','name','pending','role','workspace']);
+    assert.equal(data.user.locale,null);
+    const [hashed,expires,kind]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
     assert.ok(expires>=before+duration && expires<=Date.now()+duration);
+    assert.equal(kind,isAPI?'api':'browser');
     if(isAPI){assert.equal(cookie,null);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
     else{
       assert.match(cookie,/^it_session_mobile=([a-f0-9]{64}); Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800$/);
@@ -115,19 +119,120 @@ for(const isAPI of [true,false]){
   });
 }
 
+test('named API access tokens are created only from a browser session and store only a digest',async()=>{
+  const createdId=31;
+  const {request,raw,calls}=handler({read:query=>query.startsWith('INSERT INTO api_tokens')?{id:createdId}:undefined});
+  assert.equal((await request('tokens')).status,403);
+  const cookie='it_session_mobile='+token;
+  const create=await raw('tokens?workspace=mobile',{method:'POST',headers:{cookie,origin:'https://tracker.test','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Release assistant',validity_days:30})});
+  assert.equal(create.status,201);
+  const body=await create.json();
+  assert.equal(body.id,createdId);assert.equal(body.name,'Release assistant');assert.equal(body.access_token.length,64);
+  assert.ok(body.expires>=body.created+30*86400000-10 && body.expires<=body.created+30*86400000+10);
+  const insert=calls.find(call=>call.query?.startsWith('INSERT INTO api_tokens'));
+  assert.match(insert.query,/kind='browser'/);
+  assert.deepEqual(insert.args.slice(0,2),[user.id,'Release assistant']);
+  assert.equal(insert.args[2],digest(body.access_token));assert.notEqual(insert.args[2],body.access_token);
+  assert.equal(insert.args.at(-1),20);
+  const removed=await raw('tokens/'+createdId+'?workspace=mobile',{method:'DELETE',headers:{cookie,origin:'https://tracker.test'}});
+  assert.equal(removed.status,200);
+  const deletion=calls.find(call=>call.query?.startsWith('DELETE FROM api_tokens WHERE id='));
+  assert.deepEqual(deletion.args,[String(createdId),user.id]);
+});
+
+test('named token expiry input requires one supported method and a future bounded date',async()=>{
+  const {raw}=handler();
+  const headers={cookie:'it_session_mobile='+token,origin:'https://tracker.test','Content-Type':'application/json'};
+  const create=body=>raw('tokens?workspace=mobile',{method:'POST',headers,body:JSON.stringify({name:'Assistant',...body})});
+  for(const body of [{},{validity_days:0},{validity_days:366},{expiry_date:'not-a-date'},
+    {validity_days:7,expiry_date:'2030-01-01'},{expiry_date:'2000-01-01'}]){
+    assert.equal((await create(body)).status,400);
+  }
+});
+
+test('account settings accept supported locales, clear browser-default preference, and reject unknown locales',async()=>{
+  const {request,calls}=handler();
+  const saved=await request('account/settings',{method:'PATCH',body:{locale:'ja'}});
+  assert.equal(saved.status,200);
+  assert.equal((await saved.json()).user.locale,'ja');
+  assert.deepEqual(calls.find(c=>c.query?.startsWith('UPDATE users SET locale')).args,['ja',user.id,user.workspace]);
+
+  const automatic=await request('account/settings',{method:'PATCH',body:{locale:null}});
+  assert.equal(automatic.status,200);
+  assert.equal((await automatic.json()).user.locale,null);
+  assert.equal((await request('account/settings',{method:'PATCH',body:{locale:'xx'}})).status,400);
+});
+
 test('user administration rejects invalid state, self-blocking, and a request that has already been approved',async()=>{
   const {request,calls}=handler({write:()=>0});
   const update=(id,body)=>request('users/'+id,{method:'PATCH',body});
   assert.equal((await update(8,{blocked:'yes'})).status,400);
   assert.equal((await update(user.id,{blocked:true})).status,400);
+  assert.equal((await update(user.id,{password:'replacement-password'})).status,400);
   assert.equal((await update(8,{approve:true})).status,404);
   assert.ok(!calls.some(c=>c.kind==='batch'));
+});
+
+test('project administrators reset member passwords with a fresh hash and revoke every target session',async()=>{
+  const replacement=' replacement password ';
+  const {request,calls}=handler();
+  const response=await request('users/8',{method:'PATCH',body:{password:replacement}});
+  assert.equal(response.status,200);
+  const [update,revoke]=calls.find(c=>c.kind==='batch').commands;
+  assert.match(update.query,/UPDATE users SET password=\?,salt=\? WHERE id=\? AND workspace=\? AND role IN \('reporter','admin'\).*EXISTS \(SELECT 1 FROM sessions/s);
+  assert.match(update.query,/actor\.role='admin'/);
+  // A peer administrator can never set the first administrator's password.
+  assert.match(update.query,/AND id != \(SELECT MIN\(id\) FROM users WHERE workspace=\? AND role='admin'\) AND EXISTS/);
+  const [hash,salt,id,workspace,firstAdminWorkspace,sessionKey,actorId,,actorWorkspace]=update.args;
+  assert.equal(salt.startsWith('v2:'),true);
+  assert.equal(hash,pbkdf2Sync(replacement,salt,100000,32,'sha256').toString('hex'));
+  assert.deepEqual([id,workspace,firstAdminWorkspace],['8','mobile','mobile']);
+  assert.deepEqual([sessionKey,actorId,actorWorkspace],[digest(token),user.id,'mobile']);
+  assert.match(revoke.query,/DELETE FROM sessions WHERE user_id=\? AND changes\(\)=1/);
+  assert.deepEqual(revoke.args,['8']);
+});
+
+test('a password reset stops when the caller session is revoked before the guarded write',async()=>{
+  const {request,calls}=handler({batch:commands=>commands.map(()=>({meta:{changes:0}}))});
+  const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
+  assert.equal(response.status,409);
+  assert.match((await response.json()).error,/access changed/i);
+  const [update,revoke]=calls.find(c=>c.kind==='batch').commands;
+  assert.match(update.query,/EXISTS \(SELECT 1 FROM sessions/);
+  assert.match(revoke.query,/changes\(\)=1/);
+  assert.ok(calls.some(c=>c.kind==='first' && c.query.startsWith('SELECT 1 FROM sessions s JOIN users actor')));
+});
+
+test('an additional project administrator is told the first administrator manages their own password',async()=>{
+  const {request}=handler({
+    read:query=>query.startsWith('SELECT 1 FROM sessions s JOIN users actor')?{present:1}
+      :query.startsWith('SELECT (SELECT MIN(id) FROM users')?{id:8}:undefined,
+    batch:commands=>commands.map(()=>({meta:{changes:0}}))});
+  const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
+  assert.equal(response.status,403);
+  assert.match((await response.json()).error,/first project administrator/i);
+});
+
+test('a delegated UAT administrator cannot reset the site owner, while the owner reset covers every UAT role',async()=>{
+  const delegated={...user,workspace:'uat',role:'project-admin'};
+  const denied=handler({session:delegated,
+    read:query=>query.startsWith('SELECT 1 FROM sessions s JOIN users actor')?{present:1}:undefined,
+    batch:commands=>commands.map(()=>({meta:{changes:0}}))});
+  assert.equal((await denied.request('users/9',{method:'PATCH',body:{password:'replacement-password'}})).status,404);
+  const delegatedUpdate=denied.calls.find(c=>c.kind==='batch').commands[0];
+  assert.match(delegatedUpdate.query,/role IN \('reporter','project-admin','sub-admin'\)/);
+
+  const owner=handler({session:{...user,workspace:'uat'}});
+  assert.equal((await owner.request('users/9',{method:'PATCH',body:{password:'replacement-password'}})).status,200);
+  assert.match(owner.calls.find(c=>c.kind==='batch').commands[0].query,/AND 1=1 AND EXISTS/);
 });
 
 test('ordinary users cannot export statistics, manage users, or see storage totals',async()=>{
   const {request,calls}=handler({session:{...user,role:'reporter'}});
   for(const path of ['statistics','users','admin/storage','workspaces/mobile/admins'])
     assert.equal((await request(path)).status,403);
+  assert.equal((await request('users/8',{method:'PATCH',body:{password:'replacement-password'}})).status,403);
   assert.ok(calls.every(c=>c.kind==='first'));
 });
 
@@ -180,7 +285,7 @@ test('a project-admin cannot manage peers through owner routes and owner changes
   exists=true;assert.equal((await reset({password:'short'})).status,400);
   assert.ok(!calls.some(c=>c.kind==='batch'));
   assert.equal((await reset({password})).status,404);
-  assert.equal(calls.at(-1).commands.length,2);
+  assert.equal(calls.at(-1).commands.length,3);
 });
 
 test('a same-status resolution is a no-op, and a racing status save returns a conflict',async()=>{

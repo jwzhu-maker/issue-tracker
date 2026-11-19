@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d36495a3-ebb8-40c1-8cb7-32ddbece91bf",
+  "id": "7ea7969e-6b0a-4816-95a6-09030e4da2ac",
   "prevId": "20b30b12-78b9-4a6f-945d-72a3a7360b4b",
   "tables": {
     "attempts": {
@@ -516,6 +516,13 @@
           "autoincrement": false,
           "default": 0
         },
+        "locale": {
+          "name": "locale",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created": {
           "name": "created",
           "type": "integer",
@@ -571,46 +578,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": 20
-        },
-        "password_min_length": {
-          "name": "password_min_length",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 10
-        },
-        "password_require_upper": {
-          "name": "password_require_upper",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "password_require_lower": {
-          "name": "password_require_lower",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "password_require_number": {
-          "name": "password_require_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "password_require_symbol": {
-          "name": "password_require_symbol",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
         }
       },
       "indexes": {},
