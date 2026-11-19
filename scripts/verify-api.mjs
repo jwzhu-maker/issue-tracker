@@ -70,8 +70,29 @@ async function json(method,path,body,token,expected=200) {
   assert.equal(response.status,expected,method+' '+path+': '+(value.error||response.status));
   return value;
 }
+async function invitedReporterLogin(credentials,workspace,expected) {
+  const response=await call('v2/login?workspace='+workspace,{method:'POST',
+    headers:{'cf-connecting-ip':'192.0.2.116'},body:JSON.stringify(credentials)});
+  const body=await response.json();
+  assert.equal(response.status,expected,body.error);
+  if(expected===403){
+    assert.equal(response.headers.get('Set-Cookie'),null);
+    assert.equal(body.access_token,undefined);
+  }
+  return body;
+}
+function reporterInvitation(email,workspace='uat',initialPassword=password) {
+  const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
+  assert.deepEqual(mail.to,[email]);
+  assert.equal(mail.cc,undefined);
+  assert.equal(mail.bcc,undefined);
+  assert.ok(mail.text.endsWith('Initial password: '+initialPassword));
+  const link=new URL(mail.text.match(/https?:\/\/[^\s]+/)[0]);
+  assert.equal(link.pathname,'/projects/'+workspace+'/login');
+  return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter')};
+}
 async function verifyFreeWorkspaceSignup(db,ownerEmail) {
-  const signup={code:'free-team',name:'Free team',email:'creator@example.invalid'};
+  const signup={code:'free-team',name:'Free team',email:'creator@example.invalid',projectType:'Store opening'};
   const verify={code:signup.code,adminName:'First admin',password};
   await json('POST','workspace-signup',{...signup,code:'uat'},null,409);
   await json('POST','workspace-signup',{...signup,email:'fail@example.invalid'},null,503);
@@ -108,6 +129,10 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   assert.equal(signedIn.user.email,signup.email);
   assert.equal(signedIn.user.role,'admin');
   assert.equal(signedIn.workspace.name,signup.name);
+  const freeAreas=await (await call('work-areas?workspace=free-team',{headers:{cookie}})).json();
+  assert.equal(freeAreas.projectType,'Store opening');
+  assert.ok(freeAreas.workAreas.includes('Fit-out'));
+
   await json('POST','workspace-signup/verify',{...verify,verificationCode:proof},null,400);
   await json('POST','workspace-signup',signup,null,409);
   const freeLogin=await call('login?workspace=free-team',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.25'},
@@ -142,6 +167,17 @@ try {
   const deadlineSnapshot=JSON.parse(await readFile('drizzle/meta/0012_snapshot.json','utf8'));
   const reviewsSnapshot=JSON.parse(await readFile('drizzle/meta/0013_snapshot.json','utf8'));
   assert.equal(reviewsSnapshot.prevId,deadlineSnapshot.id);
+  assert.deepEqual(entries.slice(reviewsPosition+1,reviewsPosition+3).map(({idx,tag})=>[idx,tag]),
+    [[14,'0014_member_assignment_roles'],[15,'0015_project_work_areas']]);
+  const rolesSnapshot=JSON.parse(await readFile('drizzle/meta/0014_snapshot.json','utf8'));
+  const areasSnapshot=JSON.parse(await readFile('drizzle/meta/0015_snapshot.json','utf8'));
+  assert.equal(rolesSnapshot.prevId,reviewsSnapshot.id);
+  assert.equal(areasSnapshot.prevId,rolesSnapshot.id);
+  const verificationEntry=entries.find(entry=>entry.tag.endsWith('_reporter_email_verification'));
+  assert.equal(verificationEntry.idx,entries[reviewsPosition+2].idx+1);
+  const verificationSnapshot=JSON.parse(await readFile('drizzle/meta/'+String(verificationEntry.idx).padStart(4,'0')+'_snapshot.json','utf8'));
+  const predecessorSnapshot=JSON.parse(await readFile('drizzle/meta/'+String(verificationEntry.idx-1).padStart(4,'0')+'_snapshot.json','utf8'));
+  assert.equal(verificationSnapshot.prevId,predecessorSnapshot.id);
   const legacyToken=randomBytes(32).toString('hex');
   for(const name of migrations) {
     if(name==='0002_project_workspaces.sql'){
@@ -160,12 +196,29 @@ try {
     if(name==='0013_project_reviews.sql') {
       await db.prepare("UPDATE workspace_limits SET deadline='2026-12-31' WHERE workspace='migration-check'").run();
     }
+    if(name==='0014_member_assignment_roles.sql') {
+      await db.prepare("INSERT INTO project_reviews(workspace,fingerprint,created,author,context,snapshot,report) VALUES('migration-check','older-review',1,'Legacy tester','','{}','{}')").run();
+    }
+    if(name==='0015_project_work_areas.sql') {
+      await db.batch([
+        db.prepare('UPDATE users SET assignment_roles=? WHERE id=7').bind(JSON.stringify(['Tester'])),
+        db.prepare("INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires) VALUES('migration-check','migration-check','Migration check','migration@example.invalid',1)")
+      ]);
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
-  assert.deepEqual(await db.prepare("SELECT issue_limit,deadline FROM workspace_limits WHERE workspace='migration-check'").first(),
-    {issue_limit:99,deadline:'2026-12-31'});
-  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM project_reviews').first('n'),0);
+  assert.deepEqual(await db.prepare("SELECT issue_limit,deadline,require_reporter_verification FROM workspace_limits WHERE workspace='migration-check'").first(),
+    {issue_limit:99,deadline:'2026-12-31',require_reporter_verification:1});
+  assert.equal(await db.prepare('SELECT verification_hash FROM users WHERE id=7').first('verification_hash'),null);
+  assert.equal(await db.prepare("SELECT author FROM project_reviews WHERE workspace='migration-check'").first('author'),'Legacy tester');
+  assert.equal(await db.prepare('SELECT assignment_roles FROM users WHERE id=7').first('assignment_roles'),'["Tester"]');
+  assert.equal(await db.prepare("SELECT project_type FROM workspace_verifications WHERE workspace='migration-check'").first('project_type'),'Software engineering');
+  await db.batch([
+    db.prepare("DELETE FROM project_reviews WHERE workspace='migration-check'"),
+    db.prepare("DELETE FROM workspace_verifications WHERE workspace='migration-check'"),
+    db.prepare("UPDATE users SET assignment_roles='[]' WHERE id=7")
+  ]);
   await db.prepare("DELETE FROM workspace_limits WHERE workspace='migration-check'").run();
   await json('GET','issues',undefined,null,401);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
@@ -440,6 +493,40 @@ try {
   assert.equal(withDocuments.otherBytes,3*Buffer.byteLength('Verified steps')+Buffer.byteLength('Initial log'));
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
   const created=await json('POST','users',{name:'New tester',email:'new@example.invalid',password},admin,201);assert.equal(created.role,'reporter');
+  const invite=reporterInvitation(created.email);
+  assert.equal(created.pending,true);
+  const awaiting=(await json('GET','users',undefined,admin)).find(user=>user.id===created.id);
+  assert.equal(awaiting.awaitingVerification,true);
+  assert.deepEqual(awaiting.assignment_roles,[]);
+  const credentials={identity:created.email,password};
+  for(const api of [false,true]){
+    const denied=await invitedReporterLogin({...credentials,api},'uat',403);
+    assert.match(denied.error,/verification email/);
+  }
+  await json('PATCH','users/'+created.id,{approve:true},admin,404);
+  await json('POST','reporter-verification?workspace=elsewhere',invite,null,400);
+  await json('POST','reporter-verification',{invitation:invite.invitation.slice(0,-4)+'xxxx'},null,400);
+  await json('PATCH','users/'+created.id,{blocked:true},admin);
+  await json('POST','reporter-verification',invite,null,400);
+  await json('PATCH','users/'+created.id,{blocked:false},admin);
+  await json('POST','reporter-verification',invite);
+  const verified=(await json('GET','users',undefined,admin)).find(user=>user.id===created.id);
+  assert.equal(verified.awaitingVerification,false);
+  assert.deepEqual(verified.assignment_roles,[]);
+  await json('POST','reporter-verification',invite,null,400);
+  assert.ok((await invitedReporterLogin({...credentials,api:true},'uat',200)).access_token);
+  const failed={name:'Mail failure',email:'fail@example.invalid',password};
+  await json('POST','users',failed,admin,503);
+  assert.equal(await db.prepare('SELECT id FROM users WHERE email=?').bind(failed.email).first(),null);
+  const old={name:'Expired invite',email:'expired@example.invalid',password};
+  const expired=await json('POST','users',old,admin,201);
+  const stale=reporterInvitation(old.email);
+  await db.prepare('UPDATE users SET created=1 WHERE id=?').bind(expired.id).run();
+  await json('POST','reporter-verification',stale,null,400);
+  await json('DELETE','users/'+expired.id+'/invitation',undefined,admin);
+  const newInvitation=await json('POST','users',old,admin,201);
+  await json('POST','reporter-verification',stale,null,400);
+  await json('DELETE','users/'+newInvitation.id+'/invitation',undefined,admin);
   const project='mobile-app', param='?workspace='+project;
   const otherOwner={name:'Mobile admin',email:owner.email,password};
   await json('POST','workspaces',{code:project,name:'Mobile App',admin:otherOwner},admin,201);
@@ -494,7 +581,22 @@ try {
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
   const assignees=await json('GET','v2/assignees',undefined,mobileToken);
-  assert.deepEqual(assignees,mobileUsers.map(({id,name})=>({id,name})).sort((a,b)=>a.name.localeCompare(b.name)));
+  assert.deepEqual(assignees,mobileUsers.map(({id,name})=>({id,name,assignment_roles:[]})).sort((a,b)=>a.name.localeCompare(b.name)));
+  const rolesPath='workspaces/'+project+'/member-roles';
+  const memberRoles={id:mobileReporter.id,assignment_roles:['tester','Tester','iOS developer','Release engineer'],previous_roles:[]};
+  const expectedRoles=['Tester','iOS developer','Release engineer'];
+  await json('PATCH',rolesPath,memberRoles,mobileToken,403);
+  await json('PATCH','workspaces/uat/member-roles',memberRoles,subAdmin,403);
+  await json('PATCH',rolesPath,{...memberRoles,id:reporter.id},subAdmin,409);
+  await json('PATCH',rolesPath,{...memberRoles,assignment_roles:[{}]},subAdmin,400);
+  const rolesSaved=await json('PATCH',rolesPath,memberRoles,subAdmin);
+  assert.deepEqual(rolesSaved,{id:mobileReporter.id,assignment_roles:expectedRoles});
+  await json('PATCH',rolesPath,{...memberRoles,assignment_roles:[]},subAdmin,409);
+  const configured=await json('GET','workspaces/'+project+'/settings',undefined,subAdmin);
+  assert.deepEqual(configured.members.find(u=>u.id===mobileReporter.id).assignment_roles,expectedRoles);
+  assert.deepEqual((await json('GET','v2/assignees',undefined,mobileToken)).find(u=>u.id===mobileReporter.id).assignment_roles,expectedRoles);
+  assert.equal((await json('GET','session',undefined,mobileToken)).user.role,'reporter');
+  await json('PATCH',rolesPath,{...memberRoles,assignment_roles:[],previous_roles:expectedRoles},subAdmin);
   await json('GET','v2/assignees',undefined,null,401);
   await json('POST','issues',{title:'Invalid assignment',description:'Details',assignee_id:reporter.id},mobileToken,400);
   const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
@@ -504,10 +606,52 @@ try {
   assert.notEqual(separate.review.id,next.review.id);
   assert.equal((await json('POST',reviewRoute,otherRequest,subAdmin)).review.id,separate.review.id);
   assert.equal(reviewInputs.length,4);
-  await json('POST','workspaces',{code:'web',name:'Web project',admin:otherOwner},admin,201);
+  await json('POST','workspaces',{code:'web',name:'Web project',projectType:'Construction',admin:otherOwner},admin,201);
   const {access_token:webAdmin}=await json('POST','v2/login?workspace=web',{identity:otherOwner.email,password,admin:true,api:true});
-  const webIssue=await json('POST','v2/issues',{title:'Independent one',description:'Web only'},webAdmin,201);
+  const webIssue=await json('POST','v2/issues',{title:'Independent one',description:'Web only',area:'Electrical'},webAdmin,201);
   assert.equal(webIssue.id,1);
+  const configPath='workspaces/web/work-areas';
+  const initialAreas=await json('GET','work-areas',undefined,webAdmin);
+  assert.equal(initialAreas.projectType,'Construction');
+  assert.ok(initialAreas.workAreas.includes('Inspections'));
+  const constructionReport=await call('v2/statistics?format=csv',{headers:{Authorization:'Bearer '+webAdmin}});
+  assert.equal(constructionReport.status,200);
+  assert.match(await constructionReport.text(),/Largest outstanding module groups: Electrical \(1\)/);
+  const areaChange={projectType:'Tunnel construction',workAreas:['Boring','boring','Track laying'],revision:initialAreas.revision};
+  await json('PATCH',configPath,areaChange,subAdmin,403);
+  await json('PATCH','workspaces/'+project+'/work-areas',areaChange,mobileToken,403);
+  await json('PATCH',configPath,{...areaChange,workAreas:['A'.repeat(61)]},webAdmin,400);
+  const savedAreas=await json('PATCH',configPath,areaChange,webAdmin);
+  assert.deepEqual(savedAreas.workAreas,['General','Boring','Track laying']);
+  assert.deepEqual(await json('GET','work-areas',undefined,webAdmin),savedAreas);
+  assert.deepEqual((await json('GET','workspaces/web/settings',undefined,webAdmin)).areaSettings,savedAreas);
+  await json('PATCH',configPath,areaChange,webAdmin,409);
+  assert.equal((await json('GET','work-areas',undefined,mobileToken)).projectType,'Software engineering');
+  assert.equal((await json('GET','issues/1',undefined,webAdmin)).area,webIssue.area);
+
+  const maxCustomAreas=Array.from({length:100},(_,i)=>'Construction area '+(i+1));
+  maxCustomAreas[0]='electrical';
+  const maxAreasChange={projectType:savedAreas.projectType,workAreas:maxCustomAreas,revision:savedAreas.revision};
+  await json('PATCH',configPath,{...maxAreasChange,workAreas:[...maxCustomAreas,'Too many']},webAdmin,400);
+  const maxAreas=await json('PATCH',configPath,maxAreasChange,webAdmin);
+  assert.deepEqual(maxAreas.workAreas,['General',...maxCustomAreas]);
+  assert.deepEqual((await json('GET','work-areas',undefined,webAdmin)).workAreas,maxAreas.workAreas);
+  const largestArea=maxCustomAreas.at(-1);
+  const extra=await json('POST','v2/issues',{title:'Maximum area list test',description:'Web only',area:largestArea},webAdmin,201);
+  for (const format of ['csv','xlsx']) {
+    const file=await call('v2/statistics?format='+format,{headers:{Authorization:'Bearer '+webAdmin}});
+    assert.equal(file.status,200,'Export works with 100 custom areas and General');
+    const contents=format==='csv' ? await file.text()
+      : strFromU8(unzipSync(new Uint8Array(await file.arrayBuffer()))['xl/sharedStrings.xml']);
+    assert.ok(contents.includes('Largest outstanding module groups: '+largestArea+' (1), Other (1).'));
+  }
+  // Remove the disposable fixture so later activity assertions see only the original issue.
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE issue_id IN (SELECT id FROM issues WHERE workspace='web' AND number=?)").bind(extra.id),
+    db.prepare("DELETE FROM issues WHERE workspace='web' AND number=?").bind(extra.id)
+  ]);
+  await json('PATCH',configPath,{...areaChange,revision:maxAreas.revision},webAdmin);
+
   await json('PATCH','v2/issues/1',{status:'Closed',version:1},webAdmin);
   const adminsRoute='workspaces/'+project+'/admins';
   await json('GET',adminsRoute,undefined,subAdmin,403);
@@ -660,7 +804,9 @@ try {
   const promotePath=id=>'v2/users/'+id+'/promote';
   const candidates=[];
   for (const name of ['Robin','Kim','Ari']) {
-    candidates.push(await json('POST','users',{name,email:name+'@example.invalid',password},webAdmin,201));
+    const candidate=await json('POST','users',{name,email:name+'@example.invalid',password},webAdmin,201);
+    await json('POST','reporter-verification'+webParam,reporterInvitation(candidate.email,'web'));
+    candidates.push(candidate);
   }
   const [robin,kim,ari]=candidates;
   const signInWeb=(u,asAdmin=false)=>json('POST','login'+webParam,{identity:u.email,password,api:true,admin:asAdmin});
@@ -799,7 +945,8 @@ try {
   assert.equal(defaults.deadline,null);
   const settings={deadline:'2028-02-29',name:'Web QA',storageMiB:1,videoMiB:21,minLength:10,
     requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
-  for(const invalid of [{deadline:'2027-02-29'},{deadline:'2028-13-01'},{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
+  assert.equal(defaults.requireReporterVerification,true);
+  for(const invalid of [{requireReporterVerification:0},{deadline:'2027-02-29'},{deadline:'2028-13-01'},{storageMiB:0},{storageMiB:-2},{videoMiB:33},{videoMiB:1.5}]){
     await json('PATCH',settingsPath,{...settings,...invalid},admin,400);
   }
   await json('PATCH',settingsPath,settings,admin);
@@ -813,6 +960,20 @@ try {
   assert.equal(savedPolicy.storageMiB,1);assert.equal(savedPolicy.videoMiB,21);assert.equal(savedPolicy.name,'Web QA');
   await json('POST','users'+webParam,{name:'Policy fail',email:'policy-fail@example.invalid',password:'abcd'},webAdmin,400);
   await json('POST','users'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!'},webAdmin,201);
+  const pendingWebInvitation=reporterInvitation('policy-pass@example.invalid','web','Aa1!');
+  await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:false},webAdmin);
+  // Older clients saving unrelated settings must preserve the current policy.
+  await json('PATCH',settingsPath,strictPolicy,webAdmin);
+  assert.equal((await json('GET',settingsPath,undefined,webAdmin)).requireReporterVerification,false);
+  assert.equal((await json('GET','workspaces/uat/settings',undefined,admin)).requireReporterVerification,true);
+  await invitedReporterLogin({identity:'policy-pass@example.invalid',password:'Aa1!'},'web',403);
+  const beforeInvite=outbox.length;
+  const immediate=await json('POST','users'+webParam,{name:'No invitation',email:'no-invite@example.invalid',password:'Aa1!'},webAdmin,201);
+  assert.equal(immediate.pending,false);
+  assert.equal(outbox.length,beforeInvite);
+  await invitedReporterLogin({identity:immediate.email,password:'Aa1!'},'web',200);
+  await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
+  await json('POST','reporter-verification'+webParam,pendingWebInvitation);
   assert.deepEqual((await json('GET','session'+webParam)).passwordPolicy,strictPolicy);
   const webSession=(await json('GET','session',undefined,webAdmin)).workspace;
   assert.equal(webSession.name,settings.name);assert.equal(webSession.videoMiB,21);
@@ -871,6 +1032,7 @@ try {
   assert.equal((await json('GET','issues?limit=500',undefined,bulk.access_token)).items.length,500);
   // Deleting closes the issue with an automatic comment. Only its reporter or an administrator may do it.
   const deleter=await json('POST','users',{name:'Delete tester',email:'delete-tester@example.invalid',password},admin,201);
+  await json('POST','reporter-verification',reporterInvitation(deleter.email));
   const {access_token:bystander}=await json('POST','login',{identity:deleter.email,password,api:true});
   const owned=await json('POST','issues',{title:'Duplicate report',description:'Not a defect'},returned.access_token,201);
   const resolutionsBefore=(await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0);

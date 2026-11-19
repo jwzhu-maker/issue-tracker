@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
+import {defaultProjectType, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 
@@ -53,7 +54,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
-    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
+    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
     const value=await onRequest(route,method,options.body,url) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -324,6 +325,22 @@ test('a visitor can request a free workspace from a missing project and resume e
   assert.deepEqual(calls.map(c=>c.route),['session','workspace-signup','workspace-signup/verify']);
 });
 
+test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
+  const {action,submit,find,window,calls,change}=await app(t,'/',null,route=>route==='workspace-signup'?{sent:true}:undefined);
+  await action('free-signup');
+  const type=(field,value)=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const form=find('[data-form="free-signup"]'), fields=form.elements;
+  type(fields.namedItem('name'),'Orchard Café Opening');
+  assert.equal(fields.code.value,'orchard-cafe-opening');
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/orchard-cafe-opening/login');
+  type(fields.code,'orchard-store');type(fields.namedItem('name'),'Orchard Store');
+  assert.equal(fields.code.value,'orchard-store');
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/orchard-store/login');
+  change(fields.typePreset,'Store opening');fields.email.value='owner@example.org';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{name:'Orchard Store',code:'orchard-store',email:'owner@example.org',projectType:'Store opening'});
+});
+
 test('a guest who chooses Report issue returns to that form after sign-in, then can sign out',async t=>{
   let active=false;
   const {action,submit,find,calls}=await app(t,'/?workspace=mobile',null,(route,method)=>{
@@ -415,7 +432,7 @@ test('administrator creates and blocks a reporter and exports the project totals
   });
   await action('nav-users');await action('add-member');
   for(const [key,value] of Object.entries({name:'QA',email:'qa@example.invalid',password:'tester-password'}))find('[name='+key+']').value=value;
-  await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(4)').textContent,'Active');
+  await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(5)').textContent,'Active');
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
   let exported,filename;
@@ -428,6 +445,23 @@ test('administrator creates and blocks a reporter and exports the project totals
   assert.equal(await exported.text(),'Issue count\r\n2');
   assert.equal(calls.at(-1).format,'csv');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('an administrator can replace an unverified invitation without approving the address',async t=>{
+  const invited={id:25,name:'New reporter',role:'reporter',email:'qa@example.invalid',pending:2,awaitingVerification:true};
+  let people=[invited];
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/25/invitation' && method==='DELETE'){people=[];return {ok:true};}
+  });
+  await action('nav-users');
+  assert.match(find('tbody').textContent,/Awaiting email verification/);
+  assert.equal(find('[data-action=approve-25]'),null);
+  await action('cancel-invitation-25');
+  assert.match(find('dialog').textContent,/qa@example.invalid/);
+  await submit();
+  assert.ok(calls.some(call=>call.method==='DELETE' && call.workspace==='mobile'));
+  assert.equal(find('tbody tr'),null);
 });
 
 test('overview offers Excel to project admins and handles a failed download without saving a file',async t=>{
@@ -551,7 +585,7 @@ test('the built-in UAT workspace and Site management controls use the selected l
   assert.deepEqual(rows.map(row=>row.querySelector('h3').textContent),['UAT परीक्षण कार्यस्थान','TOA']);
   assert.deepEqual([...rows[0].querySelectorAll('a')].map(link=>link.textContent),['रिपोर्टर साइन इन','व्यवस्थापक साइन इन']);
   assert.deepEqual([...rows[0].querySelectorAll('button')].map(button=>button.textContent.trim()),
-    ['कार्यस्थान सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
+    ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
 });
 
 test('User management, storage and password reset render fully localized copy',async t=>{
@@ -572,7 +606,7 @@ test('User management, storage and password reset render fully localized copy',a
     ['आँकड़े निर्यात करें','रिपोर्टरों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
   assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
-    ['नाम','ईमेल','भूमिका','पहुँच','कार्रवाइयाँ']);
+    ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
   assert.match(find('.member-list').textContent,/प्रोजेक्ट व्यवस्थापक/);
   assert.match(find('.member-list').textContent,/साइट स्वामी/);
   assert.match(find('.member-list').textContent,/रिपोर्टर/);
@@ -638,7 +672,7 @@ test('the issue report form localizes its title, placeholders, picker and help t
   assert.equal(find('#dialog-title').textContent,'Signaler un problème');
   assert.equal(find('[name=title]').placeholder,'Résumez le problème');
   assert.match(find('[name=description]').placeholder,/Que s’est-il passé/);
-  assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Module');
+  assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Domaine');
   assert.equal(find('[name=priority]').closest('label').childNodes[0].textContent,'Priorité');
   assert.equal(find('.attachment-drop span').textContent,'Déposez les fichiers ici ou choisissez des fichiers');
   assert.match(find('#attachment-help').textContent,/Jusqu’à 10 fichiers/);
@@ -795,7 +829,7 @@ test('the password eye reveals and hides the value without submitting the sign-i
   assert.equal(calls.filter(call=>call.route==='login').length,0);
 });
 
-test('a project administrator can set the deadline and password policy in their workspace',async t=>{
+test('a project administrator can set the deadline, password policy and email verification in their workspace',async t=>{
   const admin={...tester,role:'admin'};
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
@@ -805,13 +839,79 @@ test('a project administrator can set the deadline and password policy in their 
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
+  assert.equal(find('[name=requireReporterVerification]').checked,true);
+  find('[name=requireReporterVerification]').checked=false;
   find('[name=deadline]').value='2028-02-29';
   find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.match(find('.password-help').textContent,/uppercase, number, symbol/);
+});
+
+test('a reporter confirms their email before the sign-in form appears',async t=>{
+  const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-reporter=8.proof',null,
+    route=>route==='reporter-verification'?{ok:true}:undefined);
+  assert.equal(find('dialog form').dataset.form,'verify-reporter');
+  assert.ok(calls.every(call=>call.method==='GET'));
+  await submit();
+  const verify=calls.find(call=>call.route==='reporter-verification');
+  assert.equal(verify.workspace,'mobile');
+  assert.deepEqual(JSON.parse(verify.body),{invitation:'8.proof'});
+  assert.equal(window.location.hash,'');
+  assert.equal(find('dialog form').dataset.form,'login');
+  assert.match(find('.form-intro').textContent,/Email verified/);
+});
+
+test('admins can switch project templates and save a custom work area for the issue picker',async t=>{
+  let settings={projectType:'Store opening',workAreas:['General','Fit-out'],revision:2};
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile QA',areaSettings:settings};
+    if(route==='workspaces/mobile/work-areas') {
+      const {projectType,workAreas,revision}=JSON.parse(body);
+      settings={projectType,workAreas:['General',...workAreas],revision:revision+1};
+      return settings;
+    }
+    if(route==='work-areas')return settings;
+  });
+  await action('workspace-settings');
+  const fields=find('[data-form="work-areas"]').elements;
+  assert.equal(fields.workAreas.value,'Fit-out');
+  change(fields.typePreset,'Construction');
+  assert.match(fields.workAreas.value,/Structural work/);
+  change(fields.typePreset,'Store opening');assert.equal(fields.workAreas.value,'Fit-out');
+  change(fields.typePreset,'');fields.customType.value='Museum opening';fields.workAreas.value='Exhibits\nVisitor access';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{projectType:'Museum opening',workAreas:['Exhibits','Visitor access'],revision:2});
+  await action('new');
+  assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
+});
+
+test('project settings let admins edit multiple assignment roles and retain custom roles', async t=>{
+  const roster=[{id:1,name:'Dev',assignment_roles:['Tester','Release engineer']},{id:2,name:'Lee',assignment_roles:[]}];
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile QA',members:roster};
+    if(route==='workspaces/mobile/member-roles') return JSON.parse(body);
+  });
+  await action('workspace-settings');
+  const form=find('[data-form="member-roles"]');
+  assert.ok(form.querySelector('button').disabled);
+  change(form.elements.member,'1');
+  const testerRole=form.querySelector('[value="Tester"]');
+  assert.ok(testerRole.checked);
+  assert.equal(form.elements.custom_roles.value,'Release engineer');
+  testerRole.checked=false;
+  form.querySelector('[value="iOS developer"]').checked=true;
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{
+    id:1,previous_roles:['Tester','Release engineer'],assignment_roles:['iOS developer','Release engineer'],
+  });
+  change(form.elements.member,'2');
+  assert.equal(form.elements.custom_roles.value,'');
+  change(form.elements.member,'1');
+  assert.ok(form.querySelector('[value="iOS developer"]').checked);
+  assert.ok(!testerRole.checked);
 });
 
 test('reporters request access in the named workspace without entering it',async t=>{
@@ -850,7 +950,7 @@ test('the UAT owner provisions a project and its first admin, and receives disti
   for(const [key,value] of Object.entries(values))find('[name='+key+']').value=value;
   await submit();
   const post=calls.find(c=>c.route==='workspaces' && c.method==='POST');
-  assert.deepEqual(JSON.parse(post.body),{name:values.name,code:'orders',admin:{name:values.adminName,email:values.adminEmail,password:values.adminPassword}});
+  assert.deepEqual(JSON.parse(post.body),{name:values.name,code:'orders',projectType:defaultProjectType,admin:{name:values.adminName,email:values.adminEmail,password:values.adminPassword}});
   assert.equal(post.workspace,'uat');
   assert.ok(find('a[href="/projects/orders/login"]'));assert.ok(find('a[href="/projects/orders/admin"]'));
 });
@@ -1218,7 +1318,7 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('settings-mobile');
   find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
   await submit();
-  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',deadline:null,storageMiB:512,videoMiB:30,
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',deadline:null,requireReporterVerification:true,storageMiB:512,videoMiB:30,
     minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false});
   await action('cleanup-mobile');await action('remove-file-'+file.id);
   assert.match(find('dialog form').textContent,/clip <2>.mp4/);
