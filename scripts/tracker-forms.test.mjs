@@ -442,6 +442,22 @@ test('a signed-out project preserves its display name in the clickable sign-in c
   assert.equal(find('.form-intro b').textContent,'UAT workspace');
 });
 
+test('a custom workspace name matching a system label stays verbatim in administrator confirmations',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
+  const admin={...tester,id:1,workspace:'toa',role:'admin'};
+  const people=[admin,{id:2,name:'Nila',email:'nila@example.invalid',role:'reporter',pending:false,blocked:false}];
+  const {action,find}=await app(t,'/?workspace=toa',admin,route=>{
+    if(route==='session')return {user:admin,workspace:{code:'toa',name:'UAT workspace'}};
+    if(route==='users')return people;
+  });
+  await action('nav-users');
+  await action('promote-2');
+  const workspace=[...find('dialog').querySelectorAll('b[data-no-i18n]')]
+    .find(node=>node.textContent==='UAT workspace');
+  assert.ok(workspace);
+  assert.doesNotMatch(find('dialog').textContent,/UAT परीक्षण कार्यस्थान/);
+});
+
 for(const available of [true,false]){
   test(available?'the project invitation copies the reporter URL':'clipboard denial preserves a selectable project invitation link',async t=>{
     const {action,find}=await app(t,'/projects/mobile/admin',{...tester,role:'admin'});

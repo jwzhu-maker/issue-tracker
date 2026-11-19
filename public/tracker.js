@@ -366,7 +366,7 @@ if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
   if(!member) throw Error('Refresh User management and choose a reporter.');
   modal('Make project-admin',`<form data-form="promote" data-id="${member.id}">
-    <p>Give <b>${esc(member.name)}</b> administrator access to <b>${esc(displayWorkspaceName())}</b>? They can manage reporters and issues in this project. They must sign in again to use this access.</p>
+    <p>Give <b>${esc(member.name)}</b> administrator access to <b data-no-i18n>${esc(displayWorkspaceName())}</b>? They can manage reporters and issues in this project. They must sign in again to use this access.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Make project-admin</button></div></form>`);
   return;
 }
@@ -374,7 +374,7 @@ if(a.startsWith('demote-') && owner()){
   const member=members.find(u=>u.id===Number(a.slice('demote-'.length)) && canonicalRole(u.role)==='project-admin');
   if(!member) throw Error('Refresh User management and choose a project-admin.');
   modal('Return to reporter',`<form data-form="demote" data-id="${member.id}">
-    <p>Return <b>${esc(member.name)}</b> to reporter in <b>${esc(displayWorkspaceName())}</b>? This frees an administrator slot and signs them out.</p>
+    <p>Return <b>${esc(member.name)}</b> to reporter in <b data-no-i18n>${esc(displayWorkspaceName())}</b>? This frees an administrator slot and signs them out.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Return to reporter</button></div></form>`);
   return;
 }
