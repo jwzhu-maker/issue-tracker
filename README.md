@@ -4,11 +4,11 @@ A multi-project issue tracker with reporter and administrator sign-in, issue his
 
 ## Free workspace signup
 
-Choose **Create free workspace** on the home page, enter the project name and code, and request a verification email. Enter the 15-minute code and choose your administrator name and password. If you close the form, reopen it and select **I have a verification code**. Successful verification creates the workspace, makes you its first administrator, and opens its administration page. For later sign-ins, use `/projects/YOUR-CODE/admin`.
+Choose **Create free workspace** on the home page, enter the project name and code, and request a verification email. Enter the 15-minute code and choose your administrator name and password. If you close the form, reopen it and select **I have a verification code**. Successful verification creates the workspace, makes you its first administrator, and opens its administration page. The creator receives a confirmation email with the site owner in CC. The verification code goes only to the signup address. For later sign-ins, use `/projects/YOUR-CODE/admin`.
 
 Self-service workspaces start with **100 MiB of attachment storage** and **99 issues total**. Fixed and closed issues count, including issues closed with the Delete action. Existing issues can still be updated at the limit. Owner-provisioned workspaces keep their existing limits.
 
-The backend sends transactional email through Resend. Configure the Sites Worker secret `RESEND_API_KEY` with sending permission and `WORKSPACE_EMAIL_FROM` with a sender on a verified Resend domain. Apply the D1 migrations before publishing the Worker. When delivery is unavailable, the signup form reports the error and no workspace is created.
+The backend sends transactional email through Resend. Configure the Sites Worker secret `RESEND_API_KEY` with sending permission and `WORKSPACE_EMAIL_FROM` with a sender on a verified Resend domain. Apply the D1 migrations before publishing the Worker. If verification email delivery fails, the signup form reports the error. Confirmation delivery happens after workspace creation. The owner’s CC address comes from the UAT site owner account.
 
 ## Start using the site
 

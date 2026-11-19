@@ -22,6 +22,7 @@ const bundle = await build({
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
 const outbox=[];
+const confirmationAttempts=[];
 const runtime = new Miniflare(convertV4MiniflareOptions({
   modules: true,
   script: bundle.outputFiles[0].text,
@@ -32,6 +33,10 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
     const mail=await request.json();
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
+    if(mail.subject==='Your issue tracker workspace is ready'){
+      confirmationAttempts.push(request.headers.get('Idempotency-Key'));
+      if(confirmationAttempts.length===1) return new Response(null,{status:503});
+    }
     outbox.push(mail);
     return Response.json({id:'fixture'});
   },
@@ -44,7 +49,7 @@ async function json(method,path,body,token,expected=200) {
   assert.equal(response.status,expected,method+' '+path+': '+(value.error||response.status));
   return value;
 }
-async function verifyFreeWorkspaceSignup(db) {
+async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const signup={code:'free-team',name:'Free team',email:'creator@example.invalid'};
   const verify={code:signup.code,adminName:'First admin',password};
   await json('POST','workspace-signup',{...signup,code:'uat'},null,409);
@@ -54,6 +59,7 @@ async function verifyFreeWorkspaceSignup(db) {
     assert.deepEqual(await json('POST','workspace-signup',signup,null,202),{sent:true});
     const mail=outbox.at(-1);
     assert.deepEqual(mail.to,[signup.email]);
+    assert.equal(mail.cc,undefined);
     return mail.text.match(/is ([0-9A-F]{16})\./)[1];
   };
   const expired=await requestProof();
@@ -68,6 +74,13 @@ async function verifyFreeWorkspaceSignup(db) {
   const success=attempts.find(r=>r.status===201);
   assert.ok(success);
   assert.equal(attempts.filter(r=>r.status===201).length,1);
+  const confirmations=outbox.filter(mail=>mail.cc);
+  assert.equal(confirmations.length,1);
+  assert.deepEqual(confirmations[0].cc,[ownerEmail]);
+  assert.deepEqual(confirmations[0].to,[signup.email]);
+  assert.ok(confirmations[0].text.includes(signup.code));
+  assert.ok(!JSON.stringify(confirmations[0]).includes(proof));
+  assert.deepEqual(confirmationAttempts,['workspace-created/free-team','workspace-created/free-team']);
   const cookie=success.headers.get('set-cookie').split(';')[0];
   assert.match(cookie,/^it_session_free-team=/);
   const signedIn=await (await call('session?workspace=free-team',{headers:{cookie}})).json();
@@ -769,7 +782,7 @@ try {
   console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
-  await verifyFreeWorkspaceSignup(db);
+  await verifyFreeWorkspaceSignup(db,owner.email);
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');
     const counters=await response.json();
