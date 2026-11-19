@@ -73,6 +73,20 @@ try {
   await json('PATCH','users/'+reporter.id,{approve:true},admin);
   await json('POST','login',{identity:account.name,password,admin:true},null,401);
   const {access_token:token}=await json('POST','login',{identity:account.email,password,api:true});
+  const cookieWithApiCredential=await call('tokens',{method:'POST',headers:{cookie:'it_session='+token,origin:'http://localhost','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Cookie bypass attempt',validity_days:30})});
+  assert.equal(cookieWithApiCredential.status,401);
+  const browserSecret=randomBytes(32).toString('hex');
+  await db.prepare('INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,?)').bind(createHash('sha256').update(browserSecret).digest('hex'),reporter.id,Date.now()+600000,'browser').run();
+  const browserCookie='it_session='+browserSecret;
+  const namedResponse=await call('tokens',{method:'POST',headers:{cookie:browserCookie,origin:'http://localhost','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Verification agent',validity_days:30})});
+  const named=await namedResponse.json();assert.equal(namedResponse.status,201,named.error);
+  assert.equal(named.name,'Verification agent');assert.equal(named.access_token.length,64);
+  assert.ok(named.expires>named.created);
+  assert.deepEqual((await (await call('tokens',{headers:{cookie:browserCookie}})).json()).map(({name})=>name),['Verification agent']);
+  await json('GET','tokens',undefined,token,403);
+  assert.ok(Array.isArray(await json('GET','issues',undefined,named.access_token)));
   await json('GET','users',undefined,token,403);
   await json('GET','admin/storage',undefined,token,403);
   const emptyStorage = await json('GET','admin/storage',undefined,admin);
@@ -87,8 +101,10 @@ try {
   form.append('files', new Blob([video], {type:'video/mp4'}), 'clip.mp4');
   form.append('files', new Blob(['Initial log'],{type:'text/plain'}),'initial.log');
   const upload=new Request('http://localhost/api/issues',{method:'POST',body:form});
-  const response=await call('issues',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
+  const response=await call('issues',{method:'POST',headers:{Authorization:'Bearer '+named.access_token,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
   const issue=await response.json();assert.equal(response.status,201,issue.error);
+  assert.equal((await call('tokens/'+named.id,{method:'DELETE',headers:{cookie:browserCookie,origin:'http://localhost'}})).status,200);
+  await json('GET','issues',undefined,named.access_token,401);
   const path='issues/'+issue.id;
   assert.equal(issue.id,18);
   assert.equal(issue.status,'Open');

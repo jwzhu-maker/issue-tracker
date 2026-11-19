@@ -52,7 +52,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),body:options.body});
-    const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],assignees:[],'admin/storage':null};
+    const defaults={session:{user,workspace:user?{name:'Mobile <QA>',code:user.workspace}:null},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'admin/storage':null};
     const value=await onRequest(route,method,options.body) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -445,9 +445,35 @@ test('a project-admin sees only the project membership controls and approves a p
   const approval=calls.find(c=>c.route==='users/15');
   assert.equal(approval.workspace,'mobile');assert.deepEqual(JSON.parse(approval.body),{approve:true});
   assert.match(find('tbody').textContent,/Active/);assert.equal(find('[data-action="approve-15"]'),null);
-  await action('nav-api');assert.match(find('.docs').textContent,/POST \/api\/v2\/login\?workspace=mobile/);
+  await action('nav-api');assert.match(find('.docs').textContent,/\/api\/v2\/login\?workspace=mobile/);
   await action('switch-workspace');find('[name=code]').value='bad/code';await submit();
   assert.match(find('.form-error').textContent,/valid workspace code/);
+});
+
+test('a reporter creates a named token with a custom expiry date and revokes it from API access',async t=>{
+  const existing={id:11,name:'CI smoke tests',created:Date.now()-86400000,expires:Date.now()+7*86400000};
+  const created={id:12,name:'Release assistant',created:Date.now(),expires:Date.now()+30*86400000,access_token:'b'.repeat(64)};
+  let tokens=[existing];
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='tokens'&&method==='GET')return tokens;
+    if(route==='tokens'&&method==='POST'){tokens=[created,...tokens];return created;}
+    if(route==='tokens/12'&&method==='DELETE'){tokens=tokens.filter(token=>token.id!==12);return {ok:true};}
+  });
+  await action('nav-api');
+  assert.match(find('.token-list').textContent,/CI smoke tests/);
+  await action('create-api-token');
+  find('[name=name]').value='Release assistant';
+  change(find('#token-expiry-mode'),'date');
+  assert.equal(find('[data-token-date]').hidden,false);assert.equal(find('[name=validity_days]').disabled,true);
+  find('[name=expiry_date]').value='2027-01-31';
+  await submit();
+  assert.equal(find('[aria-label="New API access token"]').value,created.access_token);
+  const create=calls.find(call=>call.route==='tokens'&&call.method==='POST');
+  assert.deepEqual(JSON.parse(create.body),{name:'Release assistant',expiry_date:'2027-01-31'});
+  await action('dismiss');assert.match(find('.token-list').textContent,/Release assistant/);
+  await action('revoke-token-12');await submit();
+  assert.ok(calls.some(call=>call.route==='tokens/12'&&call.method==='DELETE'));
+  assert.doesNotMatch(find('.token-list').textContent,/Release assistant/);
 });
 
 test('a named project path selects the right workspace and sign-in role even with a conflicting query',async t=>{
