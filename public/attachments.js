@@ -1,34 +1,33 @@
 import { MiB, batchMiB, defaultVideoMiB } from './upload-limits.js';
+import { t, tf } from './i18n.js';
 
 const videoTypes = ['video/mp4', 'video/webm'];
 
-export const attachmentField = `<fieldset class="attachments">
-  <legend>Attachments <small>Optional</small></legend>
+export function attachmentField(videoMiB = defaultVideoMiB) { return `<fieldset class="attachments">
+  <legend>${t('Attachments')} <small>${t('Optional')}</small></legend>
   <label class="attachment-drop">
-    <input type="file" multiple aria-label="Choose attachments" aria-describedby="attachment-help">
-    <span>Drop files here or <strong>choose files</strong></span>
+    <input type="file" multiple aria-label="${t('Choose attachments')}" aria-describedby="attachment-help">
+    <span>${t('Drop files here or choose files')}</span>
   </label>
-  <p id="attachment-help" class="help">Up to 10 files, <span data-batch-limit>24</span> MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to <span data-video-limit>20</span> MB each.</p>
+  <p id="attachment-help" class="help">${tf('Up to 10 files, {batch} MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to {video} MB each.',{batch:batchMiB(videoMiB),video:videoMiB})}</p>
   <p class="attachment-error" role="alert"></p>
-  <ul aria-label="Selected attachments" class="attachment-list"></ul>
+  <ul aria-label="${t('Selected attachments')}" class="attachment-list"></ul>
   <span class="attachment-count" role="status"></span>
-</fieldset>`;
+</fieldset>`; }
 
 export function selectionError(files, videoMiB = defaultVideoMiB) {
-  if (files.length > 10) return 'Choose up to 10 files per upload.';
+  if (files.length > 10) return t('Choose up to 10 files per upload.');
   for (const file of files) {
-    if (!file.size) return file.name + ' is empty.';
+    if (!file.size) return tf('{name} is empty.', {name:file.name});
 
     const limit = videoTypes.includes(file.type) ? videoMiB : 5;
-    if (file.size > limit * MiB) return file.name + ' exceeds the ' + limit + ' MB limit.';
+    if (file.size > limit * MiB) return tf('{name} exceeds the {limit} MB limit.', {name:file.name,limit});
   }
-  if (files.reduce((sum, file) => sum + file.size, 0) > batchMiB(videoMiB) * MiB) return 'Attachments exceed ' + batchMiB(videoMiB) + ' MB combined.';
+  if (files.reduce((sum, file) => sum + file.size, 0) > batchMiB(videoMiB) * MiB) return tf('Attachments exceed {limit} MB combined.', {limit:batchMiB(videoMiB)});
   return '';
 }
 
 export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = () => {}) {
-  form.querySelector('[data-video-limit]').textContent = videoMiB;
-  form.querySelector('[data-batch-limit]').textContent = batchMiB(videoMiB);
   const zone = form.querySelector('.attachment-drop');
   const picker = zone.querySelector('input');
   const list = form.querySelector('.attachment-list');
@@ -38,7 +37,7 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
 
   function renderFiles() {
     list.replaceChildren();
-    count.textContent = files.length + (files.length === 1 ? ' attachment selected.' : ' attachments selected.');
+    count.textContent = tf(files.length === 1 ? '{count} attachment selected.' : '{count} attachments selected.', {count:files.length});
     files.forEach((file, index) => {
       const row = document.createElement('li');
       const name = document.createElement('span');
@@ -46,8 +45,8 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'text-btn';
-      remove.textContent = 'Remove';
-      remove.setAttribute('aria-label', 'Remove ' + file.name);
+      remove.textContent = t('Remove');
+      remove.setAttribute('aria-label', tf('Remove {name}', {name:file.name}));
       remove.addEventListener('click', () => {
         files.splice(index, 1);
         error.textContent = '';
@@ -64,7 +63,7 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
     if (!incoming.length) return;
     const next = [...files, ...incoming];
     const problem = selectionError(next, videoMiB);
-    error.textContent = problem ? 'No files added. ' + problem : '';
+    error.textContent = problem ? tf('No files added. {problem}', {problem}) : '';
     if (problem) return;
     files = next;
     renderFiles();

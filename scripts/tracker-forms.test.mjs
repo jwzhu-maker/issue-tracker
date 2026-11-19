@@ -4,6 +4,7 @@ import test from 'node:test';
 import {setImmediate as settle} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
+import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
@@ -264,6 +265,43 @@ test('browser language is detected for guests and a signed-in language preferenc
   assert.equal(selected,'ja');assert.equal(document.documentElement.lang,'ja');
   assert.match(find('[data-action="nav-overview"]').textContent,/概要/);
   assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');
+  await action('new');
+  assert.equal(find('[name=title]').placeholder,'課題の概要');
+  assert.match(find('.attachment-drop').textContent,/ファイルを選択/);
+});
+
+test('every core issue-flow label, placeholder and dynamic phrase is translated',()=>{
+  for(const [code] of languages){
+    for(const key of requiredTranslationKeys) assert.equal(hasTranslation(code,key),true,`${code} is missing ${key}`);
+  }
+});
+
+test('sample issue details translate priority, history, help text and sign-in placeholders',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find,document}=await app(t,'/?workspace=uat',null);
+  await action('nav-issues');
+  const lowRow=[...document.querySelectorAll('tbody tr')].find(row=>row.cells[2].textContent.includes('低'));
+  assert.ok(lowRow);
+  await action(lowRow.querySelector('[data-action]').dataset.action);
+  assert.match(find('.detail-tags .pri').textContent,/低优先级/);
+  assert.match(find('.history').textContent,/报告了问题/);
+  assert.equal(find('.details > .help').textContent,'此问题属于示例工作区。');
+  await action('dismiss');await action('new');await action('register');
+  assert.equal(find('[name=password]').placeholder,'至少 10 个字符');
+});
+
+test('administrator sign-in copy and API errors use the selected language',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {find,submit}=await app(t,'/admin?workspace=uat',null,(route)=>{
+    if(route==='login')return {error:'Cross-origin changes are restricted.',httpStatus:403};
+  });
+  assert.equal(find('#dialog-title').textContent,'管理员登录');
+  assert.match(find('.form-intro').textContent,/管理用户并监控工作区测试统计信息/);
+  assert.equal(find('[data-action=setup]').textContent,'首次设置管理员');
+  assert.equal(find('[data-action=recover]').textContent,'忘记管理员密码？');
+  find('[name=identity]').value='William J Zhu';find('[name=password]').value='test-only-password';
+  await submit();
+  assert.equal(find('.form-error').textContent,'禁止跨来源更改。');
 });
 
 test('issue tables show assignees and formatted deadlines without inventing missing dates',async t=>{
@@ -344,7 +382,7 @@ test('storage forecast recalculates as the administrator changes traffic, price 
 
 test('drop and picker append, reject invalid batches atomically, support removal, preserve focus and serialize only visible evidence',t=>{
   const {document,window,find,drag,FormData}=browser(t);
-  document.body.innerHTML='<form><div id="resolution">'+attachmentField+'</div></form>';
+  document.body.innerHTML='<form><div id="resolution">'+attachmentField()+'</div></form>';
   const form=find('form'), zone=find('label'), picker=find('input');
   enableAttachments(form);
   const file=name=>new window.File(['data'],name,{type:'text/plain'});
