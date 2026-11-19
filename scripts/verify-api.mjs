@@ -361,9 +361,12 @@ try {
   assert.match(sampleCsv,/Account access rollout/);
   assert.match(sampleCsv,/Sample visitor/);
   assert.doesNotMatch(sampleCsv,/Existing UAT ticket|Retail checkout UAT|QA reporter/);
-  const sampleExcel=await call('v2/sample/statistics?format=xlsx&includeReviews=1');
+  const sampleExcel=await call('v2/sample/statistics?format=xlsx&includeReviews=1&language=zh-CN');
   const demoArchive=unzipSync(new Uint8Array(await sampleExcel.arrayBuffer()));
   assert.match(strFromU8(demoArchive['xl/workbook.xml']),/AI project reviews/);
+  assert.match(Object.values(demoArchive).map(bytes=>strFromU8(bytes)).join(''),/报表功能发布/);
+  const localizedCsv=await call('v2/sample/statistics?format=csv&includeReviews=1&language=zh-CN&attempts='+attempts);
+  assert.match(await localizedCsv.text(),/示例访客/);
   assert.equal(reviewInputs.length,3);
   const totals=await json('GET','statistics',undefined,admin);
   assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
