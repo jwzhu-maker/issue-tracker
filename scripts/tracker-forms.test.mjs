@@ -606,12 +606,14 @@ test('a UAT project-admin can open User management and export statistics without
   assert.deepEqual(JSON.parse(reset.body),{password:'new-reporter-password'});
 });
 
-test('an additional project admin cannot offer promotion when a slot remains',async t=>{
+test('an additional project admin cannot offer promotion, or a password reset for the first admin',async t=>{
   const second={...tester,id:2,role:'admin'};
   const {action,find}=await app(t,'/?workspace=mobile',second,route=>route==='users'
-    ?[second,{id:1,role:'admin',name:'First'},{id:3,role:'reporter',name:'Reporter'}]:undefined);
-  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/2 of 3/);
+    ?[second,{id:1,role:'admin',name:'First'},{id:3,role:'reporter',name:'Reporter'},{id:4,role:'admin',name:'Peer'}]:undefined);
+  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/3 of 3/);
   assert.equal(find('[data-action^="promote-"]'),null);
+  assert.equal(find('[data-action="member-password-1"]'),null);
+  assert.ok(find('[data-action="member-password-3"]'));assert.ok(find('[data-action="member-password-4"]'));
 });
 
 test('the owner can return an additional admin to reporter to free a full slot',async t=>{
@@ -842,6 +844,28 @@ test('posting a comment reorders the recently updated issue list behind the open
   await action('comment');find('[name=comment]').value='Fresh update';await submit();
   assert.equal(find('dialog').open,true);
   assert.match(find('#results tbody tr:first-child').textContent,/Older issue/);
+});
+
+test('names people chose for accounts, tokens and files are shown as typed, never translated as UI words',async t=>{
+  // Every name below is also a UI word with a Chinese translation.
+  const admin={...tester,role:'admin',locale:'zh-CN'};
+  const people=[{id:21,name:'Open',email:'open@example.invalid',role:'reporter',pending:true,blocked:false},
+    {id:22,name:'Closed',email:'closed@example.invalid',role:'reporter',pending:false,blocked:false}];
+  const files=[['p','Overview','image/png'],['v','Reporter','video/mp4'],['d','Remove','application/octet-stream']].map(([id,name,type])=>({id,name,type,event_version:1}));
+  const {action,find,document}=await app(t,'/?workspace=mobile',admin,route=>{
+    if(route==='users')return people.map(person=>({...person}));
+    if(route==='tokens')return [{id:31,name:'Settings',created:Date.now(),expires:Date.now()+86400000}];
+    if(route==='issues/1')return {...ticket,title:'Closed',files,history:[{version:1,actor:'Dev',status:'Open',created:1}]};
+  });
+  assert.notEqual(find('[data-action="nav-users"]').textContent.trim(),'User management','the page is in Chinese');
+  await action('nav-users');
+  await action('reject-21');assert.equal(find('dialog p b').textContent,'Open');
+  await action('dismiss');await action('block-22');assert.equal(find('dialog p b').textContent,'Closed');
+  await action('dismiss');await action('nav-api');
+  await action('revoke-token-31');assert.equal(find('dialog p b').textContent,'Settings');
+  await action('dismiss');await action('nav-issues');await action('issue-1');
+  assert.deepEqual([...document.querySelectorAll('.media span,.media small,.media a[download]')].map(e=>e.textContent),['Overview','Reporter','Remove']);
+  await action('delete-issue');assert.equal(find('dialog p b').textContent,'Closed');
 });
 
 test('an administrator rejects a pending request, which deletes it and leaves active members alone',async t=>{
