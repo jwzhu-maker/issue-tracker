@@ -9,6 +9,8 @@ export const statuses = ['Open','In progress','Fixed','Closed'];
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
 const DAY = 86400000;
+// pending=1 awaits administrator approval; pending=2 awaits mailbox ownership.
+const awaitingEmail = 2;
 const enc = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -186,7 +188,7 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
-async function sendSignupEmail(env, message, idempotencyKey) {
+async function sendTrackerEmail(env, message, idempotencyKey) {
   const headers = {Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'};
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   const body = JSON.stringify({from:env.WORKSPACE_EMAIL_FROM,...message});
@@ -253,14 +255,14 @@ async function handle(req,env) {
     return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
   async function limitsFor(project) {
-    return await sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB,
+    return await sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, require_reporter_verification AS requireReporterVerification,
       password_min_length AS passwordMinLength,
       password_require_upper AS passwordRequireUpper,
       password_require_lower AS passwordRequireLower,
       password_require_number AS passwordRequireNumber,
       password_require_symbol AS passwordRequireSymbol
       FROM workspace_limits WHERE workspace=?`,project).first()
-      || {storageMiB:null, videoMiB:defaultVideoMiB, passwordMinLength:defaultPasswordPolicy.minLength,
+      || {storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1, passwordMinLength:defaultPasswordPolicy.minLength,
         passwordRequireUpper:0, passwordRequireLower:0, passwordRequireNumber:0, passwordRequireSymbol:0};
   }
   const passwordPolicyFor=async project=>passwordPolicyFromSettings(await limitsFor(project));
@@ -297,6 +299,7 @@ async function handle(req,env) {
       const accountLimit = await limit('auth-account-all:'+accountKey,100,600000);
       const hash=await passwordHash(pw,u?.salt||'invalid-account');
       if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) fail(401,'Check your credentials and workspace access.');
+      if(u.pending===awaitingEmail) fail(403,'Open the verification email before signing in.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
       await sql('DELETE FROM attempts WHERE bucket IN (?,?)',clientLimit.bucket,accountLimit.bucket).run();
       return session(u,b.api===true);
@@ -328,7 +331,7 @@ async function handle(req,env) {
     catch(e) { if(!(e instanceof RequestError && e.status===409)) throw e; }
     return json({pending:true},202);
   }
-  async function userInsert(b,role,workspace,pending=false,adminLimit=null) {
+  async function userInsert(b,role,workspace,pending=false,adminLimit=null,verificationHash=null) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase(), pw=passwordInput(b.password);
     if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)) fail(400,'Use a name without @ and a valid email.');
     enforcePasswordPolicy(pw,await passwordPolicyFor(workspace));
@@ -336,17 +339,29 @@ async function handle(req,env) {
     const salt=passwordSalt(), hash=await passwordHash(pw,salt);
     const condition = adminLimit === null ? '' : ` WHERE ${projectAdminCount} < ?`;
     const guardArgs = adminLimit === null ? [] : [workspace, adminLimit];
-    return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending)
-      SELECT ?,?,?,?,?,?,?,?${condition} RETURNING *`,
-      name,email,hash,salt,role,now,workspace,Number(pending),...guardArgs);
+    return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending,verification_hash)
+      SELECT ?,?,?,?,?,?,?,?,?${condition} RETURNING *`,
+      name,email,hash,salt,role,now,workspace,Number(pending),verificationHash,...guardArgs);
   }
-  async function createUser(b,role,workspace,pending=false) {
+  async function createUser(b,role,workspace,pending=false,verificationHash=null) {
     try {
       const adminLimit = role === 'admin' ? (workspace === defaultWorkspace ? 1 : projectAdminLimit) : null;
-      const u=await (await userInsert(b,role,workspace,pending,adminLimit)).first();
+      const u=await (await userInsert(b,role,workspace,pending,adminLimit,verificationHash)).first();
       if(!u) fail(409,workspace === defaultWorkspace ? 'The administrator account has already been set up.' : adminLimitMessage);
       return u;
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
+  }
+  if (p === '/api/reporter-verification' && method === 'POST') {
+    await limit('reporter-verification:'+ip,60,600000);
+    const {invitation}=await readJSON(req);
+    const match=typeof invitation==='string' && /^(\d{1,16})\.([0-9a-f]{64})$/.exec(invitation);
+    const invalid='This verification link is invalid or expired. Ask your administrator for a new invitation.';
+    if(!match) fail(400,invalid);
+    const changed=await sql(`UPDATE users SET pending=0,verification_hash=NULL
+      WHERE id=? AND workspace=? AND pending=? AND blocked=0 AND verification_hash=? AND created>?`,
+      match[1],selected,awaitingEmail,await digest(match[2]),now-DAY).run();
+    if(!changed.meta.changes) fail(400,invalid);
+    return json({ok:true});
   }
   if (p === '/api/workspace-signup' && method === 'POST') {
     if (!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
@@ -362,7 +377,7 @@ async function handle(req,env) {
       sql('DELETE FROM attempts WHERE expires<=?',now),
       sql('INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires) VALUES(?,?,?,?,?)',tokenHash,code,name,email,now+15*60000)
     ]);
-    const delivered=await sendSignupEmail(env,{to:[email],subject:'Verify your issue tracker workspace',
+    const delivered=await sendTrackerEmail(env,{to:[email],subject:'Verify your issue tracker workspace',
       text:`Your verification code for the “${code}” workspace is ${proof}. It expires in 15 minutes. Enter it in the tracker to choose your administrator name and password. If you did not request this workspace, you can ignore this email.`});
     if (!delivered) {
       await sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash).run();
@@ -402,7 +417,7 @@ async function handle(req,env) {
       const confirmation={to:[pending.email],subject:'Your issue tracker workspace is ready',
         text:`The “${code}” workspace has been created. Its first administrator is ${pending.email}. Administrator sign-in: ${adminUrl.href}`};
       if (ownerEmail && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
-      const sent=await sendSignupEmail(env,confirmation,'workspace-created/'+code);
+      const sent=await sendTrackerEmail(env,confirmation,'workspace-created/'+code);
       if (!sent) console.error('Workspace creation confirmation could not be delivered',code);
     } catch {
       console.error('Workspace creation confirmation could not be prepared',code);
@@ -502,7 +517,7 @@ async function handle(req,env) {
         const usage=await sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project).first();
         const settings=await limitsFor(project);
         return json({...workspace,...usage,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
-          ...passwordPolicyFromSettings(settings)});
+          requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
         const b=await readJSON(req);
@@ -513,6 +528,8 @@ async function handle(req,env) {
         if(storageMiB!==null && (!Number.isSafeInteger(storageMiB) || storageMiB<1 || !Number.isSafeInteger(storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
         if(!Number.isInteger(videoMiB) || videoMiB<1 || videoMiB>maxVideoMiB) fail(400,`Choose a video limit between 1 and ${maxVideoMiB} MiB.`);
         if(!Number.isInteger(b.minLength)||b.minLength<4||b.minLength>128) fail(400,'Choose a minimum password length between 4 and 128 characters.');
+        if(Object.hasOwn(b,'requireReporterVerification') && typeof b.requireReporterVerification!=='boolean')
+          fail(400,'Choose a valid email verification setting.');
         const rules=['requireUpper','requireLower','requireNumber','requireSymbol'];
         if(rules.some(rule=>typeof b[rule]!=='boolean')) fail(400,'Choose valid password requirements.');
         const conflictUpdate=siteOwner
@@ -527,6 +544,8 @@ async function handle(req,env) {
           password_require_upper,password_require_lower,password_require_number,password_require_symbol) VALUES(?,?,?,?,?,?,?,?)
           ON CONFLICT(workspace) DO UPDATE SET ${conflictUpdate}`,project,storageMiB,videoMiB,b.minLength,
           Number(b.requireUpper),Number(b.requireLower),Number(b.requireNumber),Number(b.requireSymbol))];
+        if(Object.hasOwn(b,'requireReporterVerification')) writes.push(sql(
+          'UPDATE workspace_limits SET require_reporter_verification=? WHERE workspace=?',Number(b.requireReporterVerification),project));
         if(siteOwner&&project!==defaultWorkspace) writes.push(sql('UPDATE workspaces SET name=? WHERE code=?',name,project));
         await db.batch(writes);
         return json({ok:true});
@@ -647,9 +666,40 @@ async function handle(req,env) {
   if(p==='/api/users'){admin();
     if(method==='GET') {
       const {results}=await sql('SELECT id,name,email,role,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all();
-      return json(results.map(u=>({...u,role:canonicalRole(u.role)})));
+      return json(results.map(u=>({...u,role:canonicalRole(u.role),awaitingVerification:u.pending===awaitingEmail})));
     }
-    if(method==='POST') return json(publicUser(await createUser(await readJSON(req),'reporter',scope)),201);}
+    if(method==='POST') {
+      const b=await readJSON(req);
+      if((await limitsFor(scope)).requireReporterVerification===0)
+        return json(publicUser(await createUser(b,'reporter',scope)),201);
+      if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
+      const email=field(b.email,'email',254);
+      if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
+      const proof=random(), proofHash=await digest(proof);
+      const link=new URL('/projects/'+scope+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+      const reporter=await createUser(b,'reporter',scope,awaitingEmail,proofHash);
+      link.hash='verify-reporter='+reporter.id+'.'+proof;
+      const delivered=await sendTrackerEmail(env,{to:[reporter.email],subject:'Verify your reporter email',
+        text:`Your administrator added you to the “${scope}” project. Open this link and select Verify email within 24 hours:
+${link.href}
+
+Sign in with ${reporter.email}.
+Initial password: ${b.password}`},
+        'reporter-invite/'+proofHash);
+      if(!delivered) {
+        await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',reporter.id,awaitingEmail,proofHash).run();
+        fail(503,'Verification email is unavailable. Please try again later.');
+      }
+      return json(publicUser(reporter),201);
+    }
+  }
+  const invitation=p.match(/^\/api\/users\/(\d+)\/invitation$/);
+  if(invitation && method==='DELETE'){
+    admin();
+    const result=await sql('DELETE FROM users WHERE id=? AND workspace=? AND pending=?',invitation[1],scope,awaitingEmail).run();
+    if(!result.meta.changes) fail(404,'Pending invitation not found.');
+    return json({ok:true});
+  }
   const promotion = p.match(/^\/api\/users\/(\d+)\/promote$/);
   if (promotion && method === 'POST') {
     admin();
