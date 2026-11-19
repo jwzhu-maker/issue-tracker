@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "65ffbd65-1d6e-4bd3-ba02-f4acf1381495",
+  "id": "731f6dc9-10dd-4948-9862-9cea9e321a19",
   "prevId": "80556924-1fde-4069-b678-a553b1018726",
   "tables": {
     "api_tokens": {
@@ -660,13 +660,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "issue_limit": {
-          "name": "issue_limit",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "storage_mib": {
           "name": "storage_mib",
           "type": "integer",
@@ -681,62 +674,49 @@
           "notNull": true,
           "autoincrement": false,
           "default": 20
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "workspace_verifications": {
-      "name": "workspace_verifications",
-      "columns": {
-        "token_hash": {
-          "name": "token_hash",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
         },
-        "workspace": {
-          "name": "workspace",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "expires": {
-          "name": "expires",
+        "password_min_length": {
+          "name": "password_min_length",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
+          "autoincrement": false,
+          "default": 10
+        },
+        "password_require_upper": {
+          "name": "password_require_upper",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "password_require_lower": {
+          "name": "password_require_lower",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "password_require_number": {
+          "name": "password_require_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "password_require_symbol": {
+          "name": "password_require_symbol",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         }
       },
-      "indexes": {
-        "workspace_verifications_expiry": {
-          "name": "workspace_verifications_expiry",
-          "columns": [
-            "expires"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

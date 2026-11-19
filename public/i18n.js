@@ -400,7 +400,53 @@ for (const [code, values] of Object.entries(freeWorkspaceTranslations)) {
   Object.assign(dictionaries[code],Object.fromEntries(freeWorkspaceKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys];
+export const sampleIssueKeys = [
+  'Checkout button unresponsive on mobile','Password reset email arrives late','Dashboard filters reset after refresh',
+  'Incorrect total in exported report','Profile image appears stretched','Date picker overlaps the footer',
+  'Search ignores the selected category','Session expires while editing a draft','Unexpected spacing in the order summary',
+  'Sorting changes the active page','Saved view name is truncated','Duplicate rows in activity export',
+  'Checkout','Authentication','Dashboard','Reporting','User profile','Calendar','Search',
+  'During UAT, {issue}. This was observed while testing the {module} module.'
+];
+const sampleIssueTranslations = {
+  'zh-CN':['移动端结账按钮无响应','密码重置邮件延迟送达','刷新后仪表板筛选条件被重置','导出报告中的总计不正确','个人资料图片显示拉伸','日期选择器与页脚重叠','搜索忽略所选类别','编辑草稿时会话过期','订单摘要中的间距异常','排序会更改当前页面','已保存的视图名称被截断','活动导出中出现重复行','结账','身份验证','仪表板','报告','用户资料','日历','搜索','UAT 期间发现了以下问题：{issue}。测试 {module} 模块时观察到了此问题。'],
+  'zh-TW':['行動版結帳按鈕無回應','密碼重設郵件延遲送達','重新整理後儀表板篩選條件被重設','匯出報告中的總計不正確','個人資料圖片顯示拉伸','日期選擇器與頁尾重疊','搜尋忽略所選類別','編輯草稿時工作階段過期','訂單摘要中的間距異常','排序會變更目前頁面','已儲存的檢視名稱被截斷','活動匯出中出現重複列','結帳','驗證','儀表板','報表','使用者資料','行事曆','搜尋','UAT 期間發現了以下問題：{issue}。測試 {module} 模組時觀察到了此問題。'],
+  de:['Checkout-Schaltfläche reagiert auf Mobilgeräten nicht','E-Mail zum Zurücksetzen des Passworts kommt verspätet an','Dashboard-Filter werden nach dem Aktualisieren zurückgesetzt','Falsche Summe im exportierten Bericht','Profilbild wird verzerrt dargestellt','Datumsauswahl überlappt die Fußzeile','Suche ignoriert die ausgewählte Kategorie','Sitzung läuft beim Bearbeiten eines Entwurfs ab','Unerwartete Abstände in der Bestellübersicht','Sortierung wechselt die aktive Seite','Name der gespeicherten Ansicht wird abgeschnitten','Doppelte Zeilen im Aktivitätsexport','Kasse','Authentifizierung','Dashboard','Berichte','Benutzerprofil','Kalender','Suche','Während des Abnahmetests trat folgendes Problem auf: {issue}. Es wurde beim Testen des Moduls „{module}“ festgestellt.'],
+  fr:['Le bouton de paiement ne répond pas sur mobile','L’e-mail de réinitialisation du mot de passe arrive en retard','Les filtres du tableau de bord se réinitialisent après l’actualisation','Total incorrect dans le rapport exporté','L’image de profil est étirée','Le sélecteur de date chevauche le pied de page','La recherche ignore la catégorie sélectionnée','La session expire pendant la modification d’un brouillon','Espacement inattendu dans le récapitulatif de commande','Le tri change la page active','Le nom de la vue enregistrée est tronqué','Lignes en double dans l’export de l’activité','Paiement','Authentification','Tableau de bord','Rapports','Profil utilisateur','Calendrier','Recherche','Pendant la recette, le problème suivant a été constaté : {issue}. Il a été observé lors du test du module {module}.'],
+  es:['El botón de pago no responde en dispositivos móviles','El correo para restablecer la contraseña llega tarde','Los filtros del panel se restablecen al actualizar','Total incorrecto en el informe exportado','La imagen de perfil aparece estirada','El selector de fecha se superpone al pie de página','La búsqueda ignora la categoría seleccionada','La sesión caduca al editar un borrador','Espaciado inesperado en el resumen del pedido','La ordenación cambia la página activa','El nombre de la vista guardada aparece truncado','Filas duplicadas en la exportación de actividad','Pago','Autenticación','Panel','Informes','Perfil de usuario','Calendario','Búsqueda','Durante las pruebas de aceptación, se detectó el siguiente problema: {issue}. Se observó al probar el módulo {module}.'],
+  ms:['Butang pembayaran tidak bertindak balas pada peranti mudah alih','E-mel tetapan semula kata laluan tiba lewat','Penapis papan pemuka ditetapkan semula selepas muat semula','Jumlah dalam laporan yang dieksport tidak tepat','Imej profil kelihatan diregangkan','Pemilih tarikh bertindih dengan pengaki','Carian mengabaikan kategori yang dipilih','Sesi tamat tempoh semasa mengedit draf','Jarak yang tidak dijangka dalam ringkasan pesanan','Pengisihan menukar halaman aktif','Nama paparan tersimpan dipendekkan','Baris pendua dalam eksport aktiviti','Pembayaran','Pengesahan','Papan pemuka','Pelaporan','Profil pengguna','Kalendar','Carian','Semasa UAT, isu berikut dikesan: {issue}. Isu ini diperhatikan ketika menguji modul {module}.'],
+  ja:['モバイルで購入手続きボタンが反応しない','パスワード再設定メールの到着が遅い','更新後にダッシュボードのフィルターがリセットされる','エクスポートしたレポートの合計が正しくない','プロフィール画像が引き伸ばされて表示される','日付選択がフッターに重なる','検索で選択したカテゴリが無視される','下書き編集中にセッションが切れる','注文概要の間隔が不自然','並べ替えると表示中のページが変わる','保存したビュー名が途中で切れる','アクティビティのエクスポートに重複行がある','購入手続き','認証','ダッシュボード','レポート','ユーザープロフィール','カレンダー','検索','UAT中に「{issue}」という問題が発生しました。{module}モジュールのテスト中に確認されました。'],
+  ko:['모바일에서 결제 버튼이 응답하지 않음','비밀번호 재설정 이메일이 늦게 도착함','새로 고침 후 대시보드 필터가 초기화됨','내보낸 보고서의 합계가 잘못됨','프로필 이미지가 늘어나 보임','날짜 선택기가 바닥글과 겹침','검색에서 선택한 카테고리가 무시됨','초안을 편집하는 동안 세션이 만료됨','주문 요약의 간격이 비정상적임','정렬하면 현재 페이지가 변경됨','저장된 보기 이름이 잘림','활동 내보내기에 중복 행이 있음','결제','인증','대시보드','보고','사용자 프로필','캘린더','검색','UAT 중 다음 문제가 발생했습니다: {issue}. {module} 모듈을 테스트하는 동안 확인되었습니다.'],
+  pt:['O botão de checkout não responde em dispositivos móveis','O e-mail de reposição da palavra-passe chega atrasado','Os filtros do painel são repostos após atualizar','Total incorreto no relatório exportado','A imagem de perfil aparece esticada','O seletor de data sobrepõe-se ao rodapé','A pesquisa ignora a categoria selecionada','A sessão expira durante a edição de um rascunho','Espaçamento inesperado no resumo da encomenda','A ordenação altera a página ativa','O nome da vista guardada aparece truncado','Linhas duplicadas na exportação de atividade','Finalização da compra','Autenticação','Painel','Relatórios','Perfil do utilizador','Calendário','Pesquisa','Durante o teste de aceitação, foi detetado o seguinte problema: {issue}. Foi observado ao testar o módulo {module}.'],
+  ar:['زر إتمام الشراء لا يستجيب على الهاتف المحمول','تصل رسالة إعادة تعيين كلمة المرور متأخرة','تُعاد تهيئة عوامل تصفية لوحة المعلومات بعد التحديث','الإجمالي غير صحيح في التقرير المُصدَّر','تظهر صورة الملف الشخصي ممدودة','يتداخل منتقي التاريخ مع التذييل','يتجاهل البحث الفئة المحددة','تنتهي الجلسة أثناء تعديل مسودة','تباعد غير متوقع في ملخص الطلب','يغيّر الفرز الصفحة النشطة','يظهر اسم العرض المحفوظ مبتورًا','صفوف مكررة في تصدير النشاط','إتمام الشراء','المصادقة','لوحة المعلومات','التقارير','الملف الشخصي للمستخدم','التقويم','البحث','أثناء اختبار القبول، ظهرت المشكلة التالية: {issue}. لوحظت أثناء اختبار وحدة {module}.'],
+  hi:['मोबाइल पर चेकआउट बटन प्रतिक्रिया नहीं देता','पासवर्ड रीसेट ईमेल देर से आता है','रीफ़्रेश करने के बाद डैशबोर्ड फ़िल्टर रीसेट हो जाते हैं','निर्यात की गई रिपोर्ट में कुल योग गलत है','प्रोफ़ाइल चित्र खिंचा हुआ दिखाई देता है','तारीख चयनकर्ता फ़ुटर पर आ जाता है','खोज चुनी गई श्रेणी को अनदेखा करती है','ड्राफ़्ट संपादित करते समय सत्र समाप्त हो जाता है','ऑर्डर सारांश में अनपेक्षित अंतर','क्रम बदलने पर सक्रिय पृष्ठ बदल जाता है','सहेजे गए दृश्य का नाम कट जाता है','गतिविधि निर्यात में डुप्लिकेट पंक्तियाँ','चेकआउट','प्रमाणीकरण','डैशबोर्ड','रिपोर्टिंग','उपयोगकर्ता प्रोफ़ाइल','कैलेंडर','खोज','UAT के दौरान यह समस्या मिली: {issue}। {module} मॉड्यूल का परीक्षण करते समय इसे देखा गया।']
+};
+for (const [code, values] of Object.entries(sampleIssueTranslations)) {
+  if (values.length !== sampleIssueKeys.length) throw Error('Incomplete sample issue translations for '+code);
+  Object.assign(dictionaries[code], Object.fromEntries(sampleIssueKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const issueDeletionKeys = [
+  'Delete {title}? It is closed with an automatic comment saying it does not need a fix because it was deleted by {actor}. Its history and attachments are kept, and the activity history records who deleted it.'
+];
+const issueDeletionTranslations = {
+  'zh-CN':['删除 {title}？该问题将被关闭，并自动添加评论，说明该问题因被 {actor} 删除而无需修复。其历史记录和附件会保留，活动历史也会记录删除者。'],
+  'zh-TW':['刪除 {title}？此問題將關閉，並自動新增留言，說明此問題因被 {actor} 刪除而無需修正。其歷史記錄與附件會保留，活動記錄也會記下刪除者。'],
+  de:['{title} löschen? Das Issue wird mit einem automatischen Kommentar geschlossen, dass es nicht behoben werden muss, da es von {actor} gelöscht wurde. Verlauf und Anhänge bleiben erhalten, und der Aktivitätsverlauf erfasst, wer es gelöscht hat.'],
+  fr:['Supprimer {title} ? Le problème sera fermé avec un commentaire automatique indiquant qu’il ne nécessite pas de correction, car il a été supprimé par {actor}. Son historique et ses pièces jointes sont conservés, et l’historique d’activité enregistre qui l’a supprimé.'],
+  es:['¿Eliminar {title}? La incidencia se cerrará con un comentario automático que indica que no necesita corrección porque {actor} la eliminó. Se conservan su historial y sus adjuntos, y el historial de actividad registra quién la eliminó.'],
+  ms:['Padam {title}? Isu akan ditutup dengan ulasan automatik yang menyatakan bahawa isu itu tidak perlu dibaiki kerana telah dipadamkan oleh {actor}. Sejarah dan lampirannya dikekalkan, dan sejarah aktiviti merekodkan orang yang memadamkannya.'],
+  ja:['{title} を削除しますか？この課題は、{actor} によって削除されたため修正不要であることを示す自動コメントとともにクローズされます。履歴と添付ファイルは保持され、アクティビティ履歴に削除者が記録されます。'],
+  ko:['{title} 이슈를 삭제할까요? 이 이슈는 {actor} 님이 삭제하여 수정할 필요가 없다는 자동 댓글과 함께 닫힙니다. 기록과 첨부 파일은 유지되며 활동 기록에 삭제한 사람이 남습니다.'],
+  pt:['Eliminar {title}? O problema será fechado com um comentário automático a indicar que não precisa de correção porque foi eliminado por {actor}. O histórico e os anexos são mantidos, e o histórico de atividade regista quem o eliminou.'],
+  ar:['هل تريد حذف {title}؟ ستُغلق المشكلة مع تعليق تلقائي يفيد بأنها لا تحتاج إلى إصلاح لأنها حُذفت بواسطة {actor}. سيُحتفظ بسجلها ومرفقاتها، وسيسجل سجل النشاط من حذفها.'],
+  hi:['{title} हटाएँ? समस्या को एक स्वचालित टिप्पणी के साथ बंद किया जाएगा कि इसे सुधार की आवश्यकता नहीं है क्योंकि इसे {actor} ने हटाया है। इसका इतिहास और अटैचमेंट रखे जाते हैं, और गतिविधि इतिहास दर्ज करता है कि इसे किसने हटाया।']
+};
+for (const [code, values] of Object.entries(issueDeletionTranslations)) {
+  Object.assign(dictionaries[code], Object.fromEntries(issueDeletionKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
