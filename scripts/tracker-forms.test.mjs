@@ -1265,16 +1265,20 @@ test('members generate a contextual review once and can reopen its saved history
   const saved={id:4,author:'Dev',created:Date.now(),context:'Retail launch',snapshot:{total:1},
     report:{health:'Test <script> text',progress:'Testing started',recommendations:'Verify checkout'}};
   let generated=false;
-  const {action,find,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+  const {action,find,submit,calls}=await app(t,'/?workspace=mobile',{...tester,locale:'zh-CN'},(route,method,body)=>{
     if(route!=='project-reviews')return;
     if(method==='GET')return {items:generated?[saved]:[],nextBefore:null};
-    assert.deepEqual(JSON.parse(body),{context:saved.context,language:'en'});
+    assert.deepEqual(JSON.parse(body),{context:saved.context,language:'zh-CN'});
     generated=true;
     return {review:saved,reused:false};
   });
   await action('nav-reviews');
+  assert.equal(find('[data-action="nav-reviews"]').textContent.trim(),'AI 项目评估');
+  assert.equal(find('main h1').textContent,'AI 项目评估');
+  assert.equal(find('[data-action="new-review"]').textContent.trim(),'生成评估');
   assert.match(find('main').textContent,/No reviews yet/);
   await action('new-review');
+  assert.equal(find('dialog button.primary').textContent,'生成评估');
   find('[name=context]').value=saved.context;
   await submit();
   assert.match(find('.review-card[open]').textContent,/Verify checkout/);
@@ -1285,14 +1289,18 @@ test('members generate a contextual review once and can reopen its saved history
 });
 
 test('signed-out sample visitors can read, try, reopen and export reviews without using workspace APIs',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['fr-CA']}));
   let downloaded;
   const {action,find,submit,window,calls}=await app(t,'/',null,route=>{
     if(route==='sample/statistics')return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
   });
   t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});
   await action('nav-reviews');
+  assert.equal(find('main h1').textContent,'Évaluations de projet par l’IA');
+  assert.equal(find('[data-action="new-review"]').textContent.trim(),'Générer une évaluation');
   assert.equal(find('main').querySelectorAll('.review-card').length,2);
   await action('new-review');
+  assert.equal(find('dialog button.primary').textContent,'Générer une évaluation');
   find('[name=scenario]').value='1';
   await submit();
   assert.match(find('.review-card[open]').textContent,/Account access rollout/);
