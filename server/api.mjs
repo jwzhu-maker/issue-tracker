@@ -1,6 +1,9 @@
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {moduleChoices, priorities} from '../public/issue-options.js';
+import {sample} from '../public/sample.js';
+import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
+import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
 import {statisticsDownload} from './statistics-export.mjs';
 
@@ -218,6 +221,22 @@ async function handle(req,env) {
         (!authorization && req.headers.has('cookie') && fetchSite !== 'same-origin'))) {
       fail(403,'Cross-origin changes are restricted.');
     }
+  }
+  if (p==='/api/sample/statistics' && method==='GET') {
+    const format=url.searchParams.get('format');
+    if (!['csv','xlsx'].includes(format)) fail(400,'Choose Excel or CSV.');
+    const now=Date.now();
+    const entries=url.searchParams.get('attempts')||'[]';
+    if (entries.length>160) fail(400,'Invalid sample review selection.');
+    let attempts;
+    try {attempts=sampleAttempts(JSON.parse(entries),now);} catch {fail(400,'Invalid sample review selection.');}
+    const {issues}=sample(now);
+    const counts=Object.fromEntries(statuses.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
+    for (const issue of issues) counts[issue.status][issue.priority]++;
+    const details=url.searchParams.get('includeReviews')==='1'?{
+      issues:issues.map(i=>({...i,number:i.id})),reviews:sampleReviewLog(issues,attempts,now),
+    }:undefined;
+    return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
   }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
@@ -619,12 +638,33 @@ async function handle(req,env) {
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id WHERE i.workspace=?1) +
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?1) +
       (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.workspace=?1) +
+      (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews WHERE workspace=?1) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE u.workspace=?1) AS databaseBytes`,scope).first();
     return json({
       measuredAt: new Date(now).toISOString(),
       databaseBytes: Number.isSafeInteger(databaseBytes) && databaseBytes > 0 ? databaseBytes : null,
       ...usage.results[0]
     });
+  }
+  if (p==='/api/project-reviews/daily' && method==='GET') {
+    const day=url.searchParams.get('day')??new Date(now).toISOString().slice(0,10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day+'T00:00:00Z'))) fail(400,'Invalid review date.');
+    return json(await dailyReview(sql,scope,day,now));
+  }
+  if (p==='/api/project-reviews' && method==='GET') {
+    const before=url.searchParams.has('before') ? Number(url.searchParams.get('before')) : null;
+    if (before!==null && (!Number.isSafeInteger(before)||before<1)) fail(400,'Invalid review cursor.');
+    const rows=await readReviews(sql,scope,before,13);
+    return json({items:rows.slice(0,12),nextBefore:rows.length>12?rows[11].id:null});
+  }
+  if (p==='/api/project-reviews' && method==='POST') {
+    const b=await readJSON(req);
+    const context=b.context==null||b.context===''?'':field(b.context,'project context',800);
+    const language=b.language||user.locale||'en';
+    if (!locales.includes(language)) fail(400,'Choose a supported display language.');
+    const result=await generateReview({sql,db,workspace:scope,user,key:env.OPENAI_API_KEY,
+      context,language,now,limit,fail});
+    return json(result,result.pending?202:result.reused?200:201);
   }
   if(p==='/api/statistics'&&['GET','POST'].includes(method)){
     admin();
@@ -661,7 +701,16 @@ async function handle(req,env) {
         analysis=await aiProjectComments(env.OPENAI_API_KEY,metrics,counts);
       }
       metrics['AI analysis']=analysis;
-      return await statisticsDownload(format, project, new Date(now), counts, priorities, metrics);
+      let details;
+      if (url.searchParams.get('includeReviews')==='1') {
+        const [issues,reviews]=await Promise.all([
+          sql(`SELECT ${publicNumber} AS number,i.title,${issueStatus} AS status,i.priority,i.area
+            FROM issues i WHERE i.workspace=? ORDER BY number`,scope).all(),
+          readReviews(sql,scope),
+        ]);
+        details={issues:issues.results,reviews};
+      }
+      return statisticsDownload(format, project, new Date(now), counts, priorities, {metrics, records:details});
     }
     const rows=(await groups.all()).results;
     const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:priorityCounts()};

@@ -8,6 +8,7 @@ const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,
 let storageUsage = null, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
 import {ic,brand,artwork} from './visuals.js';
 import {moduleChoices, priorities} from './issue-options.js';
+import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
 setLocale(null);
@@ -17,7 +18,18 @@ const workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search)
 let workspaceName = workspaceCode === 'uat' ? 'UAT workspace' : workspaceCode;
 let workspaceMissing = false;
 let projects = [], apiTokens = [];
+let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
+const publicSample = () => !me && workspaceCode==='uat';
+const canExport = () => isWorkspaceAdmin(me) || publicSample();
+let demoAttempts=[];
+try {demoAttempts=sampleAttempts(JSON.parse(window.sessionStorage.getItem('sample-project-reviews')),Date.now());} catch { /* Storage can be disabled. */ }
+function loadSampleReviews(){
+  const now=Date.now();
+  demoAttempts=sampleAttempts(demoAttempts,now);
+  reviews=sampleReviewLog(issues,demoAttempts,now);
+  nextReview=null;expandedReview=reviews[0].id;
+}
 const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => code === 'uat' ? t('UAT workspace') : name;
 function workspaceUrl(path, code = workspaceCode) {
   if(path==='/login'||path==='/admin')return '/projects/'+encodeURIComponent(code)+path;
@@ -50,7 +62,7 @@ function dueBy(issue) {
   return parts.join(' · ')||'—';
 }
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
-const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['users','User management','users'],['api','API access','code']];
+const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','activity'],['users','User management','users'],['api','API access','code']];
 let assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
@@ -74,6 +86,7 @@ async function requestApi(path,options={}) {
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
+  reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
   ({issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]});
@@ -146,12 +159,52 @@ function render(){
   const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&workspaceCode!=='uat'?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,3).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(3).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Workspace settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
+root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Workspace settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='reviews'?reviewsView():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');}
+function openReview(review, message) {
+  reviews=[review,...reviews.filter(r=>r.id!==review.id)].sort((a,b)=>b.id-a.id);
+  expandedReview=review.id;
+  render();toast(message);
+}
+function waitForDailyReview(day) {
+  modal('AI project reviews',`<p class="details" data-pending-review role="status">A teammate is generating the review. It will open here when ready.</p>`);
+  const status=document.querySelector('[data-pending-review]');
+  const visible=()=>status.isConnected && status.closest('dialog').open;
+  async function poll() {
+    if(!visible()) return;
+    try {
+      const state=await api('project-reviews/daily?day='+encodeURIComponent(day));
+      if(!visible()) return;
+      if(state.review) openReview(state.review,'Opened the saved daily review.');
+      else if(state.pending) setTimeout(poll,2000);
+      else status.textContent=t('The review could not be completed. Please try again.');
+    } catch(error) {if(visible()) status.textContent=t(error.message);}
+  }
+  setTimeout(poll,2000);
+}
+function reviewsView() {
+  const cards=reviews.map(review=>{
+    const when=new Date(review.created);
+    const timestamp=when.toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'});
+    const section=(label,value)=>`<div><h3>${label}</h3><p data-no-i18n>${esc(value)}</p></div>`;
+    return `<details class="review-card" ${expandedReview===review.id?'open':''}>
+      <summary><span><time datetime="${when.toISOString()}">${esc(timestamp)}</time><small data-no-i18n>${esc(review.author)}</small></span>
+      <span class="review-count">${esc(tf('{count} issues',{count:review.snapshot.total}))} ${ic('down',16)}</span></summary>
+      <div class="review-body">${review.context?section('Project context',review.context):''}
+      ${section('Project health',review.report.health)}${section('Progress',review.report.progress)}
+      ${section('Recommended actions',review.report.recommendations)}</div></details>`;
+  }).join('');
+  return `<div class="page-heading"><div><h1>AI project reviews</h1><p>${publicSample()?'Explore example reviews of fictional issues. Try a sample scenario to add a review in this tab.':'Track project health, progress and recommended actions over time.'}</p></div>
+    <div class="actions">${canExport()?action('export-stats','Export statistics','outline','download'):''}
+    ${action('new-review','Generate review','primary','plus')}</div></div>
+    <section class="panel review-log"><div class="panel-head"><h2>Review log</h2></div>
+    ${cards||`<div class="empty token-empty">${ic('activity',28)}<h3>No reviews yet</h3><p>Generate a review to save the first assessment for your team.</p></div>`}
+    ${nextReview?action('more-reviews','Show older reviews','outline'):''}</section>`;
+}
 function metrics(){const total=issues.length,open=issues.filter(i=>i.status==='Open').length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>`;}
-function dashboard(){const title=workspaceCode==='uat'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${workspaceCode==='uat'?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${metrics()}${isWorkspaceAdmin(me)?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
+function dashboard(){const title=workspaceCode==='uat'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${workspaceCode==='uat'?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${metrics()}${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -486,7 +539,16 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
 async function openIssue(id,{keepOpen=false}={}){detail=me?await api('issues/'+id):issues.find(i=>i.id===id);if(!detail)throw Error('Issue unavailable.');const i=normalizeIssue(detail);
 modal(esc(code(i.id))+' · '+esc(displayWorkspaceName()),`<div class="details"><h3 data-no-i18n>${esc(issueText(i,'title'))}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div><p class="body-copy">${esc(issueText(i,'description'))}</p><div class="properties"><div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div><div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div><div><small>Module</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}<div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4><div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?statusForm(i.status):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
 if(me){const form=document.querySelector('form[data-form="update"]');enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));}}
-async function navigate(target){if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);if(target==='api'&&me)apiTokens=await api('tokens');page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
+async function navigate(target){
+  if(target==='reviews'){
+    if(publicSample()) loadSampleReviews();
+    else {
+      if(!me){destination='reviews';auth();return;}
+      const log=await api('project-reviews');
+      reviews=log.items;nextReview=log.nextBefore;expandedReview=reviews[0]?.id;
+    }
+  }
+  if(target==='workspaces'){if(!owner())throw Error('Site owner access required.');projects=await api('workspaces');}if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}if(target==='mine'&&!me){destination='mine';auth();return;}if(target==='users') [members, storageUsage] = await Promise.all([api('users'), api('admin/storage').catch(() => null)]);if(target==='api'&&me)apiTokens=await api('tokens');page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;render();updateEstimate(storageUsage);window.scrollTo(0,0);}
 async function click(a,trigger){
 if(a==='toggle-password'){
   const input=trigger.closest('.password-input').querySelector('input');
@@ -625,21 +687,49 @@ if(a==='triage' && detail && isWorkspaceAdmin(me)){
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Save triage</button></div></form>`);return;
 }
 if(a==='retry')return boot();
-if(a==='export-stats' && isWorkspaceAdmin(me)){
-  modal('Export statistics',`<div class="details"><p><b data-no-i18n>${esc(displayWorkspaceName())}</b></p>
+if(a==='new-review' && publicSample()){
+  loadSampleReviews();
+  if(demoAttempts.length) {openReview(reviews[0],'Opened the saved daily review.');return;}
+  modal('Generate sample review',`<form data-form="sample-review">
+    <label>Project scenario<select name="scenario">${sampleScenarios.map((s,i)=>`<option value="${i}">${esc(s.context)}</option>`).join('')}</select></label>
+    <p class="help">This demo uses example recommendations and fictional issues. It does not call the AI service.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Generate review</button></div></form>`);
+  return;
+}
+if(a==='new-review' && me){
+  const today=await api('project-reviews/daily');
+  if(today.review) {openReview(today.review,'Opened the saved daily review.');return;}
+  if(today.pending) {waitForDailyReview(today.day);return;}
+  modal('Generate project review',`<form data-form="project-review">
+    <label>Project context (optional)<textarea name="context" rows="3" maxlength="800" placeholder="Industry, project type, current milestone or review focus">${esc(reviews[0]?.context||'')}</textarea></label>
+    <p class="help">The AI uses this context, issue counts, priority issue titles and the previous review.</p>
+    <p class="help">One review per project per UTC day. Everyone in the project sees the same review.</p>
+    ${err}<p class="help" role="status" data-review-status></p><div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Generate review</button></div></form>`);
+  return;
+}
+if(a==='more-reviews' && nextReview){
+  const log=await api('project-reviews?before='+nextReview);
+  const known=new Set(reviews.map(r=>r.id));
+  reviews.push(...log.items.filter(r=>!known.has(r.id)));nextReview=log.nextBefore;render();return;
+}
+if(a==='export-stats' && canExport()){
+  modal('Export statistics',`<div class="details"><p><b data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</b></p>
     <p>All issues in this project as of download time, grouped by current status and priority.</p>
-    <p>Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.</p>
-    <label class="export-ai"><input id="export-ai" type="checkbox">Include AI comments using project statistics sent to OpenAI</label>
-    <div class="export-options"><div>${action('download-xlsx','Download Excel','primary','download')}<span>Formatted summary and a worksheet of issue counts.</span></div>
-    <div>${action('download-csv','Download CSV','outline','download')}<span>One row per status and priority, ready to combine across projects.</span></div></div>
+    ${publicSample()?'':`<p>Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.</p>
+    <label class="export-ai"><input id="export-ai" type="checkbox">Include AI comments using project statistics sent to OpenAI</label>`}
+    <label class="export-reviews"><input type="checkbox" id="include-reviews" checked>Include issue list and saved AI project reviews</label>
+    <div class="export-options"><div>${action('download-xlsx','Download Excel','primary','download')}<span>Formatted workbook with separate worksheets.</span></div>
+    <div>${action('download-csv','Download CSV','outline','download')}<span>Spreadsheet data in a single table.</span></div></div>
     <p role="status" id="export-status"></p></div>`);return;
 }
-if((a==='download-csv'||a==='download-xlsx') && isWorkspaceAdmin(me)){
+if((a==='download-csv'||a==='download-xlsx') && canExport()){
   const feedback=document.getElementById('export-status');
   const format=a.slice('download-'.length);
   feedback.textContent='Preparing your report…';
   try {
-    const response=await requestApi('statistics?format='+format,{method:document.getElementById('export-ai').checked?'POST':'GET'});
+    const endpoint=publicSample()?'sample/statistics?attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
+    const response=await requestApi(endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':''),
+      {method:document.getElementById('export-ai')?.checked?'POST':'GET'});
     const expected=format==='csv'?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     if (!response.headers.get('Content-Type')?.startsWith(expected)) throw Error('The report is unavailable. Please try again shortly.');
     const link=document.createElement('a');
@@ -730,7 +820,24 @@ root.addEventListener('change', e => {
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);render();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
- if(mode==='free-signup'){
+ if(mode==='sample-review' && publicSample()){
+   const now=Date.now(), scenario=Number(b.scenario);
+   demoAttempts=sampleAttempts(demoAttempts,now);
+   const existing=demoAttempts.length>0;
+   if(!existing)demoAttempts.push([scenario,now]);
+   try {window.sessionStorage.setItem('sample-project-reviews',JSON.stringify(demoAttempts));} catch { /* Keep the in-memory log. */ }
+   loadSampleReviews();
+   openReview(reviews[0],existing?'Opened the saved daily review.':'Sample review saved.');
+ }else if(mode==='project-review'){
+   const feedback=form.querySelector('[data-review-status]');
+   feedback.textContent=t('Reviewing project issues…');
+   form.querySelector('.form-error').hidden=true;
+   let result;
+   try {result=await send('project-reviews',{context:b.context.trim(),language:locale()});}
+   finally {feedback.textContent='';}
+   if(result.pending) waitForDailyReview(result.day);
+   else openReview(result.review,result.reused?'Opened the saved daily review.':'Project review saved.');
+ }else if(mode==='free-signup'){
    await send('workspace-signup',b);
    freeWorkspaceForm(true,b.code);
  }else if(mode==='verify-workspace'){
