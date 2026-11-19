@@ -67,6 +67,20 @@ test('anonymous sessions return public workspace metadata and password policy; b
   assert.equal(calls.length,3);
 });
 
+test('draft analysis uses the configured project work areas for both the schema and the response',async t=>{
+  const workAreas=['General','Pump installation'];
+  const {request}=handler({env:{OPENAI_API_KEY:'fixture'},read:q=>q.includes('FROM workspace_work_areas')
+    ?{project_type:'Factory setup',work_areas:JSON.stringify(workAreas),revision:2}:undefined});
+  let area='Database';
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.deepEqual(JSON.parse(options.body).response_format.json_schema.schema.properties.area.enum,workAreas);
+    return Response.json({choices:[{message:{content:JSON.stringify({area,priority:'Medium'})}}]});
+  });
+  const analyze=()=>request('issues/analyze',{method:'POST',body:{title:'Pump failure',description:'Pump leaks'}});
+  assert.equal((await analyze()).status,503);
+  area=workAreas[1];assert.deepEqual(await (await analyze()).json(),{area,priority:'Medium'});
+});
+
 test('draft analysis checks access and input before calling the provider, and validates both choices',async t=>{
   const {request}=handler({env:{OPENAI_API_KEY:'fixture'}});
   const route='issues/analyze?workspace=mobile', body={title:'Save fails',description:'Database is read-only.'};
@@ -285,7 +299,7 @@ test('ordinary users cannot export statistics, manage users, or see storage tota
 });
 
 test('invalid reporter details and duplicate names or emails are reported without revealing the conflicting record',async()=>{
-  const {request}=handler({read:query=>{
+  const {request}=handler({env:{RESEND_API_KEY:'fixture',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'},read:query=>{
     if(query.includes('FROM workspace_limits'))return null;
     throw Error('UNIQUE constraint failed: users.email');
   }});
@@ -319,7 +333,8 @@ test('workspace provisioning requires valid first-admin details, reserves UAT an
   assert.equal((await create({name:'Mobile',code:'mobile'})).status,400);
   assert.ok(!calls.some(c=>c.kind==='batch'));
   const result=await create({name:'Mobile',code:'mobile',admin:{name:user.name,email:user.email,password}});
-  assert.equal(result.status,409);assert.equal(calls.at(-1).commands.length,2);
+  assert.equal(result.status,409);assert.equal(calls.at(-1).commands.length,3);
+  assert.match(calls.at(-1).commands[2].query,/INSERT INTO workspace_work_areas/);
 });
 
 test('a project-admin cannot manage peers through owner routes and owner changes require a real project and valid password',async()=>{
