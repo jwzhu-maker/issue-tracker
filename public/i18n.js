@@ -374,7 +374,31 @@ for (const [code, values] of Object.entries(apiTokenTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(apiTokenKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys];
+const freeWorkspaceKeys = [
+  'Create free workspace','Verify email','Verification code','I have a verification code','Send verification code',
+  'Enter the code from your email and choose your administrator credentials.',
+  'Includes {storage} MiB of attachment storage and {issues} total issues, including fixed and closed issues.',
+  'Verification email is unavailable. Please try again later.','Verification code is invalid or expired.',
+  'This workspace has reached its issue limit. Fixed and closed issues count toward the limit.'
+];
+const freeWorkspaceTranslations = {
+  'zh-CN':['创建免费工作区','验证邮箱','验证码','我已有验证码','发送验证码','输入邮件中的验证码，并设置管理员用户名和密码。','包含 {storage} MiB 附件空间，最多 {issues} 个问题（含已修复和已关闭的问题）。','暂时无法发送验证邮件，请稍后重试。','验证码无效或已过期。','工作区已达到问题上限。已修复和已关闭的问题也计入总数。'],
+  'zh-TW':['建立免費工作區','驗證電子郵件','驗證碼','我已有驗證碼','傳送驗證碼','輸入電子郵件中的驗證碼，並設定管理員名稱和密碼。','含 {storage} MiB 附件空間，最多 {issues} 個問題（含已修復及已關閉的問題）。','暫時無法傳送驗證郵件，請稍後再試。','驗證碼無效或已過期。','工作區已達問題上限。已修復和已關閉的問題也計入總數。'],
+  de:['Kostenlosen Arbeitsbereich erstellen','E-Mail bestätigen','Bestätigungscode','Ich habe einen Bestätigungscode','Bestätigungscode senden','Gib den Code aus der E-Mail ein und wähle deine Administrator-Zugangsdaten.','Enthält {storage} MiB für Anhänge und insgesamt {issues} Tickets, einschließlich behobener und geschlossener Tickets.','Die Bestätigungsmail ist derzeit nicht verfügbar. Bitte später erneut versuchen.','Der Bestätigungscode ist ungültig oder abgelaufen.','Das Ticketlimit ist erreicht. Behobene und geschlossene Tickets zählen mit.'],
+  fr:['Créer un espace gratuit','Vérifier l’adresse e-mail','Code de vérification','J’ai un code de vérification','Envoyer le code','Saisissez le code reçu par e-mail et choisissez vos identifiants d’administration.','Comprend {storage} Mio pour les pièces jointes et {issues} tickets au total, tickets corrigés et fermés inclus.','L’envoi du code est indisponible. Réessayez plus tard.','Le code est invalide ou a expiré.','La limite de tickets est atteinte. Les tickets corrigés et fermés sont comptabilisés.'],
+  es:['Crear espacio gratuito','Verificar correo','Código de verificación','Tengo un código de verificación','Enviar código','Introduce el código del correo y elige tus credenciales de administrador.','Incluye {storage} MiB para adjuntos y {issues} incidencias en total, incluidas las corregidas y cerradas.','No se puede enviar el correo de verificación. Inténtalo más tarde.','El código no es válido o ha caducado.','Se alcanzó el límite de incidencias. Las corregidas y cerradas también cuentan.'],
+  ms:['Cipta ruang kerja percuma','Sahkan e-mel','Kod pengesahan','Saya ada kod pengesahan','Hantar kod pengesahan','Masukkan kod daripada e-mel dan pilih nama serta kata laluan pentadbir.','Termasuk {storage} MiB untuk lampiran dan {issues} isu keseluruhan, termasuk isu yang dibaiki dan ditutup.','E-mel pengesahan tidak tersedia. Cuba lagi kemudian.','Kod tidak sah atau telah tamat tempoh.','Had isu telah dicapai. Isu yang dibaiki dan ditutup turut dikira.'],
+  ja:['無料ワークスペースを作成','メールアドレスを確認','確認コード','確認コードを持っています','確認コードを送信','メールの確認コードを入力し、管理者名とパスワードを設定してください。','添付ファイルは {storage} MiB まで、課題は修正済み・終了を含め合計 {issues} 件までです。','確認メールを送信できません。後でもう一度お試しください。','確認コードが無効か期限切れです。','課題の上限に達しました。修正済み・終了の課題も含まれます。'],
+  ko:['무료 작업 공간 만들기','이메일 인증','인증 코드','인증 코드가 있습니다','인증 코드 보내기','이메일의 코드를 입력하고 관리자 이름과 비밀번호를 설정하세요.','첨부 파일 {storage} MiB와 수정 및 종료된 이슈를 포함해 총 {issues}개의 이슈를 제공합니다.','인증 메일을 보낼 수 없습니다. 나중에 다시 시도하세요.','인증 코드가 잘못되었거나 만료되었습니다.','이슈 한도에 도달했습니다. 수정 및 종료된 이슈도 포함됩니다.'],
+  pt:['Criar espaço gratuito','Verificar e-mail','Código de verificação','Tenho um código de verificação','Enviar código','Introduza o código recebido por e-mail e escolha as credenciais de administrador.','Inclui {storage} MiB para anexos e {issues} ocorrências no total, incluindo as corrigidas e encerradas.','O envio do e-mail está indisponível. Tente mais tarde.','O código é inválido ou expirou.','O limite de ocorrências foi atingido. As corrigidas e encerradas também contam.'],
+  ar:['إنشاء مساحة عمل مجانية','التحقق من البريد الإلكتروني','رمز التحقق','لدي رمز تحقق','إرسال رمز التحقق','أدخل الرمز المرسل إلى بريدك واختر اسم المسؤول وكلمة مروره.','تتضمن {storage} ميبيبايت للمرفقات و{issues} مشكلة إجمالاً، بما فيها المشكلات التي تم إصلاحها وإغلاقها.','يتعذر إرسال بريد التحقق. حاول لاحقًا.','رمز التحقق غير صالح أو منتهي الصلاحية.','بلغت مساحة العمل الحد الأقصى للمشكلات. يشمل العدد المشكلات التي تم إصلاحها وإغلاقها.'],
+  hi:['मुफ़्त कार्यस्थान बनाएँ','ईमेल सत्यापित करें','सत्यापन कोड','मेरे पास सत्यापन कोड है','सत्यापन कोड भेजें','ईमेल से कोड दर्ज करें और अपना व्यवस्थापक नाम और पासवर्ड चुनें।','अटैचमेंट के लिए {storage} MiB और कुल {issues} समस्याएँ शामिल हैं। ठीक और बंद की गई समस्याएँ भी गिनी जाती हैं।','सत्यापन ईमेल नहीं भेजा जा सकता। बाद में फिर कोशिश करें।','सत्यापन कोड अमान्य है या उसकी अवधि समाप्त हो गई है।','कार्यस्थान की समस्या सीमा पूरी हो गई है। ठीक और बंद की गई समस्याएँ भी गिनी जाती हैं।']
+};
+for (const [code, values] of Object.entries(freeWorkspaceTranslations)) {
+  Object.assign(dictionaries[code],Object.fromEntries(freeWorkspaceKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

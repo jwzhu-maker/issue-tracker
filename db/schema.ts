@@ -19,6 +19,16 @@ export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version
 
 export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
+  issueLimit: integer('issue_limit'),
   storageMiB: integer('storage_mib'),
   videoMiB: integer('video_mib').notNull().default(20)
 });
+
+
+export const workspaceVerifications = sqliteTable('workspace_verifications', {
+  tokenHash: text('token_hash').primaryKey(),
+  workspace: text('workspace').notNull(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  expires: integer('expires').notNull()
+},t=>[index('workspace_verifications_expiry').on(t.expires)]);

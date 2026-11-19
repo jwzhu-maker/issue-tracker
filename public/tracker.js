@@ -1,4 +1,5 @@
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
+import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
 import {attachmentField, enableAttachments} from './attachments.js';
@@ -123,7 +124,8 @@ function render(){
     root.innerHTML = `<main class="workspace-missing panel">
       <h1>${esc(title)}</h1>
       <div class="actions"><a class="outline" href="/">Back to home</a>
-      ${action('switch-workspace','Open another workspace','primary')}</div>
+      ${action('switch-workspace','Open another workspace','primary')}
+      ${action('free-signup','Create free workspace','text-btn')}</div>
     </main>${dialogAndToast}`;
     translateTree(root);
     document.title = title;
@@ -137,7 +139,7 @@ translateTree(root);document.title=t('Issue tracker');}
 function metrics(){const total=issues.length,open=issues.filter(i=>i.status==='Open').length,prog=issues.filter(i=>i.status==='In progress').length,done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>`;}
-function dashboard(){const title=workspaceCode==='uat'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p></div>${artwork}</section>${metrics()}${isWorkspaceAdmin(me)?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
+function dashboard(){const title=workspaceCode==='uat'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${workspaceCode==='uat'?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${metrics()}${isWorkspaceAdmin(me)?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div>${chart()}<div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div>${donut()}</section></div><section class="panel recent"><div class="panel-head"><div class="title-row"><h2>Recent issues</h2><span class="count">${issues.length}</span></div><div class="actions">${action('nav-issues','View all','text-btn')}${action('new','Report issue','primary','plus')}</div></div>${table(issues.slice(0,5))}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -228,7 +230,7 @@ function showCreatedApiToken(token){
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?'minlength="10" maxlength="256" autocomplete="new-password" placeholder="At least 10 characters"':'autocomplete="current-password" maxlength="256"')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${workspaceCode==='uat'?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   const all = [{code:'uat',name:'UAT workspace'}, ...projects];
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
@@ -303,6 +305,24 @@ function adminAccountForm(operation,id){
 async function startWorkspaceCreation() {
   if(!owner()){destination='create-workspace';auth('admin');return;}
   await navigate('workspaces');createWorkspaceForm();
+}
+function freeWorkspaceForm(verify, code=workspaceCode==='uat'?'':workspaceCode) {
+  const codeInput=inp('Workspace code','code','text',`maxlength="32" pattern="[a-z][a-z0-9]*(-[a-z0-9]+)*" value="${esc(code)}" placeholder="mobile-app"`);
+  if (verify) {
+    modal('Verify email',`<form data-form="verify-workspace">
+      <p>${t('Enter the code from your email and choose your administrator credentials.')}</p>
+      ${codeInput}
+      ${inp('Verification code','verificationCode','text','maxlength="16" autocomplete="one-time-code" spellcheck="false"')}
+      ${inp('Administrator name','adminName','text','maxlength="60" autocomplete="username"')}
+      ${inp('Administrator password','password','password','minlength="10" maxlength="256" autocomplete="new-password"')}
+      ${err}<div class="modal-actions">${action('free-signup','Back','outline')}<button class="primary">Create free workspace</button></div></form>`);
+    return;
+  }
+  modal('Create free workspace',`<form data-form="free-signup">
+    <p>${esc(tf('Includes {storage} MiB of attachment storage and {issues} total issues, including fixed and closed issues.',{storage:freeStorageMiB,issues:freeIssueLimit}))}</p>
+    ${inp('Project name','name','text','maxlength="80"')}${codeInput}
+    ${inp('Administrator email','email','email','maxlength="254" autocomplete="email"')}
+    ${err}<div class="modal-actions">${action('enter-verification','I have a verification code','text-btn')}<button class="primary">Send verification code</button></div></form>`);
 }
 function createWorkspaceForm() {
   modal('Create workspace', `<form data-form="create-workspace">
@@ -425,6 +445,8 @@ if(a.startsWith('revoke-token-')&&me){
   const name='<b data-no-i18n>'+esc(token.name)+'</b>';
   modal(token.expires<=Date.now()?'Remove API access token?':'Revoke API access token?',`<form data-form="revoke-api-token" data-id="${token.id}"><p>${tf('{name} will stop working immediately. This cannot be undone.',{name})}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${token.expires<=Date.now()?'Remove token':'Revoke token'}</button></div></form>`);return;
 }
+if(a==='free-signup')return freeWorkspaceForm(false,document.querySelector('dialog [name=code]')?.value);
+if(a==='enter-verification')return freeWorkspaceForm(true,document.querySelector('dialog [name=code]').value);
 if(a==='switch-workspace')return modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);
 if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
@@ -611,7 +633,13 @@ root.addEventListener('change', e => {
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);render();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
- if(mode==='register'){
+ if(mode==='free-signup'){
+   await send('workspace-signup',b);
+   freeWorkspaceForm(true,b.code);
+ }else if(mode==='verify-workspace'){
+   const workspace=await send('workspace-signup/verify',b);
+   location.assign(workspaceUrl('/admin',workspace.code));
+ }else if(mode==='register'){
    await send('register',b);auth('login');document.querySelector('.form-intro').textContent=t('Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.');
  }else if(mode==='recover'){
    await send('admin/recover',b);

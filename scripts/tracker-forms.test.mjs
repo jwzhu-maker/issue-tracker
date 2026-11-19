@@ -186,6 +186,27 @@ test('retrying a failed lookup shows a confirmed missing workspace in the guest 
   assert.equal(find('main a').textContent,'返回首页');
 });
 
+test('a visitor can request a free workspace from a missing project and resume email verification',async t=>{
+  const {action,submit,find,calls}=await app(t,'/projects/tess/login',null,route=>{
+    if(route==='session')return {user:null,workspace:null};
+    if(route==='workspace-signup') return {sent:true};
+    if(route==='workspace-signup/verify') return {error:'Verification code is invalid or expired.'};
+  });
+  await action('free-signup');
+  assert.equal(find('[name=code]').value,'tess');
+  assert.match(find('form p').textContent,/100 MiB.*99 total issues/);
+  find('[name=name]').value='Tess project';
+  find('[name=email]').value='visitor@example.invalid';
+  await submit();
+  assert.equal(find('form').dataset.form,'verify-workspace');
+  await action('dismiss');await action('free-signup');await action('enter-verification');
+  find('[name=verificationCode]').value='invalid';
+  find('[name=adminName]').value='Visitor';find('[name=password]').value='test-password';
+  await submit();
+  assert.match(find('[role=alert]').textContent,/invalid or expired/);
+  assert.deepEqual(calls.map(c=>c.route),['session','workspace-signup','workspace-signup/verify']);
+});
+
 test('a guest who chooses Report issue returns to that form after sign-in, then can sign out',async t=>{
   let active=false;
   const {action,submit,find,calls}=await app(t,'/?workspace=mobile',null,(route,method)=>{
