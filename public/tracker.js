@@ -699,30 +699,70 @@ function createWorkspaceForm() {
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Create workspace</button></div></form>`);
   setupCreationForm(root.querySelector('[data-form="create-workspace"]'));
 }
-async function newIssue(){
-  if(!me){destination='new';auth();return;}
-  const [assignees,{workAreas}]=await Promise.all([api('assignees'),api('work-areas').catch(error=>{
+// The report form's work areas and assignees are cached per account so the dialog opens
+// without waiting for the network. Each open still refreshes them in the background.
+let issueChoices=null;
+function cachedIssueChoices(){return issueChoices?.epoch===accountEpoch?issueChoices.value:null;}
+function forgetIssueChoices(){issueChoices=null;}
+function loadIssueChoices(){
+  if(issueChoices?.epoch!==accountEpoch) issueChoices={epoch:accountEpoch,value:null,request:null};
+  const cache=issueChoices;
+  if(cache.request) return cache.request;
+  const request=Promise.all([api('assignees'),api('work-areas').catch(error=>{
     if(error.status===404) return {workAreas:moduleChoices};
     throw error;
-  })]);
+  })]).then(([assignees,{workAreas}])=>{
+    if(issueChoices===cache) cache.value={assignees,workAreas};
+    return {assignees,workAreas};
+  }).finally(()=>{if(cache.request===request) cache.request=null;});
+  cache.request=request;
+  return request;
+}
+function prefetchIssueChoices(){if(me&&!cachedIssueChoices())loadIssueChoices().catch(()=>{});}
+const workAreaOptions=workAreas=>workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(workAreaLabel(area,workAreas))}</option>`).join('')+`<option value="">${esc(t('Other…'))}</option>`;
+const assigneeOptions=assignees=>`<option value="">${esc(t('Not assigned'))}</option>`+assignees.map(u=>`<option value="${esc(u.id)}" data-no-i18n>${esc(assigneeLabel(u))}</option>`).join('');
+const loadingOption=()=>`<option value="">${esc(t('Loading…'))}</option>`;
+function newIssue(){
+  if(!me){destination='new';auth();return;}
+  const cached=cachedIssueChoices(), request=loadIssueChoices();
+  let workAreas=cached?.workAreas||[];
   modal('Report an issue',`<form data-form="new">
     ${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}
     <label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label>
     <div><button type="button" class="outline" data-analyze>${ic('sparkles',16)}Use AI to analyze the issue and select its work area and priority...</button>
       <p class="help" role="status" data-analysis-status></p></div>
     <div class="form-grid">
-      <label>Work area<select name="area">${workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(workAreaLabel(area,workAreas))}</option>`).join('')}<option value="">Other…</option></select></label>
+      <label>Work area<select name="area" ${cached?'':'disabled'}>${cached?workAreaOptions(workAreas):loadingOption()}</select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
-    <label>Assigned to<select name="assignee_id"><option value="">Not assigned</option>${assignees.map(u=>`<option value="${esc(u.id)}" data-no-i18n>${esc(assigneeLabel(u))}</option>`).join('')}</select></label>
+    <label>Assigned to<select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees):loadingOption()}</select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31"></label>
       <label>Due by time <small>Optional</small><input type="time" name="due_time"></label>
     </div>
-    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${ic('plus',16)}Report issue</button></div></form>`);
+    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary" ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`);
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
+  // Swap in fresh choices, keeping any selection the reporter already made that still exists.
+  let shown=cached&&JSON.stringify(cached);
+  function applyChoices(choices){
+    const next=JSON.stringify(choices);
+    if(next===shown) return;
+    shown=next;workAreas=choices.workAreas;
+    const loading=fields.area.disabled;
+    for(const [select,html] of [[fields.area,workAreaOptions(workAreas)],[fields.assignee_id,assigneeOptions(choices.assignees)]]){
+      const previous=select.disabled?null:select.value;
+      select.innerHTML=html;select.disabled=false;
+      if([...select.options].some(o=>o.value===previous)) select.value=previous;
+    }
+    if(loading) form.querySelector('button:not([type=button])').disabled=false;
+  }
+  request.then(choices=>{if(form.isConnected)applyChoices(choices);},error=>{
+    if(!form.isConnected || cached) return;
+    const el=form.querySelector('.form-error');
+    el.hidden=false;el.textContent=t(error.message);
+  });
   function syncCustomModule(){
     const custom=fields.area.value==='';
     form.querySelector('[data-custom-module]').hidden=!custom;
@@ -752,6 +792,7 @@ async function newIssue(){
     status.textContent=t('Analyzing…');
     try{
       const result=await send('issues/analyze',{title,description});
+      if(fields.area.disabled) await request;
       if(!form.isConnected || !form.closest('dialog').open || requestedRevision!==revision) return;
       if(!workAreas.includes(result?.area) || !priorities.includes(result?.priority)) throw Error();
       fields.area.value=result.area;
@@ -1012,7 +1053,7 @@ if(a.startsWith('reject-')){
   modal('Reject request',`<form data-form="reject" data-id="${u.id}"><p>Reject the request from <b data-no-i18n>${esc(u.name)}</b> (${esc(u.email)})? The request is deleted, so this name and email can be used again.</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reject request</button></div></form>`);
   return;
 }
-if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');await navigate('users');toast('Reporter approved');return;}
+if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');forgetIssueChoices();await navigate('users');toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
 if(a==='dismiss'){modalRevision++;document.querySelector('dialog').close();destination=null;return;}
@@ -1156,6 +1197,8 @@ function hideGraphTooltip(wrap) {
   if(tooltip)tooltip.hidden=true;
   wrap.closest('.donut-area')?.querySelectorAll('.graph-active').forEach(item=>item.classList.remove('graph-active'));
 }
+// Start loading the report form's choices as soon as the pointer or focus reaches a Report issue button.
+for(const type of ['pointerover','focusin'])root.addEventListener(type,e=>{if(e.target.closest?.('[data-action="new"]'))prefetchIssueChoices();});
 root.addEventListener('click',async e=>{const btn=e.target.closest('[data-action]');if(!btn||busy)return;busy=true;try{await click(btn.dataset.action,btn);}catch(error){toast(error.message);}finally{busy=false;}});
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -1292,6 +1335,7 @@ try{
      id:Number(selected.value),previous_roles:JSON.parse(selected.dataset.roles),
      assignment_roles:[...data.getAll('roles'),...custom],
    },'PATCH');
+   forgetIssueChoices();
    selected.dataset.roles=JSON.stringify(saved.assignment_roles);
    selectRoleMember(form);
    if(form.dataset.project===workspaceCode){
@@ -1306,6 +1350,7 @@ try{
    await send('workspaces/'+form.dataset.project+'/work-areas',{
      projectType:b.typePreset||b.customType,workAreas,revision:Number(form.dataset.revision),
    },'PATCH');
+   forgetIssueChoices();
    document.querySelector('dialog').close();
    toast('Work areas saved');
  }else if(mode==='workspace-settings'){
@@ -1392,8 +1437,8 @@ try{
    await send('users/'+form.dataset.id,{password:b.password},'PATCH');
    await navigate('users');toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send('users',b);await navigate('users');toast(reporter.pending?'Verification email sent':'Reporter created');}
- else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');await navigate('users');toast('Account access updated');}
+ else if(mode==='add-member'){const reporter=await send('users',b);forgetIssueChoices();await navigate('users');toast(reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');forgetIssueChoices();await navigate('users');toast('Account access updated');}
 }catch(error){
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
