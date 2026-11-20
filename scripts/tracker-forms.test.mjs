@@ -599,7 +599,47 @@ test('the built-in UAT workspace and Site management controls use the selected l
   assert.deepEqual(rows.map(row=>row.querySelector('h3').textContent),['UAT परीक्षण कार्यस्थान','TOA']);
   assert.deepEqual([...rows[0].querySelectorAll('a')].map(link=>link.textContent),['रिपोर्टर साइन इन','व्यवस्थापक साइन इन']);
   assert.deepEqual([...rows[0].querySelectorAll('button')].map(button=>button.textContent.trim()),
-    ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
+    ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','सदस्य प्रबंधित करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
+});
+
+test('the owner manages the selected workspace and can return to the directory',async t=>{
+  const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
+  const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
+    {id:7,name:'Mobile tester',role:'reporter',pending:1,email:'tester@example.invalid'}];
+  const base='workspaces/mobile/members';
+  const {action,find,calls}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile app'}];
+    if(route===base && method==='GET')return mobileMembers;
+    if(route==='workspaces/mobile/settings')return {minLength:16};
+    if(route===base+'/7' && method==='PATCH'){
+      assert.deepEqual(JSON.parse(body),{approve:true});
+      mobileMembers[1].pending=0;
+      return {ok:true};
+    }
+    if(route==='workspaces/uat/members')return [ownerUser];
+    if(route==='workspaces/uat/settings')return {minLength:8};
+  });
+  await action('nav-workspaces');
+  await action('members-mobile');
+  assert.match(find('.page-heading p').textContent,/Mobile app/);
+  assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
+  assert.match(find('tbody tr').textContent,/project-admin/);
+  await action('approve-7');
+  assert.match(find('tbody tr:nth-child(2)').textContent,/Active/);
+  await action('invite-reporters');
+  assert.equal(find('dialog input').value,'https://tracker.test/projects/mobile/login');
+  await action('dismiss');
+  await action('add-member');
+  assert.equal(find('dialog [name=password]').minLength,16);
+  await action('dismiss');
+  await action('nav-workspaces');
+  await action('members-uat');
+  assert.match(find('tbody').textContent,/Site owner/);
+  assert.doesNotMatch(find('tbody').textContent,/Mobile tester/);
+  assert.ok(calls.filter(c=>c.route.includes('/members')).every(c=>c.workspace==='uat'));
+  await action('nav-users');
+  assert.equal(find('h1').textContent,'User management');
+  assert.ok(calls.some(c=>c.route==='users'));
 });
 
 test('User management, storage and password reset render fully localized copy',async t=>{
