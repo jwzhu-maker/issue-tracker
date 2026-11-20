@@ -350,20 +350,49 @@ function roleLabel(role,project=workspaceCode) {
   return t(canonicalRole(role) === 'project-admin' ? 'project-admin' : 'Reporter');
 }
 const adminSeatSummary = count => tf('{count} of {limit} project administrator slots used.',{count,limit:projectAdminLimit});
+const accessLabels={active:'Active',inactive:'Inactive',blocked:'Blocked',deleted:'Deleted'};
+const memberAccess=member=>member.accessStatus||(member.blocked?'blocked':'active');
+function accessControl(member){
+  if(memberAccess(member)==='deleted' || member.id===me.id)return '';
+  if(rosterProject && !member.pending)return action('member-access-'+member.id,'Change access','outline');
+  if(member.role==='reporter' && memberAccess(member)!=='inactive')
+    return action('block-'+member.id,member.blocked?'Unblock':'Block','outline');
+  return '';
+}
+function memberAccessForm(member){
+  const previous=memberAccess(member);
+  const first=firstAdminId(members.filter(isWorkspaceAdmin));
+  const choices=Object.entries(accessLabels).filter(([value])=>value!==previous && (value!=='deleted'||member.id!==first));
+  modal('Change access',`<form data-form="member-access" data-id="${member.id}" data-previous="${previous}">
+    <p><b data-no-i18n>${esc(member.name)}</b> · <span data-no-i18n>${esc(rosterName())}</span> · <span>${accessLabels[previous]}</span></p>
+    <label>Access<select name="accessStatus" required><option value="">Select an account state.</option>
+      ${choices.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label>
+    <p class="help" data-access-help hidden></p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}
+    <button class="primary" type="submit" disabled>Save changes</button></div></form>`);
+}
+function updateAccessForm(form){
+  const value=form.elements.accessStatus.value;
+  const help=form.querySelector('[data-access-help]'), submit=form.querySelector('[type=submit]');
+  help.hidden=!value;
+  help.textContent=t(value==='deleted'?'Deletion permanently disables this account and keeps its issue history.':
+    value==='active'?'This member can sign in and receive assignments again.':'This member will be signed out and cannot sign in or receive new assignments.');
+  submit.disabled=!value;
+  submit.textContent=t(value==='deleted'?'Delete member':'Save changes');
+}
 function usersView(){
-  const admins = members.filter(isWorkspaceAdmin);
+  const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
   const managesRoles = rosterCode() === 'uat' ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
   return `<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?action('nav-workspaces','Workspaces','outline'):action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Assignment roles</th><th>Access</th><th>Actions</th></tr></thead>
   <tbody>${members.map(u=>`<tr><td data-no-i18n>${esc(u.name)}</td><td data-no-i18n>${esc(u.email)}</td><td>${esc(roleLabel(u.role,rosterCode()))}</td><td data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
-    <td>${u.blocked?'Blocked':u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td><td>
+    <td>${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td><td>
     ${u.awaitingVerification?action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
-    ${owner() && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
-    ${!u.awaitingVerification && u.id!==me.id && (owner() || (rosterCode()==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
-    ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${rosterProject?'':'<div data-user-storage>'+storagePanel(storageUsage,storageState)+'</div>'}`;
+    ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
+    ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (rosterCode()==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
+    ${accessControl(u)}</td></tr>`).join('')}</tbody></table></section>${rosterProject?'':'<div data-user-storage>'+storagePanel(storageUsage,storageState)+'</div>'}`;
 }
 function apiView(){
   const now=Date.now();
@@ -623,8 +652,8 @@ async function showProjectAdmins(code) {
   const firstId = code==='uat'?me.id:firstAdminId(projectAdministrators);
   modal('Project administrators · '+esc(project.name),`<div class="details">
     <p>${adminSeatSummary(projectAdministrators.length+(code==='uat'?1:0))} Blocked administrators also use a slot.</p>
-    ${projectAdministrators.map(u=>`<p><b data-no-i18n>${esc(u.name)}</b> · ${esc(u.email)} · ${u.blocked?'Blocked':'Active'}<br>
-      ${action('admin-access-'+u.id,u.blocked?'Unblock':'Block','outline')}
+    ${projectAdministrators.map(u=>`<p><b data-no-i18n>${esc(u.name)}</b> · ${esc(u.email)} · ${accessLabels[memberAccess(u)]}<br>
+      ${memberAccess(u)==='inactive'?action('members-'+code,'Manage members','outline'):action('admin-access-'+u.id,u.blocked?'Unblock':'Block','outline')}
       ${action('admin-password-'+u.id,'Reset password','outline')}
       ${u.id === firstId ? '' : action('admin-demote-'+u.id,'Return to reporter','outline')}</p>`).join('')}
     ${code==='uat' ? action('nav-users','Manage UAT users','outline') : projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : ''}</div>`);
@@ -1063,6 +1092,11 @@ if(a.startsWith('demote-') && owner()){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Return to reporter</button></div></form>`);
   return;
 }
+if(a.startsWith('member-access-') && rosterProject && owner()){
+  const member=members.find(u=>u.id===Number(a.slice('member-access-'.length)));
+  if(member && member.id!==me.id && !member.pending && memberAccess(member)!=='deleted')memberAccessForm(member);
+  return;
+}
 if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
   const member=members.find(u=>u.id===Number(a.slice('member-password-'.length)));
   const protectedOwner=rosterCode()==='uat' && member?.role==='admin' && !owner();
@@ -1263,6 +1297,7 @@ root.addEventListener('keydown', event => {
 });
 root.addEventListener('input',e=>{if(e.target.id.startsWith('storage-')) updateEstimate(storageUsage);if(e.target.id==='query'){visibleRows=50;q=e.target.value;updateResults();}});
 root.addEventListener('change', e => {
+  if(e.target.matches('form[data-form="member-access"] select')){updateAccessForm(e.target.form);return;}
   if(e.target.matches('form[data-form="member-roles"] select[name="member"]')){selectRoleMember(e.target.form);return;}
   if(e.target.id==='token-expiry-mode'){syncTokenExpiryForm(e.target.form);return;}
   if (!e.target.matches('form[data-form="update"] select[name="status"]')) return;
@@ -1473,6 +1508,10 @@ try{
    await refreshRoster();toast('Password reset. The user must sign in again.');
  }
  else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster();toast(reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='member-access'){
+   await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
+   forgetIssueChoices();await refreshRoster();toast('Account access updated');
+ }
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster();toast('Account access updated');}
 }catch(error){
   if(!form.isConnected){toast(error.message);return;}
