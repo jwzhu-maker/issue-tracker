@@ -449,6 +449,33 @@ test('report dialog opens before its choices load and reuses them while refreshi
   assert.equal(fields.area.value,'Web');assert.equal(fields.assignee_id.value,'2');
 });
 
+test('a choices refresh during an attachment upload keeps the selections and leaves the form disabled',async t=>{
+  const pending={}, saved=deferred();
+  const later=route=>new Promise(resolve=>{(pending[route]??=[]).push(resolve);});
+  const {action,find,window,drag,submit}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='assignees'||route==='work-areas')return later(route);
+    if(route==='issues' && method==='POST')return saved.promise;
+  });
+  const finish=(route,value)=>pending[route].shift()(value);
+  await action('new');
+  finish('assignees',[{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web']});await settle();
+  await action('dismiss');await action('new');
+  const fields=find('dialog form[data-form="new"]').elements;
+  fields.title.value='Save failed';fields.description.value='Details';
+  fields.area.value='Web';fields.assignee_id.value='2';
+  drag(find('.attachment-drop'),'drop',[new window.File(['trace'],'trace.log')]);
+  await submit();
+  assert.ok(fields.area.disabled,'the upload disables the form');
+  finish('assignees',[{id:1,name:'Dev'},{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web','iOS']});await settle();
+  assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned','Dev','Lee']);
+  assert.equal(fields.area.value,'Web');assert.equal(fields.assignee_id.value,'2');
+  assert.ok(fields.area.disabled);assert.ok(fields.assignee_id.disabled);
+  saved.reject(Error('offline'));await settle();
+  assert.match(find('.form-error').textContent,/Upload interrupted/);
+  assert.equal(fields.area.disabled,false);
+  assert.equal(fields.area.value,'Web');assert.equal(fields.assignee_id.value,'2');
+});
+
 test('report dialog explains when its choices cannot be loaded',async t=>{
   const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='assignees')return {error:'The server could not complete the request. Please try again.',httpStatus:503};
