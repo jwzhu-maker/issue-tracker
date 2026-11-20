@@ -420,6 +420,73 @@ test('AI selects editable presets from the draft and leaves issue submission to 
   assert.equal(body.get('priority'),'Medium');assert.equal(body.get('area'),'Cache/Redis');
 });
 
+test('report dialog opens before its choices load and reuses them while refreshing in the background',async t=>{
+  const pending={};
+  const later=route=>new Promise(resolve=>{(pending[route]??=[]).push(resolve);});
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='assignees'||route==='work-areas')return later(route);
+  });
+  const finish=(route,value)=>pending[route].shift()(value);
+  await action('new');
+  let fields=find('dialog form[data-form="new"]').elements, submit=find('dialog form .primary');
+  assert.ok(find('dialog').open);
+  assert.ok(fields.area.disabled);assert.ok(fields.assignee_id.disabled);assert.ok(submit.disabled);
+  assert.deepEqual([...fields.area.options].map(o=>o.text),['Loading…']);
+  finish('assignees',[{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web']});await settle();
+  assert.equal(fields.area.disabled,false);assert.equal(submit.disabled,false);
+  assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','Other…']);
+  assert.equal(fields.area.value,'General');
+  assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned','Lee']);
+
+  await action('dismiss');await action('new');
+  fields=find('dialog form[data-form="new"]').elements;submit=find('dialog form .primary');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,2,'reopening refreshes the choices');
+  assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','Other…']);
+  assert.equal(submit.disabled,false);
+  fields.area.value='Web';fields.assignee_id.value='2';
+  finish('assignees',[{id:1,name:'Dev'},{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web','iOS']});await settle();
+  assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Other…']);
+  assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned','Dev','Lee']);
+  assert.equal(fields.area.value,'Web');assert.equal(fields.assignee_id.value,'2');
+});
+
+test('a choices refresh during an attachment upload keeps the selections and leaves the form disabled',async t=>{
+  const pending={}, saved=deferred();
+  const later=route=>new Promise(resolve=>{(pending[route]??=[]).push(resolve);});
+  const {action,find,window,drag,submit}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='assignees'||route==='work-areas')return later(route);
+    if(route==='issues' && method==='POST')return saved.promise;
+  });
+  const finish=(route,value)=>pending[route].shift()(value);
+  await action('new');
+  finish('assignees',[{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web']});await settle();
+  await action('dismiss');await action('new');
+  const fields=find('dialog form[data-form="new"]').elements;
+  fields.title.value='Save failed';fields.description.value='Details';
+  fields.area.value='Web';fields.assignee_id.value='2';
+  drag(find('.attachment-drop'),'drop',[new window.File(['trace'],'trace.log')]);
+  await submit();
+  assert.ok(fields.area.disabled,'the upload disables the form');
+  finish('assignees',[{id:1,name:'Dev'},{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web','iOS']});await settle();
+  assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned','Dev','Lee']);
+  assert.equal(fields.area.value,'Web');assert.equal(fields.assignee_id.value,'2');
+  assert.ok(fields.area.disabled);assert.ok(fields.assignee_id.disabled);
+  saved.reject(Error('offline'));await settle();
+  assert.match(find('.form-error').textContent,/Upload interrupted/);
+  assert.equal(fields.area.disabled,false);
+  assert.equal(fields.area.value,'Web');assert.equal(fields.assignee_id.value,'2');
+});
+
+test('report dialog explains when its choices cannot be loaded',async t=>{
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='assignees')return {error:'The server could not complete the request. Please try again.',httpStatus:503};
+  });
+  await action('new');
+  assert.ok(find('dialog').open);
+  assert.match(find('dialog .form-error').textContent,/could not complete/);
+  assert.ok(find('dialog form .primary').disabled);
+});
+
 test('analysis can be retried and a late response preserves edits made while waiting',async t=>{
   let finish;
   const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{
