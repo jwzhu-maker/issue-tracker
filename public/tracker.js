@@ -78,7 +78,13 @@ const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperC
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','activity'],['users','User management','users'],['api','API access','code']];
 let assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
-let accountEpoch=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
+let rosterProject=null;
+const rosterCode=()=>rosterProject?.code??workspaceCode;
+const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
+const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
+const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
+const refreshRoster=()=>navigate('users',rosterProject);
+let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
@@ -107,7 +113,7 @@ function clearAccount() {
   accountEpoch++;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
-  managingProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
+  managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
   ({issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]});
   setLocale(null);
 }
@@ -339,25 +345,25 @@ function results(){
   return (incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?action('more-issues','Show more issues','outline'): '');
 }
 function updateResults(){const element=document.getElementById('results');element.innerHTML=results();translateTree(element);}
-function roleLabel(role) {
-  if (role === 'admin') return t(workspaceCode === 'uat' ? 'Site owner' : 'project-admin');
+function roleLabel(role,project=workspaceCode) {
+  if (role === 'admin') return t(project === 'uat' ? 'Site owner' : 'project-admin');
   return t(canonicalRole(role) === 'project-admin' ? 'project-admin' : 'Reporter');
 }
 const adminSeatSummary = count => tf('{count} of {limit} project administrator slots used.',{count,limit:projectAdminLimit});
 function usersView(){
   const admins = members.filter(isWorkspaceAdmin);
-  const managesRoles = workspaceCode === 'uat' ? owner() : me?.id === firstAdminId(admins);
+  const managesRoles = rosterCode() === 'uat' ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
-  return `<div class="page-heading"><div><h1>User management</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:displayWorkspaceName()}))} <a href="${esc(workspaceUrl('/login'))}">Reporter sign-in link</a></p></div><div class="actions">${action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
+  return `<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?action('nav-workspaces','Workspaces','outline'):action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Assignment roles</th><th>Access</th><th>Actions</th></tr></thead>
-  <tbody>${members.map(u=>`<tr><td data-no-i18n>${esc(u.name)}</td><td data-no-i18n>${esc(u.email)}</td><td>${esc(roleLabel(u.role))}</td><td data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
+  <tbody>${members.map(u=>`<tr><td data-no-i18n>${esc(u.name)}</td><td data-no-i18n>${esc(u.email)}</td><td>${esc(roleLabel(u.role,rosterCode()))}</td><td data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
     <td>${u.blocked?'Blocked':u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td><td>
     ${u.awaitingVerification?action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
-    ${!u.awaitingVerification && u.id!==me.id && (owner() || (workspaceCode==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
-    ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section><div data-user-storage>${storagePanel(storageUsage,storageState)}</div>`;
+    ${!u.awaitingVerification && u.id!==me.id && (owner() || (rosterCode()==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
+    ${u.role==='reporter'?action('block-'+u.id,u.blocked?'Unblock':'Block','outline'):''}</td></tr>`).join('')}</tbody></table></section>${rosterProject?'':'<div data-user-storage>'+storagePanel(storageUsage,storageState)+'</div>'}`;
 }
 function apiView(){
   const now=Date.now();
@@ -422,6 +428,7 @@ function showCreatedApiToken(token){
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
 modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${workspaceCode==='uat'?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
+  if(rosterProject)return usersView();
   const all = [{code:'uat',name:'UAT workspace'}, ...projects];
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
     ${action('create-workspace','Create workspace','primary','plus')}</div>
@@ -432,6 +439,7 @@ function workspacesView() {
           <a href="${esc(workspaceUrl('/admin', project.code))}">Admin sign-in</a></div></div>
         <div class="actions">${action('settings-'+project.code,'Project settings','outline')}
           ${action('cleanup-'+project.code,'Clean up files','outline')}
+          ${action('members-'+project.code,'Manage members','outline')}
           ${action('admins-'+project.code,'Manage project-admins','outline')}</div>
       </div>`).join('')}</section>`;
 }
@@ -890,35 +898,55 @@ function historyLoadNotice(i){
     ? esc(t('Could not load the latest issue history.'))+' '+action('issue-'+i.id,'Reload issue','text-btn')
     : esc(t('Loading latest issue history…'));
 }
-async function navigate(target){
-  if(target==='reviews'){
-    if(publicSample()) loadSampleReviews();
-    else {
-      if(!me){destination='reviews';auth();return;}
-      const log=await api('project-reviews');
-      reviews=log.items;nextReview=log.nextBefore;expandedReview=reviews[0]?.id;
+async function navigate(target,project=null){
+  const epoch=accountEpoch, request=++navigationRequest;
+  const isCurrent=()=>epoch===accountEpoch&&request===navigationRequest;
+  // The initial /admin route can still be loading when the owner navigates.
+  try {
+    if(target==='reviews'){
+      if(publicSample()) loadSampleReviews();
+      else {
+        if(!me){destination='reviews';auth();return;}
+        const log=await api('project-reviews',{isCurrent});
+        if(!isCurrent())return;
+        reviews=log.items;nextReview=log.nextBefore;expandedReview=reviews[0]?.id;
+      }
     }
+    if(target==='workspaces'){
+      if(!owner())throw Error('Site owner access required.');
+      const workspaces=await api('workspaces',{isCurrent});
+      if(!isCurrent())return;
+      projects=workspaces;
+    }
+    if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}
+    if(target==='mine'&&!me){destination='mine';auth();return;}
+    if(target==='users'){
+      if(project && !owner())throw Error('Site owner access required.');
+      const [roster,policy]=project ? await Promise.all([
+        api('workspaces/'+project.code+'/members',{isCurrent}),
+        api('workspaces/'+project.code+'/settings?view=policy',{isCurrent}),
+      ]) : [await api('users',{isCurrent})];
+      if(!isCurrent())return;
+      if(project)project={...project,policy};
+      members=roster;
+      storageState='loading';
+    }
+    if(target==='api'&&me){
+      const tokens=await api('tokens',{isCurrent});
+      if(!isCurrent())return;
+      apiTokens=tokens;
+    }
+  }catch(error){
+    if(isCurrent())throw error;
+    return;
   }
-  if(target==='workspaces'){
-    if(!owner())throw Error('Site owner access required.');
-    projects=await api('workspaces');
-  }
-  if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}
-  if(target==='mine'&&!me){destination='mine';auth();return;}
-  if(target==='users'){
-    const epoch=accountEpoch;
-    const roster=await api('users');
-    if(epoch!==accountEpoch)return;
-    members=roster;
-    storageState='loading';
-  }
-  if(target==='api'&&me)apiTokens=await api('tokens');
-  page=target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;
-  if(target!=='users'){
+  rosterProject=project;
+  page=project?'workspaces':target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;
+  if(page!=='users'){
     storageRequest++;storageUsage=null;storageState='loading';
   }
   render();
-  if(target==='users')void refreshStorageSummary();
+  if(page==='users')void refreshStorageSummary();
   window.scrollTo(0,0);
 }
 function updateStorageSummary(){
@@ -986,14 +1014,19 @@ if(owner() && a==='files-page-next')return showCleanup(cleanup.project,cleanup.o
 if(owner() && a==='files-page-back')return showCleanup(cleanup.project,cleanup.offset);
 if(owner() && a.startsWith('cleanup-'))return showCleanup(a.slice(8));
 if(owner() && a.startsWith('remove-file-'))return confirmCleanup(a.slice(12));
+if(owner() && a.startsWith('members-')){
+  const code=a.slice('members-'.length);
+  const project=code==='uat'?{code,name:'UAT workspace'}:projects.find(item=>item.code===code);
+  if(project)return navigate('users',project);
+}
 if(a.startsWith('admins-'))return showProjectAdmins(a.slice(7));
 if(a==='add-project-admin')return adminAccountForm('add');
 if(a.startsWith('admin-access-'))return adminAccountForm('access',a.slice(13));
 if(a.startsWith('admin-demote-'))return adminAccountForm('demote',a.slice('admin-demote-'.length));
 if(a.startsWith('admin-password-'))return adminAccountForm('password',a.slice(15));
 if(a==='invite-reporters'&&isWorkspaceAdmin(me)){
-  const url=new URL(workspaceUrl('/login'),location.origin).href;
-  modal('Invite reporters',`<div class="details share-dialog"><p class="share-intro">Share this link with the ${esc(displayWorkspaceName())} team. Reporters you have added can sign in, while others can request access.</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
+  const url=new URL(workspaceUrl('/login',rosterCode()),location.origin).href;
+  modal('Invite reporters',`<div class="details share-dialog"><p class="share-intro">Share this link with the ${esc(rosterName())} team. Reporters you have added can sign in, while others can request access.</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
     ${action('copy-project-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
@@ -1018,7 +1051,7 @@ if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
   if(!member) throw Error('Refresh User management and choose a reporter.');
   modal('Make project-admin',`<form data-form="promote" data-id="${member.id}">
-    <p>Give <b data-no-i18n>${esc(member.name)}</b> administrator access to <b data-no-i18n>${esc(displayWorkspaceName())}</b>? They can manage reporters and issues in this project. They must sign in again to use this access.</p>
+    <p>Give <b data-no-i18n>${esc(member.name)}</b> administrator access to <b data-no-i18n>${esc(rosterName())}</b>? They can manage reporters and issues in this project. They must sign in again to use this access.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Make project-admin</button></div></form>`);
   return;
 }
@@ -1026,18 +1059,18 @@ if(a.startsWith('demote-') && owner()){
   const member=members.find(u=>u.id===Number(a.slice('demote-'.length)) && canonicalRole(u.role)==='project-admin');
   if(!member) throw Error('Refresh User management and choose a project-admin.');
   modal('Return to reporter',`<form data-form="demote" data-id="${member.id}">
-    <p>Return <b data-no-i18n>${esc(member.name)}</b> to reporter in <b data-no-i18n>${esc(displayWorkspaceName())}</b>? This frees an administrator slot and signs them out.</p>
+    <p>Return <b data-no-i18n>${esc(member.name)}</b> to reporter in <b data-no-i18n>${esc(rosterName())}</b>? This frees an administrator slot and signs them out.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Return to reporter</button></div></form>`);
   return;
 }
 if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
   const member=members.find(u=>u.id===Number(a.slice('member-password-'.length)));
-  const protectedOwner=workspaceCode==='uat' && member?.role==='admin' && !owner();
+  const protectedOwner=rosterCode()==='uat' && member?.role==='admin' && !owner();
   if(!member || member.id===me.id || protectedOwner) throw Error('Refresh User management and choose a project member.');
   modal('Reset password',`<form data-form="member-password" data-id="${member.id}">
-    <p>${tf('Set a new password for {name} ({email}) in {workspace}.',{name:'<b data-no-i18n>'+esc(member.name)+'</b>',email:esc(member.email),workspace:'<b data-no-i18n>'+esc(displayWorkspaceName())+'</b>'})}</p>
-    ${inp('New password','password','password',newPasswordAttrs())}
-    <p class="password-help">${passwordHelp(passwordPolicy)}</p>
+    <p>${tf('Set a new password for {name} ({email}) in {workspace}.',{name:'<b data-no-i18n>'+esc(member.name)+'</b>',email:esc(member.email),workspace:'<b data-no-i18n>'+esc(rosterName())+'</b>'})}</p>
+    ${inp('New password','password','password',newPasswordAttrs(rosterPolicy()))}
+    <p class="password-help">${passwordHelp(rosterPolicy())}</p>
     <p class="help">Resetting the password signs this account out of all browsers and API clients.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reset password</button></div></form>`);
   return;
@@ -1055,7 +1088,7 @@ if(a.startsWith('reject-')){
   modal('Reject request',`<form data-form="reject" data-id="${u.id}"><p>Reject the request from <b data-no-i18n>${esc(u.name)}</b> (${esc(u.email)})? The request is deleted, so this name and email can be used again.</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reject request</button></div></form>`);
   return;
 }
-if(a.startsWith('approve-')){await send('users/'+Number(a.slice(8)),{approve:true},'PATCH');forgetIssueChoices();await navigate('users');toast('Reporter approved');return;}
+if(a.startsWith('approve-')){await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster();toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
 if(a==='dismiss'){modalRevision++;document.querySelector('dialog').close();destination=null;return;}
@@ -1162,7 +1195,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
   } catch(error) { feedback.textContent=t(error.message); }
   return;
 }
-if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password',newPasswordAttrs())}<p class="password-help">${passwordHelp(passwordPolicy)}</p>${err}<button class="primary">Create account</button></form>`);}
+if(a==='add-member')modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${inp('Initial password','password','password',newPasswordAttrs(rosterPolicy()))}<p class="password-help">${passwordHelp(rosterPolicy())}</p>${err}<button class="primary">Create account</button></form>`);}
 function placeGraphTooltip(wrap,tooltip,clientX,clientY) {
   const bounds=wrap.getBoundingClientRect(),preferredX=clientX-bounds.left;
   tooltip.style.left=(bounds.width<140?bounds.width/2:Math.min(bounds.width-70,Math.max(70,preferredX)))+'px';
@@ -1416,31 +1449,31 @@ try{
   await applyIssueChange(updated);detail=null;render();toast('Status saved');
  }
  else if(mode==='demote'){
-   await send('users/'+form.dataset.id,{role:'reporter'},'PATCH');
-   await navigate('users');toast('Administrator returned to reporter');
+   await send(rosterPath('/'+form.dataset.id),{role:'reporter'},'PATCH');
+   await refreshRoster();toast('Administrator returned to reporter');
  }
  else if(mode==='delete-issue'){
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
    await applyIssueChange(updated);render();await openIssue(id);toast('Issue deleted and closed');
  }
  else if(mode==='cancel-invitation'){
-   await api('users/'+form.dataset.id+'/invitation',{method:'DELETE'});
-   await navigate('users');
+   await api(rosterPath('/'+form.dataset.id+'/invitation'),{method:'DELETE'});
+   await refreshRoster();
  }
  else if(mode==='reject'){
-   await api('users/'+form.dataset.id,{method:'DELETE'});
-   await navigate('users');toast('Request rejected');
+   await api(rosterPath('/'+form.dataset.id),{method:'DELETE'});
+   await refreshRoster();toast('Request rejected');
  }
  else if(mode==='promote'){
-   await send('users/'+form.dataset.id+'/promote',{});
-   await navigate('users');toast('Reporter promoted to project-admin');
+   await send(rosterPath('/'+form.dataset.id+'/promote'),{});
+   await refreshRoster();toast('Reporter promoted to project-admin');
  }
  else if(mode==='member-password'){
-   await send('users/'+form.dataset.id,{password:b.password},'PATCH');
-   await navigate('users');toast('Password reset. The user must sign in again.');
+   await send(rosterPath('/'+form.dataset.id),{password:b.password},'PATCH');
+   await refreshRoster();toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send('users',b);forgetIssueChoices();await navigate('users');toast(reporter.pending?'Verification email sent':'Reporter created');}
- else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send('users/'+u.id,{blocked:!u.blocked},'PATCH');forgetIssueChoices();await navigate('users');toast('Account access updated');}
+ else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster();toast(reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster();toast('Account access updated');}
 }catch(error){
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
