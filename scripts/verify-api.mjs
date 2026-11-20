@@ -1095,6 +1095,47 @@ try {
   const another=await json('POST','issues',{title:'Obsolete request',description:'Cancelled'},bystander,201);
   assert.equal((await json('POST','issues/'+another.id+'/delete',{version:1},admin)).status,'Closed');
   assert.match((await json('GET','issues/'+another.id,undefined,admin)).history[0].comment,/deleted by QA administrator\./);
+  const changeAccess=(workspace,id,previousAccessStatus,accessStatus,actor=admin,status=200)=>
+    json('PATCH','workspaces/'+workspace+'/members/'+id,{previousAccessStatus,accessStatus},actor,status);
+  await changeAccess('uat',deleter.id,'active','inactive',subAdmin,403);
+  await changeAccess(project,deleter.id,'active','inactive',admin,409);
+  await changeAccess(project,mobileUsers.find(u=>u.role==='admin').id,'active','deleted',admin,409);
+  const siteOwner=(await json('GET','session',undefined,admin)).user;
+  await changeAccess('uat',siteOwner.id,'active','inactive',admin,400);
+  const memberBrowser=await call('login',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.102'},
+    body:JSON.stringify({identity:deleter.email,password})});
+  const memberCookie=memberBrowser.headers.get('set-cookie').split(';')[0];
+  const memberTokenResponse=await call('tokens',{method:'POST',headers:{cookie:memberCookie,origin:'http://localhost','Content-Type':'application/json'},
+    body:JSON.stringify({name:'Member access test',validity_days:7})});
+  assert.equal(memberTokenResponse.status,201);
+  const memberToken=await memberTokenResponse.json();
+  await changeAccess('uat',deleter.id,'active','inactive');
+  await json('GET','issues',undefined,bystander,401);
+  await invitedReporterLogin({identity:deleter.email,password},'uat',401);
+  assert.ok(!(await json('GET','assignees',undefined,admin)).some(u=>u.id===deleter.id));
+  await changeAccess('uat',deleter.id,'active','deleted',admin,409);
+  await changeAccess('uat',deleter.id,'inactive','blocked');
+  await changeAccess('uat',deleter.id,'blocked','active');
+  assert.ok((await json('GET','assignees',undefined,admin)).some(u=>u.id===deleter.id));
+  await json('GET','issues',undefined,bystander,401);
+  await json('GET','issues',undefined,memberToken.access_token,401);
+  assert.equal((await call('issues',{headers:{cookie:memberCookie}})).status,401);
+  const reactivatedMember=await invitedReporterLogin({identity:deleter.email,password,api:true},'uat',200);
+  await json('GET','issues',undefined,reactivatedMember.access_token);
+  await changeAccess('uat',deleter.id,'active','deleted');
+  await json('GET','issues',undefined,reactivatedMember.access_token,401);
+  await json('PATCH','users/'+deleter.id,{blocked:false},admin,404);
+  await changeAccess('uat',deleter.id,'active','blocked',admin,409);
+  await changeAccess('uat',deleter.id,'deleted','active',admin,409);
+  assert.equal((await json('GET','workspaces/uat/members',undefined,admin)).find(u=>u.id===deleter.id).accessStatus,'deleted');
+  assert.equal((await json('GET','issues/'+another.id,undefined,admin)).reporter,deleter.name);
+  const bulkAdmins='workspaces/bulk/admins';
+  const retiredBulkAdmin=await json('POST',bulkAdmins,{name:'Former lead',email:'former-lead@example.invalid',password},admin,201);
+  await changeAccess('bulk',retiredBulkAdmin.id,'active','deleted');
+  assert.ok(!(await json('GET',bulkAdmins,undefined,admin)).some(u=>u.id===retiredBulkAdmin.id));
+  await json('PATCH',bulkAdmins+'/'+retiredBulkAdmin.id,{blocked:false},admin,404);
+  await json('POST',bulkAdmins,{name:'Second lead',email:'second-lead@example.invalid',password},admin,201);
+  await json('POST',bulkAdmins,{name:'Third lead',email:'third-lead@example.invalid',password},admin,201);
   // Rejecting an access request deletes it, so the name and email are free for the real person.
   await json('DELETE','users/'+applicant.id,undefined,returned.access_token,403);
   await json('DELETE','users/'+applicant.id,undefined,admin,404);
