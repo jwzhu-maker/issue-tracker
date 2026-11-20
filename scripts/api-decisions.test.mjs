@@ -287,7 +287,7 @@ test('a delegated UAT administrator cannot reset the site owner, while the owner
 
   const owner=handler({session:{...user,workspace:'uat'}});
   assert.equal((await owner.request('users/9',{method:'PATCH',body:{password:'replacement-password'}})).status,200);
-  assert.match(owner.calls.find(c=>c.kind==='batch').commands[0].query,/AND 1=1 AND EXISTS/);
+  assert.match(owner.calls.find(c=>c.kind==='batch').commands[0].query,/AND 1=1 AND blocked!=3 AND EXISTS/);
 });
 
 test('ordinary users cannot export statistics, manage users, or see storage totals',async()=>{
