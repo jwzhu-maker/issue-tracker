@@ -559,6 +559,19 @@ try {
   await json('POST','register'+param,account,null,202);
   const mobileUsers=await json('GET','users',undefined,subAdmin);
   assert.equal(mobileUsers.length,2);
+  const ownerMembers='workspaces/'+project+'/members';
+  assert.deepEqual(await json('GET',ownerMembers,undefined,admin),mobileUsers);
+  await json('GET',ownerMembers,undefined,subAdmin,403);
+  await json('GET','workspaces/uat/members',undefined,token,403);
+  await json('GET','workspaces/missing/members',undefined,admin,404);
+  await json('PATCH',ownerMembers+'/'+reporter.id,{blocked:true},admin,404);
+  const invitee={name:'Invited member',email:'member@example.invalid',password};
+  await json('POST',ownerMembers,invitee,subAdmin,403);
+  const invited=await json('POST',ownerMembers,invitee,admin,201);
+  reporterInvitation(invitee.email,project);
+  await json('DELETE','workspaces/uat/members/'+invited.id+'/invitation',undefined,admin,404);
+  await json('DELETE',ownerMembers+'/'+invited.id+'/invitation',undefined,admin);
+  assert.deepEqual(await json('GET',ownerMembers,undefined,admin),mobileUsers);
   for (const format of ['xlsx','csv']) {
     await json('GET', 'v2/statistics?workspace='+project+'&format='+format, undefined, admin, 403);
   }
@@ -575,6 +588,9 @@ try {
   await json('PATCH','users/'+reporter.id,{blocked:true},subAdmin,404);
   await json('POST','login'+param,{identity:account.email,password,api:true},null,403);
   await json('PATCH','users/'+mobileReporter.id,{approve:true},subAdmin);
+  await json('PATCH',ownerMembers+'/'+mobileReporter.id,{blocked:true},admin);
+  await json('PATCH',ownerMembers+'/'+mobileReporter.id,{blocked:false},admin);
+  await json('PATCH',ownerMembers+'/'+mobileReporter.id,{password},admin);
   const {access_token:mobileToken}=await json('POST','login'+param,{identity:account.email,password,api:true});
   const cookieLogin=async (scope)=> (await call('login'+scope,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity:account.email,password})})).headers.get('set-cookie').split(';')[0];
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
