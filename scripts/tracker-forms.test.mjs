@@ -60,12 +60,12 @@ async function app(t,path,user,onRequest=()=>undefined) {
     if (value instanceof Response) return value;
     return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
   };
-  let upload;
+  const sentRequests=[];
   ui.window.XMLHttpRequest=class {
     upload={};
     open(method,url){this.method=method;this.url=url;}
     async send(body){
-      upload=this;
+      sentRequests.push(this);
       try {
         const response=await fetch(this.url,{method:this.method,body});
         this.status=response.status;
@@ -76,7 +76,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
   };
   await import('../public/tracker.js?test='+ ++serial);
   await settle();
-  return {...ui,calls,getUpload:()=>upload};
+  return {...ui,calls,getUpload:()=>sentRequests.at(-1)};
 }
 
 const deferred=()=>{
