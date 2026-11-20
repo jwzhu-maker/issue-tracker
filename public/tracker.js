@@ -83,7 +83,7 @@ const rosterCode=()=>rosterProject?.code??workspaceCode;
 const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
-const refreshRoster=()=>navigate('users',rosterProject);
+const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
@@ -110,7 +110,8 @@ async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
-  accountEpoch++;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
+  if(window.history.state?.trackerView)window.history.replaceState({...window.history.state,trackerView:null},'');
+  accountEpoch++;navigationRequest++;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
@@ -383,7 +384,8 @@ function usersView(){
   const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
   const managesRoles = rosterCode() === 'uat' ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
-  return `<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?action('nav-workspaces','Workspaces','outline'):action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
+  const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
+  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Assignment roles</th><th>Access</th><th>Actions</th></tr></thead>
   <tbody>${members.map(u=>`<tr><td data-no-i18n>${esc(u.name)}</td><td data-no-i18n>${esc(u.email)}</td><td>${esc(roleLabel(u.role,rosterCode()))}</td><td data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
@@ -927,7 +929,31 @@ function historyLoadNotice(i){
     ? esc(t('Could not load the latest issue history.'))+' '+action('issue-'+i.id,'Reload issue','text-btn')
     : esc(t('Loading latest issue history…'));
 }
-async function navigate(target,project=null){
+// Only the directory-to-roster transition adds a browser history entry. Roster
+// refreshes reuse it, including refreshes after approving or editing a member.
+function recordRosterNavigation(target,project){
+  const history=window.history, previous=history.state?.trackerView;
+  if(!owner())return;
+  const view={ownerId:me.id,target,project:project?{code:project.code,name:project.name}:null};
+  if(project && !rosterProject){
+    history.replaceState({...history.state,trackerView:{ownerId:me.id,target:'workspaces',project:null}},'');
+    history.pushState({...history.state,trackerView:view},'');
+  }else if(previous){
+    history.replaceState({...history.state,trackerView:view},'');
+  }
+}
+function savedTrackerView(){
+  const view=window.history.state?.trackerView;
+  return owner() && view?.ownerId===me.id ? view : null;
+}
+function restoreTrackerView(view){
+  return navigate(view.target,view.project,true);
+}
+window.addEventListener('popstate',()=>{
+  const view=savedTrackerView();
+  if(view)restoreTrackerView(view).catch(error=>toast(error.message));
+});
+async function navigate(target,project=null,restoringHistory=false){
   const epoch=accountEpoch, request=++navigationRequest;
   const isCurrent=()=>epoch===accountEpoch&&request===navigationRequest;
   // The initial /admin route can still be loading when the owner navigates.
@@ -969,6 +995,7 @@ async function navigate(target,project=null){
     if(isCurrent())throw error;
     return;
   }
+  if(!restoringHistory)recordRosterNavigation(target,project);
   rosterProject=project;
   page=project?'workspaces':target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;
   if(page!=='users'){
@@ -1028,6 +1055,10 @@ if(a==='toggle-password'){
   trigger.innerHTML=ic(showing?'eye':'eye-off');
   input.focus();
   return;
+}
+if(a==='back-to-site-management'){
+  if(savedTrackerView()?.project && window.history.length>1){window.history.back();return;}
+  return navigate('workspaces');
 }
 if(a.startsWith('nav-'))return navigate(a.slice(4));
 if(a.startsWith('filter-')){await navigate('issues');filter=states[Number(a.slice(7))];render();return;}
@@ -1122,7 +1153,7 @@ if(a.startsWith('reject-')){
   modal('Reject request',`<form data-form="reject" data-id="${u.id}"><p>Reject the request from <b data-no-i18n>${esc(u.name)}</b> (${esc(u.email)})? The request is deleted, so this name and email can be used again.</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reject request</button></div></form>`);
   return;
 }
-if(a.startsWith('approve-')){await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster();toast('Reporter approved');return;}
+if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
 if(a==='dismiss'){modalRevision++;document.querySelector('dialog').close();destination=null;return;}
@@ -1311,6 +1342,7 @@ root.addEventListener('change', e => {
 });
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);updateActivityPanel();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
+const request=navigationRequest;
 try{
  if(mode==='verify-reporter'){
    await send('reporter-verification',{invitation:new URLSearchParams(location.hash.slice(1)).get('verify-reporter')});
@@ -1485,7 +1517,7 @@ try{
  }
  else if(mode==='demote'){
    await send(rosterPath('/'+form.dataset.id),{role:'reporter'},'PATCH');
-   await refreshRoster();toast('Administrator returned to reporter');
+   await refreshRoster(request);toast('Administrator returned to reporter');
  }
  else if(mode==='delete-issue'){
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
@@ -1493,26 +1525,26 @@ try{
  }
  else if(mode==='cancel-invitation'){
    await api(rosterPath('/'+form.dataset.id+'/invitation'),{method:'DELETE'});
-   await refreshRoster();
+   await refreshRoster(request);
  }
  else if(mode==='reject'){
    await api(rosterPath('/'+form.dataset.id),{method:'DELETE'});
-   await refreshRoster();toast('Request rejected');
+   await refreshRoster(request);toast('Request rejected');
  }
  else if(mode==='promote'){
    await send(rosterPath('/'+form.dataset.id+'/promote'),{});
-   await refreshRoster();toast('Reporter promoted to project-admin');
+   await refreshRoster(request);toast('Reporter promoted to project-admin');
  }
  else if(mode==='member-password'){
    await send(rosterPath('/'+form.dataset.id),{password:b.password},'PATCH');
-   await refreshRoster();toast('Password reset. The user must sign in again.');
+   await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster();toast(reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);toast(reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
-   forgetIssueChoices();await refreshRoster();toast('Account access updated');
+   forgetIssueChoices();await refreshRoster(request);toast('Account access updated');
  }
- else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster();toast('Account access updated');}
+ else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Account access updated');}
 }catch(error){
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
@@ -1527,6 +1559,8 @@ try{
 async function boot(){try{await refresh();}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
 render();
 if(workspaceMissing || sessionError)return;
+const view=savedTrackerView();
+if(view){await restoreTrackerView(view);return;}
 const route=projectRoute?'/'+projectRoute[2]:location.pathname;const linked=new URLSearchParams(location.search).get('issue');
 if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-reporter')){
   modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${err}<button class="primary">Verify email</button></form>`);
