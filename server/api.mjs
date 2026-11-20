@@ -99,7 +99,12 @@ async function readJSON(req,limit=32768) {
 const defaultWorkspace = 'uat';
 // Existing UAT accounts can retain the previous role name.
 const delegatedRoleFilter = "role IN ('project-admin','sub-admin')";
-const projectAdminCount = `(SELECT COUNT(*) FROM users WHERE workspace=? AND (role='admin' OR ${delegatedRoleFilter}))`;
+// The original blocked column is the access gate: zero grants access, all other values deny it.
+const accessCodes = new Map([['active',0],['blocked',1],['inactive',2],['deleted',3]]);
+const deletedAccess = accessCodes.get('deleted');
+const accessNames = new Map([...accessCodes].map(([name,code])=>[code,name]));
+const withAccess = u => ({...u,blocked:Number(Boolean(u.blocked)),accessStatus:accessNames.get(u.blocked)});
+const projectAdminCount = `(SELECT COUNT(*) FROM users WHERE workspace=? AND blocked!=${deletedAccess} AND (role='admin' OR ${delegatedRoleFilter}))`;
 const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role='admin')";
 const activeMembers = 'FROM users WHERE workspace=? AND blocked=0 AND pending=0';
 const eligibleAssignee = 'SELECT name '+activeMembers+' AND id=?';
@@ -558,7 +563,7 @@ async function handle(req,env) {
   async function returnToReporter(id, project) {
     const roleFilter = project === defaultWorkspace ? delegatedRoleFilter : "role='admin'";
     const [changed] = await db.batch([
-      sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${roleFilter} AND id != ${firstProjectAdmin}`,
+      sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND blocked!=${deletedAccess} AND ${roleFilter} AND id != ${firstProjectAdmin}`,
         id, project, project),
       sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
       sql("DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter')",id,id,project),
@@ -591,7 +596,7 @@ async function handle(req,env) {
       if(!Number.isSafeInteger(b.id)) fail(400,'Choose a project member.');
       const roles=assignmentRoles(b.assignment_roles);
       const previous=assignmentRoles(b.previous_roles);
-      const updated=await sql(`UPDATE users SET assignment_roles=? WHERE workspace=? AND id=? AND assignment_roles=?
+      const updated=await sql(`UPDATE users SET assignment_roles=? WHERE workspace=? AND id=? AND assignment_roles=? AND blocked!=${deletedAccess}
         AND EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
           WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=? AND actor.blocked=0 AND actor.pending=0
           AND (actor.role='admin' OR (actor.workspace=? AND actor.role IN ('project-admin','sub-admin'))))`,
@@ -612,7 +617,7 @@ async function handle(req,env) {
         const includeUsage=view!=='editor';
         const [limits,roster,areas,usage]=await db.batch([
           limitsStatement(project),
-          sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? ORDER BY name COLLATE NOCASE',project),
+          sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? AND blocked!=? ORDER BY name COLLATE NOCASE',project,deletedAccess),
           workAreaStatement(project),
           ...(includeUsage?[usageStatement()]:[]),
         ]);
@@ -679,9 +684,9 @@ async function handle(req,env) {
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     const [,project,id]=projectAdmins;
     const uat=project===defaultWorkspace;
-    const adminFilter=uat ? delegatedRoleFilter : "role='admin'";
+    const adminFilter=(uat ? delegatedRoleFilter : "role='admin'")+` AND blocked!=${deletedAccess}`;
     if(!uat && !await sql('SELECT 1 FROM workspaces WHERE code=?',project).first()) fail(404,'Project not found.');
-    if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked FROM users WHERE workspace=? AND ${adminFilter} ORDER BY name`,project).all()).results);
+    if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked FROM users WHERE workspace=? AND ${adminFilter} ORDER BY name`,project).all()).results.map(withAccess));
     if(!id && method==='POST' && uat) fail(400,'Promote an existing UAT reporter in User management.');
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project)),201);
     if(id && method==='PATCH'){
@@ -690,7 +695,7 @@ async function handle(req,env) {
       if (b.role === 'reporter') return returnToReporter(id, project);
       let update;
       if(typeof b.blocked==='boolean'){
-        update=sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),id,project);
+        update=sql('UPDATE users SET blocked=? WHERE blocked IN (0,1) AND '+target,Number(b.blocked),id,project);
       }else{
         const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(project));
         const salt=passwordSalt();
@@ -842,7 +847,7 @@ async function handle(req,env) {
   if(memberRoute && !memberId){
     if(method==='GET') {
       const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',memberWorkspace).all();
-      return json(results.map(u=>({...withAssignmentRoles(u),role:canonicalRole(u.role),awaitingVerification:u.pending===awaitingEmail})));
+      return json(results.map(u=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),awaitingVerification:u.pending===awaitingEmail})));
     }
     if(method==='POST') {
       const b=await readJSON(req);
@@ -906,6 +911,24 @@ Initial password: ${b.password}`},
   }
   if(memberId && !memberAction && method==='PATCH'){
     const b=await readJSON(req);
+    if(Object.hasOwn(b,'accessStatus')){
+      if(!ownerProject || !isSiteOwner(user)) fail(403,'Site owner access required.');
+      const next=accessCodes.get(b.accessStatus), previous=accessCodes.get(b.previousAccessStatus);
+      if(next===undefined || previous===undefined) fail(400,'Select an account state.');
+      if(Number(memberId)===user.id) fail(400,'You must keep your current administrator account active.');
+      if(previous===deletedAccess || next===previous) fail(409,'Choose a different access state for a current member.');
+      // Compare the state in the write so an older roster cannot undo a later decision.
+      const writes=[sql(`UPDATE users SET blocked=? WHERE id=? AND workspace=? AND pending=0 AND blocked=?
+        AND (? != ? OR id != ${firstProjectAdmin})`,next,memberId,memberWorkspace,previous,next,deletedAccess,memberWorkspace)];
+      if(next!==0){
+        const target='SELECT id FROM users WHERE id=? AND workspace=? AND blocked=?';
+        writes.push(sql('DELETE FROM sessions WHERE user_id IN ('+target+')',memberId,memberWorkspace,next),
+          sql('DELETE FROM api_tokens WHERE user_id IN ('+target+')',memberId,memberWorkspace,next));
+      }
+      const [changed]=await db.batch(writes);
+      if(!changed.meta.changes) fail(409,'Access could not be changed. Refresh the member list.');
+      return json({ok:true});
+    }
     if(Object.hasOwn(b,'password')){
       const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(memberWorkspace));
       if(Number(memberId)===user.id) fail(400,'Use Account security to change your own password.');
@@ -925,7 +948,7 @@ Initial password: ${b.password}`},
       const activeAdministrator=`SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
         WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=?
         AND actor.blocked=0 AND actor.pending=0 AND ${administratorRole}`;
-      const target=`id=? AND workspace=? AND ${manageableRoles}${protectsFirstAdmin ? ` AND id != ${firstProjectAdmin}` : ''}`;
+      const target=`id=? AND workspace=? AND ${manageableRoles} AND blocked!=${deletedAccess}${protectsFirstAdmin ? ` AND id != ${firstProjectAdmin}` : ''}`;
       const targetArgs=protectsFirstAdmin ? [memberId,memberWorkspace,memberWorkspace] : [memberId,memberWorkspace];
       const salt=passwordSalt(), hash=await passwordHash(password,salt);
       const r=await db.batch([
@@ -952,7 +975,7 @@ Initial password: ${b.password}`},
     }
     if(typeof b.blocked!=='boolean') fail(400,'Select an account state.');
     if(Number(memberId)===user.id) fail(400,'You must keep your current administrator account active.');
-    const target="id=? AND workspace=? AND role='reporter'";
+    const target="id=? AND workspace=? AND blocked IN (0,1) AND role='reporter'";
     const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),memberId,memberWorkspace),
       sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace),
       sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}

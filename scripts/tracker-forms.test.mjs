@@ -710,6 +710,41 @@ test('the owner manages the selected workspace and can return to the directory',
   assert.ok(calls.some(c=>c.route==='users'));
 });
 
+test('Manage members confirms access changes for the selected member and leaves deleted accounts read-only',async t=>{
+  const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
+  const lead={id:2,role:'admin',name:'Project lead',email:'lead@example.invalid'};
+  const member={...tester,id:3,name:'Project tester',accessStatus:'active',blocked:0};
+  const {action,find,submit,change}=await app(t,'/',ownerUser,(route,method,body)=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile'}];
+    if(route==='workspaces/mobile/members')return [lead,member];
+    if(route==='workspaces/mobile/settings')return {minLength:8};
+    if(route==='workspaces/mobile/members/3' && method==='PATCH'){
+      const {accessStatus,previousAccessStatus}=JSON.parse(body);
+      assert.equal(previousAccessStatus,member.accessStatus);
+      member.accessStatus=accessStatus;member.blocked=Number(accessStatus!=='active');
+      return {ok:true};
+    }
+  });
+  await action('nav-workspaces');await action('members-mobile');
+  await action('member-access-2');
+  assert.equal(find('dialog option[value=deleted]'),null);
+  await action('dismiss');
+  for(const value of ['inactive','active','blocked','deleted']){
+    await action('member-access-3');
+    const button=find('dialog [type=submit]');
+    assert.equal(button.disabled,true);
+    change(find('dialog select'),value);
+    assert.equal(button.disabled,false);
+    if(value==='deleted'){
+      assert.equal(button.textContent,'Delete member');
+      assert.match(find('[data-access-help]').textContent,/permanently/);
+    }
+    await submit();
+    assert.equal(find('tbody tr:nth-child(2) td:nth-child(5)').textContent,value[0].toUpperCase()+value.slice(1));
+  }
+  assert.equal(find('tbody tr:nth-child(2) button'),null);
+});
+
 test('User management, storage and password reset render fully localized copy',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
   const ownerUser={...tester,id:1,name:'William',workspace:'uat',role:'admin'};
