@@ -745,18 +745,20 @@ function newIssue(){
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
-  let shown=cached&&JSON.stringify(cached);
+  // Track the first load separately: an attachment upload also disables the controls.
+  let shown=cached&&JSON.stringify(cached), loading=!cached;
   function applyChoices(choices){
     const next=JSON.stringify(choices);
     if(next===shown) return;
     shown=next;workAreas=choices.workAreas;
-    const loading=fields.area.disabled;
     for(const [select,html] of [[fields.area,workAreaOptions(workAreas)],[fields.assignee_id,assigneeOptions(choices.assignees)]]){
-      const previous=select.disabled?null:select.value;
-      select.innerHTML=html;select.disabled=false;
-      if([...select.options].some(o=>o.value===previous)) select.value=previous;
+      const previous=loading?null:select.value;
+      select.innerHTML=html;
+      if(loading) select.disabled=false;
+      else if([...select.options].some(o=>o.value===previous)) select.value=previous;
     }
     if(loading) form.querySelector('button:not([type=button])').disabled=false;
+    loading=false;
   }
   request.then(choices=>{if(form.isConnected)applyChoices(choices);},error=>{
     if(!form.isConnected || cached) return;
@@ -792,7 +794,7 @@ function newIssue(){
     status.textContent=t('Analyzing…');
     try{
       const result=await send('issues/analyze',{title,description});
-      if(fields.area.disabled) await request;
+      if(loading) await request;
       if(!form.isConnected || !form.closest('dialog').open || requestedRevision!==revision) return;
       if(!workAreas.includes(result?.area) || !priorities.includes(result?.priority)) throw Error();
       fields.area.value=result.area;
