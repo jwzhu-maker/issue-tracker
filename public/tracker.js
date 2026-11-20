@@ -84,7 +84,7 @@ const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
 const refreshRoster=()=>navigate('users',rosterProject);
-let accountEpoch=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
+let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
@@ -856,33 +856,47 @@ function historyLoadNotice(i){
     : esc(t('Loading latest issue history…'));
 }
 async function navigate(target,project=null){
-  if(target==='reviews'){
-    if(publicSample()) loadSampleReviews();
-    else {
-      if(!me){destination='reviews';auth();return;}
-      const log=await api('project-reviews');
-      reviews=log.items;nextReview=log.nextBefore;expandedReview=reviews[0]?.id;
+  const epoch=accountEpoch, request=++navigationRequest;
+  const isCurrent=()=>epoch===accountEpoch&&request===navigationRequest;
+  // The initial /admin route can still be loading when the owner navigates.
+  try {
+    if(target==='reviews'){
+      if(publicSample()) loadSampleReviews();
+      else {
+        if(!me){destination='reviews';auth();return;}
+        const log=await api('project-reviews',{isCurrent});
+        if(!isCurrent())return;
+        reviews=log.items;nextReview=log.nextBefore;expandedReview=reviews[0]?.id;
+      }
     }
+    if(target==='workspaces'){
+      if(!owner())throw Error('Site owner access required.');
+      const workspaces=await api('workspaces',{isCurrent});
+      if(!isCurrent())return;
+      projects=workspaces;
+    }
+    if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}
+    if(target==='mine'&&!me){destination='mine';auth();return;}
+    if(target==='users'){
+      if(project && !owner())throw Error('Site owner access required.');
+      const [roster,policy]=project ? await Promise.all([
+        api('workspaces/'+project.code+'/members',{isCurrent}),
+        api('workspaces/'+project.code+'/settings?view=policy',{isCurrent}),
+      ]) : [await api('users',{isCurrent})];
+      if(!isCurrent())return;
+      if(project)project={...project,policy};
+      members=roster;
+      storageState='loading';
+    }
+    if(target==='api'&&me){
+      const tokens=await api('tokens',{isCurrent});
+      if(!isCurrent())return;
+      apiTokens=tokens;
+    }
+  }catch(error){
+    if(isCurrent())throw error;
+    return;
   }
-  if(target==='workspaces'){
-    if(!owner())throw Error('Site owner access required.');
-    projects=await api('workspaces');
-  }
-  if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}
-  if(target==='mine'&&!me){destination='mine';auth();return;}
-  if(target==='users'){
-    const epoch=accountEpoch;
-    if(project && !owner())throw Error('Site owner access required.');
-    const [roster,policy]=project ? await Promise.all([
-      api('workspaces/'+project.code+'/members'),
-      api('workspaces/'+project.code+'/settings?view=policy'),
-    ]) : [await api('users')];
-    if(epoch!==accountEpoch)return;
-    if(project)project={...project,policy};
-    members=roster;
-    storageState='loading';
-  }
-  if(target==='api'&&me)apiTokens=await api('tokens');
   rosterProject=project;
   page=project?'workspaces':target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;
   if(page!=='users'){

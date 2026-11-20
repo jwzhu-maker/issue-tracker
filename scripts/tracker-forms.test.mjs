@@ -1549,6 +1549,40 @@ test('paged issues and daily resolution summaries drive complete dashboard total
   await action('nav-issues');assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
 });
 
+for(const lateResult of [
+  [{id:90,name:'Old UAT member',role:'reporter'}],
+  {error:'Stale sign-in error',httpStatus:401},
+  {error:'Stale server error',httpStatus:500},
+]){
+  test(`initial /admin roster cannot replace a newer Manage members page (late ${lateResult.httpStatus??200})`,async t=>{
+    const initial=deferred();
+    const {find,action,calls}=await app(t,'/admin',{...tester,role:'admin',workspace:'uat'},route=>{
+      if(route==='users')return initial.promise;
+      if(route==='workspaces')return [{code:'mobile',name:'Mobile QA'}];
+      if(route==='workspaces/mobile/members')return [{id:91,name:'Current mobile member',role:'reporter'}];
+      if(route==='workspaces/mobile/settings')return {minLength:14};
+    });
+    assert.ok(calls.some(({route})=>route==='users'),'boot is waiting on the initial UAT roster');
+    await action('nav-workspaces');assert.equal(find('h1').textContent,'Site management');
+    await action('members-mobile');assert.equal(find('h1').textContent,'Manage members');
+    assert.match(find('.member-list').textContent,/Current mobile member/);
+    initial.resolve(lateResult);await settle();
+    assert.equal(find('h1').textContent,'Manage members');
+    assert.match(find('.member-list').textContent,/Current mobile member/);
+    assert.doesNotMatch(find('.member-list').textContent,/Old UAT member/);
+    assert.equal(find('dialog').open,false);
+    assert.doesNotMatch(find('.toast')?.textContent??'',/Stale/);
+    assert.ok(!calls.some(({route})=>route==='admin/storage'));
+  });
+}
+
+test('an expired roster request still signs out when the /admin navigation is current',async t=>{
+  const {find}=await app(t,'/admin',{...tester,role:'admin',workspace:'uat'},route=>
+    route==='users'?{error:'Sign in',httpStatus:401}:undefined);
+  assert.match(find('.profile').textContent,/Guest user/);
+  assert.ok(find('form[data-form=login]'));
+});
+
 test('the owner updates workspace limits and confirms the named attachment before cleanup',async t=>{
   const file={id:'4789ee4d-311c-46c6-be0e-bcdabddb41dc',name:'clip <2>.mp4',size:1024,number:3,title:'Player'};
   let items=[file];
