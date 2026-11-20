@@ -675,7 +675,7 @@ test('the owner manages the selected workspace and can return to the directory',
   const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
     {id:7,name:'Mobile tester',role:'reporter',pending:1,email:'tester@example.invalid'}];
   const base='workspaces/mobile/members';
-  const {action,find,calls}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
+  const {action,find,calls,window}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
     if(route==='workspaces')return [{code:'mobile',name:'Mobile app'}];
     if(route===base && method==='GET')return mobileMembers;
     if(route==='workspaces/mobile/settings')return {minLength:16};
@@ -688,7 +688,10 @@ test('the owner manages the selected workspace and can return to the directory',
     if(route==='workspaces/uat/settings')return {minLength:8};
   });
   await action('nav-workspaces');
+  const directoryLength=window.history.length;
   await action('members-mobile');
+  assert.equal(window.history.length,directoryLength+1);
+  assert.equal(find('[data-action="back-to-site-management"]').textContent,'Back to Site management');
   assert.match(find('.page-heading p').textContent,/Mobile app/);
   assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
   assert.match(find('tbody tr').textContent,/project-admin/);
@@ -700,7 +703,17 @@ test('the owner manages the selected workspace and can return to the directory',
   await action('add-member');
   assert.equal(find('dialog [name=password]').minLength,16);
   await action('dismiss');
-  await action('nav-workspaces');
+  assert.equal(window.history.length,directoryLength+1,'editing a roster reuses its history entry');
+  async function traverse(move){
+    const popped=new Promise(resolve=>window.addEventListener('popstate',resolve,{once:true}));
+    await move();await popped;await settle();
+  }
+  await traverse(()=>window.history.back());
+  assert.equal(find('h1').textContent,'Site management');
+  await traverse(()=>window.history.forward());
+  assert.match(find('.page-heading p').textContent,/Mobile app/);
+  await traverse(()=>action('back-to-site-management'));
+  assert.equal(find('h1').textContent,'Site management');
   await action('members-uat');
   assert.match(find('tbody').textContent,/Site owner/);
   assert.doesNotMatch(find('tbody').textContent,/Mobile tester/);
