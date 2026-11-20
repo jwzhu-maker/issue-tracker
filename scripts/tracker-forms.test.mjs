@@ -691,7 +691,9 @@ test('the owner manages the selected workspace and can return to the directory',
   const directoryLength=window.history.length;
   await action('members-mobile');
   assert.equal(window.history.length,directoryLength+1);
-  assert.equal(find('[data-action="back-to-site-management"]').textContent,'Back to Site management');
+  assert.equal(find('main [data-action="back-to-site-management"]').textContent,'Back to Site management');
+  assert.equal(find('.crumb .crumb-parent').textContent,'Site management');
+  assert.equal(find('.crumb [aria-current="page"]').textContent,'Manage members');
   assert.match(find('.page-heading p').textContent,/Mobile app/);
   assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
   assert.match(find('tbody tr').textContent,/project-admin/);
@@ -712,8 +714,10 @@ test('the owner manages the selected workspace and can return to the directory',
   assert.equal(find('h1').textContent,'Site management');
   await traverse(()=>window.history.forward());
   assert.match(find('.page-heading p').textContent,/Mobile app/);
-  await traverse(()=>action('back-to-site-management'));
+  await traverse(()=>find('.crumb .crumb-parent').click());
   assert.equal(find('h1').textContent,'Site management');
+  assert.equal(find('.crumb [aria-current="page"]').textContent,'Site management');
+  assert.equal(find('.crumb .crumb-parent'),null);
   await action('members-uat');
   assert.match(find('tbody').textContent,/Site owner/);
   assert.doesNotMatch(find('tbody').textContent,/Mobile tester/);
