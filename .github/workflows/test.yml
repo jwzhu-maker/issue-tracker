@@ -21,3 +21,5 @@ jobs:
       # The same locked install and checks that the Vercel build runs before it publishes.
       - run: npm ci --include=dev --include=optional
       - run: npm test
+      # Lint is checked here only; the Vercel build does not run it.
+      - run: npm run lint
