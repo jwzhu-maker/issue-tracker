@@ -828,24 +828,35 @@ async function handle(req,env) {
     const {results}=await sql('SELECT id,name,assignment_roles '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all();
     return json(results.map(withAssignmentRoles));
   }
-  if(p==='/api/users'){admin();
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|promote))?)?$/);
+  const [,ownerProject,memberId,memberAction]=memberRoute||[];
+  const memberWorkspace=ownerProject||scope;
+  if(memberRoute){
+    admin();
+    if(ownerProject){
+      if(!isSiteOwner(user)) fail(403,'Site owner access required.');
+      if(ownerProject!==defaultWorkspace && !await sql('SELECT 1 FROM workspaces WHERE code=?',ownerProject).first())
+        fail(404,'Workspace not found.');
+    }
+  }
+  if(memberRoute && !memberId){
     if(method==='GET') {
-      const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',scope).all();
+      const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',memberWorkspace).all();
       return json(results.map(u=>({...withAssignmentRoles(u),role:canonicalRole(u.role),awaitingVerification:u.pending===awaitingEmail})));
     }
     if(method==='POST') {
       const b=await readJSON(req);
-      if((await limitsFor(scope)).requireReporterVerification===0)
-        return json(publicUser(await createUser(b,'reporter',scope)),201);
+      if((await limitsFor(memberWorkspace)).requireReporterVerification===0)
+        return json(publicUser(await createUser(b,'reporter',memberWorkspace)),201);
       if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
       const email=field(b.email,'email',254);
       if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
       const proof=random(), proofHash=await digest(proof);
-      const link=new URL('/projects/'+scope+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
-      const reporter=await createUser(b,'reporter',scope,awaitingEmail,proofHash);
+      const link=new URL('/projects/'+memberWorkspace+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+      const reporter=await createUser(b,'reporter',memberWorkspace,awaitingEmail,proofHash);
       link.hash='verify-reporter='+reporter.id+'.'+proof;
       const delivered=await sendTrackerEmail(env,{to:[reporter.email],subject:'Verify your reporter email',
-        text:`Your administrator added you to the “${scope}” project. Open this link and select Verify email within 24 hours:
+        text:`Your administrator added you to the “${memberWorkspace}” project. Open this link and select Verify email within 24 hours:
 ${link.href}
 
 Sign in with ${reporter.email}.
@@ -858,61 +869,56 @@ Initial password: ${b.password}`},
       return json(publicUser(reporter),201);
     }
   }
-  const invitation=p.match(/^\/api\/users\/(\d+)\/invitation$/);
-  if(invitation && method==='DELETE'){
-    admin();
-    const result=await sql('DELETE FROM users WHERE id=? AND workspace=? AND pending=?',invitation[1],scope,awaitingEmail).run();
+  if(memberAction==='invitation' && method==='DELETE'){
+    const result=await sql('DELETE FROM users WHERE id=? AND workspace=? AND pending=?',memberId,memberWorkspace,awaitingEmail).run();
     if(!result.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
   }
-  const promotion = p.match(/^\/api\/users\/(\d+)\/promote$/);
-  if (promotion && method === 'POST') {
-    admin();
-    const first = await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first();
+  if(memberAction==='promote' && method==='POST'){
+    const first = await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first();
     if (first.id !== user.id) fail(403,'Only the first project administrator can promote reporters.');
-    const id = promotion[1];
+    const id = memberId;
     // Evaluate eligibility and capacity in the write so simultaneous requests share the cap.
     const [changed] = await db.batch([
       sql(`UPDATE users SET role=? WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0
         AND ${projectAdminCount} < ?
         AND EXISTS (SELECT 1 FROM ${credentialTable} WHERE token=? AND user_id=? AND expires>?)`,
-        scope === defaultWorkspace ? 'project-admin' : 'admin', id, scope, scope, projectAdminLimit, key, user.id, now),
+        memberWorkspace === defaultWorkspace ? 'project-admin' : 'admin', id, memberWorkspace, memberWorkspace, projectAdminLimit, key, user.id, now),
       sql('DELETE FROM sessions WHERE user_id=? AND changes()=1', id),
-      sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role IN (\'admin\',\'project-admin\',\'sub-admin\'))',id,id,scope),
+      sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role IN (\'admin\',\'project-admin\',\'sub-admin\'))',id,id,memberWorkspace),
     ]);
     if (!changed.meta.changes) {
-      const target = await sql('SELECT role,blocked,pending FROM users WHERE id=? AND workspace=?',id,scope).first();
+      const target = await sql('SELECT role,blocked,pending FROM users WHERE id=? AND workspace=?',id,memberWorkspace).first();
       if (!target) fail(404,'Reporter not found in this project.');
       if (target.blocked || target.pending) fail(409,'Choose an approved, active reporter.');
       if (!isWorkspaceAdmin(target)) {
-        const {count} = await sql(`SELECT ${projectAdminCount} AS count`,scope).first();
+        const {count} = await sql(`SELECT ${projectAdminCount} AS count`,memberWorkspace).first();
         fail(409, count >= projectAdminLimit ? adminLimitMessage : 'Your access changed. Sign in again.');
       }
     }
     return json({ok:true});
   }
-  const member=p.match(/^\/api\/users\/(\d+)$/);
-  if(member&&method==='DELETE'){
-    admin();
+  if(memberId && !memberAction && method==='DELETE'){
     // Only an unanswered request can be rejected. Deleting it frees its name and email for the real person.
-    const r=await sql("DELETE FROM users WHERE id=? AND workspace=? AND role='reporter' AND pending=1",member[1],scope).run();
+    const r=await sql("DELETE FROM users WHERE id=? AND workspace=? AND role='reporter' AND pending=1",memberId,memberWorkspace).run();
     if(!r.meta.changes) fail(404,'Pending request not found.');
     return json({ok:true});
   }
-  if(member&&method==='PATCH'){admin();const b=await readJSON(req);
+  if(memberId && !memberAction && method==='PATCH'){
+    const b=await readJSON(req);
     if(Object.hasOwn(b,'password')){
-      const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(scope));
-      if(Number(member[1])===user.id) fail(400,'Use Account security to change your own password.');
+      const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(memberWorkspace));
+      if(Number(memberId)===user.id) fail(400,'Use Account security to change your own password.');
       // A delegated UAT administrator may manage the project team, but the site owner's
       // credentials remain under owner recovery and Account security. Other projects have
       // no site-owner account, so their administrators can reset reporters and peers, but
       // never the first project administrator: that account alone promotes reporters, and
       // a peer who could set its password could take it over and sign its owner out.
-      const manageableRoles=isSiteOwner(user) ? '1=1' : scope===defaultWorkspace
+      const manageableRoles=isSiteOwner(user) ? '1=1' : memberWorkspace===defaultWorkspace
         ? "role IN ('reporter','project-admin','sub-admin')"
         : "role IN ('reporter','admin')";
       // (In UAT the site owner holds that role, and the role list above already leaves it out.)
-      const protectsFirstAdmin=!isSiteOwner(user) && scope!==defaultWorkspace;
+      const protectsFirstAdmin=!isSiteOwner(user) && memberWorkspace!==defaultWorkspace;
       const administratorRole=scope===defaultWorkspace
         ? (isSiteOwner(user) ? "actor.role='admin'" : "actor.role IN ('project-admin','sub-admin')")
         : "actor.role='admin'";
@@ -920,17 +926,17 @@ Initial password: ${b.password}`},
         WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=?
         AND actor.blocked=0 AND actor.pending=0 AND ${administratorRole}`;
       const target=`id=? AND workspace=? AND ${manageableRoles}${protectsFirstAdmin ? ` AND id != ${firstProjectAdmin}` : ''}`;
-      const targetArgs=protectsFirstAdmin ? [member[1],scope,scope] : [member[1],scope];
+      const targetArgs=protectsFirstAdmin ? [memberId,memberWorkspace,memberWorkspace] : [memberId,memberWorkspace];
       const salt=passwordSalt(), hash=await passwordHash(password,salt);
       const r=await db.batch([
         sql(`UPDATE users SET password=?,salt=? WHERE ${target} AND EXISTS (${activeAdministrator})`,
           hash,salt,...targetArgs,key,user.id,now,scope),
-        sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',member[1]),
-        sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',member[1],member[1],hash),
+        sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',memberId),
+        sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',memberId,memberId,hash),
       ]);
       if(!r[0].meta.changes) {
         if(!await sql(activeAdministrator,key,user.id,now,scope).first()) fail(409,'Your access changed. Sign in again.');
-        if(protectsFirstAdmin && (await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first())?.id===Number(member[1]))
+        if(protectsFirstAdmin && (await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first())?.id===Number(memberId))
           fail(403,'The first project administrator changes their own password in Account security.');
         fail(404,'User not found.');
       }
@@ -938,18 +944,18 @@ Initial password: ${b.password}`},
     }
     if(b.role==='reporter'){
       if(!isSiteOwner(user)) fail(403,'Site owner access required.');
-      return returnToReporter(member[1],scope);
+      return returnToReporter(memberId,memberWorkspace);
     }
     if(b.approve===true){
-      const r=await sql('UPDATE users SET pending=0 WHERE id=? AND workspace=? AND pending=1 AND blocked=0',member[1],scope).run();
+      const r=await sql('UPDATE users SET pending=0 WHERE id=? AND workspace=? AND pending=1 AND blocked=0',memberId,memberWorkspace).run();
       if(!r.meta.changes) fail(404,'Pending request not found.');return json({ok:true});
     }
     if(typeof b.blocked!=='boolean') fail(400,'Select an account state.');
-    if(Number(member[1])===user.id) fail(400,'You must keep your current administrator account active.');
+    if(Number(memberId)===user.id) fail(400,'You must keep your current administrator account active.');
     const target="id=? AND workspace=? AND role='reporter'";
-    const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),member[1],scope),
-      sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope),
-      sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',member[1],scope)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
+    const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),memberId,memberWorkspace),
+      sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace),
+      sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
   if(p==='/api/issues'&&method==='GET'){
     const status=canonicalStatus(url.searchParams.get('status'));if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
     // Every answer is one page of up to ISSUE_PAGE_LIMIT issues, newest first. Without a limit the
