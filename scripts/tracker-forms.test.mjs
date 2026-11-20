@@ -1968,3 +1968,77 @@ test('a member sees a teammate’s completed review when generation finishes',as
   assert.match(find('.review-card[open]').textContent,/Teammate/);
   assert.equal(calls.filter(c=>c.method==='POST').length,0);
 });
+
+test('sign-in alerts reporters and assignees to due and overdue issues, with status updates on the board',async t=>{
+  const today=new Date();
+  const localDay=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const reported={...ticket,id:4,title:'Reported issue',due_date:localDay,due_time:'23:59'};
+  const assigned={...ticket,id:3,title:'Assigned issue',due_date:'2000-01-01',reporter_id:8,assignee_id:tester.id};
+  const unrelated={...ticket,id:2,due_date:localDay,reporter_id:8};
+  const fixed={...ticket,id:1,due_date:localDay,status:'Fixed'};
+  const future={...ticket,id:5,due_date:'9999-12-31'};
+  const unscheduled={...ticket,id:6,due_time:'08:00'};
+  const older=deferred();
+  let signedIn=false, concurrentEdit=true;
+  const {find,action,change,submit,calls}=await app(t,'/projects/mobile/login',null,(route,method,_body,url)=>{
+    if(route==='login'){signedIn=true;return {ok:true};}
+    if(route==='session'&&signedIn)return {user:tester,workspace:{name:'Mobile',code:'mobile'}};
+    if(route==='issues')return url.searchParams.has('before')?older.promise:{items:[unscheduled,future,reported],nextBefore:4};
+    if(route==='issues/3'){
+      if(method==='GET')return {...assigned,status:'In progress',version:2};
+      if(concurrentEdit){
+        concurrentEdit=false;
+        return {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409};
+      }
+      return {...assigned,status:'Fixed',version:3};
+    }
+  });
+  find('[name="identity"]').value=tester.name;
+  find('[name="password"]').value='example-password';
+  await submit();
+  assert.equal(find('dialog').open,false);
+  older.resolve({items:[assigned,unrelated,fixed],nextBefore:null});
+  await settle();
+
+  const ids=selector=>[...find(selector).querySelectorAll('[data-due-id]')].map(row=>row.dataset.dueId);
+  assert.equal(find('dialog').open,true);
+  assert.equal(find('#dialog-title').textContent,'Issues due today');
+  assert.deepEqual(ids('[data-due-board]'),['3','4']);
+  assert.match(find('[data-due-board] [data-due-id="3"]').textContent,/Overdue/);
+  assert.match(find('[data-due-board] [data-due-id="4"]').textContent,/Due today/);
+  await action('dismiss');
+  assert.equal(find('dialog').open,false);
+  assert.deepEqual(ids('[data-due-issues]'),['3','4']);
+  await action('due-board');
+  const fixIssue=async()=>{
+    const form=find('[data-form="due-update"][data-id="3"]');
+    change(form.elements.status,'Fixed');
+    assert.equal(form.elements.comment.required,true);
+    form.elements.comment.value='Verified the fix';
+    form.requestSubmit();
+    await settle();
+  };
+  await fixIssue();
+  assert.match(find('[data-due-feedback]').textContent,/This issue changed/);
+  assert.equal(find('[data-id="3"] select').value,'In progress');
+  await fixIssue();
+  assert.deepEqual(calls.filter(call=>call.method==='PATCH').map(call=>JSON.parse(call.body)),[
+    {status:'Fixed',version:1,comment:'Verified the fix'},
+    {status:'Fixed',version:2,comment:'Verified the fix'},
+  ]);
+  assert.equal(find('dialog').open,true);
+  assert.deepEqual(ids('[data-due-board]'),['4']);
+  assert.deepEqual(ids('[data-due-issues]'),['4']);
+});
+
+test('project administrators see overdue issues reported and assigned to other members',async t=>{
+  const admin={...tester,role:'project-admin'};
+  const overdue={...ticket,due_date:'2000-01-01',reporter_id:8,assignee_id:9};
+  const {find,action}=await app(t,'/projects/mobile/admin',admin,route=>route==='issues'?[overdue]:undefined);
+  assert.equal(find('dialog').open,true);
+  assert.match(find('[data-due-board]').textContent,/Overdue/);
+  await action('dismiss');
+  await action('nav-overview');
+  assert.match(find('[data-due-issues]').textContent,/Save failed/);
+  assert.equal(find('dialog').open,false);
+});

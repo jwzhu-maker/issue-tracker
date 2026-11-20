@@ -1210,7 +1210,25 @@ for(const [code,values] of Object.entries(memberAccessTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(memberAccessKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const dueIssueKeys=['Issues due today','Due issues','Open due issues board','Due today','Overdue','No issues due today or overdue.'];
+const dueIssueTranslations={
+  'zh-CN':['今日到期的问题','到期问题','打开到期问题面板','今日到期','已逾期','没有今日到期或已逾期的问题。'],
+  'zh-TW':['今日到期的問題','到期問題','開啟到期問題面板','今日到期','已逾期','沒有今日到期或已逾期的問題。'],
+  de:['Heute fällige Issues','Fällige Issues','Übersicht fälliger Issues öffnen','Heute fällig','Überfällig','Keine heute fälligen oder überfälligen Issues.'],
+  fr:['Problèmes à traiter aujourd’hui','Problèmes arrivés à échéance','Ouvrir le tableau des échéances','Échéance aujourd’hui','En retard','Aucun problème à échéance aujourd’hui ou en retard.'],
+  es:['Incidencias que vencen hoy','Incidencias pendientes de plazo','Abrir el tablero de vencimientos','Vence hoy','Vencida','No hay incidencias que venzan hoy o estén vencidas.'],
+  ms:['Isu yang perlu diselesaikan hari ini','Isu yang sudah sampai tarikh akhir','Buka papan tarikh akhir isu','Tarikh akhir hari ini','Lewat','Tiada isu yang sampai tarikh akhir hari ini atau sudah lewat.'],
+  ja:['本日期限の課題','期限が来た課題','期限が来た課題のボードを開く','本日期限','期限超過','本日期限または期限超過の課題はありません。'],
+  ko:['오늘 마감되는 이슈','마감일이 도래한 이슈','마감 이슈 보드 열기','오늘 마감','기한 초과','오늘 마감되거나 기한을 넘긴 이슈가 없습니다.'],
+  pt:['Problemas com prazo hoje','Problemas com prazo atingido','Abrir quadro de prazos','Prazo hoje','Em atraso','Não há problemas com prazo hoje ou em atraso.'],
+  ar:['المشكلات المستحقة اليوم','المشكلات المستحقة','فتح لوحة المشكلات المستحقة','مستحقة اليوم','متأخرة','لا توجد مشكلات مستحقة اليوم أو متأخرة.'],
+  hi:['आज देय समस्याएँ','देय समस्याएँ','देय समस्याओं का बोर्ड खोलें','आज देय','समय सीमा पार','आज देय या समय सीमा पार कर चुकी कोई समस्या नहीं है।'],
+};
+for(const [code,values] of Object.entries(dueIssueTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(dueIssueKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
