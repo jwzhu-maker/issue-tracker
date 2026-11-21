@@ -304,3 +304,147 @@ button[data-analyze]:disabled {
 .sidebar > * {
   flex-shrink: 0;
 }
+
+.project-admins-modal {
+  width: min(540px, calc(100% - 32px));
+}
+
+.project-admins-modal .dialog-head {
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px clamp(12px, 4vw, 24px);
+}
+
+.project-admins-modal .dialog-head h2 {
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+
+.project-admins-modal .dialog-head button {
+  flex: 0 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+
+.admin-roster {
+  display: grid;
+  gap: 14px;
+  padding: 16px clamp(12px, 4vw, 24px) 20px;
+}
+
+.admin-roster-summary {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: #f4eff8;
+  color: #563772;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.admin-roster-summary p {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+
+.admin-roster-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.admin-roster-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.admin-roster-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 3px 10px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.admin-roster-email {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.admin-roster-status {
+  padding: 3px 8px;
+  border-radius: 20px;
+  background: #f1eef3;
+  color: #5e5265;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.admin-roster-status[data-access="active"] {
+  background: #e6f3ec;
+  color: #265e49;
+}
+
+.admin-roster-status[data-access="blocked"] {
+  background: #fdf0ef;
+  color: #963d3d;
+}
+
+.admin-roster-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.admin-roster button {
+  min-height: 44px;
+  padding-inline: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.admin-roster-actions .outline:hover {
+  background: #f6f2f8;
+}
+
+.admin-roster-actions .admin-roster-danger {
+  color: #963d3d;
+}
+
+.admin-roster-actions .admin-roster-danger:hover {
+  background: #fdf0ef;
+}
+
+.admin-roster-demote {
+  grid-column: 1 / -1;
+}
+
+.admin-roster-footer {
+  display: grid;
+}
+
+@media (min-width: 500px) {
+  .admin-roster-actions {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: none;
+    grid-auto-flow: column;
+  }
+
+  .admin-roster-demote {
+    grid-column: auto;
+  }
+
+  .admin-roster-footer {
+    justify-content: end;
+  }
+
+  .admin-roster-footer button {
+    padding-inline: 16px;
+  }
+}
