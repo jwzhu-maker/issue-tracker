@@ -15,13 +15,25 @@ const root=document.getElementById('tracker');
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
-const workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search).get('workspace'))?.trim().toLowerCase() || 'uat';
+let workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search).get('workspace'))?.trim().toLowerCase() || 'uat';
 let workspaceName = workspaceCode === 'uat' ? 'UAT workspace' : workspaceCode;
+let defaultWorkspaceCode='uat';
+const isDefaultProject=code=>code==='uat'||code===defaultWorkspaceCode;
+function setWorkspaceCode(code){
+  if(!code||code===workspaceCode)return;
+  workspaceCode=code;
+  const url=new URL(location.href);
+  if(projectRoute)url.pathname=workspaceUrl('/'+projectRoute[2],code);
+  if(!projectRoute || url.searchParams.has('workspace'))url.searchParams.set('workspace',code);
+  const history=window.history, state={...history.state};
+  if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
+  history.replaceState(state,'',url);
+}
 let workspaceMissing = false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
-const publicSample = () => !me && workspaceCode==='uat';
+const publicSample = () => !me && isDefaultProject(workspaceCode);
 const canExport = () => isWorkspaceAdmin(me) || publicSample();
 let demoAttempts=[];
 try {demoAttempts=sampleAttempts(JSON.parse(window.sessionStorage.getItem('sample-project-reviews')),Date.now());} catch { /* Storage can be disabled. */ }
@@ -31,7 +43,7 @@ function loadSampleReviews(){
   reviews=sampleReviewLog(issues,demoAttempts,now,locale());
   nextReview=null;expandedReview=reviews[0].id;
 }
-const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => code === 'uat' ? t('UAT workspace') : name;
+const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => isDefaultProject(code) && name==='UAT workspace' ? t(name) : name;
 function workspaceUrl(path, code = workspaceCode) {
   if(path==='/login'||path==='/admin')return '/projects/'+encodeURIComponent(code)+path;
   const url = new URL(path, location.origin);
@@ -77,7 +89,7 @@ function dueBy(issue) {
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','activity'],['users','User management','users'],['api','API access','code']];
 let assignment='', ordering='newest', visibleRows=50;
-let me=null,{issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
+let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
 let rosterProject=null;
 const rosterCode=()=>rosterProject?.code??workspaceCode;
 const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
@@ -104,7 +116,7 @@ async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
   if(!response.ok) {
     // A proxy or gateway can answer with a page instead of the API's JSON error.
     const body=await response.json().catch(()=>({}));
-    throw Object.assign(new Error(body.error||(response.status>=500?'The server could not complete the request. Please try again.':'Request failed.')),{status:response.status});
+    throw Object.assign(new Error(body.error||(response.status>=500?'The server could not complete the request. Please try again.':'Request failed.')),{status:response.status,suggestions:body.suggestions});
   }
   return response;
 }
@@ -116,7 +128,7 @@ function clearAccount() {
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
-  ({issues,events}=workspaceCode==='uat'?sample():{issues:[],events:[]});
+  ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
 }
 // The public frontend can be released before its Worker.
@@ -324,7 +336,10 @@ async function refresh(){
   const session=await api('session');
   if(epoch!==accountEpoch)return;
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
-  if(session.user && (session.user.workspace || 'uat') !== workspaceCode) throw Error('Workspace mismatch.');
+  const code=session.workspace?.code??workspaceCode;
+  if(session.user && (session.user.workspace || 'uat') !== code) throw Error('Workspace mismatch.');
+  if(session.workspace?.isDefaultWorkspace)defaultWorkspaceCode=code;
+  setWorkspaceCode(session.workspace?.code);
   const resolvedWorkspaceName=session.workspace?.name||workspaceCode;
   if(session.user){
     const first=await issuePage();
@@ -342,7 +357,7 @@ async function refresh(){
     clearAccount();
     workspaceName=resolvedWorkspaceName;
   }
-  workspaceMissing = !session.user && workspaceCode !== 'uat' && session.workspace === null;
+  workspaceMissing = !session.user && !isDefaultProject(workspaceCode) && session.workspace === null;
   sessionError='';
 }
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issues.length)+'</small>':''}</button>`;}
@@ -365,8 +380,8 @@ function render(){
   const breadcrumb=rosterProject
     ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
     : `<strong aria-current="page">${name}</strong>`;
-const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></span>`;
-const workspaceCardElement=!me&&workspaceCode!=='uat'?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
+const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Testing workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
+const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
 root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='reviews'?reviewsView():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');}
 function openReview(review, message) {
@@ -419,7 +434,7 @@ function recentIssues(){
     action('nav-issues','View all','text-btn')+action('new','Report issue','primary','plus')+
     '</div></div>'+table(issues.slice(0,5));
 }
-function dashboard(){const title=workspaceCode==='uat'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${workspaceCode==='uat'?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${me?`<section class="panel due-panel" data-due-issues>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
+function dashboard(){const title=isDefaultProject(workspaceCode)&&workspaceName==='UAT workspace'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${me?`<section class="panel due-panel" data-due-issues>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -446,7 +461,7 @@ function results(){
 }
 function updateResults(){const element=document.getElementById('results');element.innerHTML=results();translateTree(element);}
 function roleLabel(role,project=workspaceCode) {
-  if (role === 'admin') return t(project === 'uat' ? 'Site owner' : 'project-admin');
+  if (role === 'admin') return t(isDefaultProject(project) ? 'Site owner' : 'project-admin');
   return t(canonicalRole(role) === 'project-admin' ? 'project-admin' : 'Reporter');
 }
 const adminSeatSummary = count => tf('{count} of {limit} project administrator slots used.',{count,limit:projectAdminLimit});
@@ -481,7 +496,7 @@ function updateAccessForm(form){
 }
 function usersView(){
   const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
-  const managesRoles = rosterCode() === 'uat' ? owner() : me?.id === firstAdminId(admins);
+  const managesRoles = isDefaultProject(rosterCode()) ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
   const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
   return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
@@ -498,7 +513,7 @@ function usersView(){
     ${u.awaitingVerification?action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
-    ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (rosterCode()==='uat' ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
+    ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
     ${accessControl(u)}</td></tr>`).join('')}</tbody></table></section>${rosterProject?'':'<div data-user-storage>'+storagePanel(storageUsage,storageState)+'</div>'}`;
 }
 function apiView(){
@@ -562,7 +577,7 @@ function showCreatedApiToken(token){
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${workspaceCode==='uat'?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   if(rosterProject)return usersView();
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
@@ -726,10 +741,14 @@ function showWorkspaceSettings(project,settings){
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
     requireNumber:Boolean(settings.requireNumber),requireSymbol:Boolean(settings.requireSymbol)};
   const fullAccess=owner();
+  // The Vercel frontend can go live before the Worker that supports editable codes.
+  const canRenameProject=settings.code || (fullAccess && !isDefaultProject(project));
   modal('Project settings',`${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}">
-    <p class="form-intro"><b data-no-i18n>${esc(settings.name)}</b> · ${esc(project)}</p>
-    ${fullAccess?`${project==='uat'?'':inp('Workspace name','name','text',`maxlength="80" value="${esc(settings.name)}"`)}
-      <p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
+    ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
+    ${settings.code?`${workspaceCodeInput(settings.code)}
+      <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
+      `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
+    ${fullAccess?`<p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
@@ -772,7 +791,7 @@ function confirmCleanup(id) {
 }
 let managingProject, projectAdministrators=[], managingPasswordPolicy={...defaultPasswordPolicy};
 async function showProjectAdmins(code) {
-  const project=code==='uat'?{name:'UAT workspace'}:projects.find(p=>p.code===code);
+  const project=projects.find(p=>p.code===code);
   if(!owner()||!project)throw Error('Site owner access required.');
   managingProject=code;
   const [administrators,settings]=await Promise.all([api('workspaces/'+code+'/admins'),api('workspaces/'+code+'/settings?view=policy')]);
@@ -780,14 +799,14 @@ async function showProjectAdmins(code) {
   managingPasswordPolicy={...defaultPasswordPolicy,minLength:settings.minLength??defaultPasswordPolicy.minLength,
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
     requireNumber:Boolean(settings.requireNumber),requireSymbol:Boolean(settings.requireSymbol)};
-  const firstId = code==='uat'?me.id:firstAdminId(projectAdministrators);
+  const firstId = isDefaultProject(code)?me.id:firstAdminId(projectAdministrators);
   modal('Project administrators · '+esc(project.name),`<div class="details">
-    <p>${adminSeatSummary(projectAdministrators.length+(code==='uat'?1:0))} Blocked administrators also use a slot.</p>
+    <p>${adminSeatSummary(projectAdministrators.length+(isDefaultProject(code)?1:0))} Blocked administrators also use a slot.</p>
     ${projectAdministrators.map(u=>`<p><b data-no-i18n>${esc(u.name)}</b> · ${esc(u.email)} · ${accessLabels[memberAccess(u)]}<br>
       ${memberAccess(u)==='inactive'?action('members-'+code,'Manage members','outline'):action('admin-access-'+u.id,u.blocked?'Unblock':'Block','outline')}
       ${action('admin-password-'+u.id,'Reset password','outline')}
       ${u.id === firstId ? '' : action('admin-demote-'+u.id,'Return to reporter','outline')}</p>`).join('')}
-    ${code==='uat' ? action('nav-users','Manage UAT users','outline') : projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : ''}</div>`);
+    ${isDefaultProject(code) ? action('nav-users','Manage UAT users','outline') : projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : ''}</div>`);
 }
 function adminAccountForm(operation,id){
   const account=projectAdministrators.find(u=>u.id===Number(id));
@@ -838,7 +857,7 @@ function setupCreationForm(form) {
   code.addEventListener('input',updateLink);
   updateLink();
 }
-function freeWorkspaceForm(verify, code=workspaceCode==='uat'?'':workspaceCode) {
+function freeWorkspaceForm(verify, code=isDefaultProject(workspaceCode)?'':workspaceCode) {
   if (verify) {
     modal('Verify email',`<form data-form="verify-workspace">
       <p>${t('Enter the code from your email and choose your administrator credentials.')}</p>
@@ -1251,7 +1270,7 @@ if(owner() && a.startsWith('cleanup-'))return showCleanup(a.slice(8));
 if(owner() && a.startsWith('remove-file-'))return confirmCleanup(a.slice(12));
 if(owner() && a.startsWith('members-')){
   const code=a.slice('members-'.length);
-  const project=code==='uat'?{code,name:'UAT workspace'}:projects.find(item=>item.code===code);
+  const project=projects.find(item=>item.code===code);
   if(project)return navigate('users',project);
 }
 if(a.startsWith('admins-'))return showProjectAdmins(a.slice(7));
@@ -1305,7 +1324,7 @@ if(a.startsWith('member-access-') && rosterProject && owner()){
 }
 if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
   const member=members.find(u=>u.id===Number(a.slice('member-password-'.length)));
-  const protectedOwner=rosterCode()==='uat' && member?.role==='admin' && !owner();
+  const protectedOwner=isDefaultProject(rosterCode()) && member?.role==='admin' && !owner();
   if(!member || member.id===me.id || protectedOwner) throw Error('Refresh User management and choose a project member.');
   modal('Reset password',`<form data-form="member-password" data-id="${member.id}">
     <p>${tf('Set a new password for {name} ({email}) in {workspace}.',{name:'<b data-no-i18n>'+esc(member.name)+'</b>',email:esc(member.email),workspace:'<b data-no-i18n>'+esc(rosterName())+'</b>'})}</p>
@@ -1639,19 +1658,27 @@ try{
    toast('Work areas saved');
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
-   const settings={requireReporterVerification:data.has('requireReporterVerification'),name:b.name,deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
+   const settings={requireReporterVerification:data.has('requireReporterVerification'),deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
      videoMiB:b.videoMiB===undefined?undefined:Number(b.videoMiB),minLength:Number(b.minLength),
      requireUpper:data.has('requireUpper'),requireLower:data.has('requireLower'),
      requireNumber:data.has('requireNumber'),requireSymbol:data.has('requireSymbol')};
-   await send('workspaces/'+project+'/settings',settings,'PATCH');
+   if(b.name!==undefined && (!form.elements.code || b.name!==form.elements.namedItem('name').defaultValue))settings.name=b.name;
+   if(b.code!==undefined && b.code!==form.elements.code.defaultValue)settings.code=b.code;
+   const saved=await send('workspaces/'+project+'/settings',settings,'PATCH');
    if(project===workspaceCode){
+     workspaceName=saved.name??workspaceName;
+     if(saved.code && saved.code!==workspaceCode){
+       if(isDefaultProject(project)){defaultWorkspaceCode=saved.code;me.isDefaultWorkspace=true;}
+       me.workspace=saved.code;
+       setWorkspaceCode(saved.code);
+     }
      if(settings.videoMiB!==undefined)videoMiB=settings.videoMiB;
      passwordPolicy={minLength:settings.minLength,requireUpper:settings.requireUpper,requireLower:settings.requireLower,
        requireNumber:settings.requireNumber,requireSymbol:settings.requireSymbol};
    }
    if(request===navigationRequest && form.isConnected){
      if(owner())await navigate('workspaces');
-     else {recordDialogDismissal();form.closest('dialog').close();}
+     else {recordDialogDismissal();form.closest('dialog').close();render();}
    }
    toast('Workspace settings saved');
  }else if(mode==='remove-file'){
@@ -1760,6 +1787,16 @@ try{
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
   el.hidden=false;el.textContent=t(error.message);
+  if(mode==='workspace-settings' && error.status===409 && Array.isArray(error.suggestions)){
+    for(const code of error.suggestions){
+      const choice=document.createElement('button');
+      choice.type='button';choice.className='text-btn';choice.textContent=code;
+      choice.addEventListener('click',()=>{
+        form.elements.code.value=code;el.hidden=true;form.elements.code.focus();
+      });
+      el.append(' ',choice);
+    }
+  }
   if(error.status===409 && detail && ['update','comment','triage','delete-issue'].includes(mode)){
     const reload=document.createElement('button');
     reload.type='button';reload.className='text-btn';reload.textContent=t('Reload issue');
@@ -1779,7 +1816,7 @@ try{
   }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);await openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
-  }else if(route==='/admin'&&workspaceCode==='uat'&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||workspaceCode!=='uat')){auth();}
+  }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
 }finally{
   if(me){dueAlertPending=true;maybeShowDueAlert();}
 }

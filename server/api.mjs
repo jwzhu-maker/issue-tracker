@@ -109,7 +109,11 @@ const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role
 const activeMembers = 'FROM users WHERE workspace=? AND blocked=0 AND pending=0';
 const eligibleAssignee = 'SELECT name '+activeMembers+' AND id=?';
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
-const publicUser = u => ({id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:u.workspace,blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null});
+const publicUser = (u,code=u.workspace) => ({
+  id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:code,
+  ...(u.workspace===defaultWorkspace && code!==u.workspace ? {isDefaultWorkspace:true} : {}),
+  blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null,
+});
 const publicNumber = 'COALESCE(i.number,i.id)';
 const canonicalStatus = value => value==='New' ? 'Open' : value;
 // Old Workers may still create New tickets during rollout. History keeps the recorded value.
@@ -278,7 +282,12 @@ async function handle(req,env) {
   }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
-  const selected=requested||defaultWorkspace;
+  const workspaceRecord=code=>sql(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name
+    FROM workspace_codes c JOIN workspaces w ON w.code=c.workspace WHERE c.code=?`,code).first();
+  const requestedRecord=requested ? await workspaceRecord(requested) : null;
+  const selected=requestedRecord?.workspace??requested??defaultWorkspace;
+  const projectRecord=code=>code===requested || code===requestedRecord?.workspace || code===requestedRecord?.code
+    ? requestedRecord : workspaceRecord(code);
   const cookieName=selected===defaultWorkspace?'it_session':'it_session_'+selected;
   const token=authorization !== null ? /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1] :
     (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
@@ -313,7 +322,8 @@ async function handle(req,env) {
     const raw=random(), ttl=api?1:7;
     const created=await sql('INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,? FROM users WHERE id=? AND password=? AND role=? AND blocked=0 AND pending=0',await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,u.role).run();
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
-    return json({user:publicUser(u),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
+    const workspace=await projectRecord(u.workspace);
+    return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
   const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision FROM workspace_work_areas WHERE workspace=?',project);
   function workAreaSettingsFrom(row) {
@@ -339,9 +349,10 @@ async function handle(req,env) {
     return issueBody(req, videoMiB);
   }
   if(p==='/api/session'&&method==='GET') {
-    const workspace=scope===defaultWorkspace?{code:scope,name:'UAT workspace'}:await sql('SELECT code,name FROM workspaces WHERE code=?',scope).first();
+    const record=await projectRecord(scope);
+    const workspace=record && {code:record.code,name:record.name,...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
     const settings=await limitsFor(scope);
-    return json({user:user?publicUser(user):null,workspace:workspace && {...workspace,videoMiB:settings.videoMiB},passwordPolicy:passwordPolicyFromSettings(settings)});
+    return json({user:user?publicUser(user,workspace?.code):null,workspace:workspace && {...workspace,videoMiB:settings.videoMiB},passwordPolicy:passwordPolicyFromSettings(settings)});
   }
   if(p==='/api/logout'&&method==='POST') {
     if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
@@ -436,7 +447,7 @@ async function handle(req,env) {
     const b=await readJSON(req), code=workspaceCode(b.code);
     const name=field(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
     if (!/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(email)) fail(400,'Enter a valid email address.');
-    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspaces WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
+    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
     const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
     await limit('workspace-signup-email:'+email,3,600000);
     const proof=random().slice(0,16).toUpperCase(), tokenHash=await digest(proof);
@@ -477,7 +488,7 @@ async function handle(req,env) {
     } catch (error) {
       const reason=String(error.message)+' '+String(error.cause?.message);
       if (reason.includes('workspaces.name')) fail(400,invalid);
-      if (reason.includes('workspaces.code')) fail(409,'This workspace code is already in use.');
+      if (/workspaces\.code|workspace_codes\.code/.test(reason)) fail(409,'This workspace code is already in use.');
       throw error;
     }
     try {
@@ -538,7 +549,7 @@ async function handle(req,env) {
     if(locale!==null && !locales.includes(locale)) fail(400,'Choose a supported display language.');
     const changed=await sql('UPDATE users SET locale=? WHERE id=? AND workspace=? AND blocked=0 AND pending=0',locale,user.id,scope).run();
     if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
-    return json({user:publicUser({...user,locale})});
+    return json({user:publicUser({...user,locale},(await projectRecord(scope))?.code)});
   }
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
@@ -573,12 +584,12 @@ async function handle(req,env) {
   }
   const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles|work-areas)(?:\/([a-f0-9-]{36}))?$/);
   if(management) {
-    const [,project,section,fileId]=management;
+    const [,targetCode,section,fileId]=management;
+    const workspace=await projectRecord(targetCode);
+    const project=workspace?.workspace??targetCode;
     const canManageSettings=isSiteOwner(user)||(project===scope&&isWorkspaceAdmin(user));
     if(section!=='attachments'&&!canManageSettings) fail(403,'Workspace administrator access required.');
     if(section==='attachments'&&!isSiteOwner(user)) fail(403,'Site owner access required.');
-    const workspace=project===defaultWorkspace ? {name:'UAT workspace'} :
-      await sql('SELECT name FROM workspaces WHERE code=?',project).first();
     if(!workspace) fail(404,'Workspace not found.');
     const scopedFiles='FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?';
     if(section==='work-areas' && !fileId && method==='PATCH') {
@@ -622,7 +633,7 @@ async function handle(req,env) {
           ...(includeUsage?[usageStatement()]:[]),
         ]);
         const settings=limitsFrom(limits.results[0]);
-        return json({...workspace,...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
+        return json({name:workspace.name,code:workspace.code,...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
           deadline:settings.deadline??null,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
@@ -630,7 +641,17 @@ async function handle(req,env) {
         const b=await readJSON(req);
         if(b.deadline!=null && !validCalendarDate(b.deadline)) fail(400,'Enter a valid project deadline.');
         const current=await limitsFor(project), siteOwner=isSiteOwner(user);
-        const name=siteOwner&&project!==defaultWorkspace ? field(b.name,'workspace name',80) : workspace.name;
+        const name=b.name===undefined ? undefined : field(b.name,'project name',80);
+        const code=b.code===undefined ? undefined : workspaceCode(b.code);
+        const codeTaken=async()=>{
+          const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
+            candidates(code) AS (SELECT rtrim(substr(?1,1,31-length(n)),'-') || '-' || n FROM suffix)
+            SELECT code FROM candidates WHERE NOT EXISTS (
+              SELECT 1 FROM workspace_codes WHERE workspace_codes.code=candidates.code
+            ) LIMIT 3`,code).all();
+          return json({error:'This workspace code is already in use.',suggestions:results.map(row=>row.code)},409);
+        };
+        if(code && code!==workspace.code && await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace<>?',code,project).first())return codeTaken();
         const storageMiB=siteOwner?b.storageMiB:current.storageMiB;
         const videoMiB=siteOwner?b.videoMiB:current.videoMiB;
         if(storageMiB!==null && (!Number.isSafeInteger(storageMiB) || storageMiB<1 || !Number.isSafeInteger(storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
@@ -655,9 +676,14 @@ async function handle(req,env) {
         if(Object.hasOwn(b,'requireReporterVerification')) writes.push(sql(
           'UPDATE workspace_limits SET require_reporter_verification=? WHERE workspace=?',Number(b.requireReporterVerification),project));
         if(b.deadline!==undefined) writes.push(sql('UPDATE workspace_limits SET deadline=? WHERE workspace=?',b.deadline,project));
-        if(siteOwner&&project!==defaultWorkspace) writes.push(sql('UPDATE workspaces SET name=? WHERE code=?',name,project));
-        await db.batch(writes);
-        return json({ok:true});
+        if(name!==undefined || code!==undefined) writes.push(sql(`UPDATE workspaces SET name=COALESCE(?,name),
+          current_code=COALESCE(?,current_code) WHERE code=?`,name??null,code??null,project));
+        try {await db.batch(writes);}
+        catch(error){
+          if(code && /UNIQUE constraint failed: workspace_codes\.code/i.test(String(error.message)+' '+error.cause?.message))return codeTaken();
+          throw error;
+        }
+        return json({ok:true,code:code??workspace.code,name:name??workspace.name});
       }
     }
     if(section==='attachments') {
@@ -682,13 +708,15 @@ async function handle(req,env) {
   const projectAdmins=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/admins(?:\/(\d+))?$/);
   if(projectAdmins){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
-    const [,project,id]=projectAdmins;
+    const [,targetCode,id]=projectAdmins;
+    const workspace=await projectRecord(targetCode);
+    if(!workspace) fail(404,'Project not found.');
+    const project=workspace.workspace;
     const uat=project===defaultWorkspace;
     const adminFilter=(uat ? delegatedRoleFilter : "role='admin'")+` AND blocked!=${deletedAccess}`;
-    if(!uat && !await sql('SELECT 1 FROM workspaces WHERE code=?',project).first()) fail(404,'Project not found.');
     if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked FROM users WHERE workspace=? AND ${adminFilter} ORDER BY name`,project).all()).results.map(withAccess));
     if(!id && method==='POST' && uat) fail(400,'Promote an existing UAT reporter in User management.');
-    if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project)),201);
+    if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project),workspace.code),201);
     if(id && method==='PATCH'){
       const b=await readJSON(req);
       const target=`id=? AND workspace=? AND ${adminFilter}`;
@@ -711,9 +739,9 @@ async function handle(req,env) {
   const projectIssues=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/issues$/);
   if(projectIssues&&method==='GET'){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
-    const [,project]=projectIssues;
-    if(project!==defaultWorkspace&&!await sql('SELECT 1 FROM workspaces WHERE code=?',project).first())
-      fail(404,'Project not found.');
+    const workspace=await projectRecord(projectIssues[1]);
+    if(!workspace)fail(404,'Project not found.');
+    const project=workspace.workspace;
     const offset=Number(url.searchParams.get('offset')??0), pageSize=20;
     if(!Number.isSafeInteger(offset)||offset<0) fail(400,'Invalid issue list offset.');
     const {results}=await sql(`SELECT ${publicNumber} AS number,i.title,${issueStatus} AS status
@@ -723,13 +751,11 @@ async function handle(req,env) {
   if(p==='/api/workspaces'){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     if(method==='GET'&&url.searchParams.get('includeIssueCounts')==='1'){
-      return json((await sql(`WITH directory(code,name,sortOrder) AS (
-        SELECT ?, 'UAT workspace', 0 UNION ALL SELECT code,name,1 FROM workspaces
-      )
-      SELECT code,name,(SELECT COUNT(*) FROM issues WHERE workspace=directory.code) AS issueCount
-      FROM directory ORDER BY sortOrder,name`,defaultWorkspace).all()).results);
+      return json((await sql(`SELECT COALESCE(w.current_code,w.code) AS code,w.name,
+        (SELECT COUNT(*) FROM issues WHERE workspace=w.code) AS issueCount
+        FROM workspaces w ORDER BY w.code=? DESC,w.name`,defaultWorkspace).all()).results);
     }
-    if(method==='GET') return json((await sql('SELECT code,name FROM workspaces ORDER BY name').all()).results);
+    if(method==='GET') return json((await sql('SELECT COALESCE(current_code,code) AS code,name FROM workspaces WHERE code<>? ORDER BY name',defaultWorkspace).all()).results);
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=field(b.name,'workspace name',80);
       if(code===defaultWorkspace) fail(409,'This workspace code is already in use.');
@@ -802,10 +828,10 @@ async function handle(req,env) {
       const deadline='(SELECT deadline FROM workspace_limits WHERE workspace=?1) AS deadline';
       // UAT predates workspace records. Its earliest account or issue marks its recorded start.
       const projectQuery=scope===defaultWorkspace
-        ? `SELECT ?1 AS code,'UAT workspace' AS name,${deadline}, MIN(created) AS created FROM (
+        ? `SELECT COALESCE(current_code,code) AS code,name,${deadline}, (SELECT MIN(created) FROM (
             SELECT MIN(created) AS created FROM users WHERE workspace=?1 UNION ALL
-            SELECT MIN(created) FROM issues WHERE workspace=?1)`
-        : `SELECT code,name,created,${deadline} FROM workspaces WHERE code=?1`;
+            SELECT MIN(created) FROM issues WHERE workspace=?1)) AS created FROM workspaces WHERE code=?1`
+        : `SELECT COALESCE(current_code,code) AS code,name,created,${deadline} FROM workspaces WHERE code=?1`;
       const [metadata, breakdown, history, modules]=await db.batch([
         sql(projectQuery,scope),groups,
         sql(`SELECT COUNT(*) AS n FROM issues i JOIN events e ON e.issue_id=i.id WHERE i.workspace=? AND ${resolutionTransition}`,scope),
@@ -854,13 +880,15 @@ async function handle(req,env) {
   }
   const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|promote))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
-  const memberWorkspace=ownerProject||scope;
+  let memberWorkspace=scope, memberCode=requestedRecord?.code;
   if(memberRoute){
     admin();
     if(ownerProject){
       if(!isSiteOwner(user)) fail(403,'Site owner access required.');
-      if(ownerProject!==defaultWorkspace && !await sql('SELECT 1 FROM workspaces WHERE code=?',ownerProject).first())
-        fail(404,'Workspace not found.');
+      const project=await projectRecord(ownerProject);
+      if(!project)fail(404,'Workspace not found.');
+      memberWorkspace=project.workspace;
+      memberCode=project.code;
     }
   }
   if(memberRoute && !memberId){
@@ -870,17 +898,18 @@ async function handle(req,env) {
     }
     if(method==='POST') {
       const b=await readJSON(req);
+      memberCode??=(await projectRecord(memberWorkspace))?.code??memberWorkspace;
       if((await limitsFor(memberWorkspace)).requireReporterVerification===0)
-        return json(publicUser(await createUser(b,'reporter',memberWorkspace)),201);
+        return json(publicUser(await createUser(b,'reporter',memberWorkspace),memberCode),201);
       if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
       const email=field(b.email,'email',254);
       if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
       const proof=random(), proofHash=await digest(proof);
-      const link=new URL('/projects/'+memberWorkspace+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+      const link=new URL('/projects/'+memberCode+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
       const reporter=await createUser(b,'reporter',memberWorkspace,awaitingEmail,proofHash);
       link.hash='verify-reporter='+reporter.id+'.'+proof;
       const delivered=await sendTrackerEmail(env,{to:[reporter.email],subject:'Verify your reporter email',
-        text:`Your administrator added you to the “${memberWorkspace}” project. Open this link and select Verify email within 24 hours:
+        text:`Your administrator added you to the “${memberCode}” project. Open this link and select Verify email within 24 hours:
 ${link.href}
 
 Sign in with ${reporter.email}.
@@ -890,7 +919,7 @@ Initial password: ${b.password}`},
         await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',reporter.id,awaitingEmail,proofHash).run();
         fail(503,'Verification email is unavailable. Please try again later.');
       }
-      return json(publicUser(reporter),201);
+      return json(publicUser(reporter,memberCode),201);
     }
   }
   if(memberAction==='invitation' && method==='DELETE'){
