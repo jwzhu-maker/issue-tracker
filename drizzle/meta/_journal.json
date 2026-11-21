@@ -127,6 +127,13 @@
       "when": 1795277137864,
       "tag": "0017_workspace_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1795278034271,
+      "tag": "0018_project_lifecycle",
+      "breakpoints": true
     }
   ]
 }

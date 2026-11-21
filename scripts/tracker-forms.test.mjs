@@ -2253,3 +2253,27 @@ test('a project admin can choose a suggested code and keep working in the rename
   assert.match(find('main').textContent,/SALES-2-001/);
   assert.equal(JSON.parse(calls.filter(c=>c.method==='PATCH').at(-1).body).code,'sales-2');
 });
+
+test('a project administrator can export, confirm archiving and explicitly reactivate',async t=>{
+  const admin={...tester,role:'admin'};
+  let deleteAt=null;
+  const {find,action,submit,calls}=await app(t,'/projects/mobile/admin',admin,(route,method,body)=>{
+    if(route==='session')return {user:admin,workspace:{code:'mobile',name:'Mobile QA',deleteAt}};
+    if(route==='workspaces/mobile/settings')return {name:'Mobile QA',lifecycle:{status:'Active',protected:false}};
+    if(route==='workspaces/mobile/lifecycle' && method==='PATCH'){
+      deleteAt=JSON.parse(body).status==='Archive'?Date.now()+86400000:null;
+      return {ok:true};
+    }
+  });
+  await action('workspace-settings');
+  assert.equal(find('dialog a[download]').getAttribute('href'),'/api/v2/workspaces/mobile/export?workspace=mobile');
+  await action('archive-project:mobile');
+  assert.match(find('dialog form').textContent,/permanently deleted in three months/);
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  await submit();
+  assert.equal(find('main h2').textContent,'Archived project');
+  assert.ok(find('main a[download]'));assert.ok(find('main time'));
+  await action('activate-project:mobile');await submit();
+  assert.ok(find('[data-action="workspace-settings"]'));
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
+});
