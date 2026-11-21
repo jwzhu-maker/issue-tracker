@@ -259,7 +259,7 @@ function showDueBoard(rows=dueIssues()) {
   modal('Issues due today',`<div class="details"><p class="help" data-due-feedback role="status" hidden></p>
     <div data-due-board>${dueRows(rows,true)}</div></div>`,'due-modal');
 }
-function updateDueRow(id,message) {
+function updateDueRow(id,message,fixDraft) {
   const dialog=root.querySelector('#modal');
   const board=dialog.open&&dialog.querySelector('[data-due-board]');
   const row=board&&board.querySelector(`[data-due-id="${id}"]`);
@@ -271,7 +271,13 @@ function updateDueRow(id,message) {
     row.outerHTML=dueRow(issue,true,today);
     const replacement=board.querySelector(`[data-due-id="${id}"]`);
     translateTree(replacement);
-    if(focused)replacement.querySelector('select').focus();
+    const form=replacement.querySelector('form');
+    if(fixDraft!==undefined){
+      form.elements.status.value='Fixed';
+      form.elements.comment.value=fixDraft;
+      syncStatusFields(form);
+    }
+    if(focused)(fixDraft===undefined?form.elements.status:form.elements.comment).focus();
   }else{
     row.remove();
     const next=board.querySelector('select');
@@ -279,7 +285,18 @@ function updateDueRow(id,message) {
       board.innerHTML=dueRows([]);
       translateTree(board);
     }
-    if(focused)(next||dialog.querySelector('[data-action="dismiss"]')).focus();
+    let draftField;
+    if(fixDraft!==undefined){
+      const label=document.createElement('label');
+      label.textContent=t('Unsent fix comment')+' · '+code(id);
+      draftField=document.createElement('textarea');
+      draftField.readOnly=true;
+      draftField.rows=3;
+      draftField.value=fixDraft;
+      label.append(draftField);
+      board.after(label);
+    }
+    if(focused)(draftField||next||dialog.querySelector('[data-action="dismiss"]')).focus();
   }
   const feedback=dialog.querySelector('[data-due-feedback]');
   feedback.hidden=false;
@@ -1375,15 +1392,18 @@ root.addEventListener('change', e => {
   if(e.target.matches('form[data-form="member-roles"] select[name="member"]')){selectRoleMember(e.target.form);return;}
   if(e.target.id==='token-expiry-mode'){syncTokenExpiryForm(e.target.form);return;}
   if (!e.target.matches('form[data-form="update"] select[name="status"], form[data-form="due-update"] select[name="status"]')) return;
-  const form = e.target.form;
-  const fixing = e.target.value === 'Fixed' && form.dataset.currentStatus !== 'Fixed';
+  syncStatusFields(e.target.form);
+});
+function syncStatusFields(form) {
+  const selected=form.elements.status.value;
+  const fixing=selected==='Fixed' && form.dataset.currentStatus!=='Fixed';
   const evidence=form.querySelector('[data-evidence]');
-  if(evidence)evidence.hidden = !['Fixed','Closed'].includes(e.target.value);
+  if(evidence)evidence.hidden = !['Fixed','Closed'].includes(selected);
   form.querySelector('[data-fix-comment]').hidden = !fixing;
   form.elements.comment.disabled = !fixing;
   form.elements.comment.required = fixing;
   syncStatusSubmit(form);
-});
+}
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);updateActivityPanel();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 try{
@@ -1555,13 +1575,15 @@ try{
     ? {id:Number(form.dataset.id),version:Number(form.dataset.version),status:form.dataset.currentStatus}
     : detail;
   const epoch=accountEpoch;
+  const boardIsCurrent=board?currentDialog():null;
   if(b.status===currentStatus&&!data.has('files'))return;
   const update = {status:b.status, version};
   if (b.status === 'Fixed' && currentStatus !== 'Fixed') {
     update.comment = b.comment?.trim();
     if (!update.comment) throw Error('Explain how the issue was fixed or what caused it.');
   }
-  let updated,message='Status saved';
+  const submittedFixDraft=board&&Object.hasOwn(update,'comment')?form.elements.comment.value:undefined;
+  let updated,fixDraft,message='Status saved';
   try {
     if (data.has('files')) {
       data.set('version', String(version));
@@ -1569,14 +1591,16 @@ try{
     } else updated=await send('issues/'+id,update,'PATCH');
   }catch(error){
     if(!board||error.status!==409)throw error;
+    if(epoch!==accountEpoch)return;
     updated=await api('issues/'+id);
     message=error.message;
+    fixDraft=submittedFixDraft;
   }
   if(epoch!==accountEpoch)return;
   if(board){
     rememberIssue(normalizeIssue(updated));
     updateWorkspacePanels();
-    updateDueRow(id,message);
+    if(boardIsCurrent())updateDueRow(id,message,fixDraft);
     void refreshActivity();
   }else{
     await applyIssueChange(updated);detail=null;render();toast(message);

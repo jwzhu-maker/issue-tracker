@@ -2010,25 +2010,81 @@ test('sign-in alerts reporters and assignees to due and overdue issues, with sta
   assert.equal(find('dialog').open,false);
   assert.deepEqual(ids('[data-due-issues]'),['3','4']);
   await action('due-board');
-  const fixIssue=async()=>{
-    const form=find('[data-form="due-update"][data-id="3"]');
-    change(form.elements.status,'Fixed');
-    assert.equal(form.elements.comment.required,true);
-    form.elements.comment.value='Verified the fix';
-    form.requestSubmit();
-    await settle();
-  };
-  await fixIssue();
+  const draft='Verified <the fix> & replayed the steps.\n  Second line.';
+  const formForIssue=()=>find('[data-form="due-update"][data-id="3"]');
+  let form=formForIssue();
+  change(form.elements.status,'Fixed');
+  assert.equal(form.elements.comment.required,true);
+  form.elements.comment.value=draft;
+  form.requestSubmit();
+  await settle();
   assert.match(find('[data-due-feedback]').textContent,/This issue changed/);
-  assert.equal(find('[data-id="3"] select').value,'In progress');
-  await fixIssue();
+  form=formForIssue();
+  assert.equal(form.dataset.currentStatus,'In progress');
+  assert.equal(form.dataset.version,'2');
+  assert.equal(form.elements.status.value,'Fixed');
+  assert.equal(form.elements.comment.value,draft);
+  assert.equal(form.elements.comment.required,true);
   assert.deepEqual(calls.filter(call=>call.method==='PATCH').map(call=>JSON.parse(call.body)),[
-    {status:'Fixed',version:1,comment:'Verified the fix'},
-    {status:'Fixed',version:2,comment:'Verified the fix'},
+    {status:'Fixed',version:1,comment:draft},
+  ]);
+  form.requestSubmit();
+  await settle();
+  assert.deepEqual(calls.filter(call=>call.method==='PATCH').map(call=>JSON.parse(call.body)),[
+    {status:'Fixed',version:1,comment:draft},
+    {status:'Fixed',version:2,comment:draft},
   ]);
   assert.equal(find('dialog').open,true);
   assert.deepEqual(ids('[data-due-board]'),['4']);
   assert.deepEqual(ids('[data-due-issues]'),['4']);
+});
+
+test('a due-board conflict leaves an unsent fix comment available to copy when the issue drops out',async t=>{
+  const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id,version:1};
+  const {find,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [overdue];
+    if(route===`issues/${overdue.id}`)return method==='PATCH'
+      ? {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409}
+      : {...overdue,status:'Fixed',version:2};
+  });
+  const form=find('[data-form="due-update"]');
+  const draft='  Keep this detail.\n  Another line.  ';
+  change(form.elements.status,'Fixed');
+  form.elements.comment.value=draft;
+  form.requestSubmit();
+  await settle();
+  assert.equal(find('[data-form="due-update"]'),null);
+  assert.match(find('[data-due-board]').textContent,/No issues due today or overdue/);
+  const recovery=find('dialog textarea[readonly]');
+  assert.match(recovery.labels[0].textContent,/Unsent fix comment/);
+  assert.equal(recovery.value,draft);
+  assert.equal(calls.filter(call=>call.method==='PATCH').length,1);
+});
+
+test('a due-board conflict keeps a dismissed draft out of the reopened board',async t=>{
+  const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id,version:1};
+  const latest=deferred();
+  const {find,calls,change,action}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [overdue];
+    if(route===`issues/${overdue.id}`)return method==='PATCH'
+      ? {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409}
+      : latest.promise;
+  });
+  const form=find('[data-form="due-update"]');
+  change(form.elements.status,'Fixed');
+  form.elements.comment.value='Do not leak this into another dialog';
+  form.requestSubmit();
+  await settle();
+  find('dialog').close(); // Escape can dismiss the browser dialog while its refresh is pending.
+  latest.resolve({...overdue,status:'In progress',version:2});
+  await settle();
+  assert.equal(find('dialog').open,false);
+  await action('due-board');
+  const replacement=find('[data-form="due-update"]');
+  assert.notEqual(replacement,form);
+  assert.equal(replacement.dataset.version,'2');
+  assert.equal(replacement.elements.comment.value,'');
+  assert.equal(calls.filter(call=>call.method==='PATCH').length,1);
 });
 
 test('project administrators see overdue issues reported and assigned to other members',async t=>{
