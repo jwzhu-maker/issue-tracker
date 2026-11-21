@@ -29,7 +29,7 @@ function setWorkspaceCode(code){
   if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
   history.replaceState(state,'',url);
 }
-let workspaceMissing = false;
+let workspaceMissing = false, workspaceDeleteAt=null;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
@@ -341,6 +341,15 @@ async function refresh(){
   if(session.workspace?.isDefaultWorkspace)defaultWorkspaceCode=code;
   setWorkspaceCode(session.workspace?.code);
   const resolvedWorkspaceName=session.workspace?.name||workspaceCode;
+  workspaceDeleteAt=session.workspace?.deleteAt??null;
+  if(workspaceDeleteAt){
+    clearAccount();
+    me=session.user;
+    setLocale(me?.locale??null);
+    workspaceName=resolvedWorkspaceName;
+    workspaceMissing=false;sessionError='';
+    return;
+  }
   if(session.user){
     const first=await issuePage();
     if(epoch!==accountEpoch)return;
@@ -375,6 +384,14 @@ function render(){
     translateTree(root);
     document.title = title;
     return;
+  }
+  if(workspaceDeleteAt){
+    const expired=workspaceDeleteAt<=Date.now();
+    root.innerHTML=`<main class="workspace-missing panel"><h1 data-no-i18n>${esc(displayWorkspaceName())}</h1>
+      <h2>Archived project</h2>${archiveDeadline(workspaceDeleteAt)}
+      <div class="actions">${expired?'':me?projectLifecycleControls(workspaceCode,{status:'Archive'}):action('admin','Administrator sign in','primary')}
+      ${me?action('logout','Sign out','outline'):''}</div></main>${dialogAndToast}`;
+    translateTree(root);return;
   }
   const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
   const breadcrumb=rosterProject
@@ -584,7 +601,7 @@ function workspacesView() {
     ${action('create-workspace','Create workspace','primary','plus')}</div>
     <section class="panel"><div class="panel-head"><div class="title-row"><h2>Workspaces</h2><span class="count">${projects.length}</span></div></div>
       ${projects.map(project => `<div class="owner-workspace">
-        <div><h3 data-no-i18n>${esc(displayWorkspaceName(project.name,project.code))}</h3><small data-no-i18n>${esc(project.code)}</small>
+        <div><h3 data-no-i18n>${esc(displayWorkspaceName(project.name,project.code))}</h3><small data-no-i18n>${esc(project.code)}</small> ${project.deleteAt?'<small>Archived project</small>':''}
           <div class="workspace-links"><a href="${esc(workspaceUrl('/login', project.code))}">Reporter sign-in</a> ·
           <a href="${esc(workspaceUrl('/admin', project.code))}">Admin sign-in</a></div></div>
         <div class="actions">${action('workspace-issues:'+project.code+':0','Issues <span class="count">'+project.issueCount+'</span>','outline')}
@@ -736,6 +753,15 @@ async function loadProjectUsage(project,element,active){
   }
   if(isCurrent())translateTree(element);
 }
+function archiveDeadline(timestamp){
+  return `<p>Scheduled for permanent deletion <time datetime="${new Date(timestamp).toISOString()}">${esc(new Date(timestamp).toLocaleString(locale(),{timeZone:'UTC'}))} UTC</time>.</p>`;
+}
+function projectLifecycleControls(project,lifecycle){
+  const path=workspaceUrl('/api/v2/workspaces/'+encodeURIComponent(project)+'/export');
+  const button=lifecycle.protected?'':lifecycle.status==='Archive'?action('activate-project:'+project,'Reactivate project','primary'):
+    action('archive-project:'+project,'Archive project','outline');
+  return `<a class="outline" download href="${esc(path)}">Export project</a> ${button}`;
+}
 function showWorkspaceSettings(project,settings){
   const policy={...defaultPasswordPolicy,minLength:settings.minLength??defaultPasswordPolicy.minLength,
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
@@ -743,7 +769,11 @@ function showWorkspaceSettings(project,settings){
   const fullAccess=owner();
   // The Vercel frontend can go live before the Worker that supports editable codes.
   const canRenameProject=settings.code || (fullAccess && !isDefaultProject(project));
-  modal('Project settings',`${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}">
+  const lifecycle=settings.lifecycle;
+  const archiveControls=lifecycle?`<section class="details"><h3>Project status</h3><p>${esc(lifecycle.status)}</p>
+    ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
+  if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
+  modal('Project settings',`${archiveControls}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
@@ -1218,6 +1248,14 @@ function openMenuDialog(a){
   return false;
 }
 async function click(a,trigger){
+if(a.startsWith('archive-project:') || a.startsWith('activate-project:')){
+  const [operation,project]=a.split(':');
+  const archive=operation==='archive-project';
+  modal(archive?'Archive project?':'Reactivate project?',`<form data-form="project-lifecycle" data-project="${esc(project)}" data-status="${archive?'Archive':'Active'}">
+    <b data-no-i18n>${esc(project)}</b><p>${archive?'Only project administrators can sign in after archiving. The project, its issues and its files will be permanently deleted in three months unless you reactivate it.':'Members can sign in again. Reactivating cancels scheduled deletion.'}</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${archive?'Archive project':'Reactivate project'}</button></div></form>`);
+  return;
+}
 if(a==='due-board'&&me)return showDueBoard();
 if(a==='refresh-storage'&&page==='users'&&isWorkspaceAdmin(me)){void refreshStorageSummary();return;}
 if(a.startsWith('retry-project-settings:')&&isWorkspaceAdmin(me))return workspaceSettings(a.slice('retry-project-settings:'.length));
@@ -1576,6 +1614,7 @@ try{
    const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
    clearAccount();render();
    await refresh();
+   if(workspaceDeleteAt){render();return;}
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
      if(next.startsWith('issue-')){await navigate('issues',null,true);await openIssue(Number(next.slice(6)));return;}
@@ -1656,6 +1695,11 @@ try{
    forgetIssueChoices();
    if(request===navigationRequest && form.isConnected){recordDialogDismissal();form.closest('dialog').close();}
    toast('Work areas saved');
+ }else if(mode==='project-lifecycle'){
+   const {project,status}=form.dataset;
+   await send('workspaces/'+project+'/lifecycle',{status},'PATCH');
+   if(project===workspaceCode){await refresh();render();}
+   else {await navigate('workspaces');workspaceSettings(project);}
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
    const settings={requireReporterVerification:data.has('requireReporterVerification'),deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
@@ -1806,7 +1850,7 @@ try{
 }finally{busy=false;if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;maybeShowDueAlert();}});
 async function boot(){try{await refresh();}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
 render();
-if(workspaceMissing || sessionError)return;
+if(workspaceMissing || sessionError || workspaceDeleteAt)return;
 try{
   const view=savedTrackerView();
   if(view){await restoreTrackerView(view);return;}

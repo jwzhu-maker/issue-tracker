@@ -1,3 +1,4 @@
+import {verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -19,7 +20,8 @@ if(coverageDir){
   fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
 }
 const bundle = await build({
-  stdin: {contents: workerSource + '\nexport default {fetch:'+fetchHandler+'};', resolveDir: resolve('server'), sourcefile: 'api.mjs'},
+  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\n" +
+    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? maintainProjects(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
 const outbox=[];
@@ -1098,7 +1100,7 @@ try {
   const directory=await json('GET',issueDirectory,undefined,admin);
   assert.equal(directory[0].code,'uat');
   assert.ok(directory[0].issueCount>0);
-  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205});
+  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null});
   assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});
   const lastIssuePage=await json('GET',bulkIssues+'?offset=1200',undefined,admin);
   assert.deepEqual(lastIssuePage.items.map(item=>item.number),[5,4,3,2,1]);
@@ -1232,6 +1234,8 @@ try {
   await verifyFreeWorkspaceSignup(db,owner.email);
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
+  await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
+  console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');
     const counters=await response.json();

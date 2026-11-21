@@ -5,6 +5,11 @@ const workspace = () => text('workspace').notNull().default('uat');
 export const workspaces = sqliteTable('workspaces', {
   code:text('code').primaryKey(), currentCode:text('current_code'), name:text('name').notNull(), created:integer('created').notNull()
 });
+export const workspaceLifecycle = sqliteTable('workspace_lifecycle', {
+  id:id(), workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  activityAt:integer('activity_at').notNull(), checkAt:integer('check_at').notNull(),
+  warnedAt:integer('warned_at'), deleteAt:integer('delete_at'),
+},t=>[uniqueIndex('workspace_lifecycle_workspace').on(t.workspace),index('workspace_lifecycle_due').on(t.checkAt)]);
 export const workspaceCodes = sqliteTable('workspace_codes', {
   code:text('code').primaryKey(),
   workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
