@@ -283,6 +283,18 @@ button[data-analyze]:disabled {
   opacity: 1;
 }
 
+.due-panel { margin-bottom: 18px; }
+.due-panel > .help { padding: 0 20px 14px; }
+.due-list { list-style: none; margin: 0; padding: 0; }
+.due-row { padding: 14px 20px; border-top: 1px solid var(--line); }
+.due-row b { overflow-wrap: anywhere; }
+.due-title { display: grid; gap: 4px; }
+.due-title small, .due-meta { color: var(--muted); }
+.due-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
+.due-modal .due-row { padding-inline: 0; }
+.due-modal .due-row:first-child { border-top: 0; padding-top: 0; }
+.due-modal .due-row form { margin-top: 12px; padding: 0; }
+
 .sidebar {
   overflow-y: auto;
   overscroll-behavior-y: contain;
