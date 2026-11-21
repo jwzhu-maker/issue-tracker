@@ -38,7 +38,8 @@ export function storagePanel(usage, state='ready') {
     <p data-storage-refresh-state role="status" ${feedback?'':'hidden'}>${t(feedback)}</p>
     <p data-storage-measured>${tf('Workspace attachment sizes and estimated database usage as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale())})}</p>
     <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${t(name)}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
-    <h3>Monthly hosting estimate</h3>
+    <section class="storage-forecast" aria-labelledby="forecast-title">
+    <h3 id="forecast-title">Monthly hosting estimate</h3>
     <div data-storage-period>${freePeriod ? `<p class="free-period">${t('Current Sites hosting charge: US$0 through December 31, 2026.')}</p>` : ''}</div>
     <p>Forecast at the proposed January 2027 Sites rates, holding today’s storage constant for a full month. Enter expected traffic and the credits available to this site after other sites use their share.</p>
     <div class="storage-inputs">
@@ -50,6 +51,7 @@ export function storagePanel(usage, state='ready') {
     <details><summary>Rates and assumptions</summary>
       <p>${t('25 base credits + 150 per GiB-month of database space + 3.75 per GiB-month of files + 16 per 100,000 requests. The database estimate excludes shared indexes and database overhead. The base fee is shared across projects and should be counted once for the entire site. The shared monthly allowances are 125 credits for Plus, 375 for Pro and 125 per Business seat. Enterprise terms vary. This forecast excludes subscription fees, taxes, custom domains and Vercel charges.')}</p>
       <a href="https://learn.chatgpt.com/docs/sites#pricing" target="_blank" rel="noopener noreferrer">${t('OpenAI Sites pricing')}</a></details>
+    </section>
     </section>`;
 }
 
