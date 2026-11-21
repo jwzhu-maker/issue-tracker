@@ -1201,14 +1201,22 @@ if(a==='more-reviews' && nextReview){
   reviews.push(...log.items.filter(r=>!known.has(r.id)));nextReview=log.nextBefore;render();return;
 }
 if(a==='export-stats' && canExport()){
-  modal('Export statistics',`<div class="details"><p><b data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</b></p>
-    <p>All issues in this project as of download time, grouped by current status and priority.</p>
-    ${publicSample()?'':`<p>Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.</p>
-    <label class="export-ai"><input id="export-ai" type="checkbox">Include AI comments using project statistics sent to OpenAI</label>`}
-    <label class="export-reviews"><input type="checkbox" id="include-reviews" checked>Include issue list and saved AI project reviews</label>
-    <div class="export-options"><div>${action('download-xlsx','Download Excel','primary','download')}<span>Formatted workbook with separate worksheets.</span></div>
-    <div>${action('download-csv','Download CSV','outline','download')}<span>Spreadsheet data in a single table.</span></div></div>
-    <p role="status" id="export-status"></p></div>`);return;
+  const formats=[
+    ['xlsx','Download Excel','Formatted workbook with separate worksheets.'],
+    ['csv','Download CSV','Spreadsheet data in a single table.'],
+  ];
+  modal('Export statistics',`<div class="export-body">
+    <div class="export-intro"><h3 data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</h3>
+      <p>All issues in this project as of download time, grouped by current status and priority.</p>
+      ${publicSample()?'':'<p>Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.</p>'}</div>
+    <div class="export-inclusions">
+      ${publicSample()?'':'<label><input id="export-ai" type="checkbox"><span>Include AI comments using project statistics sent to OpenAI</span></label>'}
+      <label><input type="checkbox" id="include-reviews" checked><span>Include issue list and saved AI project reviews</span></label>
+    </div>
+    <div class="export-options">${formats.map(([format,label,note])=>`<button type="button" data-action="download-${format}"
+      aria-labelledby="export-${format}-label" aria-describedby="export-${format}-note">
+      <strong id="export-${format}-label">${label}</strong><span id="export-${format}-note">${note}</span>${ic('download',18)}</button>`).join('')}</div>
+    <p role="status" id="export-status"></p></div>`,'export-modal');return;
 }
 if((a==='download-csv'||a==='download-xlsx') && canExport()){
   const feedback=document.getElementById('export-status');

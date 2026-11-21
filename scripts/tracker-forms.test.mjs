@@ -779,8 +779,8 @@ test('User management, storage and password reset render fully localized copy',a
   await action('export-stats');
   assert.equal(find('#dialog-title').textContent,'आँकड़े निर्यात करें');
   assert.match(find('dialog').textContent,/वर्तमान स्थिति और प्राथमिकता के अनुसार समूहित/);
-  assert.equal(find('[data-action="download-xlsx"]').textContent.trim(),'Excel डाउनलोड करें');
-  assert.equal(find('[data-action="download-csv"]').textContent.trim(),'CSV डाउनलोड करें');
+  assert.equal(find('#'+find('[data-action="download-xlsx"]').getAttribute('aria-labelledby')).textContent,'Excel डाउनलोड करें');
+  assert.equal(find('#'+find('[data-action="download-csv"]').getAttribute('aria-labelledby')).textContent,'CSV डाउनलोड करें');
   assert.doesNotMatch(find('dialog').textContent,/All issues in this project|Formatted summary|One row per status/);
   await action('dismiss');
 
