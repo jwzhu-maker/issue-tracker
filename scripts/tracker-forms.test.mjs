@@ -764,6 +764,8 @@ test('User management, storage and password reset render fully localized copy',a
   assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
     ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
+  assert.deepEqual([...document.querySelectorAll('.member-list tbody tr:first-child [data-label]')].map(cell=>cell.dataset.label),
+    ['भूमिका','असाइनमेंट भूमिकाएँ','पहुँच']);
   assert.match(find('.member-list').textContent,/प्रोजेक्ट व्यवस्थापक/);
   assert.match(find('.member-list').textContent,/साइट स्वामी/);
   assert.match(find('.member-list').textContent,/रिपोर्टर/);

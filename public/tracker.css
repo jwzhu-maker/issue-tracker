@@ -85,7 +85,7 @@
 .break-legend button.graph-active span { text-decoration: underline; }
 @media(max-width:760px) { .metric-count strong { font-size: 27px; } }
 
-.member-list { margin-bottom: 18px; }
+.member-list { margin-bottom: 18px; container: roster / inline-size; }
 
 .owner-workspace,.cleanup-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 22px;border-top:1px solid var(--line)}
 .owner-workspace h3{font-size:15px;margin:0 0 3px}.owner-workspace small,.cleanup-row small{display:block;color:var(--muted)}
@@ -141,6 +141,56 @@ dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:non
 .review-log > button { margin: 16px 24px; }
 .export-reviews { display: flex; gap: 8px; align-items: center; }
 .export-reviews input { width: auto; }
+
+@media (max-width: 1024px) {
+  .page-heading:has(+ .member-list), .page-heading:has(+ .member-list) .actions { flex-wrap: wrap; }
+}
+
+@container roster (max-width: 760px) {
+  .member-list table, .member-list tbody { display: block; }
+  .member-list table { white-space: normal; }
+  .member-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .member-list tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+    border-top: 1px solid var(--line);
+  }
+  .member-list td, .member-list td:first-child {
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .member-list td.member-name { font-size: 16px; font-weight: 650; }
+  .member-list .member-email { margin: 2px 0 6px; color: var(--muted); }
+  .member-list td[data-label] {
+    display: grid;
+    grid-template-columns: min(38%, 8rem) minmax(0, 1fr);
+    gap: 12px;
+    margin-top: 6px;
+  }
+  .member-list td[data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    color: var(--muted);
+  }
+  .member-list .member-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .member-list .member-actions:has(button) { margin-top: 12px; }
+  .member-actions button {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 
 @media (max-width: 760px) {
   .issue-table th:first-child,
