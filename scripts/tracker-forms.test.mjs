@@ -1790,7 +1790,7 @@ test('the owner updates workspace limits and confirms the named attachment befor
   await action('settings-mobile');
   find('[name="storageMiB"]').value='512';find('[name="videoMiB"]').value='30';
   await submit();
-  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{deadline:null,requireReporterVerification:true,storageMiB:512,videoMiB:30,
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{name:'Mobile QA',deadline:null,requireReporterVerification:true,storageMiB:512,videoMiB:30,
     minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false});
   await action('cleanup-mobile');await action('remove-file-'+file.id);
   assert.match(find('dialog form').textContent,/clip <2>.mp4/);
