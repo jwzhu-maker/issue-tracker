@@ -97,7 +97,7 @@ const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
 const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
 let dueAlertPending=false;
-let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
+let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
@@ -1032,17 +1032,71 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
   const visibleEvidence=form.querySelector('[data-evidence]')?.hidden===false && attachmentCount>0;
   form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence;
 }
-async function openIssue(id,{keepOpen=false}={}){
-  const epoch=accountEpoch, request=++issueRequest, revision=modalRevision;
-  const selected=me?await api('issues/'+id):issues.find(i=>i.id===id);
-  if(epoch!==accountEpoch||request!==issueRequest||revision!==modalRevision)return;
-  if(!selected)throw Error('Issue unavailable.');
-  showIssueDetail(normalizeIssue(selected),keepOpen);
+const issueDialogTitle=id=>esc(code(id))+' · '+esc(displayWorkspaceName());
+function issueSummary(i){
+  return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
+    <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
+    <p class="body-copy">${esc(issueText(i,'description'))}</p>
+    <div class="properties">
+      <div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div>
+      <div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div>
+      <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
+      ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}
+      <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
+    </div>`;
+}
+function openIssue(id){
+  const summary=issues.find(i=>i.id===id);
+  if(!me){
+    if(!summary)throw Error('Issue unavailable.');
+    showIssueDetail(summary);
+    return;
+  }
+  detail=null;
+  modal(issueDialogTitle(id),`<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`);
+  void loadIssueDetail(id,currentDialog());
+}
+async function loadIssueDetail(id,isCurrent){
+  let fresh;
+  try{
+    fresh=await api('issues/'+id,{isCurrent});
+  }catch(error){
+    if(isCurrent()){
+      const notice=root.querySelector('#modal [role="status"]');
+      notice.innerHTML=esc(t(error.message))+' '+action('issue-'+id,'Retry','text-btn');
+      translateTree(notice);
+    }
+    return;
+  }
+  if(!isCurrent())return;
+  const issue=normalizeIssue(fresh), body=root.querySelector('#modal .details');
+  body.innerHTML=issueDetailContents(issue);
+  translateTree(body);
+  bindIssueDetail(issue);
 }
 function showIssueDetail(i,keepOpen=false){
+  modal(issueDialogTitle(i.id),`<div class="details">${issueDetailContents(i)}</div>`,'',keepOpen);
+  bindIssueDetail(i);
+}
+function issueDetailContents(i){
+  return `${issueSummary(i)}
+    ${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}
+    ${me&&!i.awaitingVersion?`<div class="actions issue-actions">
+      ${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}
+      ${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
+    </div>`:''}
+    <h4 id="activity-history-title">Activity history</h4>
+    ${i.historyPending||i.historyFailed?'<p class="help" role="status" data-history-pending>'+historyLoadNotice(i)+'</p>':''}
+    <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>
+    ${me?(i.awaitingVersion?'':statusForm(i.status)):'<p class="help">This issue is part of the sample workspace.</p>'}`;
+}
+function bindIssueDetail(i){
   detail=i;
-modal(esc(code(i.id))+' · '+esc(displayWorkspaceName()),`<div class="details"><h3 data-no-i18n>${esc(issueText(i,'title'))}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div><p class="body-copy">${esc(issueText(i,'description'))}</p><div class="properties"><div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div><div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div><div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}<div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me&&!i.awaitingVersion?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4>${i.historyPending||i.historyFailed?'<p class="help" role="status" data-history-pending>'+historyLoadNotice(i)+'</p>':''}<div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?(i.awaitingVersion?'':statusForm(i.status)):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
-if(me&&!i.awaitingVersion){const form=document.querySelector('form[data-form="update"]');enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));}}
+  if(me&&!i.awaitingVersion){
+    const form=root.querySelector('#modal form[data-form="update"]');
+    enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
+  }
+}
 async function reconcileIssueDetail(display,epoch,hasSummary){
   let fresh;
   try{fresh=normalizeIssue(await api('issues/'+display.id));}
@@ -1578,7 +1632,7 @@ try{
    await refresh();
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
-     if(next.startsWith('issue-')){await navigate('issues',null,true);await openIssue(Number(next.slice(6)));return;}
+     if(next.startsWith('issue-')){await navigate('issues',null,true);openIssue(Number(next.slice(6)));return;}
      await navigate(next==='new'?'overview':next,null,true);
      if(next==='new')await newIssue();else toast('Signed in');
    }finally{
@@ -1759,7 +1813,7 @@ try{
  }
  else if(mode==='delete-issue'){
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
-   await applyIssueChange(updated);render();await openIssue(id);toast('Issue deleted and closed');
+   await applyIssueChange(updated);render();openIssue(id);toast('Issue deleted and closed');
  }
  else if(mode==='cancel-invitation'){
    await api(rosterPath('/'+form.dataset.id+'/invitation'),{method:'DELETE'});
@@ -1814,7 +1868,7 @@ try{
   if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-reporter')){
     modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${err}<button class="primary">Verify email</button></form>`);
   }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
-    if(me){await navigate('issues',null,true);await openIssue(Number(linked));}
+    if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
   }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
 }finally{
