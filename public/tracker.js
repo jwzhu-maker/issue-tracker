@@ -390,9 +390,15 @@ function usersView(){
   const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
   return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
-  <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Assignment roles</th><th>Access</th><th>Actions</th></tr></thead>
-  <tbody>${members.map(u=>`<tr><td data-no-i18n>${esc(u.name)}</td><td data-no-i18n>${esc(u.email)}</td><td>${esc(roleLabel(u.role,rosterCode()))}</td><td data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
-    <td>${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td><td>
+  <table role="table"><thead role="rowgroup"><tr role="row">
+    ${['Name','Email','Role','Assignment roles','Access','Actions'].map(label=>`<th scope="col" role="columnheader">${label}</th>`).join('')}
+  </tr></thead><tbody role="rowgroup">${members.map(u=>`<tr role="row">
+    <td role="cell" class="member-name" data-no-i18n>${esc(u.name)}</td>
+    <td role="cell" class="member-email" data-no-i18n>${esc(u.email)}</td>
+    <td role="cell" data-label="${esc(t('Role'))}">${esc(roleLabel(u.role,rosterCode()))}</td>
+    <td role="cell" data-label="${esc(t('Assignment roles'))}" data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
+    <td role="cell" data-label="${esc(t('Access'))}">${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td>
+    <td role="cell" class="member-actions">
     ${u.awaitingVerification?action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
