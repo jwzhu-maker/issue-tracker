@@ -671,12 +671,66 @@ test('the built-in UAT workspace and Site management controls use the selected l
     ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','सदस्य प्रबंधित करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
 });
 
+async function travel(window,move){
+  const popped=new Promise(resolve=>window.addEventListener('popstate',resolve,{once:true}));
+  await move();await popped;await settle();
+}
+
+test('browser Back and Forward replay sidebar pages and dialogs in order',async t=>{
+  const owner={...tester,role:'admin',workspace:'uat'};
+  const {action,find,window}=await app(t,'/',owner,route=>{
+    if(route==='project-reviews')return {items:[],nextBefore:null};
+    if(route==='workspaces/uat/settings')return {name:'UAT workspace',usedBytes:0};
+  });
+  const pages=['overview','issues','mine','reviews','users','api','workspaces'];
+  for(const target of pages)await action('nav-'+target);
+  await action('nav-workspaces');
+  const {history}=window;
+  assert.equal(history.length,pages.length);
+  for(const target of pages.slice(0,-1).reverse()){
+    await travel(window,()=>history.back());
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-'+target);
+  }
+  for(const target of pages.slice(1)){
+    await travel(window,()=>history.forward());
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-'+target);
+  }
+  for(const [key,title] of [['workspace-settings','Project settings'],['settings','Settings'],
+      ['account-security','Account security'],['switch-workspace','Open workspace']]){
+    await action(key);
+    assert.equal(find('dialog h2').textContent,title);
+    await travel(window,()=>history.back());
+    assert.equal(find('dialog').open,false);
+    assert.equal(find('h1').textContent,'Site management');
+    await travel(window,()=>history.forward());
+    assert.equal(find('dialog h2').textContent,title);
+    await action('dismiss');
+    assert.equal(find('dialog').open,false);
+    assert.equal(history.state.trackerView.dialog,null);
+  }
+});
+
+for(const user of [tester,null]){
+  test(`a ${user?'reporter':'guest'} can branch from a previous sidebar visit`,async t=>{
+    const {action,find,window}=await app(t,user?'/?workspace=mobile':'/',user);
+    await action('nav-issues');await action('nav-api');
+    await travel(window,()=>window.history.back());
+    assert.equal(find('h1').textContent,'All issues');
+    await action('nav-overview');
+    assert.equal(window.history.length,3);
+    await travel(window,()=>window.history.back());
+    assert.equal(find('h1').textContent,'All issues');
+    await travel(window,()=>window.history.forward());
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-overview');
+  });
+}
+
 test('the owner manages the selected workspace and can return to the directory',async t=>{
   const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
   const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
     {id:7,name:'Mobile tester',role:'reporter',pending:1,email:'tester@example.invalid'}];
   const base='workspaces/mobile/members';
-  const {action,find,calls}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
+  const {action,find,calls,window}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'mobile',name:'Mobile app',issueCount:0}];
     if(route===base && method==='GET')return mobileMembers;
     if(route==='workspaces/mobile/settings')return {minLength:16};
@@ -689,7 +743,12 @@ test('the owner manages the selected workspace and can return to the directory',
     if(route==='workspaces/uat/settings')return {minLength:8};
   });
   await action('nav-workspaces');
+  const directoryLength=window.history.length;
   await action('members-mobile');
+  assert.equal(window.history.length,directoryLength+1);
+  assert.equal(find('main [data-action="back-to-site-management"]').textContent,'Back to Site management');
+  assert.equal(find('.crumb .crumb-parent').textContent,'Site management');
+  assert.equal(find('.crumb [aria-current="page"]').textContent,'Manage members');
   assert.match(find('.page-heading p').textContent,/Mobile app/);
   assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
   assert.match(find('tbody tr').textContent,/project-admin/);
@@ -701,7 +760,15 @@ test('the owner manages the selected workspace and can return to the directory',
   await action('add-member');
   assert.equal(find('dialog [name=password]').minLength,16);
   await action('dismiss');
-  await action('nav-workspaces');
+  assert.equal(window.history.length,directoryLength+1,'editing a roster reuses its history entry');
+  await travel(window,()=>window.history.back());
+  assert.equal(find('h1').textContent,'Site management');
+  await travel(window,()=>window.history.forward());
+  assert.match(find('.page-heading p').textContent,/Mobile app/);
+  await travel(window,()=>find('.crumb .crumb-parent').click());
+  assert.equal(find('h1').textContent,'Site management');
+  assert.equal(find('.crumb [aria-current="page"]').textContent,'Site management');
+  assert.equal(find('.crumb .crumb-parent'),null);
   await action('members-uat');
   assert.match(find('tbody').textContent,/Site owner/);
   assert.doesNotMatch(find('tbody').textContent,/Mobile tester/);
@@ -786,6 +853,8 @@ test('User management, storage and password reset render fully localized copy',a
   assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
     ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
+  assert.deepEqual([...document.querySelectorAll('.member-list tbody tr:first-child [data-label]')].map(cell=>cell.dataset.label),
+    ['भूमिका','असाइनमेंट भूमिकाएँ','पहुँच']);
   assert.match(find('.member-list').textContent,/प्रोजेक्ट व्यवस्थापक/);
   assert.match(find('.member-list').textContent,/साइट स्वामी/);
   assert.match(find('.member-list').textContent,/रिपोर्टर/);
@@ -801,8 +870,8 @@ test('User management, storage and password reset render fully localized copy',a
   await action('export-stats');
   assert.equal(find('#dialog-title').textContent,'आँकड़े निर्यात करें');
   assert.match(find('dialog').textContent,/वर्तमान स्थिति और प्राथमिकता के अनुसार समूहित/);
-  assert.equal(find('[data-action="download-xlsx"]').textContent.trim(),'Excel डाउनलोड करें');
-  assert.equal(find('[data-action="download-csv"]').textContent.trim(),'CSV डाउनलोड करें');
+  assert.equal(find('#'+find('[data-action="download-xlsx"]').getAttribute('aria-labelledby')).textContent,'Excel डाउनलोड करें');
+  assert.equal(find('#'+find('[data-action="download-csv"]').getAttribute('aria-labelledby')).textContent,'CSV डाउनलोड करें');
   assert.doesNotMatch(find('dialog').textContent,/All issues in this project|Formatted summary|One row per status/);
   await action('dismiss');
 
