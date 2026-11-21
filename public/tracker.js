@@ -741,10 +741,13 @@ function showWorkspaceSettings(project,settings){
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
     requireNumber:Boolean(settings.requireNumber),requireSymbol:Boolean(settings.requireSymbol)};
   const fullAccess=owner();
+  // The Vercel frontend can go live before the Worker that supports editable codes.
+  const canRenameProject=settings.code || (fullAccess && !isDefaultProject(project));
   modal('Project settings',`${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}">
-    ${inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`)}
-    ${workspaceCodeInput(settings.code??project)}
-    <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>
+    ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
+    ${settings.code?`${workspaceCodeInput(settings.code)}
+      <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
+      `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
     ${fullAccess?`<p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
@@ -1659,8 +1662,8 @@ try{
      videoMiB:b.videoMiB===undefined?undefined:Number(b.videoMiB),minLength:Number(b.minLength),
      requireUpper:data.has('requireUpper'),requireLower:data.has('requireLower'),
      requireNumber:data.has('requireNumber'),requireSymbol:data.has('requireSymbol')};
-   if(b.name!==form.elements.namedItem('name').defaultValue)settings.name=b.name;
-   if(b.code!==form.elements.code.defaultValue)settings.code=b.code;
+   if(b.name!==undefined && (!form.elements.code || b.name!==form.elements.namedItem('name').defaultValue))settings.name=b.name;
+   if(b.code!==undefined && b.code!==form.elements.code.defaultValue)settings.code=b.code;
    const saved=await send('workspaces/'+project+'/settings',settings,'PATCH');
    if(project===workspaceCode){
      workspaceName=saved.name??workspaceName;
