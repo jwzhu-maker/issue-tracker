@@ -708,8 +708,27 @@ async function handle(req,env) {
       return json({ok:true});
     }
   }
+  const projectIssues=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/issues$/);
+  if(projectIssues&&method==='GET'){
+    if(!isSiteOwner(user)) fail(403,'Site owner access required.');
+    const [,project]=projectIssues;
+    if(project!==defaultWorkspace&&!await sql('SELECT 1 FROM workspaces WHERE code=?',project).first())
+      fail(404,'Project not found.');
+    const offset=Number(url.searchParams.get('offset')??0), pageSize=20;
+    if(!Number.isSafeInteger(offset)||offset<0) fail(400,'Invalid issue list offset.');
+    const {results}=await sql(`SELECT ${publicNumber} AS number,i.title,${issueStatus} AS status
+      FROM issues i WHERE i.workspace=? ORDER BY number DESC LIMIT ? OFFSET ?`,project,pageSize+1,offset).all();
+    return json({items:results.slice(0,pageSize),hasMore:results.length>pageSize});
+  }
   if(p==='/api/workspaces'){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
+    if(method==='GET'&&url.searchParams.get('includeIssueCounts')==='1'){
+      return json((await sql(`WITH directory(code,name,sortOrder) AS (
+        SELECT ?, 'UAT workspace', 0 UNION ALL SELECT code,name,1 FROM workspaces
+      )
+      SELECT code,name,(SELECT COUNT(*) FROM issues WHERE workspace=directory.code) AS issueCount
+      FROM directory ORDER BY sortOrder,name`,defaultWorkspace).all()).results);
+    }
     if(method==='GET') return json((await sql('SELECT code,name FROM workspaces ORDER BY name').all()).results);
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=field(b.name,'workspace name',80);

@@ -1048,6 +1048,18 @@ try {
   await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1205)
     INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
+  const issueDirectory='workspaces?includeIssueCounts=1', bulkIssues='workspaces/bulk/issues';
+  const directory=await json('GET',issueDirectory,undefined,admin);
+  assert.equal(directory[0].code,'uat');
+  assert.ok(directory[0].issueCount>0);
+  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205});
+  assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});
+  const lastIssuePage=await json('GET',bulkIssues+'?offset=1200',undefined,admin);
+  assert.deepEqual(lastIssuePage.items.map(item=>item.number),[5,4,3,2,1]);
+  assert.equal(lastIssuePage.hasMore,false);
+  await json('GET',issueDirectory,undefined,bulk.access_token,403);
+  await json('GET',bulkIssues,undefined,bulk.access_token,403);
+  await json('GET','workspaces/missing/issues',undefined,admin,404);
   const pages=[];
   for(let cursor=null;;){
     const page=await json('GET','issues'+(cursor===null?'':'?before='+cursor),undefined,bulk.access_token);
