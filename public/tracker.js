@@ -83,7 +83,7 @@ const rosterCode=()=>rosterProject?.code??workspaceCode;
 const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
-const refreshRoster=()=>navigate('users',rosterProject);
+const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
@@ -110,7 +110,8 @@ async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
-  accountEpoch++;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
+  if(window.history.state?.trackerView && (me || !savedTrackerView()))window.history.replaceState({...window.history.state,trackerView:null},'');
+  accountEpoch++;navigationRequest++;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
@@ -265,9 +266,12 @@ function render(){
     return;
   }
   const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
+  const breadcrumb=rosterProject
+    ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
+    : `<strong aria-current="page">${name}</strong>`;
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Testing workspace':workspaceCode==='uat'?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&workspaceCode!=='uat'?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}<strong>${name}</strong></div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='reviews'?reviewsView():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
+root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='reviews'?reviewsView():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');}
 function openReview(review, message) {
   reviews=[review,...reviews.filter(r=>r.id!==review.id)].sort((a,b)=>b.id-a.id);
@@ -383,7 +387,8 @@ function usersView(){
   const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
   const managesRoles = rosterCode() === 'uat' ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
-  return `<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?action('nav-workspaces','Workspaces','outline'):action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
+  const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
+  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Assignment roles</th><th>Access</th><th>Actions</th></tr></thead>
   <tbody>${members.map(u=>`<tr><td data-no-i18n>${esc(u.name)}</td><td data-no-i18n>${esc(u.email)}</td><td>${esc(roleLabel(u.role,rosterCode()))}</td><td data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
@@ -672,7 +677,7 @@ function adminAccountForm(operation,id){
 }
 async function startWorkspaceCreation() {
   if(!owner()){destination='create-workspace';auth('admin');return;}
-  await navigate('workspaces');createWorkspaceForm();
+  await navigate('workspaces',null,true);createWorkspaceForm();
 }
 function workspaceCodeInput(code='') {
   return inp('Workspace code','code','text',`maxlength="32" pattern="[a-z][a-z0-9]*(-[a-z0-9]+)*" value="${esc(code)}" placeholder="orchard-store"`);
@@ -927,7 +932,45 @@ function historyLoadNotice(i){
     ? esc(t('Could not load the latest issue history.'))+' '+action('issue-'+i.id,'Reload issue','text-btn')
     : esc(t('Loading latest issue history…'));
 }
-async function navigate(target,project=null){
+const menuDialogs=new Set(['workspace-settings','settings','account-security','switch-workspace']);
+function savedTrackerView(){
+  const view=window.history.state?.trackerView;
+  if(!view)return null;
+  // Older entries were written only for the site owner and the member roster.
+  if(view.ownerId!==undefined)return owner() && view.ownerId===me.id ? view : null;
+  return view.workspace===workspaceCode && view.accountId===(me?.id??null) ? view : null;
+}
+function trackerView(target,project,dialog=null){
+  return {workspace:workspaceCode,accountId:me?.id??null,target,
+    project:project?{code:project.code,name:project.name}:null,dialog};
+}
+function visiblePage(dialog=null){
+  return trackerView(rosterProject?'users':page,rosterProject,dialog);
+}
+function recordNavigation(view){
+  const history=window.history;
+  let previous=savedTrackerView();
+  if(!previous){
+    previous=visiblePage();
+    history.replaceState({...history.state,trackerView:previous},'');
+  }
+  if(previous.target===view.target && previous.project?.code===view.project?.code &&
+      (previous.dialog??null)===view.dialog)return;
+  if(view.project && previous.target==='workspaces' && !previous.dialog)view.fromDirectory=true;
+  history.pushState({...history.state,trackerView:view},'');
+}
+function recordDialogDismissal(){
+  if(savedTrackerView()?.dialog)recordNavigation(visiblePage());
+}
+async function restoreTrackerView(view){
+  const loaded=await navigate(view.target,view.project,true);
+  if(loaded && menuDialogs.has(view.dialog))openMenuDialog(view.dialog);
+}
+window.addEventListener('popstate',()=>{
+  const view=savedTrackerView()||trackerView('overview',null);
+  restoreTrackerView(view).catch(error=>toast(error.message));
+});
+async function navigate(target,project=null,restoringHistory=false){
   const epoch=accountEpoch, request=++navigationRequest;
   const isCurrent=()=>epoch===accountEpoch&&request===navigationRequest;
   // The initial /admin route can still be loading when the owner navigates.
@@ -969,6 +1012,7 @@ async function navigate(target,project=null){
     if(isCurrent())throw error;
     return;
   }
+  if(!restoringHistory)recordNavigation(trackerView(target,project));
   rosterProject=project;
   page=project?'workspaces':target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;
   if(page!=='users'){
@@ -977,6 +1021,7 @@ async function navigate(target,project=null){
   render();
   if(page==='users')void refreshStorageSummary();
   window.scrollTo(0,0);
+  return true;
 }
 function updateStorageSummary(){
   const host=root.querySelector('[data-user-storage]');
@@ -1007,6 +1052,26 @@ async function refreshStorageSummary(){
   }
   updateStorageSummary();
 }
+function openMenuDialog(a){
+  if(a==='workspace-settings' && isWorkspaceAdmin(me)){workspaceSettings(workspaceCode);return true;}
+  if(a==='switch-workspace'){modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);return true;}
+  if(a==='settings'&&me){
+    const browser=languages.find(([code])=>code===browserLocale())?.[1]||'English';
+    modal('Settings',`<form data-form="settings"><p class="form-intro"><b>Language preference</b><br>Choose the language used for this issue tracker.</p>
+      <label>Display language<select name="locale"><option value="auto" ${me.locale?'':'selected'}>Browser default</option>${languages.map(([code,name])=>`<option value="${code}" ${me.locale===code?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
+      <p class="help">Use browser language: ${esc(browser)}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);return true;
+  }
+  if(a==='account-security'&&me){
+    modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>
+      ${inp('Current password','currentPassword','password','maxlength="256" autocomplete="current-password"')}
+      ${inp('New password','password','password',newPasswordAttrs())}
+      <p class="password-help">${passwordHelp(passwordPolicy)}</p>
+      <p class="help">Changing your password signs out all browsers and API clients for this workspace account.</p>
+      ${err}<button class="primary">Change password</button></form>
+      <div class="details">${action('confirm-logout-all','Sign out everywhere','outline')}</div>`);return true;
+  }
+  return false;
+}
 async function click(a,trigger){
 if(a==='refresh-storage'&&page==='users'&&isWorkspaceAdmin(me)){void refreshStorageSummary();return;}
 if(a.startsWith('retry-project-settings:')&&isWorkspaceAdmin(me))return workspaceSettings(a.slice('retry-project-settings:'.length));
@@ -1029,13 +1094,23 @@ if(a==='toggle-password'){
   input.focus();
   return;
 }
+if(a==='back-to-site-management'){
+  if(savedTrackerView()?.fromDirectory && window.history.length>1){window.history.back();return;}
+  return navigate('workspaces');
+}
 if(a.startsWith('nav-'))return navigate(a.slice(4));
 if(a.startsWith('filter-')){await navigate('issues');filter=states[Number(a.slice(7))];render();return;}
 if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved'){await navigate('issues');filter='Resolved';render();return;}
 if(a==='more-issues'){visibleRows+=50;updateResults();return;}
 if(a.startsWith('issue-'))return openIssue(Number(a.slice(6)));
-if(a==='workspace-settings'&&isWorkspaceAdmin(me))return workspaceSettings(workspaceCode);
+if(menuDialogs.has(a)){
+  if(openMenuDialog(a) && trigger?.closest('.sidebar')){
+    navigationRequest++;
+    recordNavigation(visiblePage(a));
+  }
+  return;
+}
 if(a==='create-workspace'&&owner())return createWorkspaceForm();
 if(owner() && a.startsWith('settings-'))return workspaceSettings(a.slice(9));
 if(owner() && a==='files-page-prev')return showCleanup(cleanup.project,Math.max(0,cleanup.offset-20));
@@ -1075,7 +1150,7 @@ if(a.startsWith('revoke-token-')&&me){
 }
 if(a==='free-signup')return freeWorkspaceForm(false,document.querySelector('dialog [name=code]')?.value);
 if(a==='enter-verification')return freeWorkspaceForm(true,document.querySelector('dialog [name=code]').value);
-if(a==='switch-workspace')return modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);
+
 if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
   if(!member) throw Error('Refresh User management and choose a reporter.');
@@ -1122,28 +1197,13 @@ if(a.startsWith('reject-')){
   modal('Reject request',`<form data-form="reject" data-id="${u.id}"><p>Reject the request from <b data-no-i18n>${esc(u.name)}</b> (${esc(u.email)})? The request is deleted, so this name and email can be used again.</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reject request</button></div></form>`);
   return;
 }
-if(a.startsWith('approve-')){await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster();toast('Reporter approved');return;}
+if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
-if(a==='dismiss'){modalRevision++;document.querySelector('dialog').close();destination=null;return;}
+if(a==='dismiss'){recordDialogDismissal();modalRevision++;document.querySelector('dialog').close();destination=null;return;}
 if(a==='menu'){document.querySelector('.sidebar').classList.toggle('shown');return;}
 if(a==='new')return newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
-if(a==='settings'&&me){
-  const browser=languages.find(([code])=>code===browserLocale())?.[1]||'English';
-  modal('Settings',`<form data-form="settings"><p class="form-intro"><b>Language preference</b><br>Choose the language used for this issue tracker.</p>
-    <label>Display language<select name="locale"><option value="auto" ${me.locale?'':'selected'}>Browser default</option>${languages.map(([code,name])=>`<option value="${code}" ${me.locale===code?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
-    <p class="help">Use browser language: ${esc(browser)}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);return;
-}
-if(a==='account-security'&&me){
-  modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>
-    ${inp('Current password','currentPassword','password','maxlength="256" autocomplete="current-password"')}
-    ${inp('New password','password','password',newPasswordAttrs())}
-    <p class="password-help">${passwordHelp(passwordPolicy)}</p>
-    <p class="help">Changing your password signs out all browsers and API clients for this workspace account.</p>
-    ${err}<button class="primary">Change password</button></form>
-    <div class="details">${action('confirm-logout-all','Sign out everywhere','outline')}</div>`);return;
-}
 if(a==='confirm-logout-all'&&me){
   modal('Sign out everywhere',`<form data-form="logout-all"><p>Revoke all browser sessions and API tokens for ${esc(me.email)} in ${esc(displayWorkspaceName())}?</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Sign out everywhere</button></div></form>`);return;
@@ -1269,6 +1329,9 @@ function hideGraphTooltip(wrap) {
 // Start loading the report form's choices as soon as the pointer or focus reaches a Report issue button.
 for(const type of ['pointerover','focusin'])root.addEventListener(type,e=>{if(e.target.closest?.('[data-action="new"]'))prefetchIssueChoices();});
 root.addEventListener('click',async e=>{const btn=e.target.closest('[data-action]');if(!btn||busy)return;busy=true;try{await click(btn.dataset.action,btn);}catch(error){toast(error.message);}finally{busy=false;}});
+root.addEventListener('cancel',event=>{
+  if(event.target.matches('dialog'))recordDialogDismissal();
+},true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
   if(zone){showActivityTooltip(zone,event.clientX,event.clientY);return;}
@@ -1311,6 +1374,7 @@ root.addEventListener('change', e => {
 });
 root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);updateActivityPanel();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
+const request=navigationRequest;
 try{
  if(mode==='verify-reporter'){
    await send('reporter-verification',{invitation:new URLSearchParams(location.hash.slice(1)).get('verify-reporter')});
@@ -1351,8 +1415,8 @@ try{
    clearAccount();render();
    await refresh();
    if(next==='create-workspace'){await startWorkspaceCreation();return;}
-   if(next.startsWith('issue-')){await navigate('issues');await openIssue(Number(next.slice(6)));return;}
-   await navigate(next==='new'?'overview':next);
+   if(next.startsWith('issue-')){await navigate('issues',null,true);await openIssue(Number(next.slice(6)));return;}
+   await navigate(next==='new'?'overview':next,null,true);
    if(next==='new')await newIssue();else toast('Signed in');
  }else if(mode==='comment'||mode==='triage'){
    const previous=detail, epoch=accountEpoch, {id,version}=previous;
@@ -1385,7 +1449,9 @@ try{
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
    const response=await send('account/settings',{locale:preference},'PATCH');
-   me=response.user;setLocale(me.locale);render();toast('Settings saved');
+   me=response.user;setLocale(me.locale);
+   if(request===navigationRequest && form.isConnected){recordDialogDismissal();render();}
+   toast('Settings saved');
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth();
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
@@ -1421,7 +1487,7 @@ try{
      projectType:b.typePreset||b.customType,workAreas,revision:Number(form.dataset.revision),
    },'PATCH');
    forgetIssueChoices();
-   document.querySelector('dialog').close();
+   if(request===navigationRequest && form.isConnected){recordDialogDismissal();form.closest('dialog').close();}
    toast('Work areas saved');
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
@@ -1435,7 +1501,10 @@ try{
      passwordPolicy={minLength:settings.minLength,requireUpper:settings.requireUpper,requireLower:settings.requireLower,
        requireNumber:settings.requireNumber,requireSymbol:settings.requireSymbol};
    }
-   if(owner())await navigate('workspaces');else document.querySelector('dialog').close();
+   if(request===navigationRequest && form.isConnected){
+     if(owner())await navigate('workspaces');
+     else {recordDialogDismissal();form.closest('dialog').close();}
+   }
    toast('Workspace settings saved');
  }else if(mode==='remove-file'){
    const project=form.dataset.project;
@@ -1485,7 +1554,7 @@ try{
  }
  else if(mode==='demote'){
    await send(rosterPath('/'+form.dataset.id),{role:'reporter'},'PATCH');
-   await refreshRoster();toast('Administrator returned to reporter');
+   await refreshRoster(request);toast('Administrator returned to reporter');
  }
  else if(mode==='delete-issue'){
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
@@ -1493,26 +1562,26 @@ try{
  }
  else if(mode==='cancel-invitation'){
    await api(rosterPath('/'+form.dataset.id+'/invitation'),{method:'DELETE'});
-   await refreshRoster();
+   await refreshRoster(request);
  }
  else if(mode==='reject'){
    await api(rosterPath('/'+form.dataset.id),{method:'DELETE'});
-   await refreshRoster();toast('Request rejected');
+   await refreshRoster(request);toast('Request rejected');
  }
  else if(mode==='promote'){
    await send(rosterPath('/'+form.dataset.id+'/promote'),{});
-   await refreshRoster();toast('Reporter promoted to project-admin');
+   await refreshRoster(request);toast('Reporter promoted to project-admin');
  }
  else if(mode==='member-password'){
    await send(rosterPath('/'+form.dataset.id),{password:b.password},'PATCH');
-   await refreshRoster();toast('Password reset. The user must sign in again.');
+   await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster();toast(reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);toast(reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
-   forgetIssueChoices();await refreshRoster();toast('Account access updated');
+   forgetIssueChoices();await refreshRoster(request);toast('Account access updated');
  }
- else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster();toast('Account access updated');}
+ else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Account access updated');}
 }catch(error){
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
@@ -1527,11 +1596,13 @@ try{
 async function boot(){try{await refresh();}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
 render();
 if(workspaceMissing || sessionError)return;
+const view=savedTrackerView();
+if(view){await restoreTrackerView(view);return;}
 const route=projectRoute?'/'+projectRoute[2]:location.pathname;const linked=new URLSearchParams(location.search).get('issue');
 if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-reporter')){
   modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${err}<button class="primary">Verify email</button></form>`);
 }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
-  if(me){await navigate('issues');await openIssue(Number(linked));}
+  if(me){await navigate('issues',null,true);await openIssue(Number(linked));}
   else{destination='issue-'+linked;auth();}
-}else if(route==='/admin'&&workspaceCode==='uat'&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users');}else if(route==='/login'||(!me&&workspaceCode!=='uat')){auth();}}
+}else if(route==='/admin'&&workspaceCode==='uat'&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(route==='/login'||(!me&&workspaceCode!=='uat')){auth();}}
 boot().catch(e=>toast(e.message));
