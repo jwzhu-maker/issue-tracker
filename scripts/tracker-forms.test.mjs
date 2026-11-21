@@ -55,7 +55,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
-    const defaults={session:{user,workspace:{name:user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
+    const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
     const value=await onRequest(route,method,options.body,url) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -2293,4 +2293,31 @@ test('saving a due issue keeps another open editor’s comment and attachments',
   assert.equal(pending.closest('details').open,true);
   assert.equal(pending.elements.comment.value,'Retest notes');
   assert.equal(new FormData(pending).get('files').name,'retest.mp4');
+});
+
+test('a project admin can choose a suggested code and keep working in the renamed project',async t=>{
+  const admin={...tester,role:'admin'};
+  const {find,action,submit,window,calls}=await app(t,'/projects/mobile/admin',admin,(route,method,body)=>{
+    if(route!=='workspaces/mobile/settings')return;
+    if(method==='GET')return {code:'mobile',name:'Mobile',minLength:10};
+    const {code,name}=JSON.parse(body);
+    if(code==='sales')return {error:'This workspace code is already in use.',httpStatus:409,suggestions:['sales-1','sales-2','sales-3']};
+    return {ok:true,code,name};
+  });
+  await action('workspace-settings');
+  find('[name=name]').value='Sales QA';
+  find('[name=code]').value='sales';
+  await submit();
+  const suggestions=[...find('.form-error').querySelectorAll('button')];
+  assert.deepEqual(suggestions.map(button=>button.textContent),['sales-1','sales-2','sales-3']);
+  suggestions[1].click();
+  assert.equal(find('[name=code]').value,'sales-2');
+  assert.equal(find('[name=name]').value,'Sales QA');
+  await submit();
+  assert.equal(window.location.pathname,'/projects/sales-2/admin');
+  assert.equal(find('.space b').textContent,'Sales QA');
+  assert.equal(find('[data-action="nav-workspaces"]'),null);
+  await action('nav-issues');
+  assert.match(find('main').textContent,/SALES-2-001/);
+  assert.equal(JSON.parse(calls.filter(c=>c.method==='PATCH').at(-1).body).code,'sales-2');
 });
