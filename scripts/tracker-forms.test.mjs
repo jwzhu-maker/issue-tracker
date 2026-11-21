@@ -653,7 +653,7 @@ test('the built-in UAT workspace and Site management controls use the selected l
   t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
   const ownerUser={...tester,workspace:'uat',role:'admin'};
   const {action,find,document}=await app(t,'/?workspace=uat',ownerUser,route=>{
-    if(route==='workspaces')return [{code:'toa',name:'TOA'}];
+    if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'toa',name:'TOA',issueCount:3}];
   });
   assert.equal(find('.space b').textContent,'UAT परीक्षण कार्यस्थान');
   assert.equal(find('.hero h1').textContent,'UAT परीक्षण कार्यस्थान का अवलोकन');
@@ -666,7 +666,8 @@ test('the built-in UAT workspace and Site management controls use the selected l
   const rows=[...document.querySelectorAll('.owner-workspace')];
   assert.deepEqual(rows.map(row=>row.querySelector('h3').textContent),['UAT परीक्षण कार्यस्थान','TOA']);
   assert.deepEqual([...rows[0].querySelectorAll('a')].map(link=>link.textContent),['रिपोर्टर साइन इन','व्यवस्थापक साइन इन']);
-  assert.deepEqual([...rows[0].querySelectorAll('button')].map(button=>button.textContent.trim()),
+  assert.equal(rows[0].querySelector('[data-action="workspace-issues:uat:0"] .count').textContent,'0');
+  assert.deepEqual([...rows[0].querySelectorAll('.actions button')].slice(1).map(button=>button.textContent.trim()),
     ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','सदस्य प्रबंधित करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
 });
 
@@ -676,7 +677,7 @@ test('the owner manages the selected workspace and can return to the directory',
     {id:7,name:'Mobile tester',role:'reporter',pending:1,email:'tester@example.invalid'}];
   const base='workspaces/mobile/members';
   const {action,find,calls}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
-    if(route==='workspaces')return [{code:'mobile',name:'Mobile app'}];
+    if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'mobile',name:'Mobile app',issueCount:0}];
     if(route===base && method==='GET')return mobileMembers;
     if(route==='workspaces/mobile/settings')return {minLength:16};
     if(route===base+'/7' && method==='PATCH'){
@@ -708,6 +709,27 @@ test('the owner manages the selected workspace and can return to the directory',
   await action('nav-users');
   assert.equal(find('h1').textContent,'User management');
   assert.ok(calls.some(c=>c.route==='users'));
+});
+
+test('the owner can page through numbered issues from another workspace',async t=>{
+  const {action,find}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,_method,_body,url)=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile app',issueCount:21}];
+    if(route==='workspaces/mobile/issues'){
+      const first=url.searchParams.get('offset')==='0';
+      return {items:[{number:first?21:1,title:'<Issue title>',status:'Open'}],hasMore:first};
+    }
+  });
+  await action('nav-workspaces');
+  assert.equal(find('[data-action="workspace-issues:mobile:0"] .count').textContent,'21');
+  await action('workspace-issues:mobile:0');
+  assert.match(find('dialog .details').textContent,/Mobile app/);
+  assert.equal(find('dialog .workspace-issue small').textContent,'MOBILE-021');
+  assert.equal(find('dialog .workspace-issue b').textContent,'<Issue title>');
+  await action('workspace-issues:mobile:20');
+  assert.equal(find('dialog .workspace-issue small').textContent,'MOBILE-001');
+  find('dialog [data-action="workspace-issues:mobile:0"]').click();
+  await settle();
+  assert.equal(find('dialog .workspace-issue small').textContent,'MOBILE-021');
 });
 
 test('Manage members confirms access changes for the selected member and leaves deleted accounts read-only',async t=>{
