@@ -259,6 +259,12 @@ function showDueBoard(rows=dueIssues()) {
   modal('Issues due today',`<div class="details"><p class="help" data-due-feedback role="status" hidden></p>
     <div data-due-board>${dueRows(rows,true)}</div></div>`,'due-modal');
 }
+function dueBoardIssue(result,id) {
+  if(result?.id!==id||!Number.isSafeInteger(result.version)||result.version<1||
+      typeof result.title!=='string'||typeof result.priority!=='string'||
+      (!states.includes(result.status)&&result.status!=='New'))return null;
+  return normalizeIssue(result);
+}
 function updateDueRow(id,message,fixDraft) {
   const dialog=root.querySelector('#modal');
   const board=dialog.open&&dialog.querySelector('[data-due-board]');
@@ -1591,14 +1597,17 @@ try{
     } else updated=await send('issues/'+id,update,'PATCH');
   }catch(error){
     if(!board||error.status!==409)throw error;
-    if(epoch!==accountEpoch)return;
-    updated=await api('issues/'+id);
     message=error.message;
     fixDraft=submittedFixDraft;
   }
   if(epoch!==accountEpoch)return;
   if(board){
-    rememberIssue(normalizeIssue(updated));
+    // A successful save may return only an acknowledgement on an older Worker.
+    // A conflict likewise needs the latest row, but never another write.
+    const issue=dueBoardIssue(updated,id)??dueBoardIssue(await api('issues/'+id),id);
+    if(epoch!==accountEpoch)return;
+    if(!issue)throw Error('Issue unavailable.');
+    rememberIssue(issue);
     updateWorkspacePanels();
     if(boardIsCurrent())updateDueRow(id,message,fixDraft);
     void refreshActivity();

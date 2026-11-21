@@ -2039,6 +2039,43 @@ test('sign-in alerts reporters and assignees to due and overdue issues, with sta
   assert.deepEqual(ids('[data-due-issues]'),['4']);
 });
 
+test('an acknowledgement-only due-board save reloads only the saved issue',async t=>{
+  const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id};
+  const {find,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [overdue];
+    if(route===`issues/${overdue.id}`)return method==='PATCH'
+      ? {ok:true}
+      : {...overdue,status:'In progress',version:2};
+  });
+  const row=()=>find('[data-form="due-update"]');
+  change(row().elements.status,'In progress');
+  row().requestSubmit();
+  await settle();
+  assert.equal(row().dataset.version,'2');
+  assert.equal(row().dataset.currentStatus,'In progress');
+  assert.match(find('[data-due-feedback]').textContent,/Status saved/);
+  assert.deepEqual(calls.filter(c=>c.route===`issues/${overdue.id}`).map(c=>c.method),['PATCH','GET']);
+  assert.equal(calls.filter(c=>c.route==='issues').length,1);
+});
+
+test('the due board does not cache an unrelated issue from an acknowledgement fallback',async t=>{
+  const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id};
+  const {find,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [overdue];
+    if(route===`issues/${overdue.id}`)return method==='PATCH'
+      ? {ok:true}
+      : {...overdue,id:99,status:'In progress',version:2};
+  });
+  const form=find('[data-form="due-update"]');
+  change(form.elements.status,'In progress');
+  form.requestSubmit();
+  await settle();
+  assert.match(form.querySelector('.form-error').textContent,/Issue unavailable/);
+  assert.equal(form.dataset.version,'1');
+  assert.equal(find('[data-due-id="99"]'),null);
+  assert.deepEqual(calls.filter(c=>c.route===`issues/${overdue.id}`).map(c=>c.method),['PATCH','GET']);
+});
+
 test('a due-board conflict leaves an unsent fix comment available to copy when the issue drops out',async t=>{
   const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id,version:1};
   const {find,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
