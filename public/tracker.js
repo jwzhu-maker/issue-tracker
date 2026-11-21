@@ -38,7 +38,7 @@ function workspaceUrl(path, code = workspaceCode) {
   url.searchParams.set('workspace', code);
   return url.pathname + url.search;
 }
-const slug=s=>s.toLowerCase().replaceAll(' ','-'), code=id=>workspaceCode.toUpperCase()+'-'+ String(id).padStart(3,'0');
+const slug=s=>s.toLowerCase().replaceAll(' ','-'), code=(id,workspace=workspaceCode)=>workspace.toUpperCase()+'-'+String(id).padStart(3,'0');
 const date=(value,options={month:'short',day:'numeric'})=>new Date(value).toLocaleDateString(locale(),options);
 const shortTime=value=>new Date(value).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const builtInAreas=new Set(['General', ...[...projectTemplates.values()].flat()]);
@@ -565,19 +565,43 @@ function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'|
 modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(workspaceCode==='uat'?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${workspaceCode==='uat'?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   if(rosterProject)return usersView();
-  const all = [{code:'uat',name:'UAT workspace'}, ...projects];
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
     ${action('create-workspace','Create workspace','primary','plus')}</div>
-    <section class="panel"><div class="panel-head"><div class="title-row"><h2>Workspaces</h2><span class="count">${all.length}</span></div></div>
-      ${all.map(project => `<div class="owner-workspace">
+    <section class="panel"><div class="panel-head"><div class="title-row"><h2>Workspaces</h2><span class="count">${projects.length}</span></div></div>
+      ${projects.map(project => `<div class="owner-workspace">
         <div><h3 data-no-i18n>${esc(displayWorkspaceName(project.name,project.code))}</h3><small data-no-i18n>${esc(project.code)}</small>
           <div class="workspace-links"><a href="${esc(workspaceUrl('/login', project.code))}">Reporter sign-in</a> ·
           <a href="${esc(workspaceUrl('/admin', project.code))}">Admin sign-in</a></div></div>
-        <div class="actions">${action('settings-'+project.code,'Project settings','outline')}
+        <div class="actions">${action('workspace-issues:'+project.code+':0','Issues <span class="count">'+project.issueCount+'</span>','outline')}
+          ${action('settings-'+project.code,'Project settings','outline')}
           ${action('cleanup-'+project.code,'Clean up files','outline')}
           ${action('members-'+project.code,'Manage members','outline')}
           ${action('admins-'+project.code,'Manage project-admins','outline')}</div>
       </div>`).join('')}</section>`;
+}
+async function showWorkspaceIssues(projectCode,offset,trigger) {
+  const project=projects.find(item=>item.code===projectCode);
+  if(!project)return;
+  const epoch=accountEpoch, navigation=navigationRequest, revision=modalRevision;
+  const dialog=trigger.closest('dialog');
+  const isCurrent=()=>epoch===accountEpoch&&navigation===navigationRequest&&revision===modalRevision&&
+    trigger.isConnected&&(!dialog||dialog.open);
+  trigger.disabled=true;
+  try {
+    const list=await api('workspaces/'+encodeURIComponent(projectCode)+'/issues?offset='+offset,{isCurrent});
+    if(!isCurrent())return;
+    const pageAction='workspace-issues:'+projectCode+':';
+    modal('Issues',`<div class="details"><p><b data-no-i18n>${esc(displayWorkspaceName(project.name,projectCode))}</b></p>
+      ${list.items.length?list.items.map(issue=>`<div class="cleanup-row workspace-issue"><div>
+        <small data-no-i18n>${esc(code(issue.number,projectCode))}</small><b data-no-i18n>${esc(issue.title)}</b>
+        </div>${status(issue.status)}</div>`).join(''):'<p>No issues found.</p>'}
+      <div class="modal-actions">${offset?action(pageAction+Math.max(0,offset-20),'Previous','outline'):''}
+        ${list.hasMore?action(pageAction+(offset+20),'Next','outline'):''}</div></div>`);
+  }catch(error){
+    if(isCurrent())throw error;
+  }finally{
+    trigger.disabled=false;
+  }
 }
 const displayAssignmentRole = role => assignmentRoleChoices.includes(role) ? t(role) : role;
 function assigneeLabel(member) {
@@ -1088,7 +1112,7 @@ async function navigate(target,project=null,restoringHistory=false){
     }
     if(target==='workspaces'){
       if(!owner())throw Error('Site owner access required.');
-      const workspaces=await api('workspaces',{isCurrent});
+      const workspaces=await api('workspaces?includeIssueCounts=1',{isCurrent});
       if(!isCurrent())return;
       projects=workspaces;
     }
@@ -1215,6 +1239,10 @@ if(menuDialogs.has(a)){
   return;
 }
 if(a==='create-workspace'&&owner())return createWorkspaceForm();
+if(owner()&&a.startsWith('workspace-issues:')){
+  const [,project,offset]=a.split(':');
+  return showWorkspaceIssues(project,Number(offset),trigger);
+}
 if(owner() && a.startsWith('settings-'))return workspaceSettings(a.slice(9));
 if(owner() && a==='files-page-prev')return showCleanup(cleanup.project,Math.max(0,cleanup.offset-20));
 if(owner() && a==='files-page-next')return showCleanup(cleanup.project,cleanup.offset+20);
