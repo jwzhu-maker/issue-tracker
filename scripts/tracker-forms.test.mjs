@@ -670,6 +670,60 @@ test('the built-in UAT workspace and Site management controls use the selected l
     ['प्रोजेक्ट सेटिंग','फ़ाइलें साफ़ करें','सदस्य प्रबंधित करें','प्रोजेक्ट व्यवस्थापकों को प्रबंधित करें']);
 });
 
+async function travel(window,move){
+  const popped=new Promise(resolve=>window.addEventListener('popstate',resolve,{once:true}));
+  await move();await popped;await settle();
+}
+
+test('browser Back and Forward replay sidebar pages and dialogs in order',async t=>{
+  const owner={...tester,role:'admin',workspace:'uat'};
+  const {action,find,window}=await app(t,'/',owner,route=>{
+    if(route==='project-reviews')return {items:[],nextBefore:null};
+    if(route==='workspaces/uat/settings')return {name:'UAT workspace',usedBytes:0};
+  });
+  const pages=['overview','issues','mine','reviews','users','api','workspaces'];
+  for(const target of pages)await action('nav-'+target);
+  await action('nav-workspaces');
+  const {history}=window;
+  assert.equal(history.length,pages.length);
+  for(const target of pages.slice(0,-1).reverse()){
+    await travel(window,()=>history.back());
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-'+target);
+  }
+  for(const target of pages.slice(1)){
+    await travel(window,()=>history.forward());
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-'+target);
+  }
+  for(const [key,title] of [['workspace-settings','Project settings'],['settings','Settings'],
+      ['account-security','Account security'],['switch-workspace','Open workspace']]){
+    await action(key);
+    assert.equal(find('dialog h2').textContent,title);
+    await travel(window,()=>history.back());
+    assert.equal(find('dialog').open,false);
+    assert.equal(find('h1').textContent,'Site management');
+    await travel(window,()=>history.forward());
+    assert.equal(find('dialog h2').textContent,title);
+    await action('dismiss');
+    assert.equal(find('dialog').open,false);
+    assert.equal(history.state.trackerView.dialog,null);
+  }
+});
+
+for(const user of [tester,null]){
+  test(`a ${user?'reporter':'guest'} can branch from a previous sidebar visit`,async t=>{
+    const {action,find,window}=await app(t,user?'/?workspace=mobile':'/',user);
+    await action('nav-issues');await action('nav-api');
+    await travel(window,()=>window.history.back());
+    assert.equal(find('h1').textContent,'All issues');
+    await action('nav-overview');
+    assert.equal(window.history.length,3);
+    await travel(window,()=>window.history.back());
+    assert.equal(find('h1').textContent,'All issues');
+    await travel(window,()=>window.history.forward());
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-overview');
+  });
+}
+
 test('the owner manages the selected workspace and can return to the directory',async t=>{
   const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
   const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
@@ -706,15 +760,11 @@ test('the owner manages the selected workspace and can return to the directory',
   assert.equal(find('dialog [name=password]').minLength,16);
   await action('dismiss');
   assert.equal(window.history.length,directoryLength+1,'editing a roster reuses its history entry');
-  async function traverse(move){
-    const popped=new Promise(resolve=>window.addEventListener('popstate',resolve,{once:true}));
-    await move();await popped;await settle();
-  }
-  await traverse(()=>window.history.back());
+  await travel(window,()=>window.history.back());
   assert.equal(find('h1').textContent,'Site management');
-  await traverse(()=>window.history.forward());
+  await travel(window,()=>window.history.forward());
   assert.match(find('.page-heading p').textContent,/Mobile app/);
-  await traverse(()=>find('.crumb .crumb-parent').click());
+  await travel(window,()=>find('.crumb .crumb-parent').click());
   assert.equal(find('h1').textContent,'Site management');
   assert.equal(find('.crumb [aria-current="page"]').textContent,'Site management');
   assert.equal(find('.crumb .crumb-parent'),null);
