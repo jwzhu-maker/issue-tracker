@@ -1228,7 +1228,25 @@ for(const [code,values] of Object.entries(dueIssueTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(dueIssueKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const feedbackKeys=['Improve Issue-tracker','Submit a feature request or bug report to the Issue tracker workspace.','Feedback type','Feature request','Bug report','Submit','Thank you for improving the Issue-tracker.','Choose a feedback type.'];
+const feedbackTranslations={
+  'zh-CN':['改进问题跟踪器','向 Issue tracker 工作区提交功能建议或错误报告。','反馈类型','功能建议','错误报告','提交','感谢您帮助改进问题跟踪器。','请选择反馈类型。'],
+  'zh-TW':['改善問題追蹤器','向 Issue tracker 工作區提交功能建議或錯誤回報。','回饋類型','功能建議','錯誤回報','送出','感謝您協助改善問題追蹤器。','請選擇回饋類型。'],
+  de:['Issue-Tracker verbessern','Senden Sie einen Funktionswunsch oder Fehlerbericht an den Issue tracker-Arbeitsbereich.','Art der Rückmeldung','Funktionswunsch','Fehlerbericht','Absenden','Vielen Dank für Ihren Beitrag zur Verbesserung des Issue-Trackers.','Wählen Sie die Art der Rückmeldung.'],
+  fr:['Améliorer le suivi des problèmes','Envoyez une demande de fonctionnalité ou un rapport de bogue à l’espace Issue tracker.','Type de retour','Demande de fonctionnalité','Rapport de bogue','Envoyer','Merci de contribuer à améliorer le suivi des problèmes.','Choisissez un type de retour.'],
+  es:['Mejorar el seguimiento de incidencias','Envía una solicitud de función o un informe de error al espacio de trabajo Issue tracker.','Tipo de comentario','Solicitud de función','Informe de error','Enviar','Gracias por ayudar a mejorar el seguimiento de incidencias.','Elige un tipo de comentario.'],
+  ms:['Tambah baik penjejak isu','Hantar permintaan ciri atau laporan pepijat ke ruang kerja Issue tracker.','Jenis maklum balas','Permintaan ciri','Laporan pepijat','Hantar','Terima kasih kerana membantu menambah baik penjejak isu.','Pilih jenis maklum balas.'],
+  ja:['課題トラッカーを改善','Issue tracker ワークスペースに機能要望や不具合報告を送信します。','フィードバックの種類','機能要望','不具合報告','送信','課題トラッカーの改善にご協力いただきありがとうございます。','フィードバックの種類を選択してください。'],
+  ko:['이슈 트래커 개선','Issue tracker 작업 공간에 기능 요청이나 버그 보고서를 제출하세요.','피드백 유형','기능 요청','버그 보고','제출','이슈 트래커 개선에 참여해 주셔서 감사합니다.','피드백 유형을 선택하세요.'],
+  pt:['Melhorar o rastreador de problemas','Envie uma sugestão de funcionalidade ou um relato de erro para o espaço de trabalho Issue tracker.','Tipo de feedback','Sugestão de funcionalidade','Relato de erro','Enviar','Agradecemos sua contribuição para melhorar o rastreador de problemas.','Escolha um tipo de feedback.'],
+  ar:['تحسين متتبع المشكلات','أرسل طلب ميزة أو بلاغًا عن خطأ إلى مساحة عمل Issue tracker.','نوع الملاحظات','طلب ميزة','بلاغ عن خطأ','إرسال','شكرًا لمساهمتك في تحسين متتبع المشكلات.','اختر نوع الملاحظات.'],
+  hi:['समस्या ट्रैकर को बेहतर बनाएँ','Issue tracker कार्यस्थान में किसी सुविधा का अनुरोध या बग रिपोर्ट भेजें।','प्रतिक्रिया का प्रकार','सुविधा का अनुरोध','बग रिपोर्ट','भेजें','समस्या ट्रैकर को बेहतर बनाने में मदद करने के लिए धन्यवाद।','प्रतिक्रिया का प्रकार चुनें।'],
+};
+for(const [code,values] of Object.entries(feedbackTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(feedbackKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
