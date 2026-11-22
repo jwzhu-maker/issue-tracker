@@ -1246,7 +1246,25 @@ for(const [code,values] of Object.entries(healthTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(healthKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...healthKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const fixSummaryKeys=['Daily fix email to reporters (UTC)','Off','Send each reporter the previous day’s fix count only when at least one of their issues was fixed.','Fixes to your reports','Review the fixes in My reports and close the issues when ready.','1 issue fixed on {day} (UTC)','{count} issues fixed on {day} (UTC)'];
+const fixSummaryTranslations={
+  'zh-CN':['报告人每日修复邮件（UTC）','关闭','仅当报告人提交的问题在前一天有修复时，才发送修复数量。','你报告的问题已修复','请在“我的报告”中验证修复，然后关闭相应问题。','{day}（UTC）修复了 1 个问题','{day}（UTC）修复了 {count} 个问题'],
+  'zh-TW':['回報者每日修復郵件（UTC）','關閉','僅在回報者提交的問題於前一天有修復時，才寄送修復數量。','你回報的問題已修復','請在「我的回報」中驗證修復，再關閉相應問題。','{day}（UTC）修復了 1 個問題','{day}（UTC）修復了 {count} 個問題'],
+  de:['Tägliche E-Mail zu behobenen Issues (UTC)','Aus','Eine E-Mail wird nur versandt, wenn am Vortag mindestens ein selbst gemeldetes Issue behoben wurde.','Behobene eigene Issues','Prüfe die Korrekturen unter „Meine Meldungen“ und schließe die Issues anschließend.','1 Issue am {day} behoben (UTC)','{count} Issues am {day} behoben (UTC)'],
+  fr:['Courriel quotidien sur les corrections (UTC)','Désactivé','Chaque auteur reçoit le nombre de ses tickets corrigés la veille si ce nombre est positif.','Corrections de vos signalements','Vérifiez les corrections dans vos signalements, puis fermez les tickets.','1 ticket corrigé le {day} (UTC)','{count} tickets corrigés le {day} (UTC)'],
+  es:['Correo diario de incidencias corregidas (UTC)','Desactivado','Cada persona recibe el total de incidencias propias corregidas el día anterior si hubo alguna.','Correcciones de tus incidencias','Revisa las correcciones en Mis informes y cierra las incidencias cuando corresponda.','1 incidencia corregida el {day} (UTC)','{count} incidencias corregidas el {day} (UTC)'],
+  ms:['E-mel pembetulan harian kepada pelapor (UTC)','Dimatikan','Hantar bilangan isu yang dibaiki semalam kepada pelapor hanya jika sekurang-kurangnya satu isu mereka dibaiki.','Pembetulan isu yang anda laporkan','Semak pembetulan dalam Laporan saya dan tutup isu apabila sedia.','1 isu dibaiki pada {day} (UTC)','{count} isu dibaiki pada {day} (UTC)'],
+  ja:['報告者への修正通知メールの配信時刻（UTC）','オフ','前日に報告者の課題が1件以上修正された場合、その件数をメールで知らせます。','報告した課題の修正','自分の報告で修正内容を確認し、確認できた課題をクローズしてください。','{day}（UTC）に1件修正','{day}（UTC）に{count}件修正'],
+  ko:['보고자에게 보내는 일일 수정 이메일(UTC)','끄기','전날 자신이 보고한 이슈가 하나 이상 수정된 경우에만 수정 건수를 이메일로 보냅니다.','보고한 이슈의 수정 내역','내 보고서에서 수정 사항을 확인하고 이슈를 닫으세요.','{day}(UTC)에 이슈 1건 수정','{day}(UTC)에 이슈 {count}건 수정'],
+  pt:['Email diário de correções aos autores (UTC)','Desativado','Cada autor recebe a contagem do dia anterior apenas se pelo menos um dos seus problemas tiver sido corrigido.','Correções dos seus problemas','Verifique as correções nos seus relatórios e feche os problemas quando estiverem resolvidos.','1 problema corrigido em {day} (UTC)','{count} problemas corrigidos em {day} (UTC)'],
+  ar:['بريد يومي للمبلّغين عن الإصلاحات (UTC)','متوقف','يتلقى كل مبلّغ عدد مشكلاته التي أُصلحت في اليوم السابق إذا أُصلحت واحدة منها على الأقل.','إصلاحات المشكلات التي أبلغت عنها','راجع الإصلاحات في تقاريري وأغلق المشكلات بعد التحقق منها.','أُصلحت مشكلة واحدة بتاريخ {day} (UTC)','عدد المشكلات التي أُصلحت بتاريخ {day} (UTC): {count}'],
+  hi:['रिपोर्टर को दैनिक सुधार ईमेल (UTC)','बंद','रिपोर्टर को पिछले दिन के सुधारों की संख्या तभी भेजें जब उसकी कम से कम एक समस्या ठीक हुई हो।','आपकी रिपोर्ट की गई समस्याओं के सुधार','मेरी रिपोर्ट में सुधारों की पुष्टि करें और समस्याएँ बंद करें।','{day} (UTC) को 1 समस्या ठीक हुई','{day} (UTC) को {count} समस्याएँ ठीक हुईं'],
+};
+for(const [code,values] of Object.entries(fixSummaryTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(fixSummaryKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...fixSummaryKeys,...healthKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

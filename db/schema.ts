@@ -22,6 +22,11 @@ export const deadlineEmails=sqliteTable('deadline_emails',{
   deadline:text('deadline').notNull(), days:integer('days').notNull(),
   retryAt:integer('retry_at'),
 },t=>[primaryKey({columns:[t.userId,t.deadline,t.days]}),index('deadline_emails_retry').on(t.retryAt)]);
+export const reporterFixDays=sqliteTable('reporter_fix_days',{
+  reporterId:integer('reporter_id').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  day:text('day').notNull(), fixedCount:integer('fixed_count').notNull(),
+  seenCount:integer('seen_count').notNull().default(0), retryAt:integer('retry_at'),
+},t=>[primaryKey({columns:[t.reporterId,t.day]}),index('reporter_fix_days_retry').on(t.retryAt)]);
 export const sessions=sqliteTable('sessions',{token:text('token').primaryKey(),user_id:integer('user_id').notNull().references(()=>users.id),expires:integer('expires').notNull(),kind:text('kind').notNull().default('api')},t=>[index('sessions_expiry').on(t.expires),index('sessions_user').on(t.user_id)]);
 export const apiTokens=sqliteTable('api_tokens',{
   id:id(),user_id:integer('user_id').notNull().references(()=>users.id),name:text('name').notNull(),token:text('token').notNull(),created:integer('created').notNull(),expires:integer('expires').notNull()
@@ -35,6 +40,7 @@ export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
   issueLimit: integer('issue_limit'),
   deadline: text('deadline'),
+  reporterDigestHour: integer('reporter_digest_hour').notNull().default(0),
   unresolvedDays: integer('unresolved_days').notNull().default(30),
   requireReporterVerification: integer('require_reporter_verification').notNull().default(1),
   storageMiB: integer('storage_mib'),

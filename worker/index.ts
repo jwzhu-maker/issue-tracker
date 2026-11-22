@@ -1,3 +1,4 @@
+import { sendReporterFixEmails } from '../server/reporter-fixes.mjs';
 import { sendDeadlineReminders } from '../server/project-deadlines.mjs';
 import { maintainProjects } from '../server/project-lifecycle.mjs';
 import { api } from '../server/api.mjs';
@@ -9,6 +10,7 @@ import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
     if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
+    else if (event.cron === "3-59/5 * * * *") await sendReporterFixEmails(env);
     else await maintainProjects(env);
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
