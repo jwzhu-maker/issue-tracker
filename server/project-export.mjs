@@ -14,7 +14,7 @@ function header(path,size,time){
 }
 
 function* jsonEntry(path,value,now){
-  const data=encoder.encode(JSON.stringify(value));
+  const data=encoder.encode(JSON.stringify(value,null,2)+'\n');
   yield header(path,data.length,now);yield data;
   if(data.length%512)yield padding.subarray(0,512-data.length%512);
 }
