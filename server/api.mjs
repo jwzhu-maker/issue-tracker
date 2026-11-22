@@ -1153,6 +1153,13 @@ Initial password: ${b.password}`},
     }
     fail(503,'AI analysis is unavailable. Please try again later.');
   }
+  function issueDeadline(b, current={}) {
+    const dueDate=Object.hasOwn(b,'due_date')?(b.due_date===''?null:b.due_date):current.due_date??null;
+    const dueTime=Object.hasOwn(b,'due_time')?(b.due_time===''?null:b.due_time):current.due_time??null;
+    if(dueDate!==null && !validCalendarDate(dueDate)) fail(400,'Enter a valid due date.');
+    if(dueTime!==null && (typeof dueTime!=='string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) fail(400,'Enter a valid due time.');
+    return {dueDate,dueTime};
+  }
   if(p==='/api/issues'&&method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
@@ -1163,10 +1170,7 @@ Initial password: ${b.password}`},
       if(assignee!==null && (!Number.isSafeInteger(assignee) || !await sql(eligibleAssignee,scope,assignee).first())) {
         fail(400,'Choose an active workspace member.');
       }
-      const dueDate=b.due_date===''?null:b.due_date??null;
-      const dueTime=b.due_time===''?null:b.due_time??null;
-      if(dueDate!==null && !validCalendarDate(dueDate)) fail(400,'Enter a valid due date.');
-      if(dueTime!==null && (typeof dueTime!=='string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) fail(400,'Enter a valid due time.');
+      const {dueDate,dueTime}=issueDeadline(b);
       const requestId=crypto.randomUUID();
       const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time)
         SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1,?,?,? FROM issues WHERE workspace=?
@@ -1181,7 +1185,6 @@ Initial password: ${b.password}`},
   if(ticket){
     const number=Number(ticket[1]), operation=ticket[2];
     if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
-    if(operation==='triage') admin();
     const row=await sql(`SELECT i.id,i.ref FROM issues i WHERE workspace=? AND ${publicNumber}=?`,scope,number).first();
     if(!row) fail(404,'Issue not found.');
     const id=row.id, i=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
@@ -1189,46 +1192,57 @@ Initial password: ${b.password}`},
     if(operation) {
       if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
       await limit('issue-write:'+user.id,120,600000);
-      const b=await readJSON(req);
-      if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
-      if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
-      let update, note;
-      const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
-      const args=[id,scope,i.version,key,user.id];
-      if(operation==='comments'){
-        note=field(b.comment,'comment',4000);
-        update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
-      }else if(operation==='delete'){
-        // Nothing is erased. The issue is closed with an automatic comment, and the event records who did it.
-        note='This issue does not need a fix because it was deleted by '+user.name+'.';
-        update=sql(`UPDATE issues SET status='Closed',updated=?,version=version+1 ${guard}`,now,...args);
-      }else{
-        if(!priorities.includes(b.priority) || !(b.assignee_id===null || Number.isSafeInteger(b.assignee_id))) {
-          fail(400,'Choose a priority and an active workspace member, or leave the issue unassigned.');
+      return withUploadBudget(req,async()=>{
+        const {b,files}=operation==='triage'?await readIssueBody():{b:await readJSON(req),files:[]};
+        if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
+        if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
+        let update, note;
+        const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
+        const args=[id,scope,i.version,key,user.id];
+        if(operation==='comments'){
+          note=field(b.comment,'comment',4000);
+          update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
+        }else if(operation==='delete'){
+          // Nothing is erased. The issue is closed with an automatic comment, and the event records who did it.
+          note='This issue does not need a fix because it was deleted by '+user.name+'.';
+          update=sql(`UPDATE issues SET status='Closed',updated=?,version=version+1 ${guard}`,now,...args);
+        }else{
+          const priority=Object.hasOwn(b,'priority')?b.priority:i.priority;
+          if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
+          const area=Object.hasOwn(b,'area')?field(b.area,'work area',60):i.area;
+          const {dueDate,dueTime}=issueDeadline(b,i);
+          const assigneeId=Object.hasOwn(b,'assignee_id')?(b.assignee_id===''?null:b.assignee_id):i.assignee_id;
+          const assignmentChanged=assigneeId!==i.assignee_id;
+          const validateAssignee=assignmentChanged && assigneeId!==null;
+          const assignee=validateAssignee && Number.isSafeInteger(assigneeId)
+            ? await sql(eligibleAssignee,scope,assigneeId).first() : null;
+          if(validateAssignee && !assignee) fail(400,'Choose an active workspace member.');
+          const changes=[];
+          if(priority!==i.priority) changes.push('Priority: '+i.priority+' → '+priority);
+          if(assignmentChanged) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
+          if(area!==i.area) changes.push('Work area: '+i.area+' → '+area);
+          if(dueDate!==i.due_date || dueTime!==i.due_time){
+            const deadline=(date,time)=>[date,time].filter(Boolean).join(' ')||'None';
+            changes.push('Due by: '+deadline(i.due_date,i.due_time)+' → '+deadline(dueDate,dueTime));
+          }
+          if(!changes.length && !files.length) return json({...i,historyEntry:null});
+          note=changes.join('\n')||null;
+          update=sql(`UPDATE issues SET assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
+            AND (?=0 OR EXISTS (${eligibleAssignee}))`,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId);
         }
-        const assignee=b.assignee_id===null?null:await sql(eligibleAssignee,scope,b.assignee_id).first();
-        if(b.assignee_id!==null && !assignee) fail(400,'Choose an active workspace member.');
-        if(b.priority===i.priority && b.assignee_id===i.assignee_id) return json({...i,historyEntry:null});
-        const changes=[];
-        if(b.priority!==i.priority) changes.push('Priority: '+i.priority+' → '+b.priority);
-        if(b.assignee_id!==i.assignee_id) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
-        note=changes.join('\n');
-        update=sql(`UPDATE issues SET assignee_id=?,priority=?,updated=?,version=version+1 ${guard}
-          AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,b.assignee_id,b.priority,now,...args,b.assignee_id,scope,b.assignee_id);
-      }
-      const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
-      const status=operation==='delete'?'Closed':i.status;
-      const version=i.version+1;
-      const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
-        SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
-      await commitIssueChange([update,event],[],row.ref,version);
-      const stored=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
-      if(operation==='delete')return json(stored);
-      // These writes don't change attachments. Let the client append the committed event
-      // without another database round trip for the issue's full detail.
-      return json({...stored,historyEntry:{
-        issue_id:number,actor_id:user.id,status,kind,comment:note,created:now,version,actor:user.name,
-      }});
+        const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
+        const status=operation==='delete'?'Closed':i.status;
+        const version=i.version+1;
+        const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
+          SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
+        await commitIssueChange([update,event],files,row.ref,version);
+        const stored=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
+        if(operation==='delete')return json(stored);
+        const addedFiles=files.length?(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? AND event_version=? ORDER BY rowid',number,id,version).all()).results:null;
+        return json({...stored,...(addedFiles?{addedFiles}:{}),historyEntry:{
+          issue_id:number,actor_id:user.id,status,kind,comment:note,created:now,version,actor:user.name,
+        }});
+      });
     }
     if(method==='GET')return json({...i,files:(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id).all()).results,history:(await sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id).all()).results});
     if(method==='PATCH'){
