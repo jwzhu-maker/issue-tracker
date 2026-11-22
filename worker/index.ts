@@ -1,3 +1,4 @@
+import { sendDeadlineReminders } from '../server/project-deadlines.mjs';
 import { maintainProjects } from '../server/project-lifecycle.mjs';
 import { api } from '../server/api.mjs';
 import shell from '../app/tracker-shell.html?raw';
@@ -6,8 +7,9 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  async scheduled(_event: ScheduledController, env: Cloudflare.Env) {
-    await maintainProjects(env);
+  async scheduled(event: ScheduledController, env: Cloudflare.Env) {
+    if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
+    else await maintainProjects(env);
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const { pathname } = new URL(request.url);

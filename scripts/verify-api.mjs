@@ -1,3 +1,4 @@
+import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -20,12 +21,13 @@ if(coverageDir){
   fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
 }
 const bundle = await build({
-  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\n" +
-    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? maintainProjects(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
+  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\nimport {sendDeadlineReminders} from './project-deadlines.mjs';\n" +
+    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? (req.headers.get('x-test-job')==='deadlines'?sendDeadlineReminders:maintainProjects)(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
 const outbox=[];
 const confirmationAttempts=[];
+const deadlineAttempts=[];
 const reviewInputs=[];
 const outlookInputs=[];
 const outlookFixture='Focus on high-priority outstanding work.';
@@ -55,6 +57,10 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     assert.equal(request.url,'https://api.resend.com/emails');
     assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
     const mail=await request.json();
+    if(mail.to[0]==='deadline-retry@example.invalid'){
+      deadlineAttempts.push(request.headers.get('Idempotency-Key'));
+      if(deadlineAttempts.length<=2)return new Response(null,{status:503});
+    }
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
     if(mail.subject==='Your issue tracker workspace is ready'){
       confirmationAttempts.push(request.headers.get('Idempotency-Key'));
@@ -102,6 +108,14 @@ async function verifyProjectHealth(db,project,actor,reader,otherProject,activeMe
   await json('GET',route+'?before=invalid',undefined,reader,400);
   assert.deepEqual(await read(),{unresolvedDays:30,items:[],nextBefore:null});
   const day=86400000, now=Date.now(), old=now-30*day;
+  const deadline=new Date(now+5*day).toISOString().slice(0,10);
+  await json('PATCH',settings,{...policy,deadline},actor);
+  const notice={deadline,days:5};
+  assert.deepEqual((await json('GET',route,undefined,actor)).deadlineNotice,notice);
+  assert.deepEqual(await json('GET',route+'?view=deadline',undefined,actor),{deadlineNotice:notice});
+  assert.deepEqual(await read('?view=deadline'),{deadlineNotice:null});
+  await json('PATCH',settings,{...policy,deadline:null},actor);
+  assert.deepEqual(await json('GET',route+'?view=deadline',undefined,actor),{deadlineNotice:null});
   const {id:inactive}=await db.prepare(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
     VALUES(?,'Former member','former@example.invalid','','','reporter',2,?) RETURNING id`).bind(project,now).first();
   const insert=(number,status,assignee,reporter,created)=>db.prepare(`INSERT INTO issues
@@ -1284,6 +1298,8 @@ try {
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
   await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
+  await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
+  console.log('Passed: all six UTC deadline milestones, active administrators, retry and concurrent delivery.');
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');

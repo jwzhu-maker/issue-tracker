@@ -1,3 +1,4 @@
+import {deadlineNotice} from './project-deadlines.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
 import {projectExport} from './project-export.mjs';
 import {sendTrackerEmail} from './email.mjs';
@@ -821,7 +822,9 @@ async function handle(req,env) {
   if(p==='/api/project-health' && method==='GET'){
     const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):null;
     if(before!==null && (!Number.isSafeInteger(before)||before<1)) fail(400,'Invalid issue number.');
-    const {unresolvedDays}=await limitsFor(scope);
+    const {unresolvedDays,deadline}=await limitsFor(scope);
+    const notice=isWorkspaceAdmin(user)?deadlineNotice(deadline,now):null;
+    if(url.searchParams.get('view')==='deadline')return json({deadlineNotice:notice});
     const cutoff=now-unresolvedDays*DAY;
     // A new unresolved period begins at the first status change after the last fix or closure.
     // Tickets without a previous resolution (including legacy tickets) start at creation.
@@ -842,7 +845,7 @@ async function handle(req,env) {
       ORDER BY id DESC LIMIT 51`,scope,cutoff,...(before===null?[]:[before])).all();
     const items=results.slice(0,50).map(({unresolvedSince,...row})=>({...row,
       unresolvedAgeDays:unresolvedSince!==null && unresolvedSince<=cutoff?Math.floor((now-unresolvedSince)/DAY):null}));
-    return json({unresolvedDays,items,nextBefore:results.length>50?items.at(-1).id:null});
+    return json({unresolvedDays,...(notice?{deadlineNotice:notice}:{}),items,nextBefore:results.length>50?items.at(-1).id:null});
   }
   if (p==='/api/project-reviews/daily' && method==='GET') {
     const day=url.searchParams.get('day')??new Date(now).toISOString().slice(0,10);
