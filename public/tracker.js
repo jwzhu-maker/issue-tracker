@@ -159,10 +159,7 @@ function updateWorkspacePanels() {
   const counter=root.querySelector('[data-issue-total]');
   if(counter) counter.textContent=workspaceLoad?.issues==='ready'||!workspaceLoad?issues.length:'';
   const due=root.querySelector('[data-due-issues]');
-  if(due){
-    due.innerHTML=dueSection();
-    translateTree(due);
-  }
+  if(due)refreshDueSection(due);
   const recent=root.querySelector('[data-recent-issues]');
   if(recent){
     recent.innerHTML=recentIssues();
@@ -248,84 +245,103 @@ function dueIssues(today=localDateValue(Date.now())) {
     (isWorkspaceAdmin(me)||issue.reporter_id===me.id||issue.assignee_id===me.id))
     .sort((a,b)=>a.due_date.localeCompare(b.due_date)||(a.due_time||'').localeCompare(b.due_time||'')||a.id-b.id);
 }
-function dueRow(issue,board,today) {
+function dueSummary(issue,today,onHome) {
   const title=`<small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b>`;
-  return `<li class="due-row" data-due-id="${issue.id}"><div>
-    ${board?`<div class="due-title">${title}</div>`:`<button type="button" class="issue-link" data-action="issue-${issue.id}">${title}</button>`}
+  return `${onHome?`<button type="button" class="issue-link" data-action="issue-${issue.id}">${title}</button>`:`<div class="due-title">${title}</div>`}
     <div class="due-meta"><span>${issue.due_date===today?'Due today':'Overdue'}</span>
-    <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>
-    </div>${board?statusForm(issue.status,issue):''}</li>`;
+    <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>`;
 }
-function dueRows(rows,board=false) {
-  if(!rows.length)return '<p class="help">No issues due today or overdue.</p>';
-  const today=localDateValue(Date.now());
-  return `<ul class="due-list">${rows.map(issue=>dueRow(issue,board,today)).join('')}</ul>`;
+function dueRow(issue,today,onHome) {
+  return `<li class="due-row" data-due-id="${issue.id}" data-version="${issue.version}"><div>${dueSummary(issue,today,onHome)}</div>
+    ${onHome?'<details data-due-editor><summary>Update status</summary></details>':''}</li>`;
+}
+function dueList(rows,today,onHome) {
+  return `<ul class="due-list" data-day="${today}">${rows.map(issue=>dueRow(issue,today,onHome)).join('')}</ul>`;
+}
+function dueListNotice(count) {
+  if(workspaceLoad&&workspaceLoad.issues!=='ready')return loadNotice('issues');
+  return count?'':'<p class="help">No issues due today or overdue.</p>';
 }
 function dueSection() {
-  const rows=dueIssues();
-  return `<div class="panel-head"><h2>Due issues</h2>${rows.length&&workspaceLoad?.issues!=='loading'?action('due-board','Open due issues board','outline'):''}</div>
-    ${rows.length||workspaceLoad?.issues==='ready'?dueRows(rows):''}
-    ${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):''}`;
+  const today=localDateValue(Date.now()), rows=dueIssues(today);
+  return `<div class="panel-head"><h2 tabindex="-1" id="due-issues-title">Due issues</h2></div>
+    <div data-due-feedback role="status"></div>${dueList(rows,today,true)}
+    <div data-due-notice>${dueListNotice(rows.length)}</div>`;
 }
-function showDueBoard(rows=dueIssues()) {
+function refreshDueSection(section) {
+  const list=section.querySelector('.due-list'), today=localDateValue(Date.now()), rows=dueIssues(today);
+  const existing=new Map([...list.children].map(row=>[Number(row.dataset.dueId),row]));
+  const wanted=new Set(rows.map(issue=>issue.id));
+  for(const [id,row] of existing)if(!wanted.has(id))row.remove();
+  // Keep existing editors and file selections when issues arrive or another row is saved.
+  for(const [index,issue] of rows.entries()){
+    const row=existing.get(issue.id), next=list.children[index];
+    if(!row){
+      if(next)next.insertAdjacentHTML('beforebegin',dueRow(issue,today,true));
+      else list.insertAdjacentHTML('beforeend',dueRow(issue,today,true));
+      translateTree(list.children[index]);
+      continue;
+    }
+    if(row.dataset.version!==String(issue.version)||list.dataset.day!==today){
+      row.firstElementChild.innerHTML=dueSummary(issue,today,true);
+      row.dataset.version=issue.version;
+      translateTree(row.firstElementChild);
+    }
+    if(row!==next)list.insertBefore(row,next??null);
+  }
+  list.dataset.day=today;
+  const notice=section.querySelector('[data-due-notice]');
+  notice.innerHTML=dueListNotice(rows.length);
+  translateTree(notice);
+}
+root.addEventListener('toggle',event=>{
+  const editor=event.target;
+  if(!editor.matches('[data-due-editor]')||!editor.open||editor.querySelector('form'))return;
+  const issue=issues.find(i=>i.id===Number(editor.closest('[data-due-id]').dataset.dueId));
+  editor.insertAdjacentHTML('beforeend',statusForm(issue.status,issue));
+  const form=editor.querySelector('form');
+  translateTree(form);
+  enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
+},true);
+function showDueReminder(rows) {
   dueAlertPending=false;
-  modal('Issues due today',`<div class="details"><p class="help" data-due-feedback role="status" hidden></p>
-    <div data-due-board>${dueRows(rows,true)}</div></div>`,'due-modal');
+  modal('Issues due today',`${dueList(rows,localDateValue(Date.now()),false)}
+    <div class="due-modal-actions">${action('go-to-due-issues','Go to Due issues','primary')}</div>`,'due-modal');
 }
-function dueBoardIssue(result,id) {
+function dueUpdateResult(result,id) {
   if(result?.id!==id||!Number.isSafeInteger(result.version)||result.version<1||
       typeof result.title!=='string'||typeof result.priority!=='string'||
       (!states.includes(result.status)&&result.status!=='New'))return null;
   return normalizeIssue(result);
 }
-function updateDueRow(id,message,fixDraft) {
-  const dialog=root.querySelector('#modal');
-  const board=dialog.open&&dialog.querySelector('[data-due-board]');
-  const row=board&&board.querySelector(`[data-due-id="${id}"]`);
-  if(!row){toast(message);return;}
-  const focused=row.contains(document.activeElement);
-  const today=localDateValue(Date.now());
-  const issue=dueIssues(today).find(issue=>issue.id===id);
-  if(issue){
-    row.outerHTML=dueRow(issue,true,today);
-    const replacement=board.querySelector(`[data-due-id="${id}"]`);
-    translateTree(replacement);
-    const form=replacement.querySelector('form');
-    if(fixDraft!==undefined){
-      form.elements.status.value='Fixed';
-      form.elements.comment.value=fixDraft;
-      syncStatusFields(form);
-    }
-    if(focused)(fixDraft===undefined?form.elements.status:form.elements.comment).focus();
+function finishDueUpdate(form,issue,conflict) {
+  const section=form.closest('[data-due-issues]');
+  const active=form.isConnected, focused=active&&form.contains(document.activeElement);
+  const editor=form.closest('[data-due-editor]');
+  updateWorkspacePanels();
+  if(!active)return;
+  const feedback=section.querySelector('[data-due-feedback]');
+  feedback.textContent=t(conflict||'Status saved');
+  if(conflict&&form.isConnected){
+    form.dataset.currentStatus=issue.status;
+    form.dataset.version=issue.version;
+    syncStatusFields(form);
   }else{
-    row.remove();
-    const next=board.querySelector('select');
-    if(!next){
-      board.innerHTML=dueRows([]);
-      translateTree(board);
+    if(conflict&&form.elements.comment.value.trim()){
+      const label=document.createElement('label'), draft=document.createElement('textarea');
+      label.textContent=t('Unsent comment')+' · '+code(issue.id);
+      draft.readOnly=true;draft.value=form.elements.comment.value;
+      label.append(draft);feedback.after(label);
     }
-    let draftField;
-    if(fixDraft!==undefined){
-      const label=document.createElement('label');
-      label.textContent=t('Unsent fix comment')+' · '+code(id);
-      draftField=document.createElement('textarea');
-      draftField.readOnly=true;
-      draftField.rows=3;
-      draftField.value=fixDraft;
-      label.append(draftField);
-      board.after(label);
-    }
-    if(focused)(draftField||next||dialog.querySelector('[data-action="dismiss"]')).focus();
+    editor.open=false;form.remove();
+    if(focused)(editor.isConnected?editor.querySelector('summary'):section.querySelector('h2')).focus();
   }
-  const feedback=dialog.querySelector('[data-due-feedback]');
-  feedback.hidden=false;
-  feedback.textContent=t(message);
 }
 function maybeShowDueAlert() {
   const dialog=root.querySelector('#modal');
   if(!dueAlertPending||!me||!dialog||dialog.open||workspaceLoad?.issues==='loading')return;
   const rows=dueIssues();
-  if(rows.length)showDueBoard(rows);
+  if(rows.length)showDueReminder(rows);
   else if(workspaceLoad?.issues==='ready')dueAlertPending=false;
 }
 root.addEventListener('close',maybeShowDueAlert,true);
@@ -451,7 +467,7 @@ function recentIssues(){
     action('nav-issues','View all','text-btn')+action('new','Report issue','primary','plus')+
     '</div></div>'+table(issues.slice(0,5));
 }
-function dashboard(){const title=isDefaultProject(workspaceCode)&&workspaceName==='UAT workspace'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${me?`<section class="panel due-panel" data-due-issues>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
+function dashboard(){const title=isDefaultProject(workspaceCode)&&workspaceName==='UAT workspace'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><div class="eyebrow"><i></i>TESTING WORKSPACE</div><h1>${esc(title)}</h1><p>Monitor issues and testing progress across your workspace.</p>${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${me?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
 function donut(){let sum=0,total=issues.length;const nums=states.map(s=>issues.filter(i=>i.status===s).length);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -1049,10 +1065,10 @@ function historyEntry(event,files) {
 function statusForm(currentStatus,issue=null) {
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
     <label>Update status<select name="status">${states.map(s=>option(s,currentStatus)).join('')}</select></label>
-    <div data-fix-comment hidden><label>Fix comment (required)
+    <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
-    ${issue?'':`<div data-evidence ${['Fixed','Closed'].includes(currentStatus)?'':'hidden'}>${attachmentField(videoMiB)}</div>`}
+    <div data-evidence ${['Fixed','Closed'].includes(currentStatus)?'':'hidden'}>${attachmentField(videoMiB,issue?`due-attachment-help-${issue.id}`:'attachment-help')}</div>
     ${err}<button class="primary" disabled>Save status</button>
   </form>`;
 }
@@ -1256,7 +1272,14 @@ if(a.startsWith('archive-project:') || a.startsWith('activate-project:')){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${archive?'Archive project':'Reactivate project'}</button></div></form>`);
   return;
 }
-if(a==='due-board'&&me)return showDueBoard();
+if(a==='go-to-due-issues'&&me){
+  root.querySelector('#modal').close();
+  if(page!=='overview')await navigate('overview');
+  const heading=root.querySelector('#due-issues-title');
+  heading.focus();
+  heading.scrollIntoView({block:'start'});
+  return;
+}
 if(a==='refresh-storage'&&page==='users'&&isWorkspaceAdmin(me)){void refreshStorageSummary();return;}
 if(a.startsWith('retry-project-settings:')&&isWorkspaceAdmin(me))return workspaceSettings(a.slice('retry-project-settings:'.length));
 if(a.startsWith('retry-project-usage:')&&owner()){
@@ -1565,10 +1588,12 @@ root.addEventListener('change', e => {
 function syncStatusFields(form) {
   const selected=form.elements.status.value;
   const fixing=selected==='Fixed' && form.dataset.currentStatus!=='Fixed';
-  const evidence=form.querySelector('[data-evidence]');
-  if(evidence)evidence.hidden = !['Fixed','Closed'].includes(selected);
-  form.querySelector('[data-fix-comment]').hidden = !fixing;
-  form.elements.comment.disabled = !fixing;
+  form.querySelector('[data-evidence]').hidden = !['Fixed','Closed'].includes(selected);
+  const closing=selected==='Closed' && form.dataset.currentStatus!=='Closed';
+  form.querySelector('[data-comment-label]').textContent=t(fixing?'Fix comment (required)':'Comment');
+  form.elements.comment.placeholder=fixing?t('Explain how the issue was fixed or what caused it.'):'';
+  form.querySelector('[data-fix-comment]').hidden = !fixing&&!closing;
+  form.elements.comment.disabled = !fixing&&!closing;
   form.elements.comment.required = fixing;
   syncStatusSubmit(form);
 }
@@ -1758,43 +1783,38 @@ try{
   await navigate('issues');
   toast(code(issue.id) + ' reported as Open');
  }else if(mode==='update'||mode==='due-update'){
-  const board=mode==='due-update';
-  const {id,version,status:currentStatus}=board
+  const onHome=mode==='due-update';
+  const {id,version,status:currentStatus}=onHome
     ? {id:Number(form.dataset.id),version:Number(form.dataset.version),status:form.dataset.currentStatus}
     : detail;
   const epoch=accountEpoch;
-  const boardIsCurrent=board?currentDialog():null;
   if(b.status===currentStatus&&!data.has('files'))return;
   const update = {status:b.status, version};
-  if (b.status === 'Fixed' && currentStatus !== 'Fixed') {
-    update.comment = b.comment?.trim();
-    if (!update.comment) throw Error('Explain how the issue was fixed or what caused it.');
-  }
-  const submittedFixDraft=board&&Object.hasOwn(update,'comment')?form.elements.comment.value:undefined;
-  let updated,fixDraft,message='Status saved';
+  const comment=b.comment?.trim();
+  if(b.status==='Fixed' && currentStatus!=='Fixed' && !comment)throw Error('Explain how the issue was fixed or what caused it.');
+  if(comment){update.comment=comment;data.set('comment',comment);}else data.delete('comment');
+  let updated,conflict;
   try {
     if (data.has('files')) {
       data.set('version', String(version));
       updated=await api('issues/'+id,{method:'PATCH',body:data,uploadForm:form});
     } else updated=await send('issues/'+id,update,'PATCH');
   }catch(error){
-    if(!board||error.status!==409)throw error;
-    message=error.message;
-    fixDraft=submittedFixDraft;
+    if(!onHome||error.status!==409)throw error;
+    conflict=error.message;
   }
   if(epoch!==accountEpoch)return;
-  if(board){
+  if(onHome){
     // A successful save may return only an acknowledgement on an older Worker.
     // A conflict likewise needs the latest row, but never another write.
-    const issue=dueBoardIssue(updated,id)??dueBoardIssue(await api('issues/'+id),id);
+    const issue=dueUpdateResult(updated,id)??dueUpdateResult(await api('issues/'+id),id);
     if(epoch!==accountEpoch)return;
     if(!issue)throw Error('Issue unavailable.');
     rememberIssue(issue);
-    updateWorkspacePanels();
-    if(boardIsCurrent())updateDueRow(id,message,fixDraft);
+    finishDueUpdate(form,issue,conflict);
     void refreshActivity();
   }else{
-    await applyIssueChange(updated);detail=null;render();toast(message);
+    await applyIssueChange(updated);detail=null;render();toast('Status saved');
   }
  }
  else if(mode==='demote'){
