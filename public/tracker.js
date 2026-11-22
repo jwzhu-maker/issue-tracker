@@ -561,7 +561,7 @@ function apiView(){
   const manager=me?`<section class="panel token-manager"><div class="panel-head"><div><h2>Your API access tokens</h2><p>${tf('Tokens belong to your {workspace} account. A secret is shown only once when created.',{workspace})}</p></div>${action('create-api-token','Create token','primary','plus')}</div>${tokenRows}</section>`:
     `<section class="panel token-manager signed-out-token"><div><h2>Create an API access token</h2><p>Sign in with an approved workspace account to create and manage named tokens.</p></div>${action('login','Sign in','primary','arrow')}</section>`;
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${manager}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Administrators can send the current version, priority, and an active workspace member’s assignee_id. Use null to unassign.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre></details></section></div>`;
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${manager}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre></details></section></div>`;
 }
 
 
@@ -971,6 +971,12 @@ function prefetchIssueChoices(){if(me&&!cachedIssueChoices())loadIssueChoices().
 const workAreaOptions=workAreas=>workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(workAreaLabel(area,workAreas))}</option>`).join('')+`<option value="">${esc(t('Other…'))}</option>`;
 const assigneeOptions=assignees=>`<option value="">${esc(t('Not assigned'))}</option>`+assignees.map(u=>`<option value="${esc(u.id)}" data-no-i18n>${esc(assigneeLabel(u))}</option>`).join('');
 const loadingOption=()=>`<option value="">${esc(t('Loading…'))}</option>`;
+function syncCustomWorkArea(form){
+  const custom=form.elements.area.value==='';
+  form.querySelector('[data-custom-module]').hidden=!custom;
+  form.elements.custom_area.disabled=!custom;
+  if(custom) form.elements.custom_area.focus();
+}
 function newIssue(){
   if(!me){destination='new';auth();return;}
   const cached=cachedIssueChoices(), request=loadIssueChoices();
@@ -1014,13 +1020,7 @@ function newIssue(){
     const el=form.querySelector('.form-error');
     el.hidden=false;el.textContent=t(error.message);
   });
-  function syncCustomModule(){
-    const custom=fields.area.value==='';
-    form.querySelector('[data-custom-module]').hidden=!custom;
-    fields.custom_area.disabled=!custom;
-    if(custom) fields.custom_area.focus();
-  }
-  fields.area.addEventListener('change',syncCustomModule);
+  fields.area.addEventListener('change',()=>syncCustomWorkArea(form));
   const analyze=form.querySelector('[data-analyze]'), status=form.querySelector('[data-analysis-status]');
   let revision=0;
   function draftChanged(event){
@@ -1048,7 +1048,7 @@ function newIssue(){
       if(!workAreas.includes(result?.area) || !priorities.includes(result?.priority)) throw Error();
       fields.area.value=result.area;
       fields.priority.value=result.priority;
-      syncCustomModule();
+      syncCustomWorkArea(form);
       status.textContent=t('Work area and priority updated.');
     }catch(error){
       if(form.isConnected && requestedRevision===revision)
@@ -1103,7 +1103,7 @@ async function openIssue(id,{keepOpen=false}={}){
 }
 function showIssueDetail(i,keepOpen=false){
   detail=i;
-modal(esc(code(i.id))+' · '+esc(displayWorkspaceName()),`<div class="details"><h3 data-no-i18n>${esc(issueText(i,'title'))}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div><p class="body-copy">${esc(issueText(i,'description'))}</p><div class="properties"><div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div><div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div><div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}<div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me&&!i.awaitingVersion?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${isWorkspaceAdmin(me)?action('triage','Edit triage','outline'):''}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4>${i.historyPending||i.historyFailed?'<p class="help" role="status" data-history-pending>'+historyLoadNotice(i)+'</p>':''}<div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?(i.awaitingVersion?'':statusForm(i.status)):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
+modal(esc(code(i.id))+' · '+esc(displayWorkspaceName()),`<div class="details"><h3 data-no-i18n>${esc(issueText(i,'title'))}</h3><div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div><p class="body-copy">${esc(issueText(i,'description'))}</p><div class="properties"><div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div><div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div><div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}<div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div></div>${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}${me&&!i.awaitingVersion?`<div class="actions issue-actions">${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}</div>`:''}<h4 id="activity-history-title">Activity history</h4>${i.historyPending||i.historyFailed?'<p class="help" role="status" data-history-pending>'+historyLoadNotice(i)+'</p>':''}<div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>${me?(i.awaitingVersion?'':statusForm(i.status)):'<p class="help">This issue is part of the sample workspace.</p>'}</div>`,'',keepOpen);
 if(me&&!i.awaitingVersion){const form=document.querySelector('form[data-form="update"]');enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));}}
 async function reconcileIssueDetail(display,epoch,hasSummary){
   let fresh;
@@ -1449,17 +1449,32 @@ if(a==='comment' && detail && me){
   modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Post comment</button></div></form>`);return;
 }
-if(a==='triage' && detail && isWorkspaceAdmin(me)){
+if(a==='triage' && detail && me && !detail.awaitingVersion){
   const epoch=accountEpoch, revision=modalRevision, selected=detail;
-  const accounts=await api('users');
+  const {assignees,workAreas}=await loadIssueChoices();
   if(epoch!==accountEpoch||revision!==modalRevision||detail!==selected)return;
-  const eligible=accounts.filter(u=>!u.pending && !u.blocked);
-  const inactive=detail.assignee_id!=null && !eligible.some(u=>u.id===detail.assignee_id);
-  modal(esc(t('Edit triage'))+' · '+esc(code(detail.id)),`<form data-form="triage">
-    <label>Assignee<select name="assignee_id">${inactive?'<option disabled selected>Choose an active assignee</option>':''}
-      <option value="">Unassigned</option>${eligible.map(u=>`<option value="${u.id}" data-no-i18n ${u.id===detail.assignee_id?'selected':''}>${esc(assigneeLabel(u))}</option>`).join('')}
-    </select></label><label>Priority<select name="priority">${['High','Medium','Low'].map(s=>option(s,detail.priority)).join('')}</select></label>
-    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Save triage</button></div></form>`);return;
+  const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
+  const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
+  modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
+    <div class="form-grid">
+      <label>Work area<select name="area">${workAreaOptions(areas)}</select></label>
+      <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
+    </div>
+    <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
+    <label>Assigned to<select name="assignee_id">${assigneeOptions(assignees)}
+      ${inactive?`<option value="${esc(selected.assignee_id)}" data-no-i18n>${esc(selected.assignee)}</option>`:''}
+    </select></label>
+    <div class="form-grid">
+      <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31" value="${esc(selected.due_date??'')}"></label>
+      <label>Due by time <small>Optional</small><input type="time" name="due_time" value="${esc(selected.due_time??'')}"></label>
+    </div>
+    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('issue-'+selected.id,'Back','outline')}<button class="primary">Save changes</button></div></form>`);
+  const form=root.querySelector('[data-form="triage"]');
+  form.elements.area.value=selected.area;
+  form.elements.assignee_id.value=selected.assignee_id??'';
+  form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));
+  enableAttachments(form,videoMiB);
+  return;
 }
 if(a==='retry')return boot();
 if(a==='new-review' && publicSample()){
@@ -1670,11 +1685,17 @@ try{
    let updated;
    if(mode==='comment') updated=await send('issues/'+id+'/comments',{comment:b.comment,version});
    else {
-     if(!Object.hasOwn(b,'assignee_id')) throw Error('Choose an active assignee or Unassigned.');
-     updated=await send('issues/'+id+'/triage',{assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,version},'PATCH');
+     const payload={assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,
+       area:b.custom_area??b.area,due_date:b.due_date,due_time:b.due_time,version};
+     if(data.has('files')){
+       data.set('area',payload.area);
+       data.delete('custom_area');
+       data.set('version',String(version));
+       updated=await api('issues/'+id+'/triage',{method:'PATCH',body:data,uploadForm:form});
+     }else updated=await send('issues/'+id+'/triage',payload,'PATCH');
    }
    if(epoch!==accountEpoch)return;
-   const {historyEntry,...fields}=updated??{};
+   const {historyEntry,addedFiles=[],...fields}=updated??{};
    const hasSummary=fields.id===id&&typeof fields.status==='string'&&Number.isSafeInteger(fields.version);
    if(hasSummary)rememberIssue(normalizeIssue(fields));
    const visible=form.isConnected&&form.closest('dialog')?.open&&detail===previous;
@@ -1682,7 +1703,10 @@ try{
      historyEntry?.version===version+1&&fields.version===historyEntry.version);
    if(visible){
      const display={...previous,...(hasSummary?fields:{}),historyFailed:false,historyPending:false,awaitingVersion:false};
-     if(complete&&historyEntry)display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
+     if(complete&&historyEntry){
+       display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
+       display.files=[...previous.files,...addedFiles];
+     }
      if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
      showIssueDetail(display,true);
      if(!complete)void reconcileIssueDetail(display,epoch,hasSummary);
@@ -1692,7 +1716,7 @@ try{
      void reconcileIssueDetail({id},epoch,false);
    }
    if(hasSummary)updateWorkspacePanels();
-   toast(mode==='comment'?'Comment posted':'Triage saved');
+   toast(mode==='comment'?'Comment posted':'Issue updated');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
    const response=await send('account/settings',{locale:preference},'PATCH');
