@@ -285,16 +285,21 @@ button[data-analyze]:disabled {
 }
 
 .due-panel { margin-bottom: 18px; }
-.due-panel > .help { padding: 0 20px 14px; }
+.due-panel .panel-head { padding-bottom: 14px; }
+.due-panel [data-due-notice] > .help, .due-panel [data-due-feedback]:not(:empty) { padding: 0 20px 14px; }
+#due-issues-title { scroll-margin-top: 1rem; }
 .due-list { list-style: none; margin: 0; padding: 0; }
 .due-row { padding: 14px 20px; border-top: 1px solid var(--line); }
 .due-row b { overflow-wrap: anywhere; }
 .due-title { display: grid; gap: 4px; }
 .due-title small, .due-meta { color: var(--muted); }
 .due-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
-.due-modal .due-row { padding-inline: 0; }
-.due-modal .due-row:first-child { border-top: 0; padding-top: 0; }
-.due-modal .due-row form { margin-top: 12px; padding: 0; }
+.due-modal[open] { display: flex; flex-direction: column; }
+.due-modal .due-list { overflow-y: auto; }
+.due-modal .due-row:first-child { border-top: 0; }
+.due-modal-actions { padding: 12px 20px; border-top: 1px solid var(--line); }
+.due-panel summary { cursor: pointer; color: var(--purple); font-size: 13px; font-weight: 600; padding-block: 8px; }
+.due-panel form { padding: 8px 0; }
 
 .sidebar {
   overflow-y: auto;
