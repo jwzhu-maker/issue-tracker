@@ -30,6 +30,7 @@ export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
   issueLimit: integer('issue_limit'),
   deadline: text('deadline'),
+  unresolvedDays: integer('unresolved_days').notNull().default(30),
   requireReporterVerification: integer('require_reporter_verification').notNull().default(1),
   storageMiB: integer('storage_mib'),
   videoMiB: integer('video_mib').notNull().default(20),

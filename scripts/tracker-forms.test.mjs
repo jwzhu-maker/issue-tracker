@@ -1192,7 +1192,7 @@ test('a project administrator can set the deadline, password policy and email ve
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
     if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
-    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,...policy};
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,unresolvedDays:30,...policy};
   });
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
@@ -1204,11 +1204,13 @@ test('a project administrator can set the deadline, password policy and email ve
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
   assert.equal(find('[name=requireReporterVerification]').checked,true);
   find('[name=requireReporterVerification]').checked=false;
+  assert.equal(find('[name=unresolvedDays]').value,'30');
+  find('[name=unresolvedDays]').value='14';
   find('[name=deadline]').value='2028-02-29';
   find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{unresolvedDays:14,requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.equal(find('.password-help').textContent,'密码规则：至少 4 个字符, 大写字母, 数字, 符号');
 });
@@ -2344,4 +2346,70 @@ test('a project administrator can export, confirm archiving and explicitly react
   await action('activate-project:mobile');await submit();
   assert.ok(find('[data-action="workspace-settings"]'));
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
+});
+
+const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
+  inactiveReporter:1,inactiveAssignee:1,unresolvedAgeDays:31}]};
+
+function idleClock(t,{window,document}){
+  t.mock.timers.enable({apis:['setTimeout']});
+  Object.defineProperty(document,'hidden',{configurable:true,value:false});
+  document.hasFocus=()=>true;
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  return async ms=>{t.mock.timers.tick(ms);await settle();};
+}
+
+test('health reminder waits for idle, gives the due dialog priority, and opens the issue report',async t=>{
+  const admin={...tester,role:'project-admin'};
+  const ui=await app(t,'/?workspace=mobile',admin,(route,method,body,url)=>{
+    if(route==='session')return {user:admin,sessionExpires:123,workspace:{code:'mobile',name:'Mobile'}};
+    if(route==='issues')return [{...ticket,due_date:'2020-01-01'}];
+    if(route==='project-health')return url.searchParams.has('before')?{...healthFixture,items:[{...healthFixture.items[0],id:2,title:'Second issue'}]}:{...healthFixture,nextBefore:1};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  const {find,window,action,calls}=ui, tick=idleClock(t,ui);
+  const reads=()=>calls.filter(c=>c.route==='project-health').length;
+  assert.equal(find('#dialog-title').textContent,'Issues due today');
+  await tick(120000);assert.equal(reads(),0);
+  await action('dismiss');
+  await tick(119999);
+  ui.document.dispatchEvent(new window.Event('pointermove'));
+  await tick(119999);assert.equal(reads(),0);
+  await tick(1);assert.equal(reads(),1);
+  assert.equal(find('#dialog-title').textContent,'Project health');
+  assert.equal(window.localStorage.getItem('project-health-seen:'+admin.id),'123');
+  await action('nav-health');
+  assert.equal(find('main h1').textContent,'Project health');
+  assert.match(find('main').textContent,/assignee cannot sign in/);
+  assert.match(find('main').textContent,/reporter cannot sign in/);
+  assert.match(find('main').textContent,/Unresolved for 31 days/);
+  assert.equal(find('main .issue-link b').textContent,'Save <failed>');
+  await action('more-health');assert.match(find('main').textContent,/Second issue/);
+  await action('issue-1');assert.match(find('#dialog-title').textContent,/MOBILE-001/);
+  await action('dismiss');await action('nav-overview');
+  await tick(120000);assert.equal(reads(),3);
+});
+
+test('late idle checks cannot interrupt resumed work or restore a signed-out account',async t=>{
+  const first=deferred(), second=deferred();let reads=0;
+  const ui=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='project-health')return ++reads===1?first.promise:second.promise;
+    if(route==='logout')return {ok:true};
+  });
+  const tick=idleClock(t,ui);
+  await tick(120000);assert.equal(reads,1);
+  ui.document.dispatchEvent(new ui.window.Event('keydown'));
+  first.resolve(healthFixture);await settle();assert.equal(ui.find('dialog').open,false);
+  await tick(120000);assert.equal(reads,2);
+  await ui.action('logout');
+  second.resolve(healthFixture);await settle();
+  assert.equal(ui.find('dialog').open,false);assert.equal(ui.find('[data-action=nav-health]'),null);
+});
+
+test('members can open a clean report without an idle reminder',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester,route=>route==='project-health'?{...healthFixture,items:[]}:undefined);
+  await idleClock(t,ui)(120000);
+  assert.ok(!ui.calls.some(c=>c.route==='project-health'));
+  await ui.action('nav-health');
+  assert.match(ui.find('main').textContent,/No issue warnings/);
 });
