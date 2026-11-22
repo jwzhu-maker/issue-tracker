@@ -1,3 +1,4 @@
+import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
@@ -96,7 +97,7 @@ const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
 const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
-let dueAlertPending=false;
+let dueAlertPending=false, healthReminder=null, sessionExpires=null, healthReport=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
@@ -124,6 +125,7 @@ async function api(path,options){return (await requestApi(path,options)).json();
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
   if(window.history.state?.trackerView && (me || !savedTrackerView()))window.history.replaceState({...window.history.state,trackerView:null},'');
+  healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;
   accountEpoch++;navigationRequest++;dueAlertPending=false;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
@@ -346,6 +348,56 @@ function maybeShowDueAlert() {
 }
 root.addEventListener('close',maybeShowDueAlert,true);
 
+function startLoginReminders(){
+  if(!me||workspaceDeleteAt)return;
+  dueAlertPending=true;
+  maybeShowDueAlert();
+  if(!isWorkspaceAdmin(me))return;
+  healthReminder?.stop();
+  healthReminder=scheduleHealthReminder({
+    accountId:me.id,sessionExpires,
+    canShow:()=>isWorkspaceAdmin(me) && !workspaceDeleteAt && page!=='health' && !root.querySelector('#modal')?.open &&
+      !(dueAlertPending && workspaceLoad?.issues!=='failed'),
+    readReport:isCurrent=>api('project-health',{isCurrent}),
+    show:()=>modal('Project health',`<div class="details"><p>Some issues need attention.</p>
+      <div class="actions">${action('nav-health','View health report','primary')}</div></div>`),
+  });
+  if(page==='health' && healthReport)healthReminder.acknowledge();
+}
+
+function updateHealthView(report){
+  healthReport=report;
+  const main=root.querySelector('main');
+  main.innerHTML=healthView();
+  translateTree(main);
+}
+async function refreshVisibleHealth(){
+  if(page!=='health')return;
+  const previous=healthReport, request=navigationRequest, epoch=accountEpoch;
+  const isCurrent=()=>healthReport===previous && request===navigationRequest && epoch===accountEpoch;
+  try {
+    const report=await api('project-health',{isCurrent});
+    if(isCurrent())updateHealthView(report);
+  } catch(error){if(isCurrent())toast(error.message);}
+}
+function healthView(){
+  const {items,unresolvedDays,nextBefore}=healthReport;
+  const rows=items.map(issue=>{
+    const warnings=[];
+    if(issue.inactiveAssignee)warnings.push(t('The assignee cannot sign in to work on this issue.'));
+    if(issue.inactiveReporter)warnings.push(t('The reporter cannot sign in to verify and close this issue.'));
+    if(issue.unresolvedAgeDays!==null)warnings.push(tf('Unresolved for {days} days',{days:issue.unresolvedAgeDays}));
+    return `<li class="due-row"><div><button type="button" class="issue-link" data-action="issue-${issue.id}">
+      <small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b></button>
+      <div class="due-meta">${status(issue.status)}</div><ul>${warnings.map(w=>'<li>'+esc(w)+'</li>').join('')}</ul></div></li>`;
+  });
+  return `<div class="page-heading"><div><h1>Project health</h1>
+    <p>${esc(tf('Issues are flagged after {days} unresolved days.',{days:unresolvedDays}))}</p></div>${action('nav-health','Refresh report','outline')}</div>
+    <section class="panel"><div class="panel-head"><h2>Issue warnings</h2></div>
+    ${rows.length?`<ul class="due-list">${rows.join('')}</ul>`:'<p>No issue warnings.</p>'}
+    ${nextBefore?action('more-health','Show more issues','outline'):''}</section>`;
+}
+
 async function refresh(){
   const epoch=++accountEpoch;
   workspaceLoad=null;
@@ -369,7 +421,7 @@ async function refresh(){
   if(session.user){
     const first=await issuePage();
     if(epoch!==accountEpoch)return;
-    me=session.user;
+    me=session.user;sessionExpires=session.sessionExpires;
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
     workspaceName=resolvedWorkspaceName;
@@ -409,13 +461,13 @@ function render(){
       ${me?action('logout','Sign out','outline'):''}</div></main>${dialogAndToast}`;
     translateTree(root);return;
   }
-  const name=navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
+  const name=page==='health'?'Project health':navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
   const breadcrumb=rosterProject
     ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
     : `<strong aria-current="page">${name}</strong>`;
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Testing workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='reviews'?reviewsView():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
+root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='health'?healthView():page==='reviews'?reviewsView():page==='api'?apiView():page==='users'?usersView():page==='workspaces'?workspacesView():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');}
 function openReview(review, message) {
   reviews=[review,...reviews.filter(r=>r.id!==review.id)].sort((a,b)=>b.id-a.id);
@@ -799,6 +851,7 @@ function showWorkspaceSettings(project,settings){
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
       <p class="help">MP4 and WebM videos can use up to ${maxVideoMiB} MiB each. Other files have a 5 MiB limit.</p>`:''}
+    ${settings.unresolvedDays!==undefined?inp('Unresolved issue warning (days)','unresolvedDays','number',`min="1" max="36500" step="1" value="${esc(settings.unresolvedDays)}"`):''}
     <label>Project deadline (UTC, optional)<input type="date" name="deadline" value="${esc(settings.deadline??'')}"></label>
     <fieldset class="password-rules"><legend>Email verification</legend>
       <div class="rule-options"><label><input type="checkbox" name="requireReporterVerification" ${settings.requireReporterVerification!==false?'checked':''}>Require email verification for new reporters</label></div>
@@ -1166,6 +1219,13 @@ async function navigate(target,project=null,restoringHistory=false){
   const isCurrent=()=>epoch===accountEpoch&&request===navigationRequest;
   // The initial /admin route can still be loading when the owner navigates.
   try {
+    if(target==='health'){
+      if(!me){destination='health';auth();return;}
+      const report=await api('project-health',{isCurrent});
+      if(!isCurrent())return;
+      healthReport=report;
+      healthReminder?.acknowledge();
+    }
     if(target==='reviews'){
       if(publicSample()) loadSampleReviews();
       else {
@@ -1466,6 +1526,15 @@ if(a==='new-review' && me){
     ${err}<p class="help" role="status" data-review-status></p><div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Generate review</button></div></form>`);
   return;
 }
+if(a==='more-health' && page==='health' && healthReport?.nextBefore){
+  const previous=healthReport, request=navigationRequest;
+  const isCurrent=()=>page==='health' && healthReport===previous && request===navigationRequest;
+  const next=await api('project-health?before='+previous.nextBefore,{isCurrent});
+  if(isCurrent()){
+    updateHealthView({...next,items:[...previous.items,...next.items]});
+  }
+  return;
+}
 if(a==='more-reviews' && nextReview){
   const log=await api('project-reviews?before='+nextReview);
   const known=new Set(reviews.map(r=>r.id));
@@ -1646,8 +1715,7 @@ try{
      await navigate(next==='new'?'overview':next,null,true);
      if(next==='new')await newIssue();else toast('Signed in');
    }finally{
-     dueAlertPending=Boolean(me);
-     maybeShowDueAlert();
+     startLoginReminders();
    }
  }else if(mode==='comment'||mode==='triage'){
    const previous=detail, epoch=accountEpoch, {id,version}=previous;
@@ -1676,6 +1744,7 @@ try{
      void reconcileIssueDetail({id},epoch,false);
    }
    if(hasSummary)updateWorkspacePanels();
+   if(mode==='triage')void refreshVisibleHealth();
    toast(mode==='comment'?'Comment posted':'Triage saved');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
@@ -1731,6 +1800,7 @@ try{
      videoMiB:b.videoMiB===undefined?undefined:Number(b.videoMiB),minLength:Number(b.minLength),
      requireUpper:data.has('requireUpper'),requireLower:data.has('requireLower'),
      requireNumber:data.has('requireNumber'),requireSymbol:data.has('requireSymbol')};
+   if(b.unresolvedDays!==undefined && b.unresolvedDays!==form.elements.unresolvedDays.defaultValue)settings.unresolvedDays=Number(b.unresolvedDays);
    if(b.name!==undefined && (!form.elements.code || b.name!==form.elements.namedItem('name').defaultValue))settings.name=b.name;
    if(b.code!==undefined && b.code!==form.elements.code.defaultValue)settings.code=b.code;
    const saved=await send('workspaces/'+project+'/settings',settings,'PATCH');
@@ -1747,7 +1817,7 @@ try{
    }
    if(request===navigationRequest && form.isConnected){
      if(owner())await navigate('workspaces');
-     else {recordDialogDismissal();form.closest('dialog').close();render();}
+     else {recordDialogDismissal();form.closest('dialog').close();render();void refreshVisibleHealth();}
    }
    toast('Workspace settings saved');
  }else if(mode==='remove-file'){
@@ -1814,7 +1884,7 @@ try{
     finishDueUpdate(form,issue,conflict);
     void refreshActivity();
   }else{
-    await applyIssueChange(updated);detail=null;render();toast('Status saved');
+    await applyIssueChange(updated);detail=null;render();void refreshVisibleHealth();toast('Status saved');
   }
  }
  else if(mode==='demote'){
@@ -1823,7 +1893,7 @@ try{
  }
  else if(mode==='delete-issue'){
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
-   await applyIssueChange(updated);render();await openIssue(id);toast('Issue deleted and closed');
+   await applyIssueChange(updated);render();void refreshVisibleHealth();await openIssue(id);toast('Issue deleted and closed');
  }
  else if(mode==='cancel-invitation'){
    await api(rosterPath('/'+form.dataset.id+'/invitation'),{method:'DELETE'});
@@ -1882,7 +1952,7 @@ try{
     else{destination='issue-'+linked;auth();}
   }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
 }finally{
-  if(me){dueAlertPending=true;maybeShowDueAlert();}
+  startLoginReminders();
 }
 }
 boot().catch(e=>toast(e.message));

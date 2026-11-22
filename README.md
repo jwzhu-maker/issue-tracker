@@ -41,6 +41,10 @@ Three calendar months after manual or automatic archival, the project expires. S
 
 ## Reporting
 
+Open **Project health** in the workspace menu to see warnings and jump to the affected issues. The report flags an assignee or reporter who cannot sign in on any issue awaiting closure, including fixed issues whose reporter still needs to verify the fix. It also flags issues that have been open or in progress for 30 days. Administrators can change **Unresolved issue warning (days)** in **Project settings**. Reopening starts a new period. Comments and reassignment preserve the current period.
+
+When warnings are present, project administrators receive a reminder after two idle minutes in the tracker. Opening the report or seeing the reminder acknowledges it for that login. The due-issues reminder takes priority.
+
 A ticket includes a title, description, work area, priority, reporter, creation date, and status history. When reporting, choose a work area or enter a custom name. You can assign the issue to an active project member and optionally enter a due date, a time, or both. Reports start **Open**. The other statuses are **In progress**, **Fixed**, and **Closed**. A tester can move a ticket back to Open after retesting. Under **All issues** or **My reports**, search titles, descriptions, issue numbers, modules, reporters, and assignees. Combine status and priority filters with **Assigned to me** or **Unassigned**. Sort by creation date, recent updates, or highest priority. **Show more issues** expands long result sets.
 
 To have AI suggest the work area and priority, enter a title and description and click **Use AI to analyze the issue and select its work area and priority...**. You can change either selection before reporting. This action sends the two text fields and the list of work areas to OpenAI. To enable it, configure the secret `OPENAI_API_KEY` on the Sites backend with access to `gpt-4.1-mini`.

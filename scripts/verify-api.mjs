@@ -93,6 +93,54 @@ function reporterInvitation(email,workspace='uat',initialPassword=password) {
   assert.equal(link.pathname,'/projects/'+workspace+'/login');
   return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter')};
 }
+async function verifyProjectHealth(db,project,actor,reader,otherProject,activeMember){
+  const route='v2/project-health', read=(suffix='')=>json('GET',route+suffix,undefined,reader);
+  const settings='workspaces/'+project+'/settings';
+  const policy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
+  await json('GET',route,undefined,null,401);
+  await json('GET',route+'?workspace=uat',undefined,reader,403);
+  await json('GET',route+'?before=invalid',undefined,reader,400);
+  assert.deepEqual(await read(),{unresolvedDays:30,items:[],nextBefore:null});
+  const day=86400000, now=Date.now(), old=now-30*day;
+  const {id:inactive}=await db.prepare(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
+    VALUES(?,'Former member','former@example.invalid','','','reporter',2,?) RETURNING id`).bind(project,now).first();
+  const insert=(number,status,assignee,reporter,created)=>db.prepare(`INSERT INTO issues
+    (workspace,number,ref,title,description,priority,area,status,assignee_id,reporter_id,created,updated,version)
+    VALUES(?,?,?,?,'','Low','General',?,?,?,?,?,1)`).bind(project,number,'health-'+number,'Health '+number,status,assignee,reporter,created,now);
+  await db.batch([
+    insert(101,'New',inactive,inactive,old),insert(102,'In progress',null,activeMember,old),
+    insert(103,'Fixed',null,inactive,old),insert(104,'Closed',inactive,inactive,old),
+    insert(105,'Open',null,activeMember,old),insert(106,'Open',null,activeMember,old+day),
+  ]);
+  const event=(status,version,time)=>db.prepare(`INSERT INTO events(issue_id,actor_id,status,created,version)
+    SELECT id,?,?,?,? FROM issues WHERE workspace=? AND number=105`).bind(activeMember,status,time,version,project);
+  await db.batch([event('Fixed',2,old+day),event('Open',3,now-day),event('In progress',4,now)]);
+  const {items}=await read();
+  assert.deepEqual(items.map(i=>[i.id,i.status,i.inactiveAssignee,i.inactiveReporter,i.unresolvedAgeDays]),[
+    [103,'Fixed',0,1,null],[102,'In progress',0,0,30],[101,'Open',1,1,30],
+  ]);
+  for(const invalid of [0,-1,1.5,'30',36501,null])await json('PATCH',settings,{...policy,unresolvedDays:invalid},actor,400);
+  await json('PATCH',settings,{...policy,unresolvedDays:1},reader,403);
+  await json('PATCH',settings,{...policy,unresolvedDays:1},actor);
+  await json('PATCH',settings,policy,actor);
+  const latest=await read();
+  assert.equal(latest.unresolvedDays,1);
+  assert.equal(latest.items.find(i=>i.id===105).unresolvedAgeDays,1);
+  assert.equal(latest.items.find(i=>i.id===106).unresolvedAgeDays,29);
+  assert.equal((await json('GET',route,undefined,otherProject)).unresolvedDays,30);
+  assert.ok(!(await json('GET',route,undefined,otherProject)).items.some(i=>i.title==='Health 101'));
+  await db.batch(Array.from({length:50},(_,i)=>insert(107+i,'Open',null,activeMember,old)));
+  const first=await read(), second=await read('?before='+first.nextBefore);
+  assert.equal(first.items.length,50);
+  assert.deepEqual(second.items.map(i=>i.id),[106,105,103,102,101]);
+  assert.equal(second.nextBefore,null);
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE issue_id=(SELECT id FROM issues WHERE workspace=? AND number=105)").bind(project),
+    db.prepare("DELETE FROM issues WHERE workspace=? AND number>=101").bind(project),
+    db.prepare("DELETE FROM users WHERE id=?").bind(inactive),
+  ]);
+  await json('PATCH',settings,{...policy,unresolvedDays:30},actor);
+}
 async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAccount){
   const identitySettings={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
   const rename=(project,changes,actor,expected=200)=>json('PATCH','workspaces/'+project+'/settings',
@@ -669,6 +717,7 @@ try {
   const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
   assert.ok(createdIssues.every(i=>i.due_date==='2028-02-29' && i.due_time===null && i.assignee_id===null));
   assert.deepEqual(createdIssues.map(i=>i.id).sort(),[1,2]);
+  await verifyProjectHealth(db,project,subAdmin,mobileToken,admin,mobileReporter.id);
   const separate=await json('POST',reviewRoute,requestReview,mobileToken,201);
   assert.notEqual(separate.review.id,next.review.id);
   assert.equal((await json('POST',reviewRoute,otherRequest,subAdmin)).review.id,separate.review.id);
