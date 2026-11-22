@@ -15,8 +15,10 @@ const root=document.getElementById('tracker');
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
+// Bootstrap through the permanent alias so the home page works across public code changes.
 let workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search).get('workspace'))?.trim().toLowerCase() || 'uat';
-let workspaceName = workspaceCode === 'uat' ? 'UAT workspace' : workspaceCode;
+const defaultWorkspaceAliases=new Set(['uat','issue-tracker']);
+let workspaceName = defaultWorkspaceAliases.has(workspaceCode) ? 'Issue tracker' : workspaceCode;
 let defaultWorkspaceCode='uat';
 const isDefaultProject=code=>code==='uat'||code===defaultWorkspaceCode;
 function setWorkspaceCode(code){
@@ -43,7 +45,7 @@ function loadSampleReviews(){
   reviews=sampleReviewLog(issues,demoAttempts,now,locale());
   nextReview=null;expandedReview=reviews[0].id;
 }
-const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => isDefaultProject(code) && name==='UAT workspace' ? t(name) : name;
+const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => isDefaultProject(code) && ['Issue tracker','UAT workspace'].includes(name) ? t(name) : name;
 function workspaceUrl(path, code = workspaceCode) {
   if(path==='/login'||path==='/admin')return '/projects/'+encodeURIComponent(code)+path;
   const url = new URL(path, location.origin);
@@ -415,7 +417,8 @@ function render(){
     : `<strong aria-current="page">${name}</strong>`;
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Testing workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav><div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
+root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');}
 function openReview(review, message) {
   reviews=[review,...reviews.filter(r=>r.id!==review.id)].sort((a,b)=>b.id-a.id);
@@ -847,7 +850,7 @@ async function showProjectAdmins(code) {
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
     requireNumber:Boolean(settings.requireNumber),requireSymbol:Boolean(settings.requireSymbol)};
   const firstId = isDefaultProject(code)?me.id:firstAdminId(projectAdministrators);
-  const footer=isDefaultProject(code) ? action('nav-users','Manage UAT users','primary') :
+  const footer=isDefaultProject(code) ? action('nav-users','User management','primary') :
     projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : '';
   modal('Project administrators · '+esc(project.name),`<div class="details admin-roster">
     <div class="admin-roster-summary">
@@ -903,7 +906,7 @@ function setupCreationForm(form) {
   const code=form.elements.code, preview=form.querySelector('[data-link-preview]');
   let suggestion='';
   function updateLink() {
-    const valid=code.validity.valid && code.value!=='uat';
+    const valid=code.validity.valid && !defaultWorkspaceAliases.has(code.value);
     preview.hidden=!valid;
     preview.querySelector('output').textContent=valid?new URL(workspaceUrl('/login',code.value),location.origin).href:'';
   }
@@ -912,7 +915,7 @@ function setupCreationForm(form) {
     const name=event.target.value.trim();
     let slug=name.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
     if(name && !slug) slug='project-'+Array.from(name).slice(0,5).map(c=>c.codePointAt(0).toString(36)).join('');
-    if(/^\d/.test(slug) || slug==='uat') slug='project-'+slug;
+    if(/^\d/.test(slug) || defaultWorkspaceAliases.has(slug)) slug='project-'+slug;
     suggestion=slug.slice(0,32).replace(/-$/,'');
     code.value=suggestion;
     updateLink();
@@ -1194,7 +1197,7 @@ function historyLoadNotice(i){
     ? esc(t('Could not load the latest issue history.'))+' '+action('issue-'+i.id,'Reload issue','text-btn')
     : esc(t('Loading latest issue history…'));
 }
-const menuDialogs=new Set(['workspace-settings','settings','account-security','switch-workspace']);
+const menuDialogs=new Set(['feedback','workspace-settings','settings','account-security','switch-workspace']);
 function savedTrackerView(){
   const view=window.history.state?.trackerView;
   if(!view)return null;
@@ -1339,6 +1342,15 @@ async function refreshStorageSummary(){
   updateStorageSummary();
 }
 function openMenuDialog(a){
+  if(a==='feedback' && me){
+    modal('Improve Issue-tracker',`<form data-form="feedback">
+      <p class="form-intro">Submit a feature request or bug report to the Issue tracker workspace.</p>
+      <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
+      ${inp('Issue title','title','text','maxlength="160"')}
+      <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
+      ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Submit</button></div></form>`);
+    return true;
+  }
   if(a==='workspace-settings' && isWorkspaceAdmin(me)){workspaceSettings(workspaceCode);return true;}
   if(a==='switch-workspace'){modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);return true;}
   if(a==='settings'&&me){
@@ -1897,6 +1909,18 @@ try{
    const code=b.code.trim().toLowerCase();
    if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code))throw Error('Enter a valid workspace code.');
    location.assign(workspaceUrl('/login',code));
+ }else if(mode==='feedback'){
+   const isCurrent=currentDialog(), epoch=accountEpoch;
+   const result=await send('feedback',b);
+   if(epoch!==accountEpoch)return;
+   if(isDefaultProject(workspaceCode)){
+     rememberIssue(normalizeIssue(result));
+     updateWorkspacePanels();
+   }
+   if(!isCurrent())return;
+   modal('Thank you for improving the Issue-tracker.',`<div class="details modal-actions">${action('dismiss','Close','primary')}</div>`);
+   const confirmationOpen=currentDialog();
+   window.setTimeout(()=>{if(confirmationOpen())click('dismiss');},4000);
  }else if(mode==='new'){
   if(data.has('custom_area')){
     data.set('area',b.custom_area);

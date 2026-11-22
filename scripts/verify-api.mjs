@@ -1,4 +1,4 @@
-import {verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
+import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -83,7 +83,7 @@ async function invitedReporterLogin(credentials,workspace,expected) {
   }
   return body;
 }
-function reporterInvitation(email,workspace='uat',initialPassword=password) {
+function reporterInvitation(email,workspace='issue-tracker',initialPassword=password) {
   const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
   assert.deepEqual(mail.to,[email]);
   assert.equal(mail.cc,undefined);
@@ -116,7 +116,7 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   const ownerSettings={storageMiB:null,videoMiB:20};
   const clash=await rename('uat',{...ownerSettings,name:'Unsaved',code:occupied.toUpperCase()},siteOwner,409);
   assert.deepEqual(clash.suggestions,[2,3,4].map(n=>'a'.repeat(29)+'-'+n));
-  assert.equal((await json('GET','session')).workspace.name,'UAT workspace');
+  assert.equal((await json('GET','session')).workspace.name,'Issue tracker');
   const winner=clash.suggestions[0];
   const contenders=await Promise.all([['uat',siteOwner],[publicCode,mobileAdmin]].map(([target,actor])=>
     call('workspaces/'+target+'/settings',{method:'PATCH',headers:{Authorization:'Bearer '+actor},
@@ -127,6 +127,9 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   for(const code of retry.suggestions)assert.equal(await db.prepare('SELECT 1 FROM workspace_codes WHERE code=?').bind(code).first(),null);
 
   await rename('uat',{...ownerSettings,name:'Site operations',code:'operations'},siteOwner);
+  // The data-only migration must leave an intentionally customized default workspace alone.
+  await db.prepare(await readFile('drizzle/0019_rename_default_workspace.sql','utf8')).run();
+
   const renamedOwner=await json('GET','session?workspace=operations',undefined,siteOwner);
   assert.equal(renamedOwner.user.isDefaultWorkspace,true);
   assert.equal(renamedOwner.user.workspace,'operations');
@@ -137,6 +140,61 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   assert.equal((await json('GET','issues/17?workspace=operations',undefined,siteOwner)).title,'Existing UAT ticket');
   await rename('operations',{code:'other-site'},mobileAdmin,403);
   await json('POST','workspaces',{code:occupied,name:'Duplicate alias',admin:adminAccount},siteOwner,409);
+}
+
+async function verifyTrackerFeedback(owner){
+  const project='external-feedback-test';
+  const fictional={name:'External feedback tester',email:'external-feedback@example.invalid',password};
+  await json('POST','workspaces',{code:project,name:'External feedback test',admin:fictional},owner,201);
+  const login=await call('login?workspace='+project,{method:'POST',
+    headers:{'Content-Type':'application/json','cf-connecting-ip':'192.0.2.124'},
+    body:JSON.stringify({identity:fictional.email,password,admin:true,api:true})});
+  assert.equal(login.status,200);
+  const {access_token:member}=await login.json();
+  const draft={type:'Bug report',title:'Improve sidebar navigation',description:'Tab skips the workspace menu.'};
+  const endpoint='feedback?workspace='+project;
+  await json('POST',endpoint,draft,null,401);
+  await json('POST',endpoint,{...draft,type:'Other'},member,400);
+  await json('POST',endpoint,{...draft,title:' '},member,400);
+  const before=(await json('GET','issues',undefined,member)).items;
+  const [external,local]=await Promise.all([
+    json('POST',endpoint,{...draft,workspace:project,status:'Closed',assignee_id:1},member,201),
+    json('POST','feedback?workspace=operations',{...draft,type:'Feature request',title:'Add keyboard shortcuts'},owner,201),
+  ]);
+  assert.deepEqual(external,{ok:true});
+  assert.deepEqual((await json('GET','issues',undefined,member)).items,before);
+  const tickets=(await json('GET','issues?workspace=operations',undefined,owner)).items;
+  const saved=tickets.find(i=>i.title===draft.title);
+  assert.equal(saved.area,'Bug report');
+  assert.equal(saved.description,draft.description);
+  assert.equal(saved.status,'Open');
+  assert.equal(saved.assignee_id,null);
+  assert.equal(saved.reporter,'Issue-tracker feedback');
+  const detail=await json('GET','issues/'+saved.id,undefined,owner);
+  assert.equal(detail.history.length,1);
+  assert.equal(detail.history[0].actor,saved.reporter);
+  assert.equal(local.area,'Feature request');
+  assert.notEqual(local.reporter_id,saved.reporter_id);
+  assert.equal(Math.abs(local.id-saved.id),1);
+  await json('GET','issues/'+saved.id+'?workspace=operations',undefined,member,403);
+  const sourceAccount=(await json('GET','session?workspace='+project,undefined,member)).user;
+  assert.equal(sourceAccount.email,fictional.email);
+  const download=await call('workspaces/operations/export',{headers:{Authorization:'Bearer '+owner}});
+  assert.equal(download.status,200);
+  const archive=readTar(Buffer.from(await download.arrayBuffer()));
+  const records=directory=>[...archive].filter(([path])=>path.startsWith(directory+'/'))
+    .flatMap(([,body])=>JSON.parse(body));
+  const exported=records('issues').find(issue=>issue.title===draft.title);
+  const initialEvent=records('events').find(event=>event.issue_id===exported.id&&event.version===1);
+  const members=records('members');
+  assert.equal(exported.reporter_id,saved.reporter_id);
+  assert.equal(initialEvent.actor_id,saved.reporter_id);
+  const attribution=members.find(account=>account.id===exported.reporter_id);
+  assert.equal(attribution?.name,'Issue-tracker feedback','external feedback references resolve in the archive');
+  assert.equal(attribution.email,'');
+  assert.ok(!members.some(account=>account.id===sourceAccount.id||(sourceAccount.email&&account.email===sourceAccount.email)),
+    'the source workspace account must not be exported');
+
 }
 
 async function verifyFreeWorkspaceSignup(db,ownerEmail) {
@@ -207,6 +265,13 @@ try {
   const db=await runtime.getD1Database('DB');
   const migrations=(await readdir('drizzle')).filter(name=>name.endsWith('.sql')).sort();
   const {entries}=JSON.parse(await readFile('drizzle/meta/_journal.json','utf8'));
+  assert.deepEqual(entries.map(({tag})=>tag+'.sql'),migrations);
+  const renamePosition=entries.findIndex(({tag})=>tag==='0019_rename_default_workspace');
+  assert.equal(renamePosition,entries.findIndex(({tag})=>tag==='0018_project_lifecycle')+1);
+  assert.equal(entries[renamePosition].idx,19);
+  const renameSnapshot=JSON.parse(await readFile('drizzle/meta/0019_snapshot.json','utf8'));
+  const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
+  assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const deadlinePosition=entries.findIndex(({tag})=>tag==='0012_project_deadline');
   const reviewsPosition=entries.findIndex(({tag})=>tag==='0013_project_reviews');
   assert.equal(reviewsPosition,deadlinePosition+1);
@@ -271,6 +336,13 @@ try {
   await json('GET','issues',undefined,null,401);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
+  const home=await json('GET','session');
+  assert.equal(home.workspace.name,'Issue tracker');
+  assert.equal(home.workspace.code,'issue-tracker');
+  for(const alias of ['uat','issue-tracker']){
+    assert.deepEqual((await json('GET','session?workspace='+alias)).workspace,home.workspace);
+    assert.equal((await json('GET','issues/17?workspace='+alias,undefined,legacyToken)).title,legacy.title);
+  }
   assert.equal(legacy.title,'Existing UAT ticket');
   assert.deepEqual(await db.prepare('SELECT number,status,created,updated,version FROM issues WHERE id=17').first(),
     {number:17,status:'Open',created:1,updated:1,version:1});
@@ -424,7 +496,7 @@ try {
     await json('GET', endpoint, undefined, token, 403);
     const download = await call(endpoint, {headers:{Authorization:'Bearer '+admin}});
     assert.equal(download.status, 200);
-    assert.match(download.headers.get('Content-Disposition'), new RegExp('uat-statistics-.+\\.' + format));
+    assert.match(download.headers.get('Content-Disposition'), new RegExp('issue-tracker-statistics-.+\\.' + format));
     assert.match(download.headers.get('Cache-Control'), /no-store/);
     const bytes = new Uint8Array(await download.arrayBuffer());
     if (format === 'xlsx') {
@@ -642,11 +714,11 @@ try {
   const {access_token:mobileToken}=await json('POST','login'+param,{identity:account.email,password,api:true});
   const cookieLogin=async (scope)=> (await call('login'+scope,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity:account.email,password})})).headers.get('set-cookie').split(';')[0];
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
-  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
+  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user.workspace,project);
   await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
-  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
+  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   const assignees=await json('GET','v2/assignees',undefined,mobileToken);
   assert.deepEqual(assignees,mobileUsers.map(({id,name})=>({id,name,assignment_roles:[]})).sort((a,b)=>a.name.localeCompare(b.name)));
   const rolesPath='workspaces/'+project+'/member-roles';
@@ -1120,7 +1192,7 @@ try {
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
   const issueDirectory='workspaces?includeIssueCounts=1', bulkIssues='workspaces/bulk/issues';
   const directory=await json('GET',issueDirectory,undefined,admin);
-  assert.equal(directory[0].code,'uat');
+  assert.equal(directory[0].code,'issue-tracker');
   assert.ok(directory[0].issueCount>0);
   assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null});
   assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});
@@ -1256,6 +1328,7 @@ try {
   await verifyFreeWorkspaceSignup(db,owner.email);
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
+  await verifyTrackerFeedback(ownerAgain.access_token);
   await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){
