@@ -132,6 +132,52 @@ test('background issue and activity reads cannot restore account data or prompt 
   assert.equal(find('dialog').open,false);
 });
 
+test('clicking an issue shows its summary before the detail request settles',async t=>{
+  const read=deferred();
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return read.promise;
+  });
+  await action('nav-issues');
+  find('#results [data-action="issue-1"]').click();
+  const dialog=find('#modal'), close=find('#modal [data-action="dismiss"]');
+  assert.ok(dialog.open);
+  assert.equal(find('.details h3').textContent,ticket.title);
+  assert.equal(find('.body-copy').textContent,ticket.description);
+  assert.match(find('.details [role="status"]').textContent,/Loading/);
+  assert.equal(find('.details form'),null);
+  read.resolve({...ticket,title:'Updated title',version:2,status:'Fixed',
+    files:[{id:'log',name:'run.log',type:'text/plain',event_version:2}],
+    history:[{version:2,actor:'Dev',status:'Fixed',created:2}]});
+  await settle();
+  assert.equal(find('#modal [data-action="dismiss"]'),close);
+  assert.equal(find('.details h3').textContent,'Updated title');
+  assert.equal(find('.details [name=status]').value,'Fixed');
+  assert.match(find('.history').textContent,/1 attachment/);
+  assert.match(find('.media').textContent,/run.log/);
+  assert.equal(calls.filter(c=>c.route==='issues/1').length,1);
+});
+
+test('a failed detail read can be retried and a superseded retry cannot replace another issue',async t=>{
+  const retry=deferred(),second={...ticket,id:2,title:'Second issue'};
+  let attempts=0;
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket,second];
+    if(route==='issues/1')return ++attempts===1?{error:'Temporarily unavailable'}:retry.promise;
+    if(route==='issues/2')return {...second,history:[],files:[]};
+  });
+  await action('nav-issues');
+  await action('issue-1');
+  assert.match(find('.details [role="status"]').textContent,/Temporarily unavailable/);
+  find('.details [data-action="issue-1"]').click();
+  assert.equal(attempts,2);
+  await action('dismiss');
+  await action('issue-2');
+  retry.resolve({error:'Expired session',httpStatus:401});
+  await settle();
+  assert.equal(find('.details h3').textContent,'Second issue');
+  assert.ok(find('.details [name=status]'));
+});
+
 test('comment and triage confirmations use the committed event and do not wait for chart or detail GETs',async t=>{
   const activity=deferred(),detailRead=deferred();
   let reads=0,version=1,priority='High';
@@ -676,6 +722,74 @@ async function travel(window,move){
   const popped=new Promise(resolve=>window.addEventListener('popstate',resolve,{once:true}));
   await move();await popped;await settle();
 }
+
+const sidebarReads=[
+  ['workspaces','Site management','workspaces',[],'.panel .count'],
+  ['api','API access','tokens',[],'.token-empty'],
+  ['users','User management','users',[],'.member-list'],
+  ['reviews','AI project reviews','project-reviews',{items:[],nextBefore:null},'.review-log'],
+];
+for(const [target,title,endpoint,response,ready] of sidebarReads){
+  test(title+' opens while its request is pending and keeps an open dialog when the data arrives',async t=>{
+    const read=deferred();
+    const {action,find,window}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},route=>{
+      if(route===endpoint)return read.promise;
+    });
+    await action('nav-'+target);
+    assert.equal(find('main h1').textContent,title);
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-'+target);
+    assert.equal(window.history.state.trackerView.target,target);
+    assert.equal(find('[data-navigation-content] [role=status]').textContent,'Loading…');
+    assert.equal(find(ready),null);
+    const docs=find('.docs details');
+    if(target==='api'){assert.ok(docs);docs.open=true;}
+    await action('settings');
+    const form=find('dialog form');
+    assert.equal(form.dataset.form,'settings');
+    read.resolve(response);await settle();
+    assert.ok(find(ready));
+    assert.equal(find('dialog form'),form);
+    assert.ok(find('dialog').open);
+    if(docs){assert.equal(find('.docs details'),docs);assert.ok(docs.open);}
+  });
+}
+
+test('rapid sidebar navigation ignores late successes, server errors and expired-session responses',async t=>{
+  const directory=deferred(),tokens=deferred(),roster=deferred();
+  const {action,find}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces')return directory.promise;
+    if(route==='tokens')return tokens.promise;
+    if(route==='users')return roster.promise;
+    if(route==='project-reviews')return {items:[],nextBefore:null};
+  });
+  for(const [target] of sidebarReads)await action('nav-'+target);
+  assert.ok(find('.review-log'));
+  directory.resolve([{code:'old',name:'Old workspace'}]);
+  tokens.resolve({error:'Expired',httpStatus:401});
+  roster.resolve({error:'Old failure',httpStatus:500});
+  await settle();
+  assert.ok(find('.review-log'));
+  assert.match(find('.profile').textContent,/Dev/);
+  assert.equal(find('dialog').open,false);
+  assert.doesNotMatch(find('main').textContent,/Old workspace|Old failure/);
+});
+
+test('a failed navigation read can be retried on the current page',async t=>{
+  let reads=0;
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='tokens')return ++reads===1?{error:'Temporary failure',httpStatus:500}:[];
+  });
+  await action('nav-api');
+  assert.match(find('[data-navigation-content]').textContent,/Temporary failure/);
+  assert.equal(find('.token-empty'),null);
+  const length=window.history.length,docs=find('.docs details');
+  docs.open=true;
+  await action('retry-navigation');
+  assert.equal(find('.docs details'),docs);assert.ok(docs.open);
+  assert.equal(window.history.length,length);
+  assert.ok(find('.token-empty'));
+  assert.equal(reads,2);
+});
 
 test('browser Back and Forward replay sidebar pages and dialogs in order',async t=>{
   const owner={...tester,role:'admin',workspace:'uat'};
