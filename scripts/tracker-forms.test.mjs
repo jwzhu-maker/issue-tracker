@@ -155,7 +155,7 @@ test('comment and triage confirmations use the committed event and do not wait f
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
   assert.equal(find('.fix-note').children.length,0);
   await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  assert.match(find('.toast').textContent,/Triage saved/);
+  assert.match(find('.toast').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
   assert.equal(reads,1);
@@ -1680,24 +1680,37 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(find('dialog').open,false);
 });
 
-test('triage offers eligible members, reports conflicts, and keeps a comment as plain text in history',async t=>{
+test('members can edit issues they did not report, reload after conflicts, and post plain-text comments',async t=>{
   let version=1, note='',assigned=null, conflict=true;
   const eligible={id:9,name:'Alex <QA>'};
-  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
-    if(route==='users') return [eligible,{id:10,name:'Pending',pending:1},{id:11,name:'Blocked',blocked:1}];
-    if(route==='issues/1') return {...ticket,version,assignee_id:assigned,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
+  const {action,find,submit,calls,window}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='assignees') return [eligible];
+    if(route==='issues/1') return {...ticket,reporter_id:8,version,assignee_id:assigned,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
     if(route==='issues/1/triage'){
       const data=JSON.parse(body);
       if(conflict){conflict=false;version++;return {error:'Issue changed',httpStatus:409};}
-      assert.equal(data.version,version);assigned=data.assignee_id;version++;return {ok:true};
+      assert.equal(data.version,version);
+      assert.equal(data.area,'Custom mobile area');
+      assert.equal(data.due_date,'2028-02-29');
+      assert.equal(data.priority,'Low');
+      assigned=data.assignee_id;version++;return {ok:true};
     }
     if(route==='issues/1/comments'){const data=JSON.parse(body);assert.equal(data.version,version);note=data.comment;version++;return {ok:true};}
   });
   await action('triage');
-  assert.deepEqual([...find('[name=assignee_id]').options].map(o=>o.textContent),['Unassigned',eligible.name]);
+  assert.deepEqual([...find('[name=assignee_id]').options].map(o=>o.textContent),['Not assigned',eligible.name]);
   await submit();assert.match(find('.form-error').textContent,/Reload issue/);
   find('.form-error button').click();await settle();
-  await action('triage');find('[name=assignee_id]').value='9';await submit();
+  await action('triage');
+  find('[name=assignee_id]').value='9';
+  find('[name=priority]').value='Low';
+  find('[name=due_date]').value='2028-02-29';
+  const area=find('[name=area]');
+  assert.equal(area.value,ticket.area);
+  area.value='';
+  area.dispatchEvent(new window.Event('change',{bubbles:true}));
+  find('[name=custom_area]').value='Custom mobile area';
+  await submit();
   assert.equal(assigned,9);
   await action('comment');find('[name=comment]').value='See <b>notes</b>';await submit();
   assert.equal(find('.fix-note').textContent,'See <b>notes</b>');assert.equal(find('.fix-note').children.length,0);
@@ -1708,6 +1721,28 @@ test('triage offers eligible members, reports conflicts, and keeps a comment as 
   const url=new URL(find('[aria-label="Issue link"]').value);
   assert.equal(url.searchParams.get('issue'),'1');assert.equal(url.searchParams.get('workspace'),'mobile');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('adding media to an open issue preserves its existing attachments and shows the new activity',async t=>{
+  const original={id:'original',name:'original.txt',type:'text/plain',event_version:1};
+  const added={id:'added',name:'login.png',type:'image/png',event_version:2};
+  const {action,find,submit,drag,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1') return {...ticket,files:[original],history:[]};
+    if(route==='issues/1/triage'){
+      assert.equal(method,'PATCH');
+      assert.equal(body.get('version'),'1');
+      assert.deepEqual(body.getAll('files').map(file=>file.name),[added.name]);
+      return {...ticket,version:2,addedFiles:[added],historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+    }
+  });
+  await action('triage');
+  drag(find('.attachment-drop'),'drop',[new window.File(['image'],added.name,{type:added.type})]);
+  await submit();
+  assert.match(find('.media').textContent,/original.txt/);
+  assert.equal(find('.media img').alt,added.name);
+  assert.match(find('.history').textContent,/1 attachment/);
+  assert.equal(find('[name=status]').value,'Open');
+  assert.equal(calls.filter(call=>call.route==='issues/1').length,1);
 });
 
 test('assignment filtering combines with full-text search and priority sorting',async t=>{
