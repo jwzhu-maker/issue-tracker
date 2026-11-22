@@ -1192,7 +1192,7 @@ test('a project administrator can set the deadline, password policy and email ve
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
     if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
-    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,unresolvedDays:30,...policy};
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,unresolvedDays:30,reporterDigestHour:0,...policy};
   });
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
@@ -1206,11 +1206,13 @@ test('a project administrator can set the deadline, password policy and email ve
   find('[name=requireReporterVerification]').checked=false;
   assert.equal(find('[name=unresolvedDays]').value,'30');
   find('[name=unresolvedDays]').value='14';
+  assert.equal(find('[name=reporterDigestHour]').value,'0');
+  find('[name=reporterDigestHour]').value='8';
   find('[name=deadline]').value='2028-02-29';
   find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{unresolvedDays:14,requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{reporterDigestHour:8,unresolvedDays:14,requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.equal(find('.password-help').textContent,'密码规则：至少 4 个字符, 大写字母, 数字, 符号');
 });
@@ -2441,4 +2443,25 @@ test('deadline milestones prompt even after a health check was acknowledged on a
   await ui.action('dismiss');
   notice=null;
   await tick(15*60000);assert.equal(ui.find('[data-health-deadline]').textContent,'');
+});
+
+
+test('reporter fix summary waits for due issues, acknowledges displayed counts and links to My reports',async t=>{
+  const fixes=[{day:'2026-11-21',count:1},{day:'2026-11-20',count:3}];
+  const ui=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile'},fixSummary:url.searchParams.has('includeFixSummary')?fixes:[]};
+    if(route==='issues')return [{...ticket,due_date:'2020-01-01'}];
+    if(route==='reporter-fixes/seen')return {ok:true};
+  });
+  assert.equal(ui.find('#dialog-title').textContent,'Issues due today');
+  assert.ok(!ui.calls.some(c=>c.route==='reporter-fixes/seen'));
+  await ui.action('dismiss');
+  ui.find('dialog').dispatchEvent(new ui.window.Event('close'));
+  await settle();
+  assert.equal(ui.find('#dialog-title').textContent,'Fixes to your reports');
+  assert.match(ui.find('dialog').textContent,/1 issue fixed on 2026-11-21/);
+  assert.match(ui.find('dialog').textContent,/3 issues fixed on 2026-11-20/);
+  assert.deepEqual(JSON.parse(ui.calls.find(c=>c.route==='reporter-fixes/seen').body),{reporterId:tester.id,days:fixes});
+  ui.find('dialog [data-action=nav-mine]').click();await settle();
+  assert.equal(ui.find('main h1').textContent,'My reports');
 });

@@ -97,7 +97,7 @@ const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
 const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
-let dueAlertPending=false, healthReminder=null, sessionExpires=null, healthReport=null;
+let pendingFixSummary=[], dueAlertPending=false, healthReminder=null, sessionExpires=null, healthReport=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, issueRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
@@ -126,7 +126,7 @@ const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function clearAccount() {
   if(window.history.state?.trackerView && (me || !savedTrackerView()))window.history.replaceState({...window.history.state,trackerView:null},'');
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;
-  accountEpoch++;navigationRequest++;dueAlertPending=false;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
+  accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
@@ -220,7 +220,7 @@ async function finishIssues(load) {
     load.issues='failed';
   }
   updateWorkspacePanels();
-  maybeShowDueAlert();
+  maybeShowLoginAlert();
 }
 async function refreshActivity(load=workspaceLoad){
   if(!load)return;
@@ -339,24 +339,35 @@ function finishDueUpdate(form,issue,conflict) {
     if(focused)(editor.isConnected?editor.querySelector('summary'):section.querySelector('h2')).focus();
   }
 }
-function maybeShowDueAlert() {
+function maybeShowLoginAlert(){
   const dialog=root.querySelector('#modal');
-  if(!dueAlertPending||!me||!dialog||dialog.open||workspaceLoad?.issues==='loading')return;
-  const rows=dueIssues();
-  if(rows.length)showDueReminder(rows);
-  else if(workspaceLoad?.issues==='ready')dueAlertPending=false;
+  if(!me||!dialog||dialog.open||workspaceLoad?.issues==='loading')return;
+  if(dueAlertPending){
+    const rows=dueIssues();
+    if(rows.length){showDueReminder(rows);return;}
+    if(workspaceLoad?.issues==='ready')dueAlertPending=false;
+  }
+  if(!pendingFixSummary.length)return;
+  const days=pendingFixSummary;
+  pendingFixSummary=[];
+  modal('Fixes to your reports',`<div class="details"><p>Review the fixes in My reports and close the issues when ready.</p>
+    <ul>${days.map(({day,count})=>'<li>'+esc(tf(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)',{count,day}))+'</li>').join('')}</ul>
+    <div class="actions">${action('nav-mine','My reports','primary')}</div></div>`);
+  const epoch=accountEpoch;
+  void send('reporter-fixes/seen',{reporterId:me.id,days}).catch(error=>{if(accountEpoch===epoch)toast(error.message);});
 }
-root.addEventListener('close',maybeShowDueAlert,true);
+root.addEventListener('close',maybeShowLoginAlert,true);
 
 function deadlineMessage(notice){
   if(!notice)return '';
   const key=notice.days===1?'Project deadline tomorrow ({date} UTC).':'Project deadline in {days} days ({date} UTC).';
   return '<p class="deadline-notice">'+esc(tf(key,{days:notice.days,date:notice.deadline}))+'</p>';
 }
-function startLoginReminders(){
+function startLoginReminders(snapshot){
   if(!me||workspaceDeleteAt)return;
+  pendingFixSummary=snapshot?.reporterId===me.id?snapshot.days:[];
   dueAlertPending=true;
-  maybeShowDueAlert();
+  maybeShowLoginAlert();
   if(!isWorkspaceAdmin(me))return;
   healthReminder?.stop();
   healthReminder=scheduleHealthReminder({
@@ -409,10 +420,10 @@ function healthView(){
     ${nextBefore?action('more-health','Show more issues','outline'):''}</section>`;
 }
 
-async function refresh(){
+async function refresh(includeFixSummary=false){
   const epoch=++accountEpoch;
   workspaceLoad=null;
-  const session=await api('session');
+  const session=await api(includeFixSummary?'session?includeFixSummary=1':'session');
   if(epoch!==accountEpoch)return;
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
   const code=session.workspace?.code??workspaceCode;
@@ -447,6 +458,7 @@ async function refresh(){
   }
   workspaceMissing = !session.user && !isDefaultProject(workspaceCode) && session.workspace === null;
   sessionError='';
+  if(includeFixSummary && session.user)return {reporterId:session.user.id,days:session.fixSummary??[]};
 }
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issues.length)+'</small>':''}</button>`;}
 const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="status"></div>';
@@ -862,6 +874,9 @@ function showWorkspaceSettings(project,settings){
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
       <p class="help">MP4 and WebM videos can use up to ${maxVideoMiB} MiB each. Other files have a 5 MiB limit.</p>`:''}
+    ${settings.reporterDigestHour!==undefined?`<label>Daily fix email to reporters (UTC)<select name="reporterDigestHour">
+      <option value="-1" ${settings.reporterDigestHour===-1?'selected':''}>Off</option>${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===settings.reporterDigestHour?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></label>
+      <p class="help">Send each reporter the previous day’s fix count only when at least one of their issues was fixed.</p>`:''}
     ${settings.unresolvedDays!==undefined?inp('Unresolved issue warning (days)','unresolvedDays','number',`min="1" max="36500" step="1" value="${esc(settings.unresolvedDays)}"`):''}
     <label>Project deadline (UTC, optional)<input type="date" name="deadline" value="${esc(settings.deadline??'')}"></label>
     <fieldset class="password-rules"><legend>Email verification</legend>
@@ -1349,6 +1364,7 @@ if(a==='go-to-due-issues'&&me){
   const heading=root.querySelector('#due-issues-title');
   heading.focus();
   heading.scrollIntoView({block:'start'});
+  maybeShowLoginAlert();
   return;
 }
 if(a==='refresh-storage'&&page==='users'&&isWorkspaceAdmin(me)){void refreshStorageSummary();return;}
@@ -1718,7 +1734,7 @@ try{
    await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});
    const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
    clearAccount();render();
-   await refresh();
+   const fixes=await refresh(true);
    if(workspaceDeleteAt){render();return;}
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
@@ -1726,7 +1742,7 @@ try{
      await navigate(next==='new'?'overview':next,null,true);
      if(next==='new')await newIssue();else toast('Signed in');
    }finally{
-     startLoginReminders();
+     startLoginReminders(fixes);
    }
  }else if(mode==='comment'||mode==='triage'){
    const previous=detail, epoch=accountEpoch, {id,version}=previous;
@@ -1811,6 +1827,7 @@ try{
      videoMiB:b.videoMiB===undefined?undefined:Number(b.videoMiB),minLength:Number(b.minLength),
      requireUpper:data.has('requireUpper'),requireLower:data.has('requireLower'),
      requireNumber:data.has('requireNumber'),requireSymbol:data.has('requireSymbol')};
+   if(b.reporterDigestHour!==undefined && !form.elements.reporterDigestHour.selectedOptions[0].defaultSelected)settings.reporterDigestHour=Number(b.reporterDigestHour);
    if(b.unresolvedDays!==undefined && b.unresolvedDays!==form.elements.unresolvedDays.defaultValue)settings.unresolvedDays=Number(b.unresolvedDays);
    if(b.name!==undefined && (!form.elements.code || b.name!==form.elements.namedItem('name').defaultValue))settings.name=b.name;
    if(b.code!==undefined && b.code!==form.elements.code.defaultValue)settings.code=b.code;
@@ -1949,8 +1966,8 @@ try{
     reload.dataset.action='issue-'+detail.id;
     el.append(' ',reload);
   }
-}finally{busy=false;if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;maybeShowDueAlert();}});
-async function boot(){try{await refresh();}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
+}finally{busy=false;if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;maybeShowLoginAlert();}});
+async function boot(){let fixes;try{fixes=await refresh(true);}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
 render();
 if(workspaceMissing || sessionError || workspaceDeleteAt)return;
 try{
@@ -1964,7 +1981,7 @@ try{
     else{destination='issue-'+linked;auth();}
   }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
 }finally{
-  startLoginReminders();
+  startLoginReminders(fixes);
 }
 }
 boot().catch(e=>toast(e.message));
