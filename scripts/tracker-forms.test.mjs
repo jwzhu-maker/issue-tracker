@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {setImmediate as settle} from 'node:timers/promises';
+import {setImmediate as settle, setTimeout as delay} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
 import {defaultProjectType, projectTemplates, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
@@ -15,6 +15,7 @@ function browser(t,path='/') {
   const {document}=window;
   const style=document.createElement('style');style.textContent=trackerCss;document.head.append(style);
   window.scrollTo=()=>{};
+  window.HTMLElement.prototype.scrollIntoView=function(){};
   window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   window.HTMLDialogElement.prototype.close=function(){this.open=false;};
   // jsdom does not yet emit the browser's formdata event from this constructor.
@@ -154,7 +155,7 @@ test('comment and triage confirmations use the committed event and do not wait f
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
   assert.equal(find('.fix-note').children.length,0);
   await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  assert.match(find('.toast').textContent,/Triage saved/);
+  assert.match(find('.toast').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
   assert.equal(reads,1);
@@ -1737,7 +1738,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   note.value='Corrected validation';
   drag(find('.attachment-drop'),'drop',[new window.File(['trace'],'trace.log')]);
   change(select,'Open');assert.ok(panel.hidden && note.disabled);
-  change(select,'Closed');assert.ok(!panel.hidden && note.disabled);
+  change(select,'Closed');assert.ok(!panel.hidden && !note.disabled && !note.required);
   change(select,'Fixed');await submit();
   const request=calls.find(c=>c.method==='PATCH');
   assert.equal(request.workspace,'mobile');assert.equal(request.body.get('version'),'1');
@@ -1747,24 +1748,37 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(find('dialog').open,false);
 });
 
-test('triage offers eligible members, reports conflicts, and keeps a comment as plain text in history',async t=>{
+test('members can edit issues they did not report, reload after conflicts, and post plain-text comments',async t=>{
   let version=1, note='',assigned=null, conflict=true;
   const eligible={id:9,name:'Alex <QA>'};
-  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
-    if(route==='users') return [eligible,{id:10,name:'Pending',pending:1},{id:11,name:'Blocked',blocked:1}];
-    if(route==='issues/1') return {...ticket,version,assignee_id:assigned,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
+  const {action,find,submit,calls,window}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='assignees') return [eligible];
+    if(route==='issues/1') return {...ticket,reporter_id:8,version,assignee_id:assigned,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
     if(route==='issues/1/triage'){
       const data=JSON.parse(body);
       if(conflict){conflict=false;version++;return {error:'Issue changed',httpStatus:409};}
-      assert.equal(data.version,version);assigned=data.assignee_id;version++;return {ok:true};
+      assert.equal(data.version,version);
+      assert.equal(data.area,'Custom mobile area');
+      assert.equal(data.due_date,'2028-02-29');
+      assert.equal(data.priority,'Low');
+      assigned=data.assignee_id;version++;return {ok:true};
     }
     if(route==='issues/1/comments'){const data=JSON.parse(body);assert.equal(data.version,version);note=data.comment;version++;return {ok:true};}
   });
   await action('triage');
-  assert.deepEqual([...find('[name=assignee_id]').options].map(o=>o.textContent),['Unassigned',eligible.name]);
+  assert.deepEqual([...find('[name=assignee_id]').options].map(o=>o.textContent),['Not assigned',eligible.name]);
   await submit();assert.match(find('.form-error').textContent,/Reload issue/);
   find('.form-error button').click();await settle();
-  await action('triage');find('[name=assignee_id]').value='9';await submit();
+  await action('triage');
+  find('[name=assignee_id]').value='9';
+  find('[name=priority]').value='Low';
+  find('[name=due_date]').value='2028-02-29';
+  const area=find('[name=area]');
+  assert.equal(area.value,ticket.area);
+  area.value='';
+  area.dispatchEvent(new window.Event('change',{bubbles:true}));
+  find('[name=custom_area]').value='Custom mobile area';
+  await submit();
   assert.equal(assigned,9);
   await action('comment');find('[name=comment]').value='See <b>notes</b>';await submit();
   assert.equal(find('.fix-note').textContent,'See <b>notes</b>');assert.equal(find('.fix-note').children.length,0);
@@ -1775,6 +1789,28 @@ test('triage offers eligible members, reports conflicts, and keeps a comment as 
   const url=new URL(find('[aria-label="Issue link"]').value);
   assert.equal(url.searchParams.get('issue'),'1');assert.equal(url.searchParams.get('workspace'),'mobile');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('adding media to an open issue preserves its existing attachments and shows the new activity',async t=>{
+  const original={id:'original',name:'original.txt',type:'text/plain',event_version:1};
+  const added={id:'added',name:'login.png',type:'image/png',event_version:2};
+  const {action,find,submit,drag,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1') return {...ticket,files:[original],history:[]};
+    if(route==='issues/1/triage'){
+      assert.equal(method,'PATCH');
+      assert.equal(body.get('version'),'1');
+      assert.deepEqual(body.getAll('files').map(file=>file.name),[added.name]);
+      return {...ticket,version:2,addedFiles:[added],historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+    }
+  });
+  await action('triage');
+  drag(find('.attachment-drop'),'drop',[new window.File(['image'],added.name,{type:added.type})]);
+  await submit();
+  assert.match(find('.media').textContent,/original.txt/);
+  assert.equal(find('.media img').alt,added.name);
+  assert.match(find('.history').textContent,/1 attachment/);
+  assert.equal(find('[name=status]').value,'Open');
+  assert.equal(calls.filter(call=>call.route==='issues/1').length,1);
 });
 
 test('assignment filtering combines with full-text search and priority sorting',async t=>{
@@ -2128,7 +2164,12 @@ test('a member sees a teammate’s completed review when generation finishes',as
   assert.equal(calls.filter(c=>c.method==='POST').length,0);
 });
 
-test('sign-in alerts reporters and assignees to due and overdue issues, with status updates on the board',async t=>{
+async function expandDueIssue(find,id) {
+  find(`[data-due-issues] [data-due-id="${id}"] summary`).click();
+  await delay(0); // Native details dispatches toggle in a queued task.
+}
+
+test('sign-in alerts reporters and assignees to due and overdue issues, with status updates on the home page',async t=>{
   const today=new Date();
   const localDay=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
   const reported={...ticket,id:4,title:'Reported issue',due_date:localDay,due_time:'23:59'};
@@ -2162,13 +2203,15 @@ test('sign-in alerts reporters and assignees to due and overdue issues, with sta
   const ids=selector=>[...find(selector).querySelectorAll('[data-due-id]')].map(row=>row.dataset.dueId);
   assert.equal(find('dialog').open,true);
   assert.equal(find('#dialog-title').textContent,'Issues due today');
-  assert.deepEqual(ids('[data-due-board]'),['3','4']);
-  assert.match(find('[data-due-board] [data-due-id="3"]').textContent,/Overdue/);
-  assert.match(find('[data-due-board] [data-due-id="4"]').textContent,/Due today/);
-  await action('dismiss');
+  assert.deepEqual(ids('dialog'),['3','4']);
+  assert.match(find('dialog [data-due-id="3"]').textContent,/Overdue/);
+  assert.match(find('dialog [data-due-id="4"]').textContent,/Due today/);
+  assert.equal(find('dialog form, dialog select, dialog textarea, dialog input, dialog .issue-link'),null);
+  await action('go-to-due-issues');
   assert.equal(find('dialog').open,false);
+  assert.equal(document.activeElement,find('#due-issues-title'));
   assert.deepEqual(ids('[data-due-issues]'),['3','4']);
-  await action('due-board');
+  await expandDueIssue(find,3);
   const draft='Verified <the fix> & replayed the steps.\n  Second line.';
   const formForIssue=()=>find('[data-form="due-update"][data-id="3"]');
   let form=formForIssue();
@@ -2193,23 +2236,25 @@ test('sign-in alerts reporters and assignees to due and overdue issues, with sta
     {status:'Fixed',version:1,comment:draft},
     {status:'Fixed',version:2,comment:draft},
   ]);
-  assert.equal(find('dialog').open,true);
-  assert.deepEqual(ids('[data-due-board]'),['4']);
+  assert.equal(find('dialog').open,false);
   assert.deepEqual(ids('[data-due-issues]'),['4']);
 });
 
 test('an acknowledgement-only due-board save reloads only the saved issue',async t=>{
   const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id};
-  const {find,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+  const {find,calls,change,action}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route==='issues')return [overdue];
     if(route===`issues/${overdue.id}`)return method==='PATCH'
       ? {ok:true}
       : {...overdue,status:'In progress',version:2};
   });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,overdue.id);
   const row=()=>find('[data-form="due-update"]');
   change(row().elements.status,'In progress');
   row().requestSubmit();
   await settle();
+  await expandDueIssue(find,overdue.id);
   assert.equal(row().dataset.version,'2');
   assert.equal(row().dataset.currentStatus,'In progress');
   assert.match(find('[data-due-feedback]').textContent,/Status saved/);
@@ -2219,12 +2264,14 @@ test('an acknowledgement-only due-board save reloads only the saved issue',async
 
 test('the due board does not cache an unrelated issue from an acknowledgement fallback',async t=>{
   const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id};
-  const {find,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+  const {find,calls,change,action}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route==='issues')return [overdue];
     if(route===`issues/${overdue.id}`)return method==='PATCH'
       ? {ok:true}
       : {...overdue,id:99,status:'In progress',version:2};
   });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,overdue.id);
   const form=find('[data-form="due-update"]');
   change(form.elements.status,'In progress');
   form.requestSubmit();
@@ -2237,12 +2284,14 @@ test('the due board does not cache an unrelated issue from an acknowledgement fa
 
 test('a due-board conflict leaves an unsent fix comment available to copy when the issue drops out',async t=>{
   const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id,version:1};
-  const {find,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+  const {find,calls,change,action}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route==='issues')return [overdue];
     if(route===`issues/${overdue.id}`)return method==='PATCH'
       ? {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409}
       : {...overdue,status:'Fixed',version:2};
   });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,overdue.id);
   const form=find('[data-form="due-update"]');
   const draft='  Keep this detail.\n  Another line.  ';
   change(form.elements.status,'Fixed');
@@ -2250,14 +2299,14 @@ test('a due-board conflict leaves an unsent fix comment available to copy when t
   form.requestSubmit();
   await settle();
   assert.equal(find('[data-form="due-update"]'),null);
-  assert.match(find('[data-due-board]').textContent,/No issues due today or overdue/);
-  const recovery=find('dialog textarea[readonly]');
-  assert.match(recovery.labels[0].textContent,/Unsent fix comment/);
+  assert.match(find('[data-due-issues]').textContent,/No issues due today or overdue/);
+  const recovery=find('[data-due-issues] textarea[readonly]');
+  assert.match(recovery.labels[0].textContent,/Unsent comment/);
   assert.equal(recovery.value,draft);
   assert.equal(calls.filter(call=>call.method==='PATCH').length,1);
 });
 
-test('a due-board conflict keeps a dismissed draft out of the reopened board',async t=>{
+test('navigating away during a due issue conflict keeps the old draft out of the next view',async t=>{
   const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id,version:1};
   const latest=deferred();
   const {find,calls,change,action}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
@@ -2266,16 +2315,19 @@ test('a due-board conflict keeps a dismissed draft out of the reopened board',as
       ? {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409}
       : latest.promise;
   });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,overdue.id);
   const form=find('[data-form="due-update"]');
   change(form.elements.status,'Fixed');
   form.elements.comment.value='Do not leak this into another dialog';
   form.requestSubmit();
   await settle();
-  find('dialog').close(); // Escape can dismiss the browser dialog while its refresh is pending.
+  await action('nav-issues');
   latest.resolve({...overdue,status:'In progress',version:2});
   await settle();
   assert.equal(find('dialog').open,false);
-  await action('due-board');
+  await action('nav-overview');
+  await expandDueIssue(find,overdue.id);
   const replacement=find('[data-form="due-update"]');
   assert.notEqual(replacement,form);
   assert.equal(replacement.dataset.version,'2');
@@ -2288,11 +2340,62 @@ test('project administrators see overdue issues reported and assigned to other m
   const overdue={...ticket,due_date:'2000-01-01',reporter_id:8,assignee_id:9};
   const {find,action}=await app(t,'/projects/mobile/admin',admin,route=>route==='issues'?[overdue]:undefined);
   assert.equal(find('dialog').open,true);
-  assert.match(find('[data-due-board]').textContent,/Overdue/);
-  await action('dismiss');
-  await action('nav-overview');
+  assert.match(find('dialog').textContent,/Overdue/);
+  assert.equal(find('[data-due-issues]'),null);
+  await action('go-to-due-issues');
+  assert.equal(document.activeElement,find('#due-issues-title'));
   assert.match(find('[data-due-issues]').textContent,/Save failed/);
   assert.equal(find('dialog').open,false);
+});
+
+for(const status of ['Fixed','Closed']){
+  test('a due issue can be marked '+status+' with a comment and media on the home page',async t=>{
+    const overdue={...ticket,due_date:'2000-01-01'};
+    const {find,calls,change,action,window,drag}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+      if(route==='issues')return [overdue];
+      if(route==='issues/1'&&method==='PATCH')return {...overdue,status,version:2};
+    });
+    await action('go-to-due-issues');
+    await expandDueIssue(find,overdue.id);
+    const form=find('[data-due-issues] form');
+    change(form.elements.status,status);
+    assert.equal(form.elements.comment.required,status==='Fixed');
+    form.elements.comment.value='Verified on mobile.';
+    drag(form.querySelector('.attachment-drop'),'drop',[
+      new window.File(['image'],'screen.png',{type:'image/png'}),
+      new window.File(['video'],'retest.mp4',{type:'video/mp4'}),
+    ]);
+    form.requestSubmit();await settle();
+    const request=calls.find(call=>call.method==='PATCH');
+    assert.equal(request.body.get('status'),status);
+    assert.equal(request.body.get('comment'),'Verified on mobile.');
+    assert.deepEqual(request.body.getAll('files').map(file=>file.name),['screen.png','retest.mp4']);
+    assert.equal(find('[data-due-issues] .due-row'),null);
+    assert.equal(find('dialog').open,false);
+  });
+}
+
+test('saving a due issue keeps another open editor’s comment and attachments',async t=>{
+  const first={...ticket,due_date:'2000-01-01'};
+  const second={...first,id:2,title:'Other due issue'};
+  const {action,find,change,window,drag,FormData}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [first,second];
+    if(route==='issues/1'&&method==='PATCH')return {...first,status:'Closed',version:2};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,first.id);
+  await expandDueIssue(find,second.id);
+  const pending=find('[data-form="due-update"][data-id="2"]');
+  change(pending.elements.status,'Fixed');
+  pending.elements.comment.value='Retest notes';
+  drag(pending.querySelector('.attachment-drop'),'drop',[new window.File(['media'],'retest.mp4',{type:'video/mp4'})]);
+  const closing=find('[data-form="due-update"][data-id="1"]');
+  change(closing.elements.status,'Closed');
+  closing.requestSubmit();await settle();
+  assert.equal(find('[data-due-issues] form'),pending);
+  assert.equal(pending.closest('details').open,true);
+  assert.equal(pending.elements.comment.value,'Retest notes');
+  assert.equal(new FormData(pending).get('files').name,'retest.mp4');
 });
 
 test('a project admin can choose a suggested code and keep working in the renamed project',async t=>{
@@ -2320,4 +2423,28 @@ test('a project admin can choose a suggested code and keep working in the rename
   await action('nav-issues');
   assert.match(find('main').textContent,/SALES-2-001/);
   assert.equal(JSON.parse(calls.filter(c=>c.method==='PATCH').at(-1).body).code,'sales-2');
+});
+
+test('a project administrator can export, confirm archiving and explicitly reactivate',async t=>{
+  const admin={...tester,role:'admin'};
+  let deleteAt=null;
+  const {find,action,submit,calls}=await app(t,'/projects/mobile/admin',admin,(route,method,body)=>{
+    if(route==='session')return {user:admin,workspace:{code:'mobile',name:'Mobile QA',deleteAt}};
+    if(route==='workspaces/mobile/settings')return {name:'Mobile QA',lifecycle:{status:'Active',protected:false}};
+    if(route==='workspaces/mobile/lifecycle' && method==='PATCH'){
+      deleteAt=JSON.parse(body).status==='Archive'?Date.now()+86400000:null;
+      return {ok:true};
+    }
+  });
+  await action('workspace-settings');
+  assert.equal(find('dialog a[download]').getAttribute('href'),'/api/v2/workspaces/mobile/export?workspace=mobile');
+  await action('archive-project:mobile');
+  assert.match(find('dialog form').textContent,/permanently deleted in three months/);
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  await submit();
+  assert.equal(find('main h2').textContent,'Archived project');
+  assert.ok(find('main a[download]'));assert.ok(find('main time'));
+  await action('activate-project:mobile');await submit();
+  assert.ok(find('[data-action="workspace-settings"]'));
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
 });
