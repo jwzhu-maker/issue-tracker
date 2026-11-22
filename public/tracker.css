@@ -304,3 +304,6 @@ button[data-analyze]:disabled {
 .sidebar > * {
   flex-shrink: 0;
 }
+
+.feedback-link { margin-top: auto; }
+.feedback-link + .side-foot { margin-top: 0; }

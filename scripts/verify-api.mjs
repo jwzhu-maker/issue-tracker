@@ -139,6 +139,35 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   await json('POST','workspaces',{code:occupied,name:'Duplicate alias',admin:adminAccount},siteOwner,409);
 }
 
+async function verifyTrackerFeedback(project,member,owner){
+  const draft={type:'Bug report',title:'Improve sidebar navigation',description:'Tab skips the workspace menu.'};
+  const endpoint='feedback?workspace='+project;
+  await json('POST',endpoint,draft,null,401);
+  await json('POST',endpoint,{...draft,type:'Other'},member,400);
+  await json('POST',endpoint,{...draft,title:' '},member,400);
+  const before=(await json('GET','issues',undefined,member)).items;
+  const [external,local]=await Promise.all([
+    json('POST',endpoint,{...draft,workspace:project,status:'Closed',assignee_id:1},member,201),
+    json('POST','feedback?workspace=operations',{...draft,type:'Feature request',title:'Add keyboard shortcuts'},owner,201),
+  ]);
+  assert.deepEqual(external,{ok:true});
+  assert.deepEqual((await json('GET','issues',undefined,member)).items,before);
+  const tickets=(await json('GET','issues?workspace=operations',undefined,owner)).items;
+  const saved=tickets.find(i=>i.title===draft.title);
+  assert.equal(saved.area,'Bug report');
+  assert.equal(saved.description,draft.description);
+  assert.equal(saved.status,'Open');
+  assert.equal(saved.assignee_id,null);
+  assert.equal(saved.reporter,'Issue-tracker feedback');
+  const detail=await json('GET','issues/'+saved.id,undefined,owner);
+  assert.equal(detail.history.length,1);
+  assert.equal(detail.history[0].actor,saved.reporter);
+  assert.equal(local.area,'Feature request');
+  assert.notEqual(local.reporter_id,saved.reporter_id);
+  assert.equal(Math.abs(local.id-saved.id),1);
+  await json('GET','issues/'+saved.id+'?workspace=operations',undefined,member,403);
+}
+
 async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const signup={code:'free-team',name:'Free team',email:'creator@example.invalid',projectType:'Store opening'};
   const verify={code:signup.code,adminName:'First admin',password};
@@ -1234,6 +1263,7 @@ try {
   await verifyFreeWorkspaceSignup(db,owner.email);
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
+  await verifyTrackerFeedback(project,mobileAdmin,ownerAgain.access_token);
   await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){

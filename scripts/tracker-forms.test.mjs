@@ -2277,3 +2277,58 @@ test('a project administrator can export, confirm archiving and explicitly react
   assert.ok(find('[data-action="workspace-settings"]'));
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
 });
+
+test('feedback above the profile keeps the draft on failure and dismisses only its own confirmation',async t=>{
+  let reject=true;
+  const {action,find,submit,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='feedback')return reject?{error:'Could not save feedback'}:{ok:true};
+  });
+  const button=find('.feedback-link');
+  assert.equal(button.textContent,'Improve Issue-tracker');
+  assert.ok(button.nextElementSibling.matches('.side-foot'));
+  let dismissLater;
+  t.mock.method(window,'setTimeout',(callback,delay)=>{assert.equal(delay,4000);dismissLater=callback;});
+  async function fill(){
+    await action('feedback');
+    const {elements}=find('dialog form');
+    elements.type.value='Bug report';
+    elements.title.value='Keyboard navigation';
+    elements.description.value='Tab skips the menu.';
+  }
+  await fill();
+  await submit();
+  assert.equal(find('dialog .form-error').textContent,'Could not save feedback');
+  assert.equal(find('dialog textarea').value,'Tab skips the menu.');
+  assert.equal(dismissLater,undefined);
+  reject=false;
+  await submit();
+  const post=calls.filter(c=>c.route==='feedback').at(-1);
+  assert.equal(post.workspace,'mobile');
+  assert.deepEqual(JSON.parse(post.body),{type:'Bug report',title:'Keyboard navigation',description:'Tab skips the menu.'});
+  assert.equal(find('dialog h2').textContent,'Thank you for improving the Issue-tracker.');
+  assert.equal(find('dialog .primary').textContent,'Close');
+  assert.equal(find('[data-issue-total]').textContent,'1');
+  dismissLater();
+  assert.equal(find('dialog').open,false);
+
+  await fill();
+  await submit();
+  await action('dismiss');
+  await action('settings');
+  dismissLater();
+  assert.equal(find('dialog').open,true);
+  assert.equal(find('dialog h2').textContent,'Settings');
+});
+
+test('UAT feedback appears in the current issue list after submission',async t=>{
+  const issue={...ticket,id:2,title:'Keyboard navigation',area:'Feature request'};
+  const {action,find,submit}=await app(t,'/?workspace=uat',{...tester,workspace:'uat'},route=>{
+    if(route==='feedback')return issue;
+  });
+  await action('feedback');
+  find('dialog input[name=title]').value=issue.title;
+  find('dialog textarea').value='Support arrow keys.';
+  await submit();
+  assert.equal(find('[data-issue-total]').textContent,'2');
+  assert.match(find('[data-recent-issues]').textContent,/Keyboard navigation/);
+});

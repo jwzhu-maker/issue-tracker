@@ -231,7 +231,7 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
 }
 const projection = `SELECT ${publicNumber} AS id,i.title,i.description,i.priority,i.area,${issueStatus} AS status,i.reporter_id,i.created,i.updated,i.version,u.name AS reporter,
     i.assignee_id,a.name AS assignee,i.due_date,i.due_time
-  FROM issues i JOIN users u ON u.id=i.reporter_id AND u.workspace=i.workspace
+  FROM issues i JOIN users u ON u.id=i.reporter_id AND (u.workspace=i.workspace OR (i.workspace='uat' AND u.workspace=':feedback'))
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 export function workspaceCode(value) {
   const code = field(value,'workspace code',32).toLowerCase();
@@ -1153,6 +1153,32 @@ Initial password: ${b.password}`},
     }
     fail(503,'AI analysis is unavailable. Please try again later.');
   }
+  async function createIssue(project,reporterId,{title,description,priority,area,assignee=null,dueDate=null,dueTime=null},files){
+    const requestId=crypto.randomUUID();
+    const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time)
+      SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1,?,?,? FROM issues WHERE workspace=?
+      HAVING ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,
+      project,requestId,title,description,priority,area,reporterId,now,now,assignee,dueDate,dueTime,project,key,user.id,assignee,project,assignee),
+      sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'Open\',?,1 FROM issues WHERE ref=?',reporterId,now,requestId)];
+    await commitIssueChange(commands,files,requestId,1);
+    if(project!==scope)return json({ok:true},201);
+    return json(await sql(projection+' WHERE i.workspace=? AND ref=?',project,requestId).first(),201);
+  }
+  if(p==='/api/feedback' && method==='POST'){
+    await limit('issue-write:'+user.id,120,600000);
+    const b=await readJSON(req,80000);
+    const title=field(b.title,'title',160), description=field(b.description,'description',12000);
+    if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
+    let reporterId=user.id;
+    if(scope!==defaultWorkspace){
+      // A source project's users can be purged. Keep external reports under one
+      // blocked identity outside the namespace of valid workspace codes.
+      reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
+        VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
+        ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
+    }
+    return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type},[]);
+  }
   if(p==='/api/issues'&&method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
@@ -1167,14 +1193,7 @@ Initial password: ${b.password}`},
       const dueTime=b.due_time===''?null:b.due_time??null;
       if(dueDate!==null && !validCalendarDate(dueDate)) fail(400,'Enter a valid due date.');
       if(dueTime!==null && (typeof dueTime!=='string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime))) fail(400,'Enter a valid due time.');
-      const requestId=crypto.randomUUID();
-      const commands=[sql(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time)
-        SELECT ?,COALESCE(MAX(COALESCE(number,id)),0)+1,?,?,?,?,?,'Open',?,?,?,1,?,?,? FROM issues WHERE workspace=?
-        HAVING ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))`,
-        scope,requestId,title,description,priority,area,user.id,now,now,assignee,dueDate,dueTime,scope,key,user.id,assignee,scope,assignee),
-        sql('INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,\'Open\',?,1 FROM issues WHERE ref=?',user.id,now,requestId)];
-      await commitIssueChange(commands,files,requestId,1);
-      return json(await sql(projection+' WHERE i.workspace=? AND ref=?',scope,requestId).first(),201);
+      return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime},files);
     });
   }
   const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete))?$/);
