@@ -9,7 +9,7 @@ export function isWorkspaceAdmin(user) {
 }
 
 export function isSiteOwner(user) {
-  return user?.role === 'admin' && user.workspace === 'uat';
+  return user?.role === 'admin' && (user.workspace === 'uat' || user.isDefaultWorkspace === true);
 }
 
 // The workspace and its first administrator are created in the same transaction.

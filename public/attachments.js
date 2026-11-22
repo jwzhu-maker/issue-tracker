@@ -3,13 +3,13 @@ import { t, tf } from './i18n.js';
 
 const videoTypes = ['video/mp4', 'video/webm'];
 
-export function attachmentField(videoMiB = defaultVideoMiB) { return `<fieldset class="attachments">
+export function attachmentField(videoMiB = defaultVideoMiB, helpId = 'attachment-help') { return `<fieldset class="attachments">
   <legend>${t('Attachments')} <small>${t('Optional')}</small></legend>
   <label class="attachment-drop">
-    <input type="file" multiple aria-label="${t('Choose attachments')}" aria-describedby="attachment-help">
+    <input type="file" multiple aria-label="${t('Choose attachments')}" aria-describedby="${helpId}">
     <span>${t('Drop files here or choose files')}</span>
   </label>
-  <p id="attachment-help" class="help">${tf('Up to 10 files, {batch} MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to {video} MB each.',{batch:batchMiB(videoMiB),video:videoMiB})}</p>
+  <p id="${helpId}" class="help">${tf('Up to 10 files, {batch} MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to {video} MB each.',{batch:batchMiB(videoMiB),video:videoMiB})}</p>
   <p class="attachment-error" role="alert"></p>
   <ul aria-label="${t('Selected attachments')}" class="attachment-list"></ul>
   <span class="attachment-count" role="status"></span>

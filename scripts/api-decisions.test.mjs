@@ -15,7 +15,7 @@ function handler({session=user, read, rows, write, batch, bucket, env={}}={}) {
   const calls=[];
   function execute(kind, query, args, answer) {
     calls.push({kind,query,args});
-    if(kind==='first' && query.startsWith('SELECT u.* FROM sessions'))return session;
+    if(kind==='first' && query.startsWith('SELECT u.*,l.delete_at FROM sessions'))return session;
     if(kind==='first' && query.startsWith('INSERT INTO attempts')) return answer?.(query,args) ?? {total:1,expires:Date.now()+600000};
     return answer?.(query,args);
   }
@@ -56,7 +56,7 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
 });
 
 test('anonymous sessions return public workspace metadata and password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
-  const {request,calls}=handler({read:query=>query.startsWith('SELECT code,name FROM workspaces')?{code:'mobile',name:'Mobile QA'}:undefined});
+  const {request,calls}=handler({read:(query,[code])=>code==='mobile' && query.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',name:'Mobile QA'}:undefined});
   assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
     user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},
     passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},
@@ -64,7 +64,7 @@ test('anonymous sessions return public workspace metadata and password policy; b
   assert.equal((await request('session?workspace=bad%20code')).status,400);
   assert.equal(calls.length,2);
   assert.equal((await request('issues?workspace=other')).status,403);
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,4);
 });
 
 test('draft analysis uses the configured project work areas for both the schema and the response',async t=>{
@@ -109,7 +109,8 @@ test('login throttle stops the request before authenticating or issuing a sessio
   const {request,calls}=handler({read:()=>({total:61})});
   const response=await request('login?workspace=mobile',{method:'POST',body:{identity:user.email,password},authenticated:false});
   assert.equal(response.status,429);assert.match((await response.json()).error,/ten minutes/);
-  assert.equal(calls.length,1);
+  assert.equal(calls.at(-1).query.startsWith('INSERT INTO attempts'),true);
+  assert.ok(!calls.some(c=>c.query.includes('FROM users')));
 });
 
 function signIn(account,changes=1) {
@@ -245,7 +246,7 @@ test('member password resets enforce the workspace password policy',async()=>{
 test('project-admin policy updates cannot overwrite owner-managed limits on conflict',async()=>{
   const current={storageMiB:100,videoMiB:21,passwordMinLength:10,passwordRequireUpper:0,
     passwordRequireLower:0,passwordRequireNumber:0,passwordRequireSymbol:0};
-  const {request,calls}=handler({read:query=>query.startsWith('SELECT name FROM workspaces')?{name:'Mobile'}
+  const {request,calls}=handler({read:query=>query.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',name:'Mobile'}
     :query.includes('FROM workspace_limits WHERE workspace=?')?current:undefined});
   const body={minLength:12,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:false};
   assert.equal((await request('workspaces/mobile/settings',{method:'PATCH',body})).status,200);
@@ -300,6 +301,7 @@ test('ordinary users cannot export statistics, manage users, or see storage tota
 
 test('invalid reporter details and duplicate names or emails are reported without revealing the conflicting record',async()=>{
   const {request}=handler({env:{RESEND_API_KEY:'fixture',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'},read:query=>{
+    if(query.includes('FROM workspace_codes c'))return {workspace:'mobile',code:'mobile'};
     if(query.includes('FROM workspace_limits'))return null;
     throw Error('UNIQUE constraint failed: users.email');
   }});
@@ -465,7 +467,7 @@ test('missing attachment metadata avoids a bucket read; missing stored content r
 async function ipBucket(headers, env) {
   const {request,calls}=handler({read:()=>({total:61}),env});
   await request('login?workspace=mobile',{method:'POST',body:{identity:user.email,password},authenticated:false,headers});
-  return calls[0].args[0];
+  return calls.find(c=>c.query.startsWith('INSERT INTO attempts')).args[0];
 }
 
 test('the connecting address limits sign-in unless a proxy proves it may name the client',async()=>{
