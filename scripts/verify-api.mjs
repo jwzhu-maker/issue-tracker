@@ -1,3 +1,4 @@
+import {verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -19,7 +20,8 @@ if(coverageDir){
   fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
 }
 const bundle = await build({
-  stdin: {contents: workerSource + '\nexport default {fetch:'+fetchHandler+'};', resolveDir: resolve('server'), sourcefile: 'api.mjs'},
+  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\n" +
+    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? maintainProjects(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
 const outbox=[];
@@ -757,7 +759,8 @@ try {
   await json('GET','issues',undefined,restored.access_token,401);
   const triagePath='v2/issues/1/triage', commentsPath='v2/issues/1/comments';
   const triage={version:1,assignee_id:mobileReporter.id,priority:'High'};
-  await json('PATCH',triagePath,triage,mobileToken,403);
+  await json('PATCH',triagePath,triage,null,401);
+  await json('PATCH',triagePath+'?workspace=web',triage,mobileToken,403);
   await json('PATCH',triagePath,{...triage,assignee_id:reporter.id},subAdmin,400);
   const pending={name:'Review pending',email:'pending@example.invalid',password};
   await json('POST','register'+param,pending,null,202);
@@ -773,7 +776,25 @@ try {
   await json('PATCH','users/'+mobileReporter.id,{blocked:false},subAdmin);
   const mobileLogin=()=>json('POST','login'+param,{identity:account.email,password,api:true});
   const {access_token:activeMobile}=await mobileLogin();
-  const assigned=await json('PATCH',triagePath,triage,subAdmin);
+  await json('PATCH',triagePath,{version:1,due_date:'2027-02-29'},activeMobile,400);
+  const editForm=new FormData();
+  for(const [name,value] of Object.entries({...triage,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
+    editForm.set(name,String(value));
+  }
+  editForm.append('files',new Blob([png],{type:'image/png'}),'login.png');
+  const editRequest=new Request('http://localhost/api/'+triagePath,{method:'PATCH',headers:{Authorization:'Bearer '+activeMobile},body:editForm});
+  const editResponse=await call(triagePath,{method:editRequest.method,headers:Object.fromEntries(editRequest.headers),body:await editRequest.arrayBuffer()});
+  const assigned=await editResponse.json();
+  assert.equal(editResponse.status,200,assigned.error);
+  assert.equal(assigned.status,'Open');
+  assert.equal(assigned.area,'Mobile login');
+  assert.equal(assigned.due_date,'2028-02-29');
+  assert.equal(assigned.due_time,'09:30');
+  assert.equal(assigned.historyEntry.actor_id,mobileReporter.id);
+  assert.equal(assigned.addedFiles.length,1);
+  assert.equal(assigned.addedFiles[0].name,'login.png');
+  assert.equal(assigned.addedFiles[0].event_version,2);
+  await json('PATCH',triagePath,{version:1,area:'Stale'},activeMobile,409);
   assert.equal(assigned.assignee_id,mobileReporter.id);
   assert.equal(assigned.assignee,mobileReporter.name);
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
@@ -796,10 +817,13 @@ try {
   assert.ok(trend.every(day=>day.created%86400000===0));
   const note='Confirmed on mobile <QA>';
   const commented=await json('POST',commentsPath,{version:2,comment:note},activeMobile);
-  const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null},subAdmin);
+  const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
   assert.equal(released.assignee,null);assert.equal(released.version,4);
+  assert.equal(released.due_date,null);assert.equal(released.due_time,null);
+  assert.equal(released.area,'Mobile login');
   const discussed=await json('GET','issues/1',undefined,activeMobile);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
+  assert.deepEqual(discussed.files,assigned.addedFiles);
   assert.deepEqual(discussed.history.slice(0,3),[released.historyEntry,commented.historyEntry,assigned.historyEntry]);
   assert.equal(discussed.history[1].comment,note);
   assert.equal(discussed.history[1].actor_id,mobileReporter.id);
@@ -1098,7 +1122,7 @@ try {
   const directory=await json('GET',issueDirectory,undefined,admin);
   assert.equal(directory[0].code,'uat');
   assert.ok(directory[0].issueCount>0);
-  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205});
+  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null});
   assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});
   const lastIssuePage=await json('GET',bulkIssues+'?offset=1200',undefined,admin);
   assert.deepEqual(lastIssuePage.items.map(item=>item.number),[5,4,3,2,1]);
@@ -1232,6 +1256,8 @@ try {
   await verifyFreeWorkspaceSignup(db,owner.email);
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
+  await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
+  console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');
     const counters=await response.json();
