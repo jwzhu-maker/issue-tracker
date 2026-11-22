@@ -846,13 +846,29 @@ async function showProjectAdmins(code) {
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
     requireNumber:Boolean(settings.requireNumber),requireSymbol:Boolean(settings.requireSymbol)};
   const firstId = isDefaultProject(code)?me.id:firstAdminId(projectAdministrators);
-  modal('Project administrators · '+esc(project.name),`<div class="details">
-    <p>${adminSeatSummary(projectAdministrators.length+(isDefaultProject(code)?1:0))} Blocked administrators also use a slot.</p>
-    ${projectAdministrators.map(u=>`<p><b data-no-i18n>${esc(u.name)}</b> · ${esc(u.email)} · ${accessLabels[memberAccess(u)]}<br>
-      ${memberAccess(u)==='inactive'?action('members-'+code,'Manage members','outline'):action('admin-access-'+u.id,u.blocked?'Unblock':'Block','outline')}
-      ${action('admin-password-'+u.id,'Reset password','outline')}
-      ${u.id === firstId ? '' : action('admin-demote-'+u.id,'Return to reporter','outline')}</p>`).join('')}
-    ${isDefaultProject(code) ? action('nav-users','Manage UAT users','outline') : projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : ''}</div>`);
+  const footer=isDefaultProject(code) ? action('nav-users','Manage UAT users','primary') :
+    projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : '';
+  modal('Project administrators · '+esc(project.name),`<div class="details admin-roster">
+    <div class="admin-roster-summary">
+      <strong>${adminSeatSummary(projectAdministrators.length+(isDefaultProject(code)?1:0))}</strong>
+      <p>Blocked administrators also use a slot.</p>
+    </div>
+    ${projectAdministrators.length ? `<ul class="admin-roster-list" role="list">${projectAdministrators.map(u=>{
+      const access=memberAccess(u);
+      return `<li class="admin-roster-card">
+        <div class="admin-roster-identity">
+          <strong data-no-i18n>${esc(u.name)}</strong>
+          <span class="admin-roster-status" data-access="${esc(access)}">${accessLabels[access]}</span>
+          <span class="admin-roster-email" data-no-i18n>${esc(u.email)}</span>
+        </div>
+        <div class="admin-roster-actions">
+          ${access==='inactive'?action('members-'+code,'Manage members','outline'):action('admin-access-'+u.id,u.blocked?'Unblock':'Block',access==='active'?'outline admin-roster-danger':'outline')}
+          ${action('admin-password-'+u.id,'Reset password','outline')}
+          ${u.id === firstId ? '' : action('admin-demote-'+u.id,'Return to reporter','outline admin-roster-demote')}
+        </div>
+      </li>`;
+    }).join('')}</ul>` : ''}
+    ${footer ? `<div class="admin-roster-footer">${footer}</div>` : ''}</div>`,'project-admins-modal');
 }
 function adminAccountForm(operation,id){
   const account=projectAdministrators.find(u=>u.id===Number(id));
