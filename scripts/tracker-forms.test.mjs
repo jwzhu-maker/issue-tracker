@@ -132,6 +132,52 @@ test('background issue and activity reads cannot restore account data or prompt 
   assert.equal(find('dialog').open,false);
 });
 
+test('clicking an issue shows its summary before the detail request settles',async t=>{
+  const read=deferred();
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return read.promise;
+  });
+  await action('nav-issues');
+  find('#results [data-action="issue-1"]').click();
+  const dialog=find('#modal'), close=find('#modal [data-action="dismiss"]');
+  assert.ok(dialog.open);
+  assert.equal(find('.details h3').textContent,ticket.title);
+  assert.equal(find('.body-copy').textContent,ticket.description);
+  assert.match(find('.details [role="status"]').textContent,/Loading/);
+  assert.equal(find('.details form'),null);
+  read.resolve({...ticket,title:'Updated title',version:2,status:'Fixed',
+    files:[{id:'log',name:'run.log',type:'text/plain',event_version:2}],
+    history:[{version:2,actor:'Dev',status:'Fixed',created:2}]});
+  await settle();
+  assert.equal(find('#modal [data-action="dismiss"]'),close);
+  assert.equal(find('.details h3').textContent,'Updated title');
+  assert.equal(find('.details [name=status]').value,'Fixed');
+  assert.match(find('.history').textContent,/1 attachment/);
+  assert.match(find('.media').textContent,/run.log/);
+  assert.equal(calls.filter(c=>c.route==='issues/1').length,1);
+});
+
+test('a failed detail read can be retried and a superseded retry cannot replace another issue',async t=>{
+  const retry=deferred(),second={...ticket,id:2,title:'Second issue'};
+  let attempts=0;
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket,second];
+    if(route==='issues/1')return ++attempts===1?{error:'Temporarily unavailable'}:retry.promise;
+    if(route==='issues/2')return {...second,history:[],files:[]};
+  });
+  await action('nav-issues');
+  await action('issue-1');
+  assert.match(find('.details [role="status"]').textContent,/Temporarily unavailable/);
+  find('.details [data-action="issue-1"]').click();
+  assert.equal(attempts,2);
+  await action('dismiss');
+  await action('issue-2');
+  retry.resolve({error:'Expired session',httpStatus:401});
+  await settle();
+  assert.equal(find('.details h3').textContent,'Second issue');
+  assert.ok(find('.details [name=status]'));
+});
+
 test('comment and triage confirmations use the committed event and do not wait for chart or detail GETs',async t=>{
   const activity=deferred(),detailRead=deferred();
   let reads=0,version=1,priority='High';

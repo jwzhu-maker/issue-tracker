@@ -1187,7 +1187,18 @@ Initial password: ${b.password}`},
     if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
     const row=await sql(`SELECT i.id,i.ref FROM issues i WHERE workspace=? AND ${publicNumber}=?`,scope,number).first();
     if(!row) fail(404,'Issue not found.');
-    const id=row.id, i=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
+    const id=row.id;
+    const issueQuery=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
+    if(!operation && method==='GET'){
+      const [issue,files,events]=await db.batch([
+        issueQuery,
+        sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id),
+        sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id),
+      ]);
+      if(!issue.results.length) fail(404,'Issue not found.');
+      return json({...issue.results[0],files:files.results,history:events.results});
+    }
+    const i=await issueQuery.first();
     if(operation==='delete' && !(isWorkspaceAdmin(user) || user.id===i.reporter_id)) fail(403,'Only an administrator or the person who reported this issue can delete it.');
     if(operation) {
       if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
@@ -1244,7 +1255,6 @@ Initial password: ${b.password}`},
         }});
       });
     }
-    if(method==='GET')return json({...i,files:(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id).all()).results,history:(await sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id).all()).results});
     if(method==='PATCH'){
       await limit('issue-write:'+user.id,120,600000);
       return withUploadBudget(req,async()=>{
