@@ -723,6 +723,74 @@ async function travel(window,move){
   await move();await popped;await settle();
 }
 
+const sidebarReads=[
+  ['workspaces','Site management','workspaces',[],'.panel .count'],
+  ['api','API access','tokens',[],'.token-empty'],
+  ['users','User management','users',[],'.member-list'],
+  ['reviews','AI project reviews','project-reviews',{items:[],nextBefore:null},'.review-log'],
+];
+for(const [target,title,endpoint,response,ready] of sidebarReads){
+  test(title+' opens while its request is pending and keeps an open dialog when the data arrives',async t=>{
+    const read=deferred();
+    const {action,find,window}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},route=>{
+      if(route===endpoint)return read.promise;
+    });
+    await action('nav-'+target);
+    assert.equal(find('main h1').textContent,title);
+    assert.equal(find('.navitem[aria-current=page]').dataset.action,'nav-'+target);
+    assert.equal(window.history.state.trackerView.target,target);
+    assert.equal(find('[data-navigation-content] [role=status]').textContent,'Loading…');
+    assert.equal(find(ready),null);
+    const docs=find('.docs details');
+    if(target==='api'){assert.ok(docs);docs.open=true;}
+    await action('settings');
+    const form=find('dialog form');
+    assert.equal(form.dataset.form,'settings');
+    read.resolve(response);await settle();
+    assert.ok(find(ready));
+    assert.equal(find('dialog form'),form);
+    assert.ok(find('dialog').open);
+    if(docs){assert.equal(find('.docs details'),docs);assert.ok(docs.open);}
+  });
+}
+
+test('rapid sidebar navigation ignores late successes, server errors and expired-session responses',async t=>{
+  const directory=deferred(),tokens=deferred(),roster=deferred();
+  const {action,find}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces')return directory.promise;
+    if(route==='tokens')return tokens.promise;
+    if(route==='users')return roster.promise;
+    if(route==='project-reviews')return {items:[],nextBefore:null};
+  });
+  for(const [target] of sidebarReads)await action('nav-'+target);
+  assert.ok(find('.review-log'));
+  directory.resolve([{code:'old',name:'Old workspace'}]);
+  tokens.resolve({error:'Expired',httpStatus:401});
+  roster.resolve({error:'Old failure',httpStatus:500});
+  await settle();
+  assert.ok(find('.review-log'));
+  assert.match(find('.profile').textContent,/Dev/);
+  assert.equal(find('dialog').open,false);
+  assert.doesNotMatch(find('main').textContent,/Old workspace|Old failure/);
+});
+
+test('a failed navigation read can be retried on the current page',async t=>{
+  let reads=0;
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='tokens')return ++reads===1?{error:'Temporary failure',httpStatus:500}:[];
+  });
+  await action('nav-api');
+  assert.match(find('[data-navigation-content]').textContent,/Temporary failure/);
+  assert.equal(find('.token-empty'),null);
+  const length=window.history.length,docs=find('.docs details');
+  docs.open=true;
+  await action('retry-navigation');
+  assert.equal(find('.docs details'),docs);assert.ok(docs.open);
+  assert.equal(window.history.length,length);
+  assert.ok(find('.token-empty'));
+  assert.equal(reads,2);
+});
+
 test('browser Back and Forward replay sidebar pages and dialogs in order',async t=>{
   const owner={...tester,role:'admin',workspace:'uat'};
   const {action,find,window}=await app(t,'/',owner,route=>{
