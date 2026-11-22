@@ -733,7 +733,7 @@ async function handle(req,env) {
     const uat=project===defaultWorkspace;
     const adminFilter=(uat ? delegatedRoleFilter : "role='admin'")+` AND blocked!=${deletedAccess}`;
     if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked FROM users WHERE workspace=? AND ${adminFilter} ORDER BY name`,project).all()).results.map(withAccess));
-    if(!id && method==='POST' && uat) fail(400,'Promote an existing UAT reporter in User management.');
+    if(!id && method==='POST' && uat) fail(400,'Promote an existing reporter in User management.');
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project),workspace.code),201);
     if(id && method==='PATCH'){
       const b=await readJSON(req);

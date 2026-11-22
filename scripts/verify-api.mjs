@@ -83,7 +83,7 @@ async function invitedReporterLogin(credentials,workspace,expected) {
   }
   return body;
 }
-function reporterInvitation(email,workspace='uat',initialPassword=password) {
+function reporterInvitation(email,workspace='issue-tracker',initialPassword=password) {
   const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
   assert.deepEqual(mail.to,[email]);
   assert.equal(mail.cc,undefined);
@@ -116,7 +116,7 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   const ownerSettings={storageMiB:null,videoMiB:20};
   const clash=await rename('uat',{...ownerSettings,name:'Unsaved',code:occupied.toUpperCase()},siteOwner,409);
   assert.deepEqual(clash.suggestions,[2,3,4].map(n=>'a'.repeat(29)+'-'+n));
-  assert.equal((await json('GET','session')).workspace.name,'UAT workspace');
+  assert.equal((await json('GET','session')).workspace.name,'Issue tracker');
   const winner=clash.suggestions[0];
   const contenders=await Promise.all([['uat',siteOwner],[publicCode,mobileAdmin]].map(([target,actor])=>
     call('workspaces/'+target+'/settings',{method:'PATCH',headers:{Authorization:'Bearer '+actor},
@@ -300,6 +300,13 @@ try {
   await json('GET','issues',undefined,null,401);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
+  const home=await json('GET','session');
+  assert.equal(home.workspace.name,'Issue tracker');
+  assert.equal(home.workspace.code,'issue-tracker');
+  for(const alias of ['uat','issue-tracker']){
+    assert.deepEqual((await json('GET','session?workspace='+alias)).workspace,home.workspace);
+    assert.equal((await json('GET','issues/17?workspace='+alias,undefined,legacyToken)).title,legacy.title);
+  }
   assert.equal(legacy.title,'Existing UAT ticket');
   assert.deepEqual(await db.prepare('SELECT number,status,created,updated,version FROM issues WHERE id=17').first(),
     {number:17,status:'Open',created:1,updated:1,version:1});
@@ -453,7 +460,7 @@ try {
     await json('GET', endpoint, undefined, token, 403);
     const download = await call(endpoint, {headers:{Authorization:'Bearer '+admin}});
     assert.equal(download.status, 200);
-    assert.match(download.headers.get('Content-Disposition'), new RegExp('uat-statistics-.+\\.' + format));
+    assert.match(download.headers.get('Content-Disposition'), new RegExp('issue-tracker-statistics-.+\\.' + format));
     assert.match(download.headers.get('Cache-Control'), /no-store/);
     const bytes = new Uint8Array(await download.arrayBuffer());
     if (format === 'xlsx') {
@@ -671,11 +678,11 @@ try {
   const {access_token:mobileToken}=await json('POST','login'+param,{identity:account.email,password,api:true});
   const cookieLogin=async (scope)=> (await call('login'+scope,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity:account.email,password})})).headers.get('set-cookie').split(';')[0];
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
-  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
+  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user.workspace,project);
   await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
-  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
+  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   const assignees=await json('GET','v2/assignees',undefined,mobileToken);
   assert.deepEqual(assignees,mobileUsers.map(({id,name})=>({id,name,assignment_roles:[]})).sort((a,b)=>a.name.localeCompare(b.name)));
   const rolesPath='workspaces/'+project+'/member-roles';
@@ -1127,7 +1134,7 @@ try {
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
   const issueDirectory='workspaces?includeIssueCounts=1', bulkIssues='workspaces/bulk/issues';
   const directory=await json('GET',issueDirectory,undefined,admin);
-  assert.equal(directory[0].code,'uat');
+  assert.equal(directory[0].code,'issue-tracker');
   assert.ok(directory[0].issueCount>0);
   assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null});
   assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});

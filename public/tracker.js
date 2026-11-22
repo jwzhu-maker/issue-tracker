@@ -15,8 +15,10 @@ const root=document.getElementById('tracker');
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
+// Bootstrap through the permanent alias so the home page works across public code changes.
 let workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search).get('workspace'))?.trim().toLowerCase() || 'uat';
-let workspaceName = workspaceCode === 'uat' ? 'UAT workspace' : workspaceCode;
+const defaultWorkspaceAliases=new Set(['uat','issue-tracker']);
+let workspaceName = defaultWorkspaceAliases.has(workspaceCode) ? 'Issue tracker' : workspaceCode;
 let defaultWorkspaceCode='uat';
 const isDefaultProject=code=>code==='uat'||code===defaultWorkspaceCode;
 function setWorkspaceCode(code){
@@ -43,7 +45,7 @@ function loadSampleReviews(){
   reviews=sampleReviewLog(issues,demoAttempts,now,locale());
   nextReview=null;expandedReview=reviews[0].id;
 }
-const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => isDefaultProject(code) && name==='UAT workspace' ? t(name) : name;
+const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => isDefaultProject(code) && ['Issue tracker','UAT workspace'].includes(name) ? t(name) : name;
 function workspaceUrl(path, code = workspaceCode) {
   if(path==='/login'||path==='/admin')return '/projects/'+encodeURIComponent(code)+path;
   const url = new URL(path, location.origin);
@@ -853,7 +855,7 @@ async function showProjectAdmins(code) {
       ${memberAccess(u)==='inactive'?action('members-'+code,'Manage members','outline'):action('admin-access-'+u.id,u.blocked?'Unblock':'Block','outline')}
       ${action('admin-password-'+u.id,'Reset password','outline')}
       ${u.id === firstId ? '' : action('admin-demote-'+u.id,'Return to reporter','outline')}</p>`).join('')}
-    ${isDefaultProject(code) ? action('nav-users','Manage UAT users','outline') : projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : ''}</div>`);
+    ${isDefaultProject(code) ? action('nav-users','User management','outline') : projectAdministrators.length < projectAdminLimit ? action('add-project-admin','Add project-admin','primary') : ''}</div>`);
 }
 function adminAccountForm(operation,id){
   const account=projectAdministrators.find(u=>u.id===Number(id));
@@ -887,7 +889,7 @@ function setupCreationForm(form) {
   const code=form.elements.code, preview=form.querySelector('[data-link-preview]');
   let suggestion='';
   function updateLink() {
-    const valid=code.validity.valid && code.value!=='uat';
+    const valid=code.validity.valid && !defaultWorkspaceAliases.has(code.value);
     preview.hidden=!valid;
     preview.querySelector('output').textContent=valid?new URL(workspaceUrl('/login',code.value),location.origin).href:'';
   }
@@ -896,7 +898,7 @@ function setupCreationForm(form) {
     const name=event.target.value.trim();
     let slug=name.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
     if(name && !slug) slug='project-'+Array.from(name).slice(0,5).map(c=>c.codePointAt(0).toString(36)).join('');
-    if(/^\d/.test(slug) || slug==='uat') slug='project-'+slug;
+    if(/^\d/.test(slug) || defaultWorkspaceAliases.has(slug)) slug='project-'+slug;
     suggestion=slug.slice(0,32).replace(/-$/,'');
     code.value=suggestion;
     updateLink();
@@ -1247,7 +1249,7 @@ async function refreshStorageSummary(){
 function openMenuDialog(a){
   if(a==='feedback' && me){
     modal('Improve Issue-tracker',`<form data-form="feedback">
-      <p class="form-intro">Submit a feature request or bug report to the UAT workspace.</p>
+      <p class="form-intro">Submit a feature request or bug report to the Issue tracker workspace.</p>
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
       <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
