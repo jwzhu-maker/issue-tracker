@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "54af7670-d8d9-42ff-906a-bbbc50e68cf6",
-  "prevId": "12232a67-3948-4f73-bf08-8a45485e069e",
+  "id": "12232a67-3948-4f73-bf08-8a45485e069e",
+  "prevId": "e0c3976e-808e-486c-b9d1-f7129ead3ea6",
   "tables": {
     "api_tokens": {
       "name": "api_tokens",
@@ -627,82 +627,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "reporter_fix_days": {
-      "name": "reporter_fix_days",
-      "columns": {
-        "reporter_id": {
-          "name": "reporter_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "day": {
-          "name": "day",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "fixed_count": {
-          "name": "fixed_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "seen_count": {
-          "name": "seen_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "retry_at": {
-          "name": "retry_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "reporter_fix_days_retry": {
-          "name": "reporter_fix_days_retry",
-          "columns": [
-            "retry_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "reporter_fix_days_reporter_id_users_id_fk": {
-          "name": "reporter_fix_days_reporter_id_users_id_fk",
-          "tableFrom": "reporter_fix_days",
-          "tableTo": "users",
-          "columnsFrom": [
-            "reporter_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "reporter_fix_days_reporter_id_day_pk": {
-          "columns": [
-            "reporter_id",
-            "day"
-          ],
-          "name": "reporter_fix_days_reporter_id_day_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "sessions": {
       "name": "sessions",
       "columns": {
@@ -1035,14 +959,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "reporter_digest_hour": {
-          "name": "reporter_digest_hour",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
         },
         "unresolved_days": {
           "name": "unresolved_days",

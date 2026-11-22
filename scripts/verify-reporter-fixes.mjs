@@ -31,20 +31,35 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   const event=(id,version,status,kind='status',time=noon)=>db.prepare('INSERT INTO events(issue_id,actor_id,status,kind,created,version) VALUES(?,?,?,?,?,?)')
     .bind(id,lead.id,status,kind,time,version).run();
   const mails=()=>outbox.filter(m=>m.subject.startsWith('Fixed issues · Digest project'));
-  assert.equal((await json('GET',route,undefined,lead.token)).reporterDigestHour,0);
+  assert.equal((await json('GET',route,undefined,lead.token)).reporterDigestHour,-1);
+  assert.equal(await db.prepare('SELECT 1 FROM workspace_limits WHERE workspace=?').bind(project).first(),null);
+  const dormant=await issue(alice,'Fix before choosing email');
+  const today=Date.now(), todayDay=new Date(today).toISOString().slice(0,10);
+  await event(dormant,2,'Fixed','status',today);
+  const bucket=()=>db.prepare('SELECT fixed_count,retry_at FROM reporter_fix_days WHERE reporter_id=? AND day=?')
+    .bind(alice.id,todayDay).first();
+  assert.deepEqual(await bucket(),{fixed_count:1,retry_at:null});
+  await tick(today+2*86400000);assert.equal(mails().length,0);
   await configure(8,bob,403);
   for(const invalid of [24,-2,1.5,null,'8'])await configure(invalid,lead,400);
   await configure(8);
   await json('PATCH',route,policy,lead.token);
   assert.equal((await json('GET',route,undefined,lead.token)).reporterDigestHour,8);
+  assert.deepEqual(await bucket(),{fixed_count:1,retry_at:null});
+  await event(second,20,'Fixed','status',today);
+  await configure(9);
+  assert.deepEqual(await bucket(),{fixed_count:2,retry_at:null});
+  await tick(today+2*86400000);assert.equal(mails().length,0);
+  await configure(8);
   await event(first,2,'Fixed');
   await event(first,3,'Fixed','comment');await event(first,4,'Fixed','evidence');
   await event(first,5,'Open');await event(first,6,'Fixed');await event(first,7,'Closed');
   const original=await summary(alice);
-  assert.deepEqual(original,[{day,count:1}]);
+  const todayCount={day:todayDay,count:2};
+  assert.deepEqual(original,[todayCount,{day,count:1}]);
   await event(second,2,'Fixed');await event(third,2,'Fixed');
   assert.deepEqual(await summary(lead),[]);
-  assert.deepEqual(await summary(bob),original);
+  assert.deepEqual(await summary(bob),[{day,count:1}]);
   assert.equal((await seen(bob,alice.id,original)).status,403);
   assert.equal((await seen(alice,alice.id,original)).status,200);
   assert.deepEqual(await summary(alice),[{day,count:2}]);

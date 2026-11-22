@@ -40,7 +40,7 @@ export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
   issueLimit: integer('issue_limit'),
   deadline: text('deadline'),
-  reporterDigestHour: integer('reporter_digest_hour').notNull().default(0),
+  reporterDigestHour: integer('reporter_digest_hour').notNull().default(-1),
   unresolvedDays: integer('unresolved_days').notNull().default(30),
   requireReporterVerification: integer('require_reporter_verification').notNull().default(1),
   storageMiB: integer('storage_mib'),

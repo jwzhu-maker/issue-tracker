@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {maintainProjects,threeMonthsAfter} from '../server/project-lifecycle.mjs';
 
-function readTar(buffer){
+export function readTar(buffer){
   const files=new Map();
   for(let offset=0;buffer[offset];){
     const name=buffer.toString('utf8',offset,offset+100).split('\0')[0];
