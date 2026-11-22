@@ -1,3 +1,4 @@
+import { maintainProjects } from '../server/project-lifecycle.mjs';
 import { api } from '../server/api.mjs';
 import shell from '../app/tracker-shell.html?raw';
 import handler from "vinext/server/fetch-handler";
@@ -5,6 +6,9 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
+  async scheduled(_event: ScheduledController, env: Cloudflare.Env) {
+    await maintainProjects(env);
+  },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const { pathname } = new URL(request.url);
     if (pathname.startsWith("/api/")) return api(request, env);

@@ -1,3 +1,4 @@
+import {verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -19,7 +20,8 @@ if(coverageDir){
   fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
 }
 const bundle = await build({
-  stdin: {contents: workerSource + '\nexport default {fetch:'+fetchHandler+'};', resolveDir: resolve('server'), sourcefile: 'api.mjs'},
+  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\n" +
+    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? maintainProjects(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
 const outbox=[];
@@ -91,6 +93,52 @@ function reporterInvitation(email,workspace='uat',initialPassword=password) {
   assert.equal(link.pathname,'/projects/'+workspace+'/login');
   return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter')};
 }
+async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAccount){
+  const identitySettings={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
+  const rename=(project,changes,actor,expected=200)=>json('PATCH','workspaces/'+project+'/settings',
+    {...identitySettings,...changes},actor,expected);
+  const publicCode='mobile-team', projectName='Mobile testing';
+  await rename('uat',{name:'Wrong project',code:'wrong-project'},mobileAdmin,403);
+  await rename(project,{name:projectName,code:'bad--code'},mobileAdmin,400);
+  await rename(project,{name:projectName,code:' Mobile-Team '},mobileAdmin);
+  const session=await json('GET','session?workspace='+publicCode,undefined,mobileAdmin);
+  assert.equal(session.user.workspace,publicCode);
+  assert.equal(session.workspace.name,projectName);
+  assert.deepEqual((await json('GET','session?workspace='+project,undefined,mobileAdmin)).workspace,session.workspace);
+  assert.equal((await json('GET','workspaces/'+publicCode+'/members',undefined,siteOwner)).some(u=>u.email===adminAccount.email),true);
+  await json('GET','workspaces?workspace='+publicCode,undefined,mobileAdmin,403);
+
+  // Historical codes stay with their original project, including under a concurrent claim.
+  const occupied='a'.repeat(29)+'-bc';
+  await rename(project,{code:occupied},mobileAdmin);
+  await rename(project,{code:'a'.repeat(29)+'-1'},mobileAdmin);
+  await rename(project,{code:publicCode},mobileAdmin);
+  const ownerSettings={storageMiB:null,videoMiB:20};
+  const clash=await rename('uat',{...ownerSettings,name:'Unsaved',code:occupied.toUpperCase()},siteOwner,409);
+  assert.deepEqual(clash.suggestions,[2,3,4].map(n=>'a'.repeat(29)+'-'+n));
+  assert.equal((await json('GET','session')).workspace.name,'UAT workspace');
+  const winner=clash.suggestions[0];
+  const contenders=await Promise.all([['uat',siteOwner],[publicCode,mobileAdmin]].map(([target,actor])=>
+    call('workspaces/'+target+'/settings',{method:'PATCH',headers:{Authorization:'Bearer '+actor},
+      body:JSON.stringify({...identitySettings,...ownerSettings,code:winner})})));
+  assert.deepEqual(contenders.map(r=>r.status).sort(),[200,409]);
+  const retry=await contenders.find(r=>r.status===409).json();
+  assert.equal(new Set(retry.suggestions).size,3);
+  for(const code of retry.suggestions)assert.equal(await db.prepare('SELECT 1 FROM workspace_codes WHERE code=?').bind(code).first(),null);
+
+  await rename('uat',{...ownerSettings,name:'Site operations',code:'operations'},siteOwner);
+  const renamedOwner=await json('GET','session?workspace=operations',undefined,siteOwner);
+  assert.equal(renamedOwner.user.isDefaultWorkspace,true);
+  assert.equal(renamedOwner.user.workspace,'operations');
+  const renamedDirectory=await json('GET','workspaces?workspace=operations&includeIssueCounts=1',undefined,siteOwner);
+  assert.equal(renamedDirectory[0].code,'operations');
+  assert.equal(renamedDirectory[0].name,'Site operations');
+  assert.ok(renamedDirectory[0].issueCount>0);
+  assert.equal((await json('GET','issues/17?workspace=operations',undefined,siteOwner)).title,'Existing UAT ticket');
+  await rename('operations',{code:'other-site'},mobileAdmin,403);
+  await json('POST','workspaces',{code:occupied,name:'Duplicate alias',admin:adminAccount},siteOwner,409);
+}
+
 async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const signup={code:'free-team',name:'Free team',email:'creator@example.invalid',projectType:'Store opening'};
   const verify={code:signup.code,adminName:'First admin',password};
@@ -1052,7 +1100,7 @@ try {
   const directory=await json('GET',issueDirectory,undefined,admin);
   assert.equal(directory[0].code,'uat');
   assert.ok(directory[0].issueCount>0);
-  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205});
+  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null});
   assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});
   const lastIssuePage=await json('GET',bulkIssues+'?offset=1200',undefined,admin);
   assert.deepEqual(lastIssuePage.items.map(item=>item.number),[5,4,3,2,1]);
@@ -1178,12 +1226,16 @@ try {
   const ownerAgain=await json('POST','login',{identity:owner.name,password:recovered,admin:true,api:true});
   assert.equal(ownerAgain.user.role,'admin');
   await json('GET','workspaces',undefined,ownerAgain.access_token);
-  await json('POST','login'+param,{identity:otherOwner.email,password,admin:true,api:true});
+  const {access_token:mobileAdmin}=await json('POST','login'+param,{identity:otherOwner.email,password,admin:true,api:true});
   console.log('Passed: UAT owner plus two workspace-only project-admins, role changes and independent site-owner permissions.');
   console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
   await verifyFreeWorkspaceSignup(db,owner.email);
+  await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
+  console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
+  await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
+  console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');
     const counters=await response.json();

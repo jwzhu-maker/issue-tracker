@@ -3,7 +3,16 @@ import { sql } from 'drizzle-orm';
 const id = () => integer('id').primaryKey({autoIncrement:true});
 const workspace = () => text('workspace').notNull().default('uat');
 export const workspaces = sqliteTable('workspaces', {
-  code:text('code').primaryKey(), name:text('name').notNull(), created:integer('created').notNull()
+  code:text('code').primaryKey(), currentCode:text('current_code'), name:text('name').notNull(), created:integer('created').notNull()
+});
+export const workspaceLifecycle = sqliteTable('workspace_lifecycle', {
+  id:id(), workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  activityAt:integer('activity_at').notNull(), checkAt:integer('check_at').notNull(),
+  warnedAt:integer('warned_at'), deleteAt:integer('delete_at'),
+},t=>[uniqueIndex('workspace_lifecycle_workspace').on(t.workspace),index('workspace_lifecycle_due').on(t.checkAt)]);
+export const workspaceCodes = sqliteTable('workspace_codes', {
+  code:text('code').primaryKey(),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
 });
 export const users = sqliteTable('users', {
   id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
