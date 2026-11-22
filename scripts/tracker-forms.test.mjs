@@ -2351,8 +2351,8 @@ test('a project administrator can export, confirm archiving and explicitly react
 const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
   inactiveReporter:1,inactiveAssignee:1,unresolvedAgeDays:31}]};
 
-function idleClock(t,{window,document}){
-  t.mock.timers.enable({apis:['setTimeout']});
+function idleClock(t,{window,document},now){
+  t.mock.timers.enable(now===undefined?{apis:['setTimeout']}:{apis:['setTimeout','Date'],now});
   Object.defineProperty(document,'hidden',{configurable:true,value:false});
   document.hasFocus=()=>true;
   document.dispatchEvent(new window.Event('visibilitychange'));
@@ -2412,4 +2412,33 @@ test('members can open a clean report without an idle reminder',async t=>{
   assert.ok(!ui.calls.some(c=>c.route==='project-health'));
   await ui.action('nav-health');
   assert.match(ui.find('main').textContent,/No issue warnings/);
+});
+
+test('deadline milestones prompt even after a health check was acknowledged on an otherwise healthy project',async t=>{
+  const admin={...tester,role:'admin'},deadline='2032-03-01';
+  let notice=null;
+  const ui=await app(t,'/?workspace=mobile',admin,(route,_method,_body,url)=>{
+    if(route==='session')return {user:admin,sessionExpires:321,workspace:{code:'mobile',name:'Mobile'}};
+    if(route==='project-health')return url.searchParams.get('view')==='deadline'
+      ? {deadlineNotice:notice}:{...healthFixture,items:[],deadlineNotice:notice};
+  });
+  const tick=idleClock(t,ui,Date.parse('2032-02-28T23:50:00Z'));
+  await ui.action('nav-health');
+  assert.match(ui.find('main').textContent,/No issue warnings/);
+  await ui.action('nav-overview');
+  notice={deadline,days:1};
+  await tick(599999);assert.equal(ui.find('dialog').open,false);
+  await tick(1);
+  assert.match(ui.find('dialog').textContent,/Project deadline tomorrow \(2032-03-01 UTC\)/);
+  assert.doesNotMatch(ui.find('dialog').textContent,/Some issues need attention/);
+  await ui.action('nav-health');
+  assert.match(ui.find('[data-health-deadline]').textContent,/Project deadline tomorrow/);
+  await tick(15*60000);assert.equal(ui.find('dialog').open,false);
+  notice={deadline:'2032-03-05',days:5};
+  await tick(15*60000);
+  assert.match(ui.find('dialog').textContent,/Project deadline in 5 days \(2032-03-05 UTC\)/);
+  assert.match(ui.find('[data-health-deadline]').textContent,/2032-03-05/);
+  await ui.action('dismiss');
+  notice=null;
+  await tick(15*60000);assert.equal(ui.find('[data-health-deadline]').textContent,'');
 });

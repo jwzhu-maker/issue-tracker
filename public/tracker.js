@@ -348,6 +348,11 @@ function maybeShowDueAlert() {
 }
 root.addEventListener('close',maybeShowDueAlert,true);
 
+function deadlineMessage(notice){
+  if(!notice)return '';
+  const key=notice.days===1?'Project deadline tomorrow ({date} UTC).':'Project deadline in {days} days ({date} UTC).';
+  return '<p class="deadline-notice">'+esc(tf(key,{days:notice.days,date:notice.deadline}))+'</p>';
+}
 function startLoginReminders(){
   if(!me||workspaceDeleteAt)return;
   dueAlertPending=true;
@@ -356,13 +361,18 @@ function startLoginReminders(){
   healthReminder?.stop();
   healthReminder=scheduleHealthReminder({
     accountId:me.id,sessionExpires,
-    canShow:()=>isWorkspaceAdmin(me) && !workspaceDeleteAt && page!=='health' && !root.querySelector('#modal')?.open &&
+    canShow:()=>isWorkspaceAdmin(me) && !workspaceDeleteAt && !root.querySelector('#modal')?.open &&
       !(dueAlertPending && workspaceLoad?.issues!=='failed'),
-    readReport:isCurrent=>api('project-health',{isCurrent}),
-    show:()=>modal('Project health',`<div class="details"><p>Some issues need attention.</p>
+    readReport:(isCurrent,deadlineOnly)=>api('project-health'+(deadlineOnly?'?view=deadline':''),{isCurrent}),
+    updateDeadline:notice=>{
+      if(page!=='health'||!healthReport)return;
+      healthReport.deadlineNotice=notice;
+      root.querySelector('[data-health-deadline]').innerHTML=deadlineMessage(notice);
+    },
+    show:(notice,issues)=>modal('Project health',`<div class="details">${deadlineMessage(notice)}${issues?'<p>Some issues need attention.</p>':''}
       <div class="actions">${action('nav-health','View health report','primary')}</div></div>`),
   });
-  if(page==='health' && healthReport)healthReminder.acknowledge();
+  if(page==='health' && healthReport)healthReminder.acknowledge(healthReport);
 }
 
 function updateHealthView(report){
@@ -393,6 +403,7 @@ function healthView(){
   });
   return `<div class="page-heading"><div><h1>Project health</h1>
     <p>${esc(tf('Issues are flagged after {days} unresolved days.',{days:unresolvedDays}))}</p></div>${action('nav-health','Refresh report','outline')}</div>
+    <div data-health-deadline role="status">${deadlineMessage(healthReport.deadlineNotice)}</div>
     <section class="panel"><div class="panel-head"><h2>Issue warnings</h2></div>
     ${rows.length?`<ul class="due-list">${rows.join('')}</ul>`:'<p>No issue warnings.</p>'}
     ${nextBefore?action('more-health','Show more issues','outline'):''}</section>`;
@@ -1224,7 +1235,7 @@ async function navigate(target,project=null,restoringHistory=false){
       const report=await api('project-health',{isCurrent});
       if(!isCurrent())return;
       healthReport=report;
-      healthReminder?.acknowledge();
+      healthReminder?.acknowledge(report);
     }
     if(target==='reviews'){
       if(publicSample()) loadSampleReviews();
@@ -1805,6 +1816,7 @@ try{
    if(b.code!==undefined && b.code!==form.elements.code.defaultValue)settings.code=b.code;
    const saved=await send('workspaces/'+project+'/settings',settings,'PATCH');
    if(project===workspaceCode){
+     if(b.deadline!==form.elements.deadline.defaultValue)healthReminder?.recheck();
      workspaceName=saved.name??workspaceName;
      if(saved.code && saved.code!==workspaceCode){
        if(isDefaultProject(project)){defaultWorkspaceCode=saved.code;me.isDefaultWorkspace=true;}

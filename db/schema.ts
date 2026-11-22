@@ -1,4 +1,4 @@
-import { integer, text, sqliteTable, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { integer, text, sqliteTable, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 const id = () => integer('id').primaryKey({autoIncrement:true});
 const workspace = () => text('workspace').notNull().default('uat');
@@ -17,6 +17,11 @@ export const workspaceCodes = sqliteTable('workspace_codes', {
 export const users = sqliteTable('users', {
   id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
 },t=>[uniqueIndex('workspace_users_name').on(t.workspace,sql`${t.name} COLLATE NOCASE`),uniqueIndex('workspace_users_email').on(t.workspace,t.email)]);
+export const deadlineEmails=sqliteTable('deadline_emails',{
+  userId:integer('user_id').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  deadline:text('deadline').notNull(), days:integer('days').notNull(),
+  retryAt:integer('retry_at'),
+},t=>[primaryKey({columns:[t.userId,t.deadline,t.days]}),index('deadline_emails_retry').on(t.retryAt)]);
 export const sessions=sqliteTable('sessions',{token:text('token').primaryKey(),user_id:integer('user_id').notNull().references(()=>users.id),expires:integer('expires').notNull(),kind:text('kind').notNull().default('api')},t=>[index('sessions_expiry').on(t.expires),index('sessions_user').on(t.user_id)]);
 export const apiTokens=sqliteTable('api_tokens',{
   id:id(),user_id:integer('user_id').notNull().references(()=>users.id),name:text('name').notNull(),token:text('token').notNull(),created:integer('created').notNull(),expires:integer('expires').notNull()
@@ -39,7 +44,7 @@ export const workspaceLimits = sqliteTable('workspace_limits', {
   passwordRequireLower: integer('password_require_lower').notNull().default(0),
   passwordRequireNumber: integer('password_require_number').notNull().default(0),
   passwordRequireSymbol: integer('password_require_symbol').notNull().default(0)
-});
+},t=>[index('workspace_limits_deadline').on(t.deadline)]);
 
 
 export const workspaceVerifications = sqliteTable('workspace_verifications', {
