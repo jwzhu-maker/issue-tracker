@@ -1,3 +1,6 @@
+import {threeMonthsAfter} from './project-lifecycle.mjs';
+import {projectExport} from './project-export.mjs';
+import {sendTrackerEmail} from './email.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
@@ -235,21 +238,6 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
-async function sendTrackerEmail(env, message, idempotencyKey) {
-  const headers = {Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'};
-  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
-  const body = JSON.stringify({from:env.WORKSPACE_EMAIL_FROM,...message});
-  // A confirmation follows a committed signup. Retry a transient failure once with the same key.
-  const attempts = idempotencyKey ? 2 : 1;
-  for (let attempt=0; attempt<attempts; attempt++) {
-    try {
-      const response = await fetch('https://api.resend.com/emails',{method:'POST',headers,body,signal:AbortSignal.timeout(5000)});
-      if (response.ok) return true;
-      if (response.status < 500 && response.status !== 429) return false;
-    } catch { /* The provider may have accepted the request before the connection failed. */ }
-  }
-  return false;
-}
 async function handle(req,env) {
   const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
   const origin = req.headers.get('origin');
@@ -282,8 +270,8 @@ async function handle(req,env) {
   }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
-  const workspaceRecord=code=>sql(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name
-    FROM workspace_codes c JOIN workspaces w ON w.code=c.workspace WHERE c.code=?`,code).first();
+  const workspaceRecord=code=>sql(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name,w.created,l.id AS lifecycleId,l.delete_at
+    FROM workspace_codes c JOIN workspaces w ON w.code=c.workspace LEFT JOIN workspace_lifecycle l ON l.workspace=w.code WHERE c.code=?`,code).first();
   const requestedRecord=requested ? await workspaceRecord(requested) : null;
   const selected=requestedRecord?.workspace??requested??defaultWorkspace;
   const projectRecord=code=>code===requested || code===requestedRecord?.workspace || code===requestedRecord?.code
@@ -294,11 +282,12 @@ async function handle(req,env) {
   const key=token?.length===64?await digest(token):'';
   let credentialTable='sessions';
   const sessionKindFilter=authorization?'':" AND s.kind='browser'";
-  let user=key?await sql('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0'+sessionKindFilter,key,now).first():null;
+  let user=key?await sql('SELECT u.*,l.delete_at FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0'+sessionKindFilter,key,now).first():null;
   if(!user && key && authorization){
-    user=await sql('SELECT u.* FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.token=? AND t.expires>? AND u.blocked=0 AND u.pending=0',key,now).first();
+    user=await sql('SELECT u.*,l.delete_at FROM api_tokens t JOIN users u ON u.id=t.user_id LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace WHERE t.token=? AND t.expires>? AND u.blocked=0 AND u.pending=0',key,now).first();
     if(user) credentialTable='api_tokens';
   }
+  if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
   const scope=user?.workspace||selected;
   const admin=()=>{if(!isWorkspaceAdmin(user)) fail(403,'Administrator access required.');};
@@ -350,7 +339,7 @@ async function handle(req,env) {
   }
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
-    const workspace=record && {code:record.code,name:record.name,...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
+    const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
     const settings=await limitsFor(scope);
     return json({user:user?publicUser(user,workspace?.code):null,workspace:workspace && {...workspace,videoMiB:settings.videoMiB},passwordPolicy:passwordPolicyFromSettings(settings)});
   }
@@ -400,6 +389,7 @@ async function handle(req,env) {
       if(!result[0].meta.changes) fail(404,'Administrator account not found.');
       return json({ok:true});
     }
+    if(requestedRecord?.delete_at)fail(403,'This project is archived. Only project administrators can sign in.');
     const setup=p==='/api/admin/setup';
     if(setup && selected!==defaultWorkspace) fail(403,'Only the site owner can set up project workspaces.');
     if(!setup && selected!==defaultWorkspace && !await sql('SELECT 1 FROM workspaces WHERE code=?',selected).first()) fail(404,'Workspace unavailable. Check your project link.');
@@ -431,6 +421,7 @@ async function handle(req,env) {
   }
   if (p === '/api/reporter-verification' && method === 'POST') {
     await limit('reporter-verification:'+ip,60,600000);
+    if(requestedRecord?.delete_at)fail(403,'This project is archived.');
     const {invitation}=await readJSON(req);
     const match=typeof invitation==='string' && /^(\d{1,16})\.([0-9a-f]{64})$/.exec(invitation);
     const invalid='This verification link is invalid or expired. Ask your administrator for a new invitation.';
@@ -505,6 +496,13 @@ async function handle(req,env) {
     return json({code},201,{'Set-Cookie':'it_session_'+code+'='+raw+cookie+'; Max-Age='+7*86400});
   }
   if(!user) fail(401,'Sign in to access the testing workspace.');
+  // Archived projects are read-only until an administrator explicitly reactivates them.
+  const projectPath=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/([^/]+)/);
+  const lifecycleRoute=projectPath && p==='/api/workspaces/'+projectPath[1]+'/lifecycle';
+  if(method!=='GET' && !lifecycleRoute){
+    if(user.delete_at || (projectPath && isSiteOwner(user) && (await projectRecord(projectPath[1]))?.delete_at))
+      fail(403,'Reactivate this archived project before making changes.');
+  }
   const apiToken=p.match(/^\/api\/tokens(?:\/(\d+))?$/);
   if(apiToken){
     if(authorization) fail(403,'Manage API access tokens from a signed-in browser session.');
@@ -582,7 +580,7 @@ async function handle(req,env) {
     if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
     return json({ok:true});
   }
-  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles|work-areas)(?:\/([a-f0-9-]{36}))?$/);
+  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles|work-areas|lifecycle|export)(?:\/([a-f0-9-]{36}))?$/);
   if(management) {
     const [,targetCode,section,fileId]=management;
     const workspace=await projectRecord(targetCode);
@@ -591,6 +589,26 @@ async function handle(req,env) {
     if(section!=='attachments'&&!canManageSettings) fail(403,'Workspace administrator access required.');
     if(section==='attachments'&&!isSiteOwner(user)) fail(403,'Site owner access required.');
     if(!workspace) fail(404,'Workspace not found.');
+    if(workspace.delete_at && workspace.delete_at<=now)fail(410,'This project has reached its deletion date.');
+    if(section==='export' && !fileId && method==='GET')return projectExport(env,workspace,now);
+    if(section==='lifecycle' && !fileId && method==='PATCH'){
+      if(project===defaultWorkspace)fail(403,'The site-owner workspace is protected.');
+      const {status}=await readJSON(req);
+      if(!['Active','Archive'].includes(status))fail(400,'Choose Active or Archive.');
+      const changedAt=Date.now(),deadline=threeMonthsAfter(changedAt);
+      const transition=status==='Archive'
+        ? 'SET delete_at=?1,check_at=?1 WHERE delete_at IS NULL'
+        : 'SET delete_at=NULL,warned_at=NULL,activity_at=?2,check_at=?1 WHERE delete_at>?2';
+      // Recheck the actor and workspace incarnation inside the status change.
+      const result=await sql(`UPDATE workspace_lifecycle ${transition} AND id=?3 AND EXISTS (
+        SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
+        WHERE s.token=?4 AND s.expires>?2 AND actor.id=?5 AND actor.blocked=0 AND actor.pending=0
+        AND ((actor.workspace=workspace_lifecycle.workspace AND actor.role IN ('admin','project-admin','sub-admin'))
+          OR (actor.workspace='uat' AND actor.role='admin')))`,
+        status==='Archive'?deadline:deadline-14*DAY,changedAt,workspace.lifecycleId,key,user.id).run();
+      if(!result.meta.changes)fail(409,'Project status or administrator access changed. Reload the project.');
+      return json({status});
+    }
     const scopedFiles='FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?';
     if(section==='work-areas' && !fileId && method==='PATCH') {
       const b=await readJSON(req), projectType=projectLabel(b.projectType,'project type');
@@ -633,7 +651,7 @@ async function handle(req,env) {
           ...(includeUsage?[usageStatement()]:[]),
         ]);
         const settings=limitsFrom(limits.results[0]);
-        return json({name:workspace.name,code:workspace.code,...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
+        return json({name:workspace.name,code:workspace.code,lifecycle:{status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
           deadline:settings.deadline??null,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
@@ -751,9 +769,9 @@ async function handle(req,env) {
   if(p==='/api/workspaces'){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     if(method==='GET'&&url.searchParams.get('includeIssueCounts')==='1'){
-      return json((await sql(`SELECT COALESCE(w.current_code,w.code) AS code,w.name,
+      return json((await sql(`SELECT COALESCE(w.current_code,w.code) AS code,w.name,l.delete_at AS deleteAt,
         (SELECT COUNT(*) FROM issues WHERE workspace=w.code) AS issueCount
-        FROM workspaces w ORDER BY w.code=? DESC,w.name`,defaultWorkspace).all()).results);
+        FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code ORDER BY w.code=? DESC,w.name`,defaultWorkspace).all()).results);
     }
     if(method==='GET') return json((await sql('SELECT COALESCE(current_code,code) AS code,name FROM workspaces WHERE code<>? ORDER BY name',defaultWorkspace).all()).results);
     if(method==='POST'){
@@ -1062,7 +1080,8 @@ Initial password: ${b.password}`},
   }
   // Check again in the write transaction. Uploads may outlive a session or an account block.
   const activeCredential = `EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users u ON u.id=s.user_id
-    WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000)`;
+    WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
+    AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
   async function commitIssueChange(commands,files,ref,version) {
     const uploaded=[];
     let batchStarted=false;
@@ -1250,6 +1269,8 @@ Initial password: ${b.password}`},
 export async function api(req,env) {
   try { return await handle(req,env); }
   catch(e) {
+    if((String(e.message)+' '+e.cause?.message).includes('project is archived'))
+      return json({error:'This project is archived. Only project administrators can sign in before its deletion date.'},403);
     if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
     console.error('Issue tracker request failed',req.method,new URL(req.url).pathname,e.name);
     return json({error:'The request could not be completed. Please try again.'},500);

@@ -15,7 +15,7 @@ function handler({session=user, read, rows, write, batch, bucket, env={}}={}) {
   const calls=[];
   function execute(kind, query, args, answer) {
     calls.push({kind,query,args});
-    if(kind==='first' && query.startsWith('SELECT u.* FROM sessions'))return session;
+    if(kind==='first' && query.startsWith('SELECT u.*,l.delete_at FROM sessions'))return session;
     if(kind==='first' && query.startsWith('INSERT INTO attempts')) return answer?.(query,args) ?? {total:1,expires:Date.now()+600000};
     return answer?.(query,args);
   }
