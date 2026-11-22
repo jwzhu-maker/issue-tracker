@@ -1,8 +1,8 @@
 {
+  "id": "4566e9f1-53ca-4fb2-853b-267fb53a1032",
+  "prevId": "758ca355-e035-4444-ba3c-3880385fea7b",
   "version": "6",
   "dialect": "sqlite",
-  "id": "e0c3976e-808e-486c-b9d1-f7129ead3ea6",
-  "prevId": "758ca355-e035-4444-ba3c-3880385fea7b",
   "tables": {
     "api_tokens": {
       "name": "api_tokens",
@@ -77,15 +77,15 @@
         "api_tokens_user_id_users_id_fk": {
           "name": "api_tokens_user_id_users_id_fk",
           "tableFrom": "api_tokens",
-          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -206,28 +206,28 @@
         "events_issue_id_issues_id_fk": {
           "name": "events_issue_id_issues_id_fk",
           "tableFrom": "events",
-          "tableTo": "issues",
           "columnsFrom": [
             "issue_id"
           ],
+          "tableTo": "issues",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "events_actor_id_users_id_fk": {
           "name": "events_actor_id_users_id_fk",
           "tableFrom": "events",
-          "tableTo": "users",
           "columnsFrom": [
             "actor_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -294,15 +294,15 @@
         "files_issue_id_issues_id_fk": {
           "name": "files_issue_id_issues_id_fk",
           "tableFrom": "files",
-          "tableTo": "issues",
           "columnsFrom": [
             "issue_id"
           ],
+          "tableTo": "issues",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -447,28 +447,28 @@
         "issues_assignee_id_users_id_fk": {
           "name": "issues_assignee_id_users_id_fk",
           "tableFrom": "issues",
-          "tableTo": "users",
           "columnsFrom": [
             "assignee_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         },
         "issues_reporter_id_users_id_fk": {
           "name": "issues_reporter_id_users_id_fk",
           "tableFrom": "issues",
-          "tableTo": "users",
           "columnsFrom": [
             "reporter_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -611,15 +611,15 @@
         "sessions_user_id_users_id_fk": {
           "name": "sessions_user_id_users_id_fk",
           "tableFrom": "sessions",
-          "tableTo": "users",
           "columnsFrom": [
             "user_id"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -771,15 +771,15 @@
         "workspace_codes_workspace_workspaces_code_fk": {
           "name": "workspace_codes_workspace_workspaces_code_fk",
           "tableFrom": "workspace_codes",
-          "tableTo": "workspaces",
           "columnsFrom": [
             "workspace"
           ],
+          "tableTo": "workspaces",
           "columnsTo": [
             "code"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -852,15 +852,15 @@
         "workspace_lifecycle_workspace_workspaces_code_fk": {
           "name": "workspace_lifecycle_workspace_workspaces_code_fk",
           "tableFrom": "workspace_lifecycle",
-          "tableTo": "workspaces",
           "columnsFrom": [
             "workspace"
           ],
+          "tableTo": "workspaces",
           "columnsTo": [
             "code"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -890,14 +890,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "unresolved_days": {
-          "name": "unresolved_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 30
         },
         "require_reporter_verification": {
           "name": "require_reporter_verification",
@@ -1111,9 +1103,9 @@
   "views": {},
   "enums": {},
   "_meta": {
+    "columns": {},
     "schemas": {},
-    "tables": {},
-    "columns": {}
+    "tables": {}
   },
   "internal": {
     "indexes": {

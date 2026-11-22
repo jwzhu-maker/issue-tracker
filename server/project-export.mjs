@@ -23,8 +23,12 @@ async function* archive(env,project,now){
   yield* jsonEntry('project.json',{name:project.name,code:project.code,created:project.created,
     exportedAt:now,deleteAt:project.delete_at??null,formatVersion:1},now);
   const scope='(SELECT code FROM workspaces WHERE code=?1 AND created=?2)';
+  // Default-workspace external feedback uses a blocked, synthetic author.
+  // Export that identity only when a ticket in this archive references it.
+  const memberScope=`(r.workspace=${scope} OR (?1='uat' AND r.workspace=':feedback' AND r.email=''
+    AND EXISTS (SELECT 1 FROM issues i WHERE i.workspace=${scope} AND i.reporter_id=r.id)))`;
   const sources={
-    members:['users r','r.id,r.name,r.email,r.role,r.blocked,r.pending,r.assignment_roles,r.created','r.workspace='+scope],
+    members:['users r','r.id,r.name,r.email,r.role,r.blocked,r.pending,r.assignment_roles,r.created',memberScope],
     settings:['workspace_limits r','r.*','r.workspace='+scope],
     workAreas:['workspace_work_areas r','r.*','r.workspace='+scope],
     reviews:['project_reviews r','r.*','r.workspace='+scope],

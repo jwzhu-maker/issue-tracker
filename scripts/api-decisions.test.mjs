@@ -566,7 +566,7 @@ test('overlapping large uploads wait their turn instead of exhausting memory',as
   const reading=new Promise(resolve=>started=resolve), gate=new Promise(resolve=>release=resolve);
   const options=body=>({method:'POST',duplex:'half',body,headers:{Authorization:'Bearer '+token,
     'Content-Type':'multipart/form-data; boundary=x','Content-Length':String(25*1024*1024)}});
-  const first=raw('issues',options(new ReadableStream({async start(controller){started();await gate;controller.close();}})));
+  const first=raw('issues',options(new ReadableStream({async pull(controller){started();await gate;controller.close();}},{highWaterMark:0})));
   await reading; // The first upload now holds 25 MiB of the 48 MiB budget.
   const refused=await raw('issues',options(new ReadableStream()));
   assert.equal(refused.status,503);assert.ok(Number(refused.headers.get('Retry-After'))>0);

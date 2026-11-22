@@ -9,12 +9,11 @@ CREATE TABLE `reporter_fix_days` (
 );
 --> statement-breakpoint
 CREATE INDEX `reporter_fix_days_retry` ON `reporter_fix_days` (`retry_at`);--> statement-breakpoint
-ALTER TABLE `workspace_limits` ADD `reporter_digest_hour` integer DEFAULT 0 NOT NULL;
+ALTER TABLE `workspace_limits` ADD `reporter_digest_hour` integer DEFAULT -1 NOT NULL;
 --> statement-breakpoint
--- Start with the last completed UTC day and today's fixes so rollout preserves the first digest.
-INSERT INTO reporter_fix_days(reporter_id,day,fixed_count,retry_at)
-SELECT i.reporter_id,date(e.created/1000,'unixepoch') AS fix_day,COUNT(DISTINCT i.id),
-  unixepoch(date(e.created/1000,'unixepoch'),'+1 day')*1000
+-- Preserve yesterday's and today's sign-in counts without queuing any rollout mail.
+INSERT INTO reporter_fix_days(reporter_id,day,fixed_count)
+SELECT i.reporter_id,date(e.created/1000,'unixepoch') AS fix_day,COUNT(DISTINCT i.id)
 FROM events e JOIN issues i ON i.id=e.issue_id
 WHERE e.kind='status' AND e.status='Fixed' AND e.created>=unixepoch('now','start of day','-1 day')*1000
 GROUP BY i.reporter_id,fix_day;
@@ -27,7 +26,8 @@ WHEN NEW.kind='status' AND NEW.status='Fixed' AND NOT EXISTS (
 BEGIN
   INSERT INTO reporter_fix_days(reporter_id,day,fixed_count,retry_at)
   SELECT i.reporter_id,date(NEW.created/1000,'unixepoch'),1,
-    CASE WHEN coalesce(s.reporter_digest_hour,0)>=0 THEN unixepoch(NEW.created/1000,'unixepoch','start of day','+1 day')*1000 END
+    CASE WHEN coalesce(s.reporter_digest_hour,-1)>=0 THEN unixepoch(NEW.created/1000,'unixepoch','start of day','+1 day')*1000 END
   FROM issues i LEFT JOIN workspace_limits s ON s.workspace=i.workspace WHERE i.id=NEW.issue_id
+  -- Once a bucket is created without email or cancelled, never arm it retroactively.
   ON CONFLICT(reporter_id,day) DO UPDATE SET fixed_count=fixed_count+1;
 END;

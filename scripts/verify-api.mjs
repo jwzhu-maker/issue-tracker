@@ -1,6 +1,6 @@
 import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
 import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
-import {verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
+import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -95,7 +95,7 @@ async function invitedReporterLogin(credentials,workspace,expected) {
   }
   return body;
 }
-function reporterInvitation(email,workspace='uat',initialPassword=password) {
+function reporterInvitation(email,workspace='issue-tracker',initialPassword=password) {
   const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
   assert.deepEqual(mail.to,[email]);
   assert.equal(mail.cc,undefined);
@@ -184,7 +184,7 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   const ownerSettings={storageMiB:null,videoMiB:20};
   const clash=await rename('uat',{...ownerSettings,name:'Unsaved',code:occupied.toUpperCase()},siteOwner,409);
   assert.deepEqual(clash.suggestions,[2,3,4].map(n=>'a'.repeat(29)+'-'+n));
-  assert.equal((await json('GET','session')).workspace.name,'UAT workspace');
+  assert.equal((await json('GET','session')).workspace.name,'Issue tracker');
   const winner=clash.suggestions[0];
   const contenders=await Promise.all([['uat',siteOwner],[publicCode,mobileAdmin]].map(([target,actor])=>
     call('workspaces/'+target+'/settings',{method:'PATCH',headers:{Authorization:'Bearer '+actor},
@@ -195,6 +195,9 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   for(const code of retry.suggestions)assert.equal(await db.prepare('SELECT 1 FROM workspace_codes WHERE code=?').bind(code).first(),null);
 
   await rename('uat',{...ownerSettings,name:'Site operations',code:'operations'},siteOwner);
+  // The data-only migration must leave an intentionally customized default workspace alone.
+  await db.prepare(await readFile('drizzle/0019_rename_default_workspace.sql','utf8')).run();
+
   const renamedOwner=await json('GET','session?workspace=operations',undefined,siteOwner);
   assert.equal(renamedOwner.user.isDefaultWorkspace,true);
   assert.equal(renamedOwner.user.workspace,'operations');
@@ -205,6 +208,63 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   assert.equal((await json('GET','issues/17?workspace=operations',undefined,siteOwner)).title,'Existing UAT ticket');
   await rename('operations',{code:'other-site'},mobileAdmin,403);
   await json('POST','workspaces',{code:occupied,name:'Duplicate alias',admin:adminAccount},siteOwner,409);
+}
+
+async function verifyTrackerFeedback(owner){
+  const project='external-feedback-test';
+  const fictional={name:'External feedback tester',email:'external-feedback@example.invalid',password};
+  await json('POST','workspaces',{code:project,name:'External feedback test',admin:fictional},owner,201);
+  const login=await call('login?workspace='+project,{method:'POST',
+    headers:{'Content-Type':'application/json','cf-connecting-ip':'192.0.2.124'},
+    body:JSON.stringify({identity:fictional.email,password,admin:true,api:true})});
+  assert.equal(login.status,200);
+  const {access_token:member}=await login.json();
+  const draft={type:'Bug report',title:'Improve sidebar navigation',description:'Tab skips the workspace menu.'};
+  const endpoint='feedback?workspace='+project;
+  await json('POST',endpoint,draft,null,401);
+  await json('POST',endpoint,{...draft,type:'Other'},member,400);
+  await json('POST',endpoint,{...draft,title:' '},member,400);
+  const before=(await json('GET','issues',undefined,member)).items;
+  const [external,local]=await Promise.all([
+    json('POST',endpoint,{...draft,workspace:project,status:'Closed',assignee_id:1},member,201),
+    json('POST','feedback?workspace=operations',{...draft,type:'Feature request',title:'Add keyboard shortcuts'},owner,201),
+  ]);
+  assert.deepEqual(external,{ok:true});
+  assert.deepEqual((await json('GET','issues',undefined,member)).items,before);
+  const tickets=(await json('GET','issues?workspace=operations',undefined,owner)).items;
+  const saved=tickets.find(i=>i.title===draft.title);
+  assert.equal(saved.area,'Bug report');
+  assert.equal(saved.description,draft.description);
+  assert.equal(saved.status,'Open');
+  assert.equal(saved.assignee_id,null);
+  assert.equal(saved.reporter,'Issue-tracker feedback');
+  const health=await json('GET','project-health?workspace=operations',undefined,owner);
+  assert.ok(!health.items.some(issue=>issue.id===saved.id),'the synthetic feedback reporter is intentional');
+  const detail=await json('GET','issues/'+saved.id,undefined,owner);
+  assert.equal(detail.history.length,1);
+  assert.equal(detail.history[0].actor,saved.reporter);
+  assert.equal(local.area,'Feature request');
+  assert.notEqual(local.reporter_id,saved.reporter_id);
+  assert.equal(Math.abs(local.id-saved.id),1);
+  await json('GET','issues/'+saved.id+'?workspace=operations',undefined,member,403);
+  const sourceAccount=(await json('GET','session?workspace='+project,undefined,member)).user;
+  assert.equal(sourceAccount.email,fictional.email);
+  const download=await call('workspaces/operations/export',{headers:{Authorization:'Bearer '+owner}});
+  assert.equal(download.status,200);
+  const archive=readTar(Buffer.from(await download.arrayBuffer()));
+  const records=directory=>[...archive].filter(([path])=>path.startsWith(directory+'/'))
+    .flatMap(([,body])=>JSON.parse(body));
+  const exported=records('issues').find(issue=>issue.title===draft.title);
+  const initialEvent=records('events').find(event=>event.issue_id===exported.id&&event.version===1);
+  const members=records('members');
+  assert.equal(exported.reporter_id,saved.reporter_id);
+  assert.equal(initialEvent.actor_id,saved.reporter_id);
+  const attribution=members.find(account=>account.id===exported.reporter_id);
+  assert.equal(attribution?.name,'Issue-tracker feedback','external feedback references resolve in the archive');
+  assert.equal(attribution.email,'');
+  assert.ok(!members.some(account=>account.id===sourceAccount.id||(sourceAccount.email&&account.email===sourceAccount.email)),
+    'the source workspace account must not be exported');
+
 }
 
 async function verifyFreeWorkspaceSignup(db,ownerEmail) {
@@ -275,6 +335,22 @@ try {
   const db=await runtime.getD1Database('DB');
   const migrations=(await readdir('drizzle')).filter(name=>name.endsWith('.sql')).sort();
   const {entries}=JSON.parse(await readFile('drizzle/meta/_journal.json','utf8'));
+  assert.deepEqual(entries.map(({tag})=>tag+'.sql'),migrations);
+  const renamePosition=entries.findIndex(({tag})=>tag==='0019_rename_default_workspace');
+  assert.equal(renamePosition,entries.findIndex(({tag})=>tag==='0018_project_lifecycle')+1);
+  assert.equal(entries[renamePosition].idx,19);
+  const renameSnapshot=JSON.parse(await readFile('drizzle/meta/0019_snapshot.json','utf8'));
+  const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
+  assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
+  const healthChain=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests'];
+  assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),healthChain.map((tag,i)=>[20+i,tag]));
+  let previous=renameSnapshot;
+  for(const tag of healthChain){
+    const snapshot=JSON.parse(await readFile('drizzle/meta/'+tag.slice(0,4)+'_snapshot.json','utf8'));
+    assert.equal(snapshot.prevId,previous.id);
+    previous=snapshot;
+  }
+  assert.equal(previous.tables.workspace_limits.columns.reporter_digest_hour.default,-1);
   const deadlinePosition=entries.findIndex(({tag})=>tag==='0012_project_deadline');
   const reviewsPosition=entries.findIndex(({tag})=>tag==='0013_project_reviews');
   assert.equal(reviewsPosition,deadlinePosition+1);
@@ -294,6 +370,8 @@ try {
   const verificationSnapshot=JSON.parse(await readFile('drizzle/meta/'+String(verificationEntry.idx).padStart(4,'0')+'_snapshot.json','utf8'));
   const predecessorSnapshot=JSON.parse(await readFile('drizzle/meta/'+String(verificationEntry.idx-1).padStart(4,'0')+'_snapshot.json','utf8'));
   assert.equal(verificationSnapshot.prevId,predecessorSnapshot.id);
+  const rolloutFixDay=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  const yesterdayNoon=Date.parse(rolloutFixDay+'T12:00Z');
   const legacyToken=randomBytes(32).toString('hex');
   for(const name of migrations) {
     if(name==='0002_project_workspaces.sql'){
@@ -321,9 +399,23 @@ try {
         db.prepare("INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires) VALUES('migration-check','migration-check','Migration check','migration@example.invalid',1)")
       ]);
     }
+    if(name==='0022_reporter_fix_digests.sql'){
+      // Exercise a real upgrade of a database already on the public rename migration.
+      await db.batch([
+        db.prepare("INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES('uat',18,'pre-digest','Historical fix','','Medium','General','Fixed',7,?,?,2)").bind(yesterdayNoon,yesterdayNoon),
+        db.prepare("INSERT INTO events(issue_id,actor_id,status,created,version,kind) SELECT id,7,'Fixed',?,2,'status' FROM issues WHERE ref='pre-digest'").bind(yesterdayNoon),
+      ]);
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
+  assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
+    {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
+  assert.equal(await db.prepare("SELECT reporter_digest_hour FROM workspace_limits WHERE workspace='migration-check'").first('reporter_digest_hour'),-1);
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE issue_id=(SELECT id FROM issues WHERE ref='pre-digest')"),
+    db.prepare("DELETE FROM issues WHERE ref='pre-digest'"),
+  ]);
   assert.deepEqual(await db.prepare("SELECT issue_limit,deadline,require_reporter_verification FROM workspace_limits WHERE workspace='migration-check'").first(),
     {issue_limit:99,deadline:'2026-12-31',require_reporter_verification:1});
   assert.equal(await db.prepare('SELECT verification_hash FROM users WHERE id=7').first('verification_hash'),null);
@@ -339,6 +431,13 @@ try {
   await json('GET','issues',undefined,null,401);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
+  const home=await json('GET','session');
+  assert.equal(home.workspace.name,'Issue tracker');
+  assert.equal(home.workspace.code,'issue-tracker');
+  for(const alias of ['uat','issue-tracker']){
+    assert.deepEqual((await json('GET','session?workspace='+alias)).workspace,home.workspace);
+    assert.equal((await json('GET','issues/17?workspace='+alias,undefined,legacyToken)).title,legacy.title);
+  }
   assert.equal(legacy.title,'Existing UAT ticket');
   assert.deepEqual(await db.prepare('SELECT number,status,created,updated,version FROM issues WHERE id=17').first(),
     {number:17,status:'Open',created:1,updated:1,version:1});
@@ -492,7 +591,7 @@ try {
     await json('GET', endpoint, undefined, token, 403);
     const download = await call(endpoint, {headers:{Authorization:'Bearer '+admin}});
     assert.equal(download.status, 200);
-    assert.match(download.headers.get('Content-Disposition'), new RegExp('uat-statistics-.+\\.' + format));
+    assert.match(download.headers.get('Content-Disposition'), new RegExp('issue-tracker-statistics-.+\\.' + format));
     assert.match(download.headers.get('Cache-Control'), /no-store/);
     const bytes = new Uint8Array(await download.arrayBuffer());
     if (format === 'xlsx') {
@@ -710,11 +809,11 @@ try {
   const {access_token:mobileToken}=await json('POST','login'+param,{identity:account.email,password,api:true});
   const cookieLogin=async (scope)=> (await call('login'+scope,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity:account.email,password})})).headers.get('set-cookie').split(';')[0];
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
-  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
+  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user.workspace,project);
   await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
-  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'uat');
+  assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   const assignees=await json('GET','v2/assignees',undefined,mobileToken);
   assert.deepEqual(assignees,mobileUsers.map(({id,name})=>({id,name,assignment_roles:[]})).sort((a,b)=>a.name.localeCompare(b.name)));
   const rolesPath='workspaces/'+project+'/member-roles';
@@ -828,7 +927,8 @@ try {
   await json('GET','issues',undefined,restored.access_token,401);
   const triagePath='v2/issues/1/triage', commentsPath='v2/issues/1/comments';
   const triage={version:1,assignee_id:mobileReporter.id,priority:'High'};
-  await json('PATCH',triagePath,triage,mobileToken,403);
+  await json('PATCH',triagePath,triage,null,401);
+  await json('PATCH',triagePath+'?workspace=web',triage,mobileToken,403);
   await json('PATCH',triagePath,{...triage,assignee_id:reporter.id},subAdmin,400);
   const pending={name:'Review pending',email:'pending@example.invalid',password};
   await json('POST','register'+param,pending,null,202);
@@ -844,7 +944,25 @@ try {
   await json('PATCH','users/'+mobileReporter.id,{blocked:false},subAdmin);
   const mobileLogin=()=>json('POST','login'+param,{identity:account.email,password,api:true});
   const {access_token:activeMobile}=await mobileLogin();
-  const assigned=await json('PATCH',triagePath,triage,subAdmin);
+  await json('PATCH',triagePath,{version:1,due_date:'2027-02-29'},activeMobile,400);
+  const editForm=new FormData();
+  for(const [name,value] of Object.entries({...triage,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
+    editForm.set(name,String(value));
+  }
+  editForm.append('files',new Blob([png],{type:'image/png'}),'login.png');
+  const editRequest=new Request('http://localhost/api/'+triagePath,{method:'PATCH',headers:{Authorization:'Bearer '+activeMobile},body:editForm});
+  const editResponse=await call(triagePath,{method:editRequest.method,headers:Object.fromEntries(editRequest.headers),body:await editRequest.arrayBuffer()});
+  const assigned=await editResponse.json();
+  assert.equal(editResponse.status,200,assigned.error);
+  assert.equal(assigned.status,'Open');
+  assert.equal(assigned.area,'Mobile login');
+  assert.equal(assigned.due_date,'2028-02-29');
+  assert.equal(assigned.due_time,'09:30');
+  assert.equal(assigned.historyEntry.actor_id,mobileReporter.id);
+  assert.equal(assigned.addedFiles.length,1);
+  assert.equal(assigned.addedFiles[0].name,'login.png');
+  assert.equal(assigned.addedFiles[0].event_version,2);
+  await json('PATCH',triagePath,{version:1,area:'Stale'},activeMobile,409);
   assert.equal(assigned.assignee_id,mobileReporter.id);
   assert.equal(assigned.assignee,mobileReporter.name);
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
@@ -867,10 +985,13 @@ try {
   assert.ok(trend.every(day=>day.created%86400000===0));
   const note='Confirmed on mobile <QA>';
   const commented=await json('POST',commentsPath,{version:2,comment:note},activeMobile);
-  const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null},subAdmin);
+  const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
   assert.equal(released.assignee,null);assert.equal(released.version,4);
+  assert.equal(released.due_date,null);assert.equal(released.due_time,null);
+  assert.equal(released.area,'Mobile login');
   const discussed=await json('GET','issues/1',undefined,activeMobile);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
+  assert.deepEqual(discussed.files,assigned.addedFiles);
   assert.deepEqual(discussed.history.slice(0,3),[released.historyEntry,commented.historyEntry,assigned.historyEntry]);
   assert.equal(discussed.history[1].comment,note);
   assert.equal(discussed.history[1].actor_id,mobileReporter.id);
@@ -1167,7 +1288,7 @@ try {
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
   const issueDirectory='workspaces?includeIssueCounts=1', bulkIssues='workspaces/bulk/issues';
   const directory=await json('GET',issueDirectory,undefined,admin);
-  assert.equal(directory[0].code,'uat');
+  assert.equal(directory[0].code,'issue-tracker');
   assert.ok(directory[0].issueCount>0);
   assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null});
   assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});
@@ -1303,6 +1424,7 @@ try {
   await verifyFreeWorkspaceSignup(db,owner.email);
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
+  await verifyTrackerFeedback(ownerAgain.access_token);
   await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});

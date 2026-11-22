@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "12232a67-3948-4f73-bf08-8a45485e069e",
-  "prevId": "e0c3976e-808e-486c-b9d1-f7129ead3ea6",
+  "id": "e0c3976e-808e-486c-b9d1-f7129ead3ea6",
+  "prevId": "4566e9f1-53ca-4fb2-853b-267fb53a1032",
   "tables": {
     "api_tokens": {
       "name": "api_tokens",
@@ -128,75 +128,6 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "deadline_emails": {
-      "name": "deadline_emails",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "deadline": {
-          "name": "deadline",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "days": {
-          "name": "days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "retry_at": {
-          "name": "retry_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "deadline_emails_retry": {
-          "name": "deadline_emails_retry",
-          "columns": [
-            "retry_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "deadline_emails_user_id_users_id_fk": {
-          "name": "deadline_emails_user_id_users_id_fk",
-          "tableFrom": "deadline_emails",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "deadline_emails_user_id_deadline_days_pk": {
-          "columns": [
-            "user_id",
-            "deadline",
-            "days"
-          ],
-          "name": "deadline_emails_user_id_deadline_days_pk"
-        }
-      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -1032,15 +963,7 @@
           "default": 0
         }
       },
-      "indexes": {
-        "workspace_limits_deadline": {
-          "name": "workspace_limits_deadline",
-          "columns": [
-            "deadline"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
