@@ -1306,7 +1306,7 @@ test('a project administrator can set the deadline, password policy and email ve
   const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
     if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
-    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,...policy};
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,unresolvedDays:30,reporterDigestHour:-1,...policy};
   });
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
@@ -1318,11 +1318,15 @@ test('a project administrator can set the deadline, password policy and email ve
   assert.equal(find('[name=storageMiB]'),null);assert.equal(find('[name=videoMiB]'),null);
   assert.equal(find('[name=requireReporterVerification]').checked,true);
   find('[name=requireReporterVerification]').checked=false;
+  assert.equal(find('[name=unresolvedDays]').value,'30');
+  find('[name=unresolvedDays]').value='14';
+  assert.equal(find('[name=reporterDigestHour]').value,'-1');
+  find('[name=reporterDigestHour]').value='8';
   find('[name=deadline]').value='2028-02-29';
   find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{reporterDigestHour:8,unresolvedDays:14,requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
   await action('account-security');
   assert.equal(find('[name=password]').minLength,4);assert.equal(find('.password-help').textContent,'密码规则：至少 4 个字符, 大写字母, 数字, 符号');
 });
@@ -2493,6 +2497,122 @@ test('a project administrator can export, confirm archiving and explicitly react
   await action('activate-project:mobile');await submit();
   assert.ok(find('[data-action="workspace-settings"]'));
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
+});
+
+const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
+  inactiveReporter:1,inactiveAssignee:1,unresolvedAgeDays:31}]};
+
+function idleClock(t,{window,document},now){
+  t.mock.timers.enable(now===undefined?{apis:['setTimeout']}:{apis:['setTimeout','Date'],now});
+  Object.defineProperty(document,'hidden',{configurable:true,value:false});
+  document.hasFocus=()=>true;
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  return async ms=>{t.mock.timers.tick(ms);await settle();};
+}
+
+test('health reminder waits for idle, gives the due dialog priority, and opens the issue report',async t=>{
+  const admin={...tester,role:'project-admin'};
+  const ui=await app(t,'/?workspace=mobile',admin,(route,method,body,url)=>{
+    if(route==='session')return {user:admin,sessionExpires:123,workspace:{code:'mobile',name:'Mobile'}};
+    if(route==='issues')return [{...ticket,due_date:'2020-01-01'}];
+    if(route==='project-health')return url.searchParams.has('before')?{...healthFixture,items:[{...healthFixture.items[0],id:2,title:'Second issue'}]}:{...healthFixture,nextBefore:1};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  const {find,window,action,calls}=ui, tick=idleClock(t,ui);
+  const reads=()=>calls.filter(c=>c.route==='project-health').length;
+  assert.equal(find('#dialog-title').textContent,'Issues due today');
+  await tick(120000);assert.equal(reads(),0);
+  await action('dismiss');
+  await tick(119999);
+  ui.document.dispatchEvent(new window.Event('pointermove'));
+  await tick(119999);assert.equal(reads(),0);
+  await tick(1);assert.equal(reads(),1);
+  assert.equal(find('#dialog-title').textContent,'Project health');
+  assert.equal(window.localStorage.getItem('project-health-seen:'+admin.id),'123');
+  await action('nav-health');
+  assert.equal(find('main h1').textContent,'Project health');
+  assert.match(find('main').textContent,/assignee cannot sign in/);
+  assert.match(find('main').textContent,/reporter cannot sign in/);
+  assert.match(find('main').textContent,/Unresolved for 31 days/);
+  assert.equal(find('main .issue-link b').textContent,'Save <failed>');
+  await action('more-health');assert.match(find('main').textContent,/Second issue/);
+  await action('issue-1');assert.match(find('#dialog-title').textContent,/MOBILE-001/);
+  await action('dismiss');await action('nav-overview');
+  await tick(120000);assert.equal(reads(),3);
+});
+
+test('late idle checks cannot interrupt resumed work or restore a signed-out account',async t=>{
+  const first=deferred(), second=deferred();let reads=0;
+  const ui=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='project-health')return ++reads===1?first.promise:second.promise;
+    if(route==='logout')return {ok:true};
+  });
+  const tick=idleClock(t,ui);
+  await tick(120000);assert.equal(reads,1);
+  ui.document.dispatchEvent(new ui.window.Event('keydown'));
+  first.resolve(healthFixture);await settle();assert.equal(ui.find('dialog').open,false);
+  await tick(120000);assert.equal(reads,2);
+  await ui.action('logout');
+  second.resolve(healthFixture);await settle();
+  assert.equal(ui.find('dialog').open,false);assert.equal(ui.find('[data-action=nav-health]'),null);
+});
+
+test('members can open a clean report without an idle reminder',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester,route=>route==='project-health'?{...healthFixture,items:[]}:undefined);
+  await idleClock(t,ui)(120000);
+  assert.ok(!ui.calls.some(c=>c.route==='project-health'));
+  await ui.action('nav-health');
+  assert.match(ui.find('main').textContent,/No issue warnings/);
+});
+
+test('deadline milestones prompt even after a health check was acknowledged on an otherwise healthy project',async t=>{
+  const admin={...tester,role:'admin'},deadline='2032-03-01';
+  let notice=null;
+  const ui=await app(t,'/?workspace=mobile',admin,(route,_method,_body,url)=>{
+    if(route==='session')return {user:admin,sessionExpires:321,workspace:{code:'mobile',name:'Mobile'}};
+    if(route==='project-health')return url.searchParams.get('view')==='deadline'
+      ? {deadlineNotice:notice}:{...healthFixture,items:[],deadlineNotice:notice};
+  });
+  const tick=idleClock(t,ui,Date.parse('2032-02-28T23:50:00Z'));
+  await ui.action('nav-health');
+  assert.match(ui.find('main').textContent,/No issue warnings/);
+  await ui.action('nav-overview');
+  notice={deadline,days:1};
+  await tick(599999);assert.equal(ui.find('dialog').open,false);
+  await tick(1);
+  assert.match(ui.find('dialog').textContent,/Project deadline tomorrow \(2032-03-01 UTC\)/);
+  assert.doesNotMatch(ui.find('dialog').textContent,/Some issues need attention/);
+  await ui.action('nav-health');
+  assert.match(ui.find('[data-health-deadline]').textContent,/Project deadline tomorrow/);
+  await tick(15*60000);assert.equal(ui.find('dialog').open,false);
+  notice={deadline:'2032-03-05',days:5};
+  await tick(15*60000);
+  assert.match(ui.find('dialog').textContent,/Project deadline in 5 days \(2032-03-05 UTC\)/);
+  assert.match(ui.find('[data-health-deadline]').textContent,/2032-03-05/);
+  await ui.action('dismiss');
+  notice=null;
+  await tick(15*60000);assert.equal(ui.find('[data-health-deadline]').textContent,'');
+});
+
+
+test('reporter fix summary waits for due issues, acknowledges displayed counts and links to My reports',async t=>{
+  const fixes=[{day:'2026-11-21',count:1},{day:'2026-11-20',count:3}];
+  const ui=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile'},fixSummary:url.searchParams.has('includeFixSummary')?fixes:[]};
+    if(route==='issues')return [{...ticket,due_date:'2020-01-01'}];
+    if(route==='reporter-fixes/seen')return {ok:true};
+  });
+  assert.equal(ui.find('#dialog-title').textContent,'Issues due today');
+  assert.ok(!ui.calls.some(c=>c.route==='reporter-fixes/seen'));
+  await ui.action('dismiss');
+  ui.find('dialog').dispatchEvent(new ui.window.Event('close'));
+  await settle();
+  assert.equal(ui.find('#dialog-title').textContent,'Fixes to your reports');
+  assert.match(ui.find('dialog').textContent,/1 issue fixed on 2026-11-21/);
+  assert.match(ui.find('dialog').textContent,/3 issues fixed on 2026-11-20/);
+  assert.deepEqual(JSON.parse(ui.calls.find(c=>c.route==='reporter-fixes/seen').body),{reporterId:tester.id,days:fixes});
+  ui.find('dialog [data-action=nav-mine]').click();await settle();
+  assert.equal(ui.find('main h1').textContent,'My reports');
 });
 
 test('feedback above the profile keeps the draft on failure and dismisses only its own confirmation',async t=>{

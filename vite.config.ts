@@ -17,7 +17,7 @@ const managedLinux = readExecutionProfile() === "managed-linux";
 
 const localBindingConfig = {
   main: "./worker/index.ts",
-  triggers: { crons: ["*/5 * * * *"] },
+  triggers: { crons: ["*/5 * * * *", "2-59/5 * * * *", "3-59/5 * * * *"] },
   compatibility_flags: ["nodejs_compat"],
   d1_databases: d1
     ? [
