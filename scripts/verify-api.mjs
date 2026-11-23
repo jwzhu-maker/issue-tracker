@@ -1,3 +1,5 @@
+import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
+import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -20,12 +22,14 @@ if(coverageDir){
   fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
 }
 const bundle = await build({
-  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\n" +
-    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? maintainProjects(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
+  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\nimport {sendDeadlineReminders} from './project-deadlines.mjs';\nimport {sendReporterFixEmails} from './reporter-fixes.mjs';\nconst scheduledJobs={'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};\n" +
+    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? (scheduledJobs[req.headers.get('x-test-job')]??maintainProjects)(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
   bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
 });
 const outbox=[];
 const confirmationAttempts=[];
+const deadlineAttempts=[];
+const fixEmailAttempts=[];
 const reviewInputs=[];
 const outlookInputs=[];
 const outlookFixture='Focus on high-priority outstanding work.';
@@ -55,6 +59,14 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     assert.equal(request.url,'https://api.resend.com/emails');
     assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
     const mail=await request.json();
+    if(mail.to[0]==='digest-alice@example.invalid'){
+      fixEmailAttempts.push(request.headers.get('Idempotency-Key'));
+      if(fixEmailAttempts.length<=2)return new Response(null,{status:503});
+    }
+    if(mail.to[0]==='deadline-retry@example.invalid'){
+      deadlineAttempts.push(request.headers.get('Idempotency-Key'));
+      if(deadlineAttempts.length<=2)return new Response(null,{status:503});
+    }
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
     if(mail.subject==='Your issue tracker workspace is ready'){
       confirmationAttempts.push(request.headers.get('Idempotency-Key'));
@@ -92,6 +104,62 @@ function reporterInvitation(email,workspace='issue-tracker',initialPassword=pass
   const link=new URL(mail.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.pathname,'/projects/'+workspace+'/login');
   return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter')};
+}
+async function verifyProjectHealth(db,project,actor,reader,otherProject,activeMember){
+  const route='v2/project-health', read=(suffix='')=>json('GET',route+suffix,undefined,reader);
+  const settings='workspaces/'+project+'/settings';
+  const policy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
+  await json('GET',route,undefined,null,401);
+  await json('GET',route+'?workspace=uat',undefined,reader,403);
+  await json('GET',route+'?before=invalid',undefined,reader,400);
+  assert.deepEqual(await read(),{unresolvedDays:30,items:[],nextBefore:null});
+  const day=86400000, now=Date.now(), old=now-30*day;
+  const deadline=new Date(now+5*day).toISOString().slice(0,10);
+  await json('PATCH',settings,{...policy,deadline},actor);
+  const notice={deadline,days:5};
+  assert.deepEqual((await json('GET',route,undefined,actor)).deadlineNotice,notice);
+  assert.deepEqual(await json('GET',route+'?view=deadline',undefined,actor),{deadlineNotice:notice});
+  assert.deepEqual(await read('?view=deadline'),{deadlineNotice:null});
+  await json('PATCH',settings,{...policy,deadline:null},actor);
+  assert.deepEqual(await json('GET',route+'?view=deadline',undefined,actor),{deadlineNotice:null});
+  const {id:inactive}=await db.prepare(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
+    VALUES(?,'Former member','former@example.invalid','','','reporter',2,?) RETURNING id`).bind(project,now).first();
+  const insert=(number,status,assignee,reporter,created)=>db.prepare(`INSERT INTO issues
+    (workspace,number,ref,title,description,priority,area,status,assignee_id,reporter_id,created,updated,version)
+    VALUES(?,?,?,?,'','Low','General',?,?,?,?,?,1)`).bind(project,number,'health-'+number,'Health '+number,status,assignee,reporter,created,now);
+  await db.batch([
+    insert(101,'New',inactive,inactive,old),insert(102,'In progress',null,activeMember,old),
+    insert(103,'Fixed',null,inactive,old),insert(104,'Closed',inactive,inactive,old),
+    insert(105,'Open',null,activeMember,old),insert(106,'Open',null,activeMember,old+day),
+  ]);
+  const event=(status,version,time)=>db.prepare(`INSERT INTO events(issue_id,actor_id,status,created,version)
+    SELECT id,?,?,?,? FROM issues WHERE workspace=? AND number=105`).bind(activeMember,status,time,version,project);
+  await db.batch([event('Fixed',2,old+day),event('Open',3,now-day),event('In progress',4,now)]);
+  const {items}=await read();
+  assert.deepEqual(items.map(i=>[i.id,i.status,i.inactiveAssignee,i.inactiveReporter,i.unresolvedAgeDays]),[
+    [103,'Fixed',0,1,null],[102,'In progress',0,0,30],[101,'Open',1,1,30],
+  ]);
+  for(const invalid of [0,-1,1.5,'30',36501,null])await json('PATCH',settings,{...policy,unresolvedDays:invalid},actor,400);
+  await json('PATCH',settings,{...policy,unresolvedDays:1},reader,403);
+  await json('PATCH',settings,{...policy,unresolvedDays:1},actor);
+  await json('PATCH',settings,policy,actor);
+  const latest=await read();
+  assert.equal(latest.unresolvedDays,1);
+  assert.equal(latest.items.find(i=>i.id===105).unresolvedAgeDays,1);
+  assert.equal(latest.items.find(i=>i.id===106).unresolvedAgeDays,29);
+  assert.equal((await json('GET',route,undefined,otherProject)).unresolvedDays,30);
+  assert.ok(!(await json('GET',route,undefined,otherProject)).items.some(i=>i.title==='Health 101'));
+  await db.batch(Array.from({length:50},(_,i)=>insert(107+i,'Open',null,activeMember,old)));
+  const first=await read(), second=await read('?before='+first.nextBefore);
+  assert.equal(first.items.length,50);
+  assert.deepEqual(second.items.map(i=>i.id),[106,105,103,102,101]);
+  assert.equal(second.nextBefore,null);
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE issue_id=(SELECT id FROM issues WHERE workspace=? AND number=105)").bind(project),
+    db.prepare("DELETE FROM issues WHERE workspace=? AND number>=101").bind(project),
+    db.prepare("DELETE FROM users WHERE id=?").bind(inactive),
+  ]);
+  await json('PATCH',settings,{...policy,unresolvedDays:30},actor);
 }
 async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAccount){
   const identitySettings={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
@@ -170,6 +238,8 @@ async function verifyTrackerFeedback(owner){
   assert.equal(saved.status,'Open');
   assert.equal(saved.assignee_id,null);
   assert.equal(saved.reporter,'Issue-tracker feedback');
+  const health=await json('GET','project-health?workspace=operations',undefined,owner);
+  assert.ok(!health.items.some(issue=>issue.id===saved.id),'the synthetic feedback reporter is intentional');
   const detail=await json('GET','issues/'+saved.id,undefined,owner);
   assert.equal(detail.history.length,1);
   assert.equal(detail.history[0].actor,saved.reporter);
@@ -272,6 +342,15 @@ try {
   const renameSnapshot=JSON.parse(await readFile('drizzle/meta/0019_snapshot.json','utf8'));
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
+  const healthChain=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests'];
+  assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),healthChain.map((tag,i)=>[20+i,tag]));
+  let previous=renameSnapshot;
+  for(const tag of healthChain){
+    const snapshot=JSON.parse(await readFile('drizzle/meta/'+tag.slice(0,4)+'_snapshot.json','utf8'));
+    assert.equal(snapshot.prevId,previous.id);
+    previous=snapshot;
+  }
+  assert.equal(previous.tables.workspace_limits.columns.reporter_digest_hour.default,-1);
   const deadlinePosition=entries.findIndex(({tag})=>tag==='0012_project_deadline');
   const reviewsPosition=entries.findIndex(({tag})=>tag==='0013_project_reviews');
   assert.equal(reviewsPosition,deadlinePosition+1);
@@ -291,6 +370,8 @@ try {
   const verificationSnapshot=JSON.parse(await readFile('drizzle/meta/'+String(verificationEntry.idx).padStart(4,'0')+'_snapshot.json','utf8'));
   const predecessorSnapshot=JSON.parse(await readFile('drizzle/meta/'+String(verificationEntry.idx-1).padStart(4,'0')+'_snapshot.json','utf8'));
   assert.equal(verificationSnapshot.prevId,predecessorSnapshot.id);
+  const rolloutFixDay=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  const yesterdayNoon=Date.parse(rolloutFixDay+'T12:00Z');
   const legacyToken=randomBytes(32).toString('hex');
   for(const name of migrations) {
     if(name==='0002_project_workspaces.sql'){
@@ -318,9 +399,23 @@ try {
         db.prepare("INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires) VALUES('migration-check','migration-check','Migration check','migration@example.invalid',1)")
       ]);
     }
+    if(name==='0022_reporter_fix_digests.sql'){
+      // Exercise a real upgrade of a database already on the public rename migration.
+      await db.batch([
+        db.prepare("INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES('uat',18,'pre-digest','Historical fix','','Medium','General','Fixed',7,?,?,2)").bind(yesterdayNoon,yesterdayNoon),
+        db.prepare("INSERT INTO events(issue_id,actor_id,status,created,version,kind) SELECT id,7,'Fixed',?,2,'status' FROM issues WHERE ref='pre-digest'").bind(yesterdayNoon),
+      ]);
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
+  assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
+    {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
+  assert.equal(await db.prepare("SELECT reporter_digest_hour FROM workspace_limits WHERE workspace='migration-check'").first('reporter_digest_hour'),-1);
+  await db.batch([
+    db.prepare("DELETE FROM events WHERE issue_id=(SELECT id FROM issues WHERE ref='pre-digest')"),
+    db.prepare("DELETE FROM issues WHERE ref='pre-digest'"),
+  ]);
   assert.deepEqual(await db.prepare("SELECT issue_limit,deadline,require_reporter_verification FROM workspace_limits WHERE workspace='migration-check'").first(),
     {issue_limit:99,deadline:'2026-12-31',require_reporter_verification:1});
   assert.equal(await db.prepare('SELECT verification_hash FROM users WHERE id=7').first('verification_hash'),null);
@@ -741,6 +836,7 @@ try {
   const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
   assert.ok(createdIssues.every(i=>i.due_date==='2028-02-29' && i.due_time===null && i.assignee_id===null));
   assert.deepEqual(createdIssues.map(i=>i.id).sort(),[1,2]);
+  await verifyProjectHealth(db,project,subAdmin,mobileToken,admin,mobileReporter.id);
   const separate=await json('POST',reviewRoute,requestReview,mobileToken,201);
   assert.notEqual(separate.review.id,next.review.id);
   assert.equal((await json('POST',reviewRoute,otherRequest,subAdmin)).review.id,separate.review.id);
@@ -1330,6 +1426,10 @@ try {
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
   await verifyTrackerFeedback(ownerAgain.access_token);
   await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
+  await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
+  await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
+  console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
+  console.log('Passed: all six UTC deadline milestones, active administrators, retry and concurrent delivery.');
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');
