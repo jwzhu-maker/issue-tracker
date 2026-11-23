@@ -1,0 +1,132 @@
+// All issue data is selected through the authorized workspace in the same SQLite snapshot.
+export const publicNumber = 'COALESCE(i.number,i.id)';
+export const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
+export const canonicalStatus = value => value==='New' ? 'Open' : value;
+export const statuses = ['Open','In progress','Fixed','Closed'];
+
+const issueFields = {
+  id:publicNumber, title:'i.title', description:'i.description', priority:'i.priority', area:'i.area',
+  status:issueStatus, reporter_id:'i.reporter_id', created:'i.created', updated:'i.updated',
+  version:'i.version', reporter:'u.name', assignee_id:'i.assignee_id', assignee:'a.name',
+  due_date:'i.due_date', due_time:'i.due_time',
+};
+const issueJoins = `FROM issues i JOIN users u ON u.id=i.reporter_id
+    AND (u.workspace=i.workspace OR (i.workspace='uat' AND u.workspace=':feedback'))
+  LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
+const issueColumns=Object.entries(issueFields).map(([name,expr])=>expr+' AS '+name).join(',');
+export const projection = 'SELECT '+issueColumns+' '+issueJoins;
+
+export function credentialUserSelect(table, key, now, browserOnly, fields='u.*,l.delete_at') {
+  const alias=table==='sessions'?'s':'t';
+  return `SELECT ${fields} FROM ${table} ${alias} JOIN users u ON u.id=${alias}.user_id
+    LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace
+    WHERE ${alias}.token=${key} AND ${alias}.expires>${now} AND u.blocked=0 AND u.pending=0`+
+    (browserOnly?" AND s.kind='browser'":'');
+}
+
+async function credentialKeys(headers, digest, requested) {
+  const authorization=headers.get('authorization');
+  if(authorization!==null) {
+    const match=/^Bearer ([a-f0-9]{64})$/i.exec(authorization);
+    return match && {bearer:1, key:await digest(match[1]), cookies:'{}'};
+  }
+  // The canonical cookie name can be known only after D1 resolves a workspace alias.
+  // Keep the first valid cookie of each name, as the ordinary session reader does.
+  const tokens=new Map();
+  for(const match of (headers.get('cookie')||'').matchAll(/(?:^|;\s*)(it_session(?:_[a-z][a-z0-9-]{0,31})?)=([a-f0-9]{64})(?=;|$)/g)){
+    if((requested || match[1]==='it_session') && !tokens.has(match[1]))tokens.set(match[1],match[2]);
+  }
+  if(!tokens.size)return null;
+  const hashes=await Promise.all(Array.from(tokens,async ([name,token])=>[name,await digest(token)]));
+  return {bearer:0,key:null,cookies:JSON.stringify(Object.fromEntries(hashes))};
+}
+
+const actorFields='u.workspace,u.role,l.delete_at';
+const tokenKey='(SELECT token FROM credential)';
+const pageLimit=500;
+const scope='(SELECT workspace FROM access WHERE accessStatus=200)';
+
+function accessQuery(bearer) {
+  // Prefer a valid session over a named API token, including when it belongs to an archived account.
+  const session=credentialUserSelect('sessions',tokenKey,'?5',!bearer,actorFields+',0 AS priority');
+  const named=credentialUserSelect('api_tokens',tokenKey,'?5',false,actorFields+',1 AS priority');
+  return `WITH selected AS (
+      SELECT COALESCE((SELECT workspace FROM workspace_codes WHERE code=?1),?1,?2) AS workspace
+    ), credential AS (
+      SELECT COALESCE(?3,(SELECT value FROM json_each(?4)
+        WHERE key=CASE WHEN selected.workspace=?2 THEN 'it_session' ELSE 'it_session_'||selected.workspace END)) AS token
+      FROM selected
+    ), actor AS (
+      ${session} ${bearer?'UNION ALL '+named:''} ORDER BY priority LIMIT 1
+    ), access AS (
+      SELECT actor.workspace,CASE
+        WHEN actor.workspace IS NULL OR (actor.delete_at AND
+          (actor.delete_at<=?5 OR actor.role NOT IN ('admin','project-admin','sub-admin'))) THEN 401
+        WHEN (?1 IS NOT NULL OR ${bearer}=0) AND actor.workspace<>selected.workspace THEN 403
+        ELSE 200 END AS accessStatus
+      FROM selected LEFT JOIN actor ON true
+    )`;
+}
+
+function listQuery(params) {
+  const status=canonicalStatus(params.get('status'));
+  if(status && !statuses.includes(status))return {error:'Unknown status.'};
+  const limit=params.has('limit')?Number(params.get('limit')):pageLimit;
+  const before=params.has('before')?Number(params.get('before')):null;
+  if(!Number.isInteger(limit)||limit<1||limit>pageLimit||(before!==null&&(!Number.isSafeInteger(before)||before<1))){
+    return {error:`Choose a limit from 1 to ${pageLimit} and a positive issue number for before.`};
+  }
+  const args=[],conditions=['i.workspace='+scope];
+  if(status){conditions.push(issueStatus+'=?');args.push(status);}
+  if(before!==null){conditions.push('i.number<?');args.push(before);}
+  return {limit,args:[...args,limit+1],sql:`, page AS (
+    SELECT i.number AS sortNumber,${issueColumns}
+    ${issueJoins} WHERE ${conditions.join(' AND ')} ORDER BY i.number DESC LIMIT ?
+  ) SELECT accessStatus,${Object.keys(issueFields).join(',')} FROM access LEFT JOIN page ON true ORDER BY sortNumber DESC`};
+}
+
+// Separate rows keep large histories within D1's per-row size limit. Ordering matches the API.
+const detailQuery=`, target AS (
+    SELECT id FROM issues WHERE id=?6 AND number IS NULL AND workspace=${scope}
+    UNION ALL
+    SELECT id FROM issues WHERE workspace=${scope} AND number=?6 LIMIT 1
+  ), parts(kind,ordinal,sequence,payload) AS (
+    SELECT 'issue',0,0,json_object(${Object.entries(issueFields).map(([k,v])=>"'"+k+"',"+v).join(',')})
+      ${issueJoins} WHERE i.id=(SELECT id FROM target)
+    UNION ALL
+    SELECT 'file',f.event_version,f.rowid,json_object('id',f.id,'issue_id',?6,'name',f.name,'type',f.type,
+      'size',f.size,'event_version',f.event_version) FROM files f WHERE f.issue_id=(SELECT id FROM target)
+    UNION ALL
+    SELECT 'event',0,-e.id,json_object('issue_id',?6,'actor_id',e.actor_id,'status',
+      CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END,'kind',e.kind,'comment',e.comment,
+      'created',e.created,'version',e.version,'actor',u.name)
+      FROM events e JOIN users u ON u.id=e.actor_id WHERE e.issue_id=(SELECT id FROM target)
+  ) SELECT accessStatus,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;
+
+export async function readIssues({db,headers,requested,defaultWorkspace,now,digest,params,numberText,fail}) {
+  const credentials=await credentialKeys(headers,digest,requested);
+  if(!credentials)fail(401,'Sign in to access the testing workspace.');
+  const number=numberText===undefined?null:Number(numberText);
+  const query=number===null?listQuery(params)
+    :Number.isSafeInteger(number)&&number>0?{sql:detailQuery,args:[number]}:{error:'Issue not found.'};
+  const {key,cookies,bearer}=credentials;
+  // Invalid inputs still go through the same access decision before returning a validation error.
+  const sql=accessQuery(bearer)+(query.sql??' SELECT accessStatus FROM access');
+  const {results}=await db.prepare(sql).bind(requested,defaultWorkspace,key,cookies,now,...(query.args??[])).all();
+  const {accessStatus}=results[0];
+  if(accessStatus===403)fail(403,'This session belongs to a different workspace.');
+  if(accessStatus!==200)fail(401,'Sign in to access the testing workspace.');
+  if(query.error)fail(number===null?400:404,query.error);
+  if(number===null){
+    const items=results[0].id===null?[]:results.slice(0,query.limit).map(row=>{
+      const item={...row};
+      delete item.accessStatus;
+      return item;
+    });
+    return {items,nextBefore:results.length>query.limit?items.at(-1).id:null};
+  }
+  const issue=results.find(row=>row.kind==='issue');
+  if(!issue)fail(404,'Issue not found.');
+  const children=kind=>results.filter(row=>row.kind===kind).map(row=>JSON.parse(row.payload));
+  return {...JSON.parse(issue.payload),files:children('file'),history:children('event')};
+}
