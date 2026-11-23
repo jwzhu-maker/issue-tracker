@@ -71,6 +71,12 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const exportResponse=await exported(archivedAdmin);
   assert.equal(exportResponse.status,200);
   const files=readTar(Buffer.from(await exportResponse.arrayBuffer()));
+  for(const [path,bytes] of files){
+    if(path.endsWith('.json')){
+      const content=bytes.toString('utf8');
+      assert.equal(content,JSON.stringify(JSON.parse(content),null,2)+'\n',path);
+    }
+  }
   assert.equal(files.get('attachments/'+file).toString(),bytes);
   assert.equal(JSON.parse(files.get('issues/1.json'))[0].title,'Backup ticket');
   assert.equal(JSON.parse(files.get('members/1.json')).length,3);

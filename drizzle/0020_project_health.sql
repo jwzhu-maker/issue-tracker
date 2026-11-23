@@ -1,0 +1,1 @@
+ALTER TABLE `workspace_limits` ADD `unresolved_days` integer DEFAULT 30 NOT NULL;
