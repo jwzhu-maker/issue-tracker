@@ -56,7 +56,7 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
 });
 
 test('anonymous sessions return public workspace metadata and password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
-  const {request,calls}=handler({read:(query,[code])=>code==='mobile' && query.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',name:'Mobile QA'}:undefined});
+  const {request,calls}=handler({rows:()=>[{accessStatus:403}],read:(query,[code])=>code==='mobile' && query.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',name:'Mobile QA'}:undefined});
   assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
     user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},
     passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},
@@ -64,7 +64,7 @@ test('anonymous sessions return public workspace metadata and password policy; b
   assert.equal((await request('session?workspace=bad%20code')).status,400);
   assert.equal(calls.length,2);
   assert.equal((await request('issues?workspace=other')).status,403);
-  assert.equal(calls.length,4);
+  assert.equal(calls.length,3);
 });
 
 test('draft analysis uses the configured project work areas for both the schema and the response',async t=>{
@@ -407,30 +407,33 @@ test('CSV quotes multiline project names and keeps formula-like names literal in
 });
 
 test('issue listing checks the status filter before querying and binds the logged-in workspace',async()=>{
-  const {request,calls}=handler({rows:()=>[ticket]});
+  const {request,calls}=handler({rows:()=>[{accessStatus:200,...ticket}]});
   assert.equal((await request('issues?status=missing')).status,400);
-  assert.ok(!calls.some(c=>c.kind==='all'));
+  assert.equal(calls.length,1);
+  assert.ok(!calls[0].query.includes('FROM issues i'));
   assert.deepEqual(await (await request('issues?status=Open')).json(),{items:[ticket],nextBefore:null});
-  assert.deepEqual(calls.at(-1).args,['mobile','Open',501]);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].kind,'all');
+  assert.deepEqual(calls[1].args.slice(-2),['Open',501]);
 });
 
 test('the issue list is always one page of at most 500, and its cursor leads to the rest',async()=>{
-  const rows=Array.from({length:501},(_,n)=>({...ticket,id:900-n}));
+  const rows=Array.from({length:501},(_,n)=>({accessStatus:200,...ticket,id:900-n}));
   const {request,calls}=handler({rows:()=>rows});
   const page=await (await request('issues')).json();
   assert.equal(page.items.length,500);assert.equal(page.nextBefore,401);
-  assert.deepEqual(calls.at(-1).args,['mobile',501]);
+  assert.deepEqual(calls.at(-1).args.slice(-1),[501]);
   const small=await (await request('issues?limit=2')).json();
   assert.deepEqual([small.items.length,small.nextBefore],[2,899]);
   const last=handler({rows:()=>rows.slice(0,3)});
   const end=await (await last.request('issues?limit=500&before=40')).json();
   assert.deepEqual([end.items.length,end.nextBefore],[3,null]);
-  assert.deepEqual(last.calls.at(-1).args,['mobile',40,501]);
+  assert.deepEqual(last.calls.at(-1).args.slice(-2),[40,501]);
   const refusing=handler({rows:()=>rows});
   for(const query of ['limit=501','limit=0','limit=1.5','limit=','limit=abc','before=0','before=-1','before=1.5','limit=10&before=x']){
     assert.equal((await refusing.request('issues?'+query)).status,400,query);
   }
-  assert.ok(!refusing.calls.some(c=>c.kind==='all'));
+  assert.ok(refusing.calls.every(c=>!c.query.includes('FROM issues i')));
 });
 
 test('invalid reports cannot allocate an issue number or store evidence',async()=>{

@@ -13,7 +13,8 @@ import {statisticsDownload} from './statistics-export.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-export const statuses = ['Open','In progress','Fixed','Closed'];
+import {canonicalStatus, credentialUserSelect, issueStatus, projection, publicNumber, readIssues, statuses} from './issue-reads.mjs';
+export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
 const DAY = 86400000;
@@ -33,7 +34,7 @@ async function clientAddress(req, env) {
   if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
   return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded.toLowerCase() : connecting;
 }
-const PENDING_REQUEST_LIFETIME = 30*DAY, HISTORY_LIMIT = 1000, ISSUE_PAGE_LIMIT = 500;
+const PENDING_REQUEST_LIFETIME = 30*DAY, HISTORY_LIMIT = 1000;
 const defaultPasswordPolicy = Object.freeze({
   minLength:10,
   requireUpper:false,
@@ -117,10 +118,6 @@ const publicUser = (u,code=u.workspace) => ({
   ...(u.workspace===defaultWorkspace && code!==u.workspace ? {isDefaultWorkspace:true} : {}),
   blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null,
 });
-const publicNumber = 'COALESCE(i.number,i.id)';
-const canonicalStatus = value => value==='New' ? 'Open' : value;
-// Old Workers may still create New tickets during rollout. History keeps the recorded value.
-const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
 // A multipart upload is buffered and then parsed, so one isolate could run out of memory when
 // several large uploads overlap. Admit uploads against a shared budget until each has committed.
@@ -229,10 +226,6 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
   }
   return {b,files};
 }
-const projection = `SELECT ${publicNumber} AS id,i.title,i.description,i.priority,i.area,${issueStatus} AS status,i.reporter_id,i.created,i.updated,i.version,u.name AS reporter,
-    i.assignee_id,a.name AS assignee,i.due_date,i.due_time
-  FROM issues i JOIN users u ON u.id=i.reporter_id AND (u.workspace=i.workspace OR (i.workspace='uat' AND u.workspace=':feedback'))
-  LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 export function workspaceCode(value) {
   const code = field(value,'workspace code',32).toLowerCase();
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
@@ -270,6 +263,12 @@ async function handle(req,env) {
   }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
+  if(method==='GET'){
+    const detail=p.match(/^\/api\/issues\/(\d+)$/);
+    if(p==='/api/issues'||detail)return json(await readIssues({
+      db,headers:req.headers,requested,defaultWorkspace,now,digest,params:url.searchParams,numberText:detail?.[1],fail,
+    }));
+  }
   const workspaceRecord=code=>sql(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name,w.created,l.id AS lifecycleId,l.delete_at
     FROM workspace_codes c JOIN workspaces w ON w.code=c.workspace LEFT JOIN workspace_lifecycle l ON l.workspace=w.code WHERE c.code=?`,code).first();
   const requestedRecord=requested ? await workspaceRecord(requested) : null;
@@ -281,10 +280,9 @@ async function handle(req,env) {
     (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
   const key=token?.length===64?await digest(token):'';
   let credentialTable='sessions';
-  const sessionKindFilter=authorization?'':" AND s.kind='browser'";
-  let user=key?await sql('SELECT u.*,l.delete_at FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0'+sessionKindFilter,key,now).first():null;
+  let user=key?await sql(credentialUserSelect('sessions','?','?',!authorization),key,now).first():null;
   if(!user && key && authorization){
-    user=await sql('SELECT u.*,l.delete_at FROM api_tokens t JOIN users u ON u.id=t.user_id LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace WHERE t.token=? AND t.expires>? AND u.blocked=0 AND u.pending=0',key,now).first();
+    user=await sql(credentialUserSelect('api_tokens','?','?',false),key,now).first();
     if(user) credentialTable='api_tokens';
   }
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
@@ -1045,22 +1043,6 @@ Initial password: ${b.password}`},
     const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),memberId,memberWorkspace),
       sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace),
       sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
-  if(p==='/api/issues'&&method==='GET'){
-    const status=canonicalStatus(url.searchParams.get('status'));if(status&&!statuses.includes(status)) fail(400,'Unknown status.');
-    // Every answer is one page of up to ISSUE_PAGE_LIMIT issues, newest first. Without a limit the
-    // page is as large as allowed, and nextBefore leads to the rest, so no answer can grow without bound.
-    const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):ISSUE_PAGE_LIMIT;
-    const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):null;
-    if(!Number.isInteger(limit)||limit<1||limit>ISSUE_PAGE_LIMIT||(before!==null&&(!Number.isSafeInteger(before)||before<1))){
-      fail(400,`Choose a limit from 1 to ${ISSUE_PAGE_LIMIT} and a positive issue number for before.`);
-    }
-    const conditions=['i.workspace=?'],args=[scope];
-    if(status){conditions.push(issueStatus+'=?');args.push(status);}
-    if(before!==null){conditions.push('i.number<?');args.push(before);}
-    const {results}=await sql(projection+' WHERE '+conditions.join(' AND ')+' ORDER BY i.number DESC LIMIT ?',...args,limit+1).all();
-    const items=results.slice(0,limit);
-    return json({items,nextBefore:results.length>limit?items.at(-1).id:null});
-  }
   const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
@@ -1207,17 +1189,7 @@ Initial password: ${b.password}`},
     const row=await sql(`SELECT i.id,i.ref FROM issues i WHERE workspace=? AND ${publicNumber}=?`,scope,number).first();
     if(!row) fail(404,'Issue not found.');
     const id=row.id;
-    const issueQuery=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
-    if(!operation && method==='GET'){
-      const [issue,files,events]=await db.batch([
-        issueQuery,
-        sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? ORDER BY event_version,rowid',number,id),
-        sql(history+' AND i.id=? ORDER BY e.id DESC',scope,id),
-      ]);
-      if(!issue.results.length) fail(404,'Issue not found.');
-      return json({...issue.results[0],files:files.results,history:events.results});
-    }
-    const i=await issueQuery.first();
+    const i=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
     if(operation==='delete' && !(isWorkspaceAdmin(user) || user.id===i.reporter_id)) fail(403,'Only an administrator or the person who reported this issue can delete it.');
     if(operation) {
       if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
