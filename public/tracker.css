@@ -310,6 +310,8 @@ button[data-analyze]:disabled {
   flex-shrink: 0;
 }
 
+.deadline-notice { padding: 12px 16px; border-inline-start: 3px solid var(--purple); background: #f3eef8; font-weight: 600; }
+
 .feedback-link { margin-top: auto; }
 .feedback-link + .side-foot { margin-top: 0; }
 

@@ -1,3 +1,4 @@
+import {deadlineNotice} from './project-deadlines.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
 import {projectExport} from './project-export.mjs';
 import {sendTrackerEmail} from './email.mjs';
@@ -282,7 +283,7 @@ async function handle(req,env) {
   const key=token?.length===64?await digest(token):'';
   let credentialTable='sessions';
   const sessionKindFilter=authorization?'':" AND s.kind='browser'";
-  let user=key?await sql('SELECT u.*,l.delete_at FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0'+sessionKindFilter,key,now).first():null;
+  let user=key?await sql('SELECT u.*,l.delete_at,s.expires AS sessionExpires FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace WHERE s.token=? AND s.expires>? AND u.blocked=0 AND u.pending=0'+sessionKindFilter,key,now).first():null;
   if(!user && key && authorization){
     user=await sql('SELECT u.*,l.delete_at FROM api_tokens t JOIN users u ON u.id=t.user_id LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace WHERE t.token=? AND t.expires>? AND u.blocked=0 AND u.pending=0',key,now).first();
     if(user) credentialTable='api_tokens';
@@ -320,14 +321,14 @@ async function handle(req,env) {
     return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0};
   }
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
-  const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, require_reporter_verification AS requireReporterVerification,
+  const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
     password_require_upper AS passwordRequireUpper,
     password_require_lower AS passwordRequireLower,
     password_require_number AS passwordRequireNumber,
     password_require_symbol AS passwordRequireSymbol
     FROM workspace_limits WHERE workspace=?`,project);
-  const limitsFrom=row=>row||{storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
+  const limitsFrom=row=>row||{reporterDigestHour:-1, unresolvedDays:30, storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
     passwordMinLength:defaultPasswordPolicy.minLength,passwordRequireUpper:0, passwordRequireLower:0,
     passwordRequireNumber:0, passwordRequireSymbol:0};
   const limitsFor=async project=>limitsFrom(await limitsStatement(project).first());
@@ -341,7 +342,10 @@ async function handle(req,env) {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
     const settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,workspace:workspace && {...workspace,videoMiB:settings.videoMiB},passwordPolicy:passwordPolicyFromSettings(settings)});
+    const fixes=user && !authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1'
+      ? (await sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id).all()).results : [];
+    return json({user:user?publicUser(user,workspace?.code):null,...(fixes.length?{fixSummary:fixes}:{}),
+      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB},passwordPolicy:passwordPolicyFromSettings(settings)});
   }
   if(p==='/api/logout'&&method==='POST') {
     if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
@@ -503,6 +507,17 @@ async function handle(req,env) {
     if(user.delete_at || (projectPath && isSiteOwner(user) && (await projectRecord(projectPath[1]))?.delete_at))
       fail(403,'Reactivate this archived project before making changes.');
   }
+  if(p==='/api/reporter-fixes/seen' && method==='POST'){
+    const {reporterId,days}=await readJSON(req);
+    if(authorization || reporterId!==user.id)fail(403,'Use your own signed-in browser session.');
+    if(!Array.isArray(days)||!days.length||days.length>31||days.some(row=>!row||!validCalendarDate(row.day)||!Number.isSafeInteger(row.count)||row.count<1))
+      fail(400,'Invalid fix summary.');
+    // A fix recorded while the dialog is open must remain unread.
+    await sql(`UPDATE reporter_fix_days SET seen_count=max(seen_count,json_extract(shown.value,'$.count'))
+      FROM json_each(?) AS shown WHERE reporter_id=? AND day=json_extract(shown.value,'$.day')
+      AND fixed_count>=json_extract(shown.value,'$.count')`,JSON.stringify(days),user.id).run();
+    return json({ok:true});
+  }
   const apiToken=p.match(/^\/api\/tokens(?:\/(\d+))?$/);
   if(apiToken){
     if(authorization) fail(403,'Manage API access tokens from a signed-in browser session.');
@@ -652,11 +667,15 @@ async function handle(req,env) {
         ]);
         const settings=limitsFrom(limits.results[0]);
         return json({name:workspace.name,code:workspace.code,lifecycle:{status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
-          deadline:settings.deadline??null,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+          deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
         const b=await readJSON(req);
+        if(b.reporterDigestHour!==undefined && (!Number.isInteger(b.reporterDigestHour)||b.reporterDigestHour< -1||b.reporterDigestHour>23))
+          fail(400,'Choose Off or a UTC hour from 0 to 23.');
+        if(b.unresolvedDays!==undefined && (!Number.isSafeInteger(b.unresolvedDays)||b.unresolvedDays<1||b.unresolvedDays>36500))
+          fail(400,'Choose a warning threshold from 1 to 36500 days.');
         if(b.deadline!=null && !validCalendarDate(b.deadline)) fail(400,'Enter a valid project deadline.');
         const current=await limitsFor(project), siteOwner=isSiteOwner(user);
         const name=b.name===undefined ? undefined : field(b.name,'project name',80);
@@ -693,6 +712,12 @@ async function handle(req,env) {
           Number(b.requireUpper),Number(b.requireLower),Number(b.requireNumber),Number(b.requireSymbol))];
         if(Object.hasOwn(b,'requireReporterVerification')) writes.push(sql(
           'UPDATE workspace_limits SET require_reporter_verification=? WHERE workspace=?',Number(b.requireReporterVerification),project));
+        if(b.reporterDigestHour!==undefined){
+          writes.push(sql('UPDATE workspace_limits SET reporter_digest_hour=? WHERE workspace=?',b.reporterDigestHour,project));
+          const reporters='SELECT id FROM users WHERE workspace=?';
+          if(b.reporterDigestHour===-1)writes.push(sql('UPDATE reporter_fix_days SET retry_at=NULL WHERE retry_at IS NOT NULL AND reporter_id IN ('+reporters+')',project));
+        }
+        if(b.unresolvedDays!==undefined) writes.push(sql('UPDATE workspace_limits SET unresolved_days=? WHERE workspace=?',b.unresolvedDays,project));
         if(b.deadline!==undefined) writes.push(sql('UPDATE workspace_limits SET deadline=? WHERE workspace=?',b.deadline,project));
         if(name!==undefined || code!==undefined) writes.push(sql(`UPDATE workspaces SET name=COALESCE(?,name),
           current_code=COALESCE(?,current_code) WHERE code=?`,name??null,code??null,project));
@@ -813,6 +838,37 @@ async function handle(req,env) {
       databaseBytes: Number.isSafeInteger(databaseBytes) && databaseBytes > 0 ? databaseBytes : null,
       ...usage.results[0]
     });
+  }
+  if(p==='/api/project-health' && method==='GET'){
+    const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):null;
+    if(before!==null && (!Number.isSafeInteger(before)||before<1)) fail(400,'Invalid issue number.');
+    const {unresolvedDays,deadline}=await limitsFor(scope);
+    const notice=isWorkspaceAdmin(user)?deadlineNotice(deadline,now):null;
+    if(url.searchParams.get('view')==='deadline')return json({deadlineNotice:notice});
+    const cutoff=now-unresolvedDays*DAY;
+    // A new unresolved period begins at the first status change after the last fix or closure.
+    // Tickets without a previous resolution (including legacy tickets) start at creation.
+    const {results}=await sql(`WITH checks AS (
+      SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status,
+        CASE WHEN i.assignee_id IS NOT NULL AND a.id IS NULL THEN 1 ELSE 0 END AS inactiveAssignee,
+        r.id IS NULL AS inactiveReporter,
+        CASE WHEN i.status!='Fixed' AND i.created<=?2 THEN COALESCE((
+          SELECT e.created FROM events e WHERE e.issue_id=i.id AND e.kind='status'
+            AND e.version>(SELECT MAX(prior.version) FROM events prior WHERE prior.issue_id=i.id
+              AND prior.status IN ('Fixed','Closed'))
+            ORDER BY e.version LIMIT 1),i.created) END AS unresolvedSince
+      FROM issues i
+      LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace AND a.blocked=0 AND a.pending=0
+      LEFT JOIN users r ON r.id=i.reporter_id AND (
+        (r.workspace=i.workspace AND r.blocked=0 AND r.pending=0)
+        OR (i.workspace='uat' AND r.workspace=':feedback' AND r.email='' AND r.blocked=3)
+      )
+      WHERE i.workspace=?1 AND i.status!='Closed' ${before===null?'':'AND '+publicNumber+'<?3'}
+    ) SELECT * FROM checks WHERE inactiveAssignee OR inactiveReporter OR unresolvedSince<=?2
+      ORDER BY id DESC LIMIT 51`,scope,cutoff,...(before===null?[]:[before])).all();
+    const items=results.slice(0,50).map(({unresolvedSince,...row})=>({...row,
+      unresolvedAgeDays:unresolvedSince!==null && unresolvedSince<=cutoff?Math.floor((now-unresolvedSince)/DAY):null}));
+    return json({unresolvedDays,...(notice?{deadlineNotice:notice}:{}),items,nextBefore:results.length>50?items.at(-1).id:null});
   }
   if (p==='/api/project-reviews/daily' && method==='GET') {
     const day=url.searchParams.get('day')??new Date(now).toISOString().slice(0,10);
