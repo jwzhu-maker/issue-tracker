@@ -67,6 +67,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await call('issues',{headers:{Authorization:'Bearer '+reporter}})).status,401);
   const archivedAdmin=await login(lead);
   assert.equal((await row()).delete_at,threeMonthsAfter(now+14*day));
+  assert.equal((await json('GET','issues/'+issue.id,undefined,archivedAdmin)).title,'Backup ticket');
   const exportResponse=await exported(archivedAdmin);
   assert.equal(exportResponse.status,200);
   const files=readTar(Buffer.from(await exportResponse.arrayBuffer()));
@@ -80,6 +81,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await mode('Archive',admin);
   assert.ok(Math.abs((await row()).delete_at-threeMonthsAfter(Date.now()))<5000);
   await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
+  await json('GET','issues/'+issue.id,undefined,archivedAdmin,401);
   await mode('Active',admin,401);
   // An R2 outage cannot discard the only copy of the object key.
   await maintainProjects({DB:db,BUCKET:{delete:async()=>{throw Error('simulated R2 outage');}}},now);

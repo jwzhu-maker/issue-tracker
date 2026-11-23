@@ -334,8 +334,27 @@ try {
   ]);
   await db.prepare("DELETE FROM workspace_limits WHERE workspace='migration-check'").run();
   await json('GET','issues',undefined,null,401);
+  // Exercise the real handler and D1 SQL. A second storage call fails the regression check.
+  for(const route of ['issues?workspace=issue-tracker','issues/17?workspace=uat']){
+    let reads=0;
+    const DB={prepare:query=>({bind:(...values)=>({all:async()=>{
+      reads++;
+      return db.prepare(query).bind(...values).all();
+    }})})};
+    const response=await api(new Request('http://localhost/api/v2/'+route,{
+      headers:{authorization:'Bearer '+legacyToken},
+    }),{DB});
+    assert.equal(response.status,200);
+    assert.equal(reads,1,route);
+    const body=await response.json();
+    assert.equal((body.items?.[0]??body).title,'Existing UAT ticket');
+  }
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
+  // Older writers can leave number null. In that case the public issue number is its row ID.
+  await db.prepare('UPDATE issues SET number=NULL WHERE id=17').run();
+  assert.deepEqual(await json('GET','issues/17',undefined,legacyToken),legacy);
+  await db.prepare('UPDATE issues SET number=17 WHERE id=17').run();
   const home=await json('GET','session');
   assert.equal(home.workspace.name,'Issue tracker');
   assert.equal(home.workspace.code,'issue-tracker');
@@ -716,6 +735,16 @@ try {
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user.workspace,project);
+  for(const alias of ['uat','issue-tracker']){
+    const detail=await call('issues/17?workspace='+alias,{headers:cookieHeader});
+    assert.equal(detail.status,200);
+    assert.equal((await detail.json()).title,'Existing UAT ticket');
+  }
+  assert.deepEqual(await (await call('issues'+param,{headers:cookieHeader})).json(),{items:[],nextBefore:null});
+  assert.equal((await call('issues/17'+param,{headers:cookieHeader})).status,404);
+  assert.equal((await call('issues/17'+param,{headers:{...cookieHeader,authorization:'Bearer '+legacyToken}})).status,403);
+  assert.equal((await call('issues?limit=0',{headers:{...cookieHeader,authorization:'Bearer expired'}})).status,401);
+  assert.equal((await call('issues/17',{headers:{cookie:'it_session='+token}})).status,401);
   await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
