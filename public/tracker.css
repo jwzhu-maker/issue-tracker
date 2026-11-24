@@ -312,6 +312,16 @@ button[data-analyze]:disabled {
 
 .deadline-notice { padding: 12px 16px; border-inline-start: 3px solid var(--purple); background: #f3eef8; font-weight: 600; }
 
+.health-warnings { display: grid; gap: 14px; padding: 19px 20px; }
+.health-warnings .panel-head { padding: 0; }
+.health-warnings .help { margin: 0; }
+.health-warnings .due-row { padding-inline: 0; }
+.health-warnings > button { justify-self: start; }
+
+@media (max-width: 930px) {
+  .health-warnings { padding: 16px 14px; }
+}
+
 .feedback-link { margin-top: auto; }
 .feedback-link + .side-foot { margin-top: 0; }
 
