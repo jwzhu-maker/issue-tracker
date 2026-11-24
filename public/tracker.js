@@ -90,7 +90,7 @@ function dueBy(issue) {
   return parts.join(' · ')||'—';
 }
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
-const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','activity'],['users','User management','users'],['api','API access','code']];
+const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','bars'],['users','User management','users'],['api','API access','code']];
 let assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
