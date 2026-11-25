@@ -416,8 +416,8 @@ function healthView(){
   return `<div class="page-heading"><div><h1>Project health</h1>
     <p>${esc(tf('Issues are flagged after {days} unresolved days.',{days:unresolvedDays}))}</p></div>${action('nav-health','Refresh report','outline')}</div>
     <div data-health-deadline role="status">${deadlineMessage(healthReport.deadlineNotice)}</div>
-    <section class="panel"><div class="panel-head"><h2>Issue warnings</h2></div>
-    ${rows.length?`<ul class="due-list">${rows.join('')}</ul>`:'<p>No issue warnings.</p>'}
+    <section class="panel health-warnings"><div class="panel-head"><h2>Issue warnings</h2></div>
+    ${rows.length?`<ul class="due-list">${rows.join('')}</ul>`:'<p class="help">No issue warnings.</p>'}
     ${nextBefore?action('more-health','Show more issues','outline'):''}</section>`;
 }
 
