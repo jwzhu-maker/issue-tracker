@@ -1,3 +1,4 @@
+import {reclaimPendingUploads,reconcileLateUploads} from './attachment-recovery.mjs';
 import {sendTrackerEmail} from './email.mjs';
 
 const day=86400000;
@@ -12,6 +13,13 @@ export function threeMonthsAfter(time){
   return result.getTime();
 }
 
+// Read paths carry the lifecycle ID only when the previous touch is at least a day old.
+// Compare again inside the update so concurrent requests cannot move the clock backwards.
+export async function recordProjectActivity(db,id,now){
+  await db.prepare('UPDATE workspace_lifecycle SET activity_at=?,warned_at=NULL,check_at=? WHERE id=? AND delete_at IS NULL AND activity_at<=?')
+    .bind(now,threeMonthsAfter(now)-notice,id,now-day).run();
+}
+
 async function purge(env,row,now){
   const db=env.DB;
   // Fence every deletion to this incarnation. A delayed retry cannot touch a reused code.
@@ -19,15 +27,14 @@ async function purge(env,row,now){
   const scoped=(query)=>db.prepare(query).bind(row.id,now);
   const issues='SELECT id FROM issues WHERE workspace='+workspace;
   const users='SELECT id FROM users WHERE workspace='+workspace;
-  const {results:files}=await scoped('SELECT id FROM files WHERE issue_id IN ('+issues+') LIMIT 250').all();
+  // Removing each visible manifest row enqueues its object in the same D1
+  // transaction. Export leases keep the R2 bytes until readers finish.
+  const {results:files}=await scoped('DELETE FROM files WHERE id IN (SELECT id FROM files WHERE issue_id IN ('+issues+') LIMIT 250) RETURNING id').all();
   if(files.length){
-    const ids=files.map(f=>f.id);
-    await env.BUCKET.delete(ids);
-    await db.prepare('DELETE FROM files WHERE id IN (SELECT value FROM json_each(?3)) AND issue_id IN ('+issues+')')
-      .bind(row.id,now,JSON.stringify(ids)).run();
-    // Keep the manifest until R2 acknowledges deletion. Resume large projects on the next tick.
+    await reclaimPendingUploads(env,now,files.map(file=>file.id));
     return;
   }
+  if(await scoped('SELECT 1 FROM pending_uploads WHERE workspace='+workspace+' LIMIT 1').first())return;
   await db.batch([
     scoped('DELETE FROM events WHERE issue_id IN ('+issues+')'),
     scoped('DELETE FROM issues WHERE workspace='+workspace),
@@ -49,18 +56,28 @@ async function processProject(env,row,now){
       .bind(deletion,row.id,row.warned_at,now).run();
     return;
   }
-  const {results:admins}=await db.prepare(`SELECT email FROM users WHERE workspace=? AND role IN ('admin','project-admin','sub-admin')
-    AND blocked!=3 AND pending=0 ORDER BY id`).bind(row.workspace).all();
+  let {results:admins}=await db.prepare(`SELECT id,email FROM users WHERE workspace=? AND role IN ('admin','project-admin','sub-admin')
+    AND blocked=0 AND pending=0 ORDER BY id`).bind(row.workspace).all();
+  if(!admins.length){
+    admins=(await db.prepare("SELECT id,email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 AND pending=0 ORDER BY id LIMIT 1").all()).results;
+  }
   if(!admins.length || !env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM)throw Error('Project archive notice has no delivery route');
-  const sent=await sendTrackerEmail(env,{to:admins.map(a=>a.email),subject:'Your project will be archived in two weeks',
-    text:`No member has signed in to “${row.name}” (${row.code}) recently. Your project will be archived in two weeks unless a member signs in. After archiving, only project administrators can sign in. Reactivate the project within three months to retain its issues and files.`},
-    'archive-notice/'+row.id+'/'+row.activity_at);
-  if(!sent)throw Error('Project archive notice delivery failed');
+  for(const admin of admins){
+    const sent=await sendTrackerEmail(env,{to:[admin.email],subject:'Your project will be archived in two weeks',
+      text:`No member has used “${row.name}” (${row.code}) recently. This project will be archived in two weeks unless a member signs in or uses the project through the API. After archiving, only project administrators can sign in. Reactivate the project within three months to retain its issues and files.`},
+      'archive-notice/'+row.id+'/'+row.activity_at+'/'+admin.id);
+    if(!sent)throw Error('Project archive notice delivery failed');
+  }
   await db.prepare('UPDATE workspace_lifecycle SET warned_at=?,check_at=? WHERE id=? AND activity_at=? AND warned_at IS NULL AND delete_at IS NULL')
     .bind(now,Math.max(now+notice,threeMonthsAfter(row.activity_at)),row.id,row.activity_at).run();
 }
 
 export async function maintainProjects(env,now=Date.now()){
+  await env.DB.prepare('DELETE FROM project_export_runs WHERE id IN (SELECT id FROM project_export_runs WHERE expires<=? ORDER BY expires LIMIT 32)').bind(now).run();
+  try { await reclaimPendingUploads(env,now); }
+  catch(error){ console.error('Attachment cleanup will retry',error.message); }
+  try { await reconcileLateUploads(env,now); }
+  catch(error){ console.error('Attachment inventory will retry',error.message); }
   const {results}=await env.DB.prepare(`SELECT l.*,w.name,coalesce(w.current_code,w.code) AS code
     FROM workspace_lifecycle l JOIN workspaces w ON w.code=l.workspace
     WHERE l.check_at<=? ORDER BY l.check_at,l.id LIMIT 16`).bind(now).all();

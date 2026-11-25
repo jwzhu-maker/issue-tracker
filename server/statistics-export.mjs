@@ -1,3 +1,5 @@
+import {readReviews} from './project-reviews.mjs';
+import {issueStatus, publicNumber} from './issue-reads.mjs';
 import writeExcelFile from 'write-excel-file/universal';
 import {getCellAddress, getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings} from 'write-excel-file/utility';
 
@@ -85,35 +87,103 @@ function csvCell(value) {
 const issueHeaders = ['Issue number','Title','Status','Priority','Module'];
 const reviewHeaders = ['Reviewed (UTC)','Requested by','Project context','Issues at review','Project health','Progress','Recommended actions'];
 
-function combinedCsv(project, snapshot, counts, details, metrics) {
-  const metricValues = Object.values(metrics);
-  const emptyMetrics = metricValues.map(()=>'');
-  const headers = ['Record type', ...dataHeaders, 'Issue number','Title','Module',...reviewHeaders,...Object.keys(metrics)];
-  const base = [project.code,project.name,snapshot];
-  return [headers,
-    ...counts.map(row=>['Issue count',...row,...Array(10).fill(''),...metricValues]),
-    ...details.issues.map(([id,title,status,priority,area])=>[
-      'Issue',...base,status,priority,'',id,title,area,...Array(7).fill(''),...emptyMetrics,
-    ]),
-    ...details.reviews.map(row=>['AI project review',...base,...Array(6).fill(''),...row,...emptyMetrics]),
-  ];
+export function statisticsRecords(sql, workspace, lastIssue, lastReview) {
+  async function* issues() {
+    let after=0;
+    while(after<lastIssue){
+      const {results}=await sql(`SELECT i.id AS cursor,${publicNumber} AS number,i.title,${issueStatus} AS status,i.priority,i.area
+        FROM issues i WHERE i.workspace=? AND i.id>? AND i.id<=? ORDER BY i.id LIMIT 100`,workspace,after,lastIssue).all();
+      if(!results.length)return;
+      yield* results;
+      after=results.at(-1).cursor;
+    }
+  }
+  async function* reviews() {
+    let before=lastReview+1;
+    while(before>1){
+      const page=await readReviews(sql,workspace,before,25);
+      yield* page;
+      if(page.length<25)return;
+      before=page.at(-1).id;
+    }
+  }
+  return {issues:issues(),reviews:reviews()};
+}
+
+const issueRow=i=>[i.number,i.title,i.status,i.priority,i.area];
+const reviewRow=r=>[new Date(r.created),r.author,r.context,r.snapshot.total,r.report.health,r.report.progress,r.report.recommendations];
+
+async function* csvRows(project,snapshot,counts,records,metrics) {
+  const metricValues=Object.values(metrics);
+  if(!records){
+    yield [...dataHeaders,...Object.keys(metrics)];
+    for(const row of counts)yield [...row,...metricValues];
+    return;
+  }
+  const emptyMetrics=metricValues.map(()=>'');
+  const base=[project.code,project.name,snapshot];
+  yield ['Record type',...dataHeaders,'Issue number','Title','Module',...reviewHeaders,...Object.keys(metrics)];
+  for(const row of counts)yield ['Issue count',...row,...Array(10).fill(''),...metricValues];
+  for await(const issue of records.issues){
+    const [id,title,status,priority,area]=issueRow(issue);
+    yield ['Issue',...base,status,priority,'',id,title,area,...Array(7).fill(''),...emptyMetrics];
+  }
+  for await(const review of records.reviews)yield ['AI project review',...base,...Array(6).fill(''),...reviewRow(review),...emptyMetrics];
+}
+
+function csvStream(rows){
+  const encoder=new TextEncoder();
+  return new ReadableStream({
+    start(controller){controller.enqueue(encoder.encode('\uFEFF'));},
+    async pull(controller){
+      // Amortize stream overhead and keep each output chunk independent of project size.
+      let text='';
+      for(let i=0;i<64;i++){
+        const {done,value}=await rows.next();
+        if(done){
+          if(text)controller.enqueue(encoder.encode(text));
+          controller.close();return;
+        }
+        text+=value.map(csvCell).join(',')+'\r\n';
+        if(text.length>=32768)break;
+      }
+      controller.enqueue(encoder.encode(text));
+    },
+    async cancel(){await rows.return();}
+  });
 }
 
 export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records}={}) {
   const rows = Object.entries(counts).flatMap(([status, group]) => priorities.map(priority =>
     [project.code, project.name, snapshot, status, priority, group[priority]]));
-  const details = records && {
-    issues:records.issues.map(i=>[i.number,i.title,i.status,i.priority,i.area]),
-    reviews:records.reviews.map(r=>[new Date(r.created),r.author,r.context,r.snapshot.total,
-      r.report.health,r.report.progress,r.report.recommendations]),
-  };
-  const csv = () => details ? combinedCsv(project,snapshot,rows,details,metrics)
-    : [[...dataHeaders,...Object.keys(metrics)], ...rows.map(row=>[...row,...Object.values(metrics)])];
-  const file = format === 'xlsx' ? await excelWorkbook(project, snapshot, counts, rows, priorities, metrics, details)
-    : new Blob(['\uFEFF', csv().map(row => row.map(csvCell).join(',')).join('\r\n'), '\r\n'],
-      {type: 'text/csv;charset=utf-8'});
-  return new Response(file, {headers: {
-    'Content-Type': file.type,
+  let body, type;
+  if(format==='csv'){
+    type='text/csv;charset=utf-8';
+    body=csvStream(csvRows(project,snapshot,rows,records,metrics));
+  }else{
+    // The workbook library materializes XML and a ZIP. Bound both the number of cells
+    // and their text before calling it. CSV uses the same source without these limits.
+    let details;
+    if(records){
+      details={issues:[],reviews:[]};
+      let count=0, bytes=0;
+      const encoder=new TextEncoder();
+      for(const [name,convert] of [['issues',issueRow],['reviews',reviewRow]]){
+        for await(const record of records[name]){
+          const row=convert(record);
+          bytes+=encoder.encode(JSON.stringify(row)).length;
+          if(++count>2000 || bytes>1024*1024)return Response.json({
+            error:'This detailed workbook is too large. Choose CSV for all records, or export Excel with details unchecked.'
+          },{status:413,headers:{'Cache-Control':'no-store'}});
+          details[name].push(row);
+        }
+      }
+    }
+    body=await excelWorkbook(project,snapshot,counts,rows,priorities,metrics,details);
+    type=body.type;
+  }
+  return new Response(body, {headers: {
+    'Content-Type':type,
     'Content-Disposition': `attachment; filename="${project.code}-statistics-${snapshot.toISOString().slice(0, 10)}.${format}"`,
     'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
   }});

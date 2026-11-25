@@ -57,5 +57,18 @@
         }
       ]
     }
-  ]
+  ],
+  "proxy": {
+    "entrypoint": "routing/auth-proxy.js",
+    "matcher": [
+      "/api/:version(v2)?/login",
+      "/api/:version(v2)?/register",
+      "/api/:version(v2)?/admin/setup",
+      "/api/:version(v2)?/admin/recover",
+      "/api/:version(v2)?/reporter-verification",
+      "/api/:version(v2)?/reporter-verification/set-password",
+      "/api/:version(v2)?/workspace-signup",
+      "/api/:version(v2)?/workspace-signup/verify"
+    ]
+  }
 }

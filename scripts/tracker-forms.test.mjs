@@ -87,6 +87,65 @@ const deferred=()=>{
   return {promise,resolve,reject};
 };
 
+test('the overview gets totals, recent issues and due pages without requesting the full issue list',async t=>{
+  const now=Date.now(),today=new Date(now).toISOString().slice(0,10);
+  const overdue={...ticket,id:7,title:'First reminder',due_date:today};
+  const another={...overdue,id:9,title:'Second reminder'};
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:695,Closed:310},recent:[ticket],reported:[{created:now,n:61}],
+      due:{items:[overdue],next:JSON.stringify([today,'',7])}};
+    if(route==='issue-due'){
+      assert.deepEqual(JSON.parse(url.searchParams.get('after')),[today,'',7]);
+      return {items:[another],next:null};
+    }
+  });
+  assert.equal(find('[data-issue-total]').textContent,'1005');
+  assert.equal(find('[data-action="filter-0"] strong').textContent,'695');
+  assert.match(find('.recent').textContent,/Save failed/);
+  assert.ok(find('[data-reported="61"]'));
+  assert.match(find('dialog').textContent,/First reminder/);
+  await action('go-to-due-issues');
+  await action('more-due');
+  assert.match(find('.due-panel').textContent,/Second reminder/);
+  assert.equal(find('[data-action="more-due"]'),null);
+  assert.deepEqual(calls.map(c=>c.route).filter(r=>['issues','issue-search','issue-due','dashboard'].includes(r)),['dashboard','issue-due']);
+});
+
+test('issue searches page on demand and discard responses from a previous filter',async t=>{
+  const previous=deferred(),requests=[];
+  const {action,find,change,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Closed:105},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:['Web'],nextArea:null};
+    if(route==='issue-search'){
+      const params=url.searchParams;requests.push(params);
+      if(requests.length===1)return previous.promise;
+      if(params.has('after'))return {items:[{...ticket,id:8,title:'Second match'}],next:null};
+      return {items:[{...ticket,id:7,title:'First match'}],next:'[1,7]',areas:['UI'],nextArea:'UI'};
+    }
+  });
+  await action('metric-resolved');
+  assert.equal(requests[0].get('status'),'Resolved');
+  change(find('#assignment-filter'),'mine');await settle();
+  assert.equal(requests[1].get('assignment'),'mine');
+  assert.match(find('#results').textContent,/First match/);
+  previous.resolve({error:'Expired',httpStatus:401});await settle();
+  assert.match(find('.profile').textContent,/Dev/);
+  await action('more-issues');
+  assert.equal(requests[2].get('after'),'[1,7]');
+  assert.match(find('#results').textContent,/First match[\s\S]*Second match/);
+  const select=find('#work-area-filter');
+  select.selectedIndex=select.options.length-1;select.dispatchEvent(new window.Event('change',{bubbles:true}));await settle();
+  assert.deepEqual([...select.options].map(o=>o.value),['','UI','Web']);
+  await action('nav-mine');
+  assert.equal(requests.at(-1).get('mine'),'1');
+  const query=find('#query');query.value='web';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await delay(220);
+  assert.equal(requests.at(-1).get('q'),'web');assert.ok(requests.at(-1).getAll('areaAlias').includes('Web'));
+  assert.equal(calls.some(c=>c.route==='issues'),false);
+});
+
 test('the workspace opens on the first issue page without waiting for older issues or the activity chart',async t=>{
   const older=deferred(),activity=deferred();
   const latest={...ticket,id:3,title:'Latest issue',created:3};
@@ -424,6 +483,29 @@ test('a guest who chooses Report issue returns to that form after sign-in, then 
   await submit();assert.equal(find('dialog form').dataset.form,'new');
   await action('dismiss');await action('logout');assert.equal(active,false);
   assert.match(find('.profile').textContent,/Guest user/);assert.ok(calls.every(c=>c.workspace==='mobile'));
+});
+
+test('retrying a report sends the same submission key and a new report gets another',async t=>{
+  const keys=[];
+  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues' && method==='POST'){
+      keys.push(body.get('idempotency_key'));
+      if(keys.length===1)throw Error('Response lost');
+      return ticket;
+    }
+  });
+  async function fillReport(){
+    await action('new');
+    const {elements}=find('dialog form');
+    elements.title.value=ticket.title;
+    elements.description.value=ticket.description;
+  }
+  await fillReport(); await submit(); await submit();
+  await fillReport(); await submit();
+  assert.equal(keys.length,3);
+  assert.match(keys[0],/^[0-9a-f]{32}$/);
+  assert.equal(keys[1],keys[0]);
+  assert.notEqual(keys[2],keys[0]);
 });
 
 test('report form submits preset and custom modules, project assignees and optional deadlines',async t=>{
@@ -1312,10 +1394,10 @@ test('the password eye reveals and hides the value without submitting the sign-i
 
 test('a project administrator can set the deadline, password policy and email verification in their workspace',async t=>{
   const admin={...tester,role:'admin',locale:'zh-CN'};
-  const policy={minLength:8,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
+  const policy={minLength:10,requireUpper:false,requireLower:false,requireNumber:true,requireSymbol:false};
   const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
     if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},passwordPolicy:policy};
-    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{name:'Mobile',storageMiB:100,videoMiB:20,unresolvedDays:30,reporterDigestHour:-1,...policy};
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true}:{settingsVersion:2,name:'Mobile',storageMiB:100,videoMiB:20,unresolvedDays:30,reporterDigestHour:-1,...policy};
   });
   assert.ok(find('[data-action=workspace-settings]'));
   await action('workspace-settings');
@@ -1332,23 +1414,74 @@ test('a project administrator can set the deadline, password policy and email ve
   assert.equal(find('[name=reporterDigestHour]').value,'-1');
   find('[name=reporterDigestHour]').value='8';
   find('[name=deadline]').value='2028-02-29';
-  find('[name=minLength]').value='4';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
+  assert.equal(find('[name=minLength]').min,'10');
+  find('[name=minLength]').value='12';find('[name=requireUpper]').checked=true;find('[name=requireSymbol]').checked=true;
   await submit();
   const request=calls.find(call=>call.route==='workspaces/mobile/settings'&&call.method==='PATCH');
-  assert.deepEqual(JSON.parse(request.body),{reporterDigestHour:8,unresolvedDays:14,requireReporterVerification:false,deadline:'2028-02-29',minLength:4,requireUpper:true,requireLower:false,requireNumber:true,requireSymbol:true});
+  assert.deepEqual(JSON.parse(request.body),{reporterDigestHour:8,unresolvedDays:14,requireReporterVerification:false,deadline:'2028-02-29',minLength:12,requireUpper:true,requireSymbol:true,
+    previous:{reporterDigestHour:-1,unresolvedDays:30,requireReporterVerification:true,deadline:null,minLength:10,requireUpper:false,requireSymbol:false}});
   await action('account-security');
-  assert.equal(find('[name=password]').minLength,4);assert.equal(find('.password-help').textContent,'密码规则：至少 4 个字符, 大写字母, 数字, 符号');
+  assert.equal(find('[name=password]').minLength,12);assert.equal(find('.password-help').textContent,'密码规则：至少 12 个字符, 大写字母, 数字, 符号');
+});
+
+test('adding a reporter with email verification asks only for their name and address',async t=>{
+  const admin={...tester,role:'admin'};
+  const {find,action,submit,calls}=await app(t,'/projects/mobile',admin,(route,method)=>{
+    if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},requireReporterVerification:true};
+    if(route==='users' && method==='POST')return {pending:true};
+  });
+  await action('nav-users');await action('add-member');
+  assert.equal(find('dialog [name=password]'),null);
+  find('[name=name]').value='Reporter';find('[name=email]').value='invited@example.invalid';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.route==='users'&&c.method==='POST').body),{name:'Reporter',email:'invited@example.invalid'});
+});
+
+test('a privileged sign-in presents the second factor only after verifying the password',async t=>{
+  let signedIn=false;
+  const admin={...tester,role:'admin'};
+  const {find,submit,calls}=await app(t,'/projects/mobile/admin',null,(route,method,body)=>{
+    if(route==='session')return {user:signedIn?admin:null,workspace:{name:'Mobile',code:'mobile'}};
+    if(route==='login'){
+      if(!JSON.parse(body).factor)return {httpStatus:401,error:'Enter an authenticator or recovery code.',secondFactorRequired:true};
+      signedIn=true;return {user:admin};
+    }
+  });
+  assert.ok(find('[data-login-factor]').hidden);
+  find('[name=identity]').value=admin.email;find('[name=password]').value='local-password';
+  await submit();
+  assert.equal(find('[data-login-factor]').hidden,false);assert.equal(find('[name=factor]').required,true);
+  find('[name=factor]').value='123456';await submit();
+  assert.equal(JSON.parse(calls.filter(c=>c.route==='login').at(-1).body).factor,'123456');
+  assert.ok(find('[data-action=account-security]'));
+});
+
+test('an administrator enrolls an authenticator and sees the one-time recovery codes',async t=>{
+  const admin={...tester,role:'admin'};
+  const {find,action,submit,calls}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
+    if(route==='account/mfa')return {enabled:false,available:true};
+    if(route==='account/mfa/begin')return {setupKey:'ABCDEFG2',proof:'pending-enrollment'};
+    if(route==='account/mfa/confirm' && method==='POST')return {recoveryCodes:['RECOVERYTEST']};
+  });
+  await action('account-security');await action('account-mfa');
+  find('[name=currentPassword]').value='local-password';await submit();
+  assert.equal(find('input[readonly]').value,'ABCDEFG2');
+  find('[name=factor]').value='123456';await submit();
+  const payload=JSON.parse(calls.find(c=>c.route==='account/mfa/confirm').body);
+  assert.deepEqual(payload,{proof:'pending-enrollment',factor:'123456'});
+  assert.equal(find('dialog pre').textContent,'RECOVERYTEST');
 });
 
 test('a reporter confirms their email before the sign-in form appears',async t=>{
   const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-reporter=8.proof',null,
-    route=>route==='reporter-verification'?{ok:true}:undefined);
+    route=>route==='reporter-verification/set-password'?{ok:true}:undefined);
   assert.equal(find('dialog form').dataset.form,'verify-reporter');
   assert.ok(calls.every(call=>call.method==='GET'));
+  find('[name=password]').value='recipient-chosen';
   await submit();
-  const verify=calls.find(call=>call.route==='reporter-verification');
+  const verify=calls.find(call=>call.route==='reporter-verification/set-password');
   assert.equal(verify.workspace,'mobile');
-  assert.deepEqual(JSON.parse(verify.body),{invitation:'8.proof'});
+  assert.deepEqual(JSON.parse(verify.body),{invitation:'8.proof',password:'recipient-chosen'});
   assert.equal(window.location.hash,'');
   assert.equal(find('dialog form').dataset.form,'login');
   assert.match(find('.form-intro').textContent,/Email verified/);
@@ -2486,9 +2619,11 @@ test('a project admin can choose a suggested code and keep working in the rename
 
 test('a project administrator can export, confirm archiving and explicitly reactivate',async t=>{
   const admin={...tester,role:'admin'};
-  let deleteAt=null;
+  let deleteAt=null,tokens=[{id:3,name:'Archived integration',created:Date.now(),expires:Date.now()+86400000}];
   const {find,action,submit,calls}=await app(t,'/projects/mobile/admin',admin,(route,method,body)=>{
     if(route==='session')return {user:admin,workspace:{code:'mobile',name:'Mobile QA',deleteAt}};
+    if(route==='tokens')return tokens;
+    if(route==='tokens/3' && method==='DELETE'){tokens=[];return {ok:true};}
     if(route==='workspaces/mobile/settings')return {name:'Mobile QA',lifecycle:{status:'Active',protected:false}};
     if(route==='workspaces/mobile/lifecycle' && method==='PATCH'){
       deleteAt=JSON.parse(body).status==='Archive'?Date.now()+86400000:null;
@@ -2503,6 +2638,14 @@ test('a project administrator can export, confirm archiving and explicitly react
   await submit();
   assert.equal(find('main h2').textContent,'Archived project');
   assert.ok(find('main a[download]'));assert.ok(find('main time'));
+  await action('account-security');
+  assert.ok(find('dialog [name=currentPassword]'));assert.ok(find('dialog [data-action=confirm-logout-all]'));
+  await action('dismiss');
+  await action('archived-tokens');assert.match(find('dialog').textContent,/Archived integration/);
+  assert.equal(find('dialog [data-action=create-api-token]'),null);
+  await action('revoke-token-3');await submit();
+  assert.match(find('dialog').textContent,/No API access tokens/);
+  await action('dismiss');
   await action('activate-project:mobile');await submit();
   assert.ok(find('[data-action="workspace-settings"]'));
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
@@ -2693,4 +2836,17 @@ test('a legacy UAT link opens the renamed workspace and generates links with its
   name.value='Issue tracker';name.dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.equal(find('dialog input[name=code]').value,'project-issue-tracker');
   assert.equal(calls[0].workspace,'uat');
+});
+
+test('mobile menu exposes its state, focuses navigation and returns focus on Escape',async t=>{
+  const {action,find,document,window}=await app(t);
+  const toggle=find('[data-action="menu"]');
+  assert.equal(toggle.getAttribute('aria-controls'),find('.sidebar').id);
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
+  await action('menu');
+  assert.equal(toggle.getAttribute('aria-expanded'),'true');
+  assert.equal(document.activeElement,find('.sidebar nav button'));
+  document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(document.activeElement,toggle);
 });

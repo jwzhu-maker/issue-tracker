@@ -1,30 +1,52 @@
+import {verifyAdminMfa} from './verify-admin-mfa.mjs';
+import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
 import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
 import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import {join, resolve} from 'node:path';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, pbkdf2Sync } from 'node:crypto';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { unzipSync, strFromU8 } from 'fflate';
 import { build } from 'esbuild';
 import { api } from '../server/api.mjs';
 
 const setupKey = randomBytes(32).toString('hex');
+const encryptionKey=randomBytes(32).toString('hex');
 const password = randomBytes(24).toString('hex');
 const coverageDir=process.env.TRACKER_COVERAGE_DIR;
-let workerSource=await readFile('server/api.mjs','utf8');
-let fetchHandler='api';
+const coveragePlugins=[];
 if(coverageDir){
-  const {instrument}=await import('./coverage/instrument.mjs');
-  workerSource=instrument(workerSource,resolve('server/api.mjs')).code;
-  // Only the disposable test Worker exposes its isolate's counters.
-  fetchHandler="(req,env)=>req.url==='http://coverage.invalid/'?Response.json(globalThis.__coverage__):api(req,env)";
+  const {instrument,sourceFiles}=await import('./coverage/instrument.mjs');
+  const covered=new Set(sourceFiles);
+  coveragePlugins.push({
+    name:'worker-coverage',
+    setup(bundler){
+      bundler.onLoad({filter:/\.m?js$/},async ({path})=>{
+        if(covered.has(path))return {contents:instrument(await readFile(path,'utf8'),path).code,loader:'js'};
+      });
+    },
+  });
 }
-const bundle = await build({
-  stdin: {contents: workerSource + "\nimport {maintainProjects} from './project-lifecycle.mjs';\nimport {sendDeadlineReminders} from './project-deadlines.mjs';\nimport {sendReporterFixEmails} from './reporter-fixes.mjs';\nconst scheduledJobs={'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};\n" +
-    "export default {fetch:(req,env)=>new URL(req.url).pathname==='/api/test-maintenance' ? (scheduledJobs[req.headers.get('x-test-job')]??maintainProjects)(env,Number(req.headers.get('x-test-time'))).then(()=>new Response('ok')) : ("+fetchHandler+")(req,env)};", resolveDir: resolve('server'), sourcefile: 'api.mjs'},
-  bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2022',
+// The coverage endpoint exists only in the instrumented disposable Worker.
+const bundle=await build({
+  stdin:{resolveDir:resolve('server'),contents:`
+    import {api} from './api.mjs';
+    import {maintainProjects} from './project-lifecycle.mjs';
+    import {sendDeadlineReminders} from './project-deadlines.mjs';
+    import {sendReporterFixEmails} from './reporter-fixes.mjs';
+    const jobs={'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
+    export default {async fetch(req,env){
+      ${coverageDir?"if(req.url==='http://coverage.invalid/')return Response.json(globalThis.__coverage__);":''}
+      if(new URL(req.url).pathname==='/api/test-maintenance'){
+        await (jobs[req.headers.get('x-test-job')]??maintainProjects)(env,Number(req.headers.get('x-test-time')));
+        return new Response('ok');
+      }
+      return api(req,env);
+    }};
+  `},
+  plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',
 });
 const outbox=[];
 const confirmationAttempts=[];
@@ -75,11 +97,13 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     outbox.push(mail);
     return Response.json({id:'fixture'});
   },
-  bindings: {OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
+  bindings: {ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
 const call = (path,options) => runtime.dispatchFetch('http://localhost/api/'+path,options);
+// Independent scenarios model different clients. Rate-limit tests set their own explicit addresses.
+let scenarioAddress;
 async function json(method,path,body,token,expected=200) {
-  const response=await call(path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+  const response=await call(path,{method,headers:{'Content-Type':'application/json',...(scenarioAddress?{'cf-connecting-ip':scenarioAddress}:{}),...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)});
   const value=await response.json();
   assert.equal(response.status,expected,method+' '+path+': '+(value.error||response.status));
   return value;
@@ -89,21 +113,22 @@ async function invitedReporterLogin(credentials,workspace,expected) {
     headers:{'cf-connecting-ip':'192.0.2.116'},body:JSON.stringify(credentials)});
   const body=await response.json();
   assert.equal(response.status,expected,body.error);
-  if(expected===403){
+  if(expected===403 || expected===401){
     assert.equal(response.headers.get('Set-Cookie'),null);
     assert.equal(body.access_token,undefined);
   }
   return body;
 }
-function reporterInvitation(email,workspace='issue-tracker',initialPassword=password) {
+function reporterInvitation(email,workspace='issue-tracker',chosenPassword=password) {
   const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
   assert.deepEqual(mail.to,[email]);
   assert.equal(mail.cc,undefined);
   assert.equal(mail.bcc,undefined);
-  assert.ok(mail.text.endsWith('Initial password: '+initialPassword));
+  assert.doesNotMatch(mail.text,/initial password:/i);
+  assert.ok(!mail.text.includes(chosenPassword));
   const link=new URL(mail.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.pathname,'/projects/'+workspace+'/login');
-  return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter')};
+  return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter'),password:chosenPassword};
 }
 async function verifyProjectHealth(db,project,actor,reader,otherProject,activeMember){
   const route='v2/project-health', read=(suffix='')=>json('GET',route+suffix,undefined,reader);
@@ -343,10 +368,11 @@ try {
   const renameSnapshot=JSON.parse(await readFile('drizzle/meta/0019_snapshot.json','utf8'));
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
-  const healthChain=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests'];
-  assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),healthChain.map((tag,i)=>[20+i,tag]));
+  const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa'];
+  assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
-  for(const tag of healthChain){
+  for(const tag of recentMigrations){
     const snapshot=JSON.parse(await readFile('drizzle/meta/'+tag.slice(0,4)+'_snapshot.json','utf8'));
     assert.equal(snapshot.prevId,previous.id);
     previous=snapshot;
@@ -374,6 +400,7 @@ try {
   const rolloutFixDay=new Date(Date.now()-86400000).toISOString().slice(0,10);
   const yesterdayNoon=Date.parse(rolloutFixDay+'T12:00Z');
   const legacyToken=randomBytes(32).toString('hex');
+  const oldPassword='short';
   for(const name of migrations) {
     if(name==='0002_project_workspaces.sql'){
       // A pre-workspace reporter, an active session, and an existing issue number.
@@ -407,6 +434,16 @@ try {
         db.prepare("INSERT INTO events(issue_id,actor_id,status,created,version,kind) SELECT id,7,'Fixed',?,2,'status' FROM issues WHERE ref='pre-digest'").bind(yesterdayNoon),
       ]);
     }
+    if(name==='0025_project_activity.sql'){
+      await db.batch([
+        db.prepare("INSERT INTO workspaces(code,name,created) VALUES('migration-check','Migration check',1)"),
+        db.prepare("UPDATE workspace_limits SET password_min_length=4 WHERE workspace='migration-check'"),
+        db.prepare("INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(-7,'migration-check','Earlier account','earlier@example.invalid',?,'old','reporter',1)")
+          .bind(pbkdf2Sync(oldPassword,'old',100000,32,'sha256').toString('hex')),
+        db.prepare("INSERT INTO api_tokens(user_id,name,token,created,expires) VALUES(-7,'Integration','upgrade-only',1,?)").bind(Date.now()+86400000),
+        db.prepare("UPDATE workspace_lifecycle SET warned_at=1,check_at=2 WHERE workspace='migration-check'"),
+      ]);
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
@@ -428,7 +465,19 @@ try {
     db.prepare("DELETE FROM workspace_verifications WHERE workspace='migration-check'"),
     db.prepare("UPDATE users SET assignment_roles='[]' WHERE id=7")
   ]);
-  await db.prepare("DELETE FROM workspace_limits WHERE workspace='migration-check'").run();
+  assert.equal(await db.prepare("SELECT password_min_length FROM workspace_limits WHERE workspace='migration-check'").first('password_min_length'),10);
+  const upgraded=await db.prepare("SELECT warned_at,check_at FROM workspace_lifecycle WHERE workspace='migration-check'").first();
+  assert.equal(upgraded.warned_at,null);assert.ok(upgraded.check_at>Date.now()+60*86400000);
+  const oldLoginResponse=await call('login?workspace=migration-check',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.217'},
+    body:JSON.stringify({identity:'earlier@example.invalid',password:oldPassword,api:true})});
+  assert.equal(oldLoginResponse.status,200);
+  const oldLogin=await oldLoginResponse.json();
+  await json('POST','account/password',{currentPassword:oldPassword,password:'newshort'},oldLogin.access_token,400);
+  await db.batch([
+    db.prepare('DELETE FROM sessions WHERE user_id=-7'),db.prepare('DELETE FROM api_tokens WHERE user_id=-7'),
+    db.prepare('DELETE FROM users WHERE id=-7'),db.prepare("DELETE FROM workspace_limits WHERE workspace='migration-check'"),
+    db.prepare("DELETE FROM workspaces WHERE code='migration-check'"),
+  ]);
   await json('GET','issues',undefined,null,401);
   // Exercise the real handler and D1 SQL. A second storage call fails the regression check.
   for(const route of ['issues?workspace=issue-tracker','issues/17?workspace=uat']){
@@ -730,7 +779,7 @@ try {
   assert.equal(withDocuments.otherCount,4);
   assert.equal(withDocuments.otherBytes,3*Buffer.byteLength('Verified steps')+Buffer.byteLength('Initial log'));
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
-  const created=await json('POST','users',{name:'New tester',email:'new@example.invalid',password},admin,201);assert.equal(created.role,'reporter');
+  const created=await json('POST','users',{name:'New tester',email:'new@example.invalid'},admin,201);assert.equal(created.role,'reporter');
   const invite=reporterInvitation(created.email);
   assert.equal(created.pending,true);
   const awaiting=(await json('GET','users',undefined,admin)).find(user=>user.id===created.id);
@@ -738,8 +787,7 @@ try {
   assert.deepEqual(awaiting.assignment_roles,[]);
   const credentials={identity:created.email,password};
   for(const api of [false,true]){
-    const denied=await invitedReporterLogin({...credentials,api},'uat',403);
-    assert.match(denied.error,/verification email/);
+    await invitedReporterLogin({...credentials,api},'uat',401);
   }
   await json('PATCH','users/'+created.id,{approve:true},admin,404);
   await json('POST','reporter-verification?workspace=elsewhere',invite,null,400);
@@ -747,7 +795,8 @@ try {
   await json('PATCH','users/'+created.id,{blocked:true},admin);
   await json('POST','reporter-verification',invite,null,400);
   await json('PATCH','users/'+created.id,{blocked:false},admin);
-  await json('POST','reporter-verification',invite);
+  await json('POST','reporter-verification',{invitation:invite.invitation},null,400);
+  await json('POST','reporter-verification/set-password',invite);
   const verified=(await json('GET','users',undefined,admin)).find(user=>user.id===created.id);
   assert.equal(verified.awaitingVerification,false);
   assert.deepEqual(verified.assignment_roles,[]);
@@ -764,7 +813,14 @@ try {
   await json('DELETE','users/'+expired.id+'/invitation',undefined,admin);
   const newInvitation=await json('POST','users',old,admin,201);
   await json('POST','reporter-verification',stale,null,400);
-  await json('DELETE','users/'+newInvitation.id+'/invitation',undefined,admin);
+  // Outstanding invitations from an older deployment have a password that was emailed.
+  const oldCredential=await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(created.id).first();
+  await db.prepare('UPDATE users SET password=?,salt=? WHERE id=?').bind(oldCredential.password,oldCredential.salt,newInvitation.id).run();
+  const legacyInvitation=reporterInvitation(old.email);
+  await json('POST','reporter-verification',legacyInvitation,null,400);
+  await json('POST','reporter-verification',{...legacyInvitation,password:'new-'+password});
+  await invitedReporterLogin({identity:old.email,password},'uat',401);
+  await invitedReporterLogin({identity:old.email,password:'new-'+password},'uat',200);
   const project='mobile-app', param='?workspace='+project;
   const otherOwner={name:'Mobile admin',email:owner.email,password};
   await json('POST','workspaces',{code:project,name:'Mobile App',admin:otherOwner},admin,201);
@@ -1106,13 +1162,27 @@ try {
   await json('PATCH','users/'+robin.id,{blocked:true},webAdmin);
   await json('POST',promotePath(robin.id),{},webAdmin,409);
   await json('PATCH','users/'+robin.id,{blocked:false},webAdmin);
+  async function namedRobinToken(){
+    const browser=await call('login'+webParam,{method:'POST',headers:{'cf-connecting-ip':'192.0.2.171'},
+      body:JSON.stringify({identity:robin.email,password})});
+    assert.equal(browser.status,200);
+    const cookie=browser.headers.get('set-cookie').split(';')[0];
+    const token=await call('tokens'+webParam,{method:'POST',headers:{cookie,'sec-fetch-site':'same-origin'},
+      body:JSON.stringify({name:'Role change test',validity_days:1})});
+    assert.equal(token.status,201);
+    return (await token.json()).access_token;
+  }
+  const firstNamedToken=await namedRobinToken();
   const freshReporter=(await signInWeb(robin)).access_token;
   await json('POST',promotePath(robin.id),{},webAdmin);
   await json('GET','users',undefined,freshReporter,401);
+  await json('GET','issues',undefined,firstNamedToken,401);
   const promoted=(await signInWeb(robin,true)).access_token;
   await json('GET','users',undefined,promoted);
   await json('POST',promotePath(kim.id),{},promoted,403);
-  await json('POST',promotePath(robin.id),{},webAdmin); // A retry keeps the new session.
+  const promotedToken=await namedRobinToken();
+  await json('POST',promotePath(robin.id),{},webAdmin); // A retry keeps the new credentials.
+  await json('GET','users',undefined,promotedToken);
   await json('GET','users',undefined,promoted);
   const post=(path,body,token)=>call(path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
   const raced=await Promise.all([kim,ari].map(u=>post(promotePath(u.id),{},webAdmin)));
@@ -1166,8 +1236,13 @@ try {
   await json('POST',promotePath(waiting.id),{},webAdmin,409);
   await json('PATCH',webDirectory+'/'+robin.id,{blocked:false},admin);
   const demotedSession=(await signInWeb(robin,true)).access_token;
+  const beforeDemotionToken=await namedRobinToken();
   await json('PATCH',webDirectory+'/'+robin.id,{role:'reporter'},admin);
   await json('GET','users',undefined,demotedSession,401);
+  await json('GET','issues',undefined,beforeDemotionToken,401);
+  const restoredToken=await namedRobinToken();
+  await json('PATCH',webDirectory+'/'+robin.id,{role:'reporter'},admin,409);
+  await json('GET','issues',undefined,restoredToken);
   const restoredReporter=await signInWeb(robin);
   assert.equal(restoredReporter.user.id,robin.id);assert.equal(restoredReporter.user.role,'reporter');
   await json('GET','users',undefined,restoredReporter.access_token,403);
@@ -1229,7 +1304,16 @@ try {
   await json('GET','workspaces/missing/settings',undefined,admin,404);
   const defaults=await json('GET',settingsPath,undefined,admin);
   assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
-  assert.equal(defaults.deadline,null);
+  assert.equal(defaults.deadline,null);assert.equal(defaults.settingsVersion,2);
+  // Two editors opened the same settings. A different field can still be saved
+  // after the first editor, but stale overlapping changes roll back together.
+  await json('PATCH',settingsPath,{deadline:'2029-01-01',previous:{deadline:null}},webAdmin);
+  await json('PATCH',settingsPath,{unresolvedDays:45,previous:{unresolvedDays:defaults.unresolvedDays}},admin);
+  await json('PATCH',settingsPath,{name:'Stale edit',deadline:'2029-02-01',previous:{name:defaults.name,deadline:null}},webAdmin,409);
+  const merged=await json('GET',settingsPath,undefined,admin);
+  assert.equal(merged.name,defaults.name);assert.equal(merged.deadline,'2029-01-01');assert.equal(merged.unresolvedDays,45);
+  await json('PATCH',settingsPath,{deadline:null,unresolvedDays:defaults.unresolvedDays,previous:{deadline:'2029-01-01',unresolvedDays:45}},admin);
+  await json('PATCH',settingsPath,{minLength:9},webAdmin,400);
   const scopedEditor=await json('GET',settingsPath+'?view=editor',undefined,webAdmin);
   const {usedBytes,fileCount,...editorFields}=defaults;
   assert.deepEqual(scopedEditor,editorFields);
@@ -1250,7 +1334,7 @@ try {
     await json('PATCH',settingsPath,{...settings,...invalid},admin,400);
   }
   await json('PATCH',settingsPath,settings,admin);
-  const strictPolicy={minLength:4,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:true};
+  const strictPolicy={minLength:10,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:true};
   await json('PATCH',settingsPath,strictPolicy,webAdmin);
   const savedPolicy=await json('GET',settingsPath,undefined,webAdmin);
   assert.deepEqual(Object.fromEntries(Object.keys(strictPolicy).map(key=>[key,savedPolicy[key]])),strictPolicy);
@@ -1258,20 +1342,20 @@ try {
   await json('PATCH',settingsPath,{...strictPolicy,deadline:null},webAdmin);
   assert.equal((await json('GET',settingsPath,undefined,webAdmin)).deadline,null);
   assert.equal(savedPolicy.storageMiB,1);assert.equal(savedPolicy.videoMiB,21);assert.equal(savedPolicy.name,'Web QA');
-  await json('POST','users'+webParam,{name:'Policy fail',email:'policy-fail@example.invalid',password:'abcd'},webAdmin,400);
-  await json('POST','users'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!'},webAdmin,201);
-  const pendingWebInvitation=reporterInvitation('policy-pass@example.invalid','web','Aa1!');
+  await json('POST','users'+webParam,{name:'Policy pass',email:'policy-pass@example.invalid',password:'Aa1!password'},webAdmin,201);
+  const pendingWebInvitation=reporterInvitation('policy-pass@example.invalid','web','Aa1!password');
+  await json('POST','reporter-verification'+webParam,{...pendingWebInvitation,password:'abcd'},null,400);
   await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:false},webAdmin);
   // Older clients saving unrelated settings must preserve the current policy.
   await json('PATCH',settingsPath,strictPolicy,webAdmin);
   assert.equal((await json('GET',settingsPath,undefined,webAdmin)).requireReporterVerification,false);
   assert.equal((await json('GET','workspaces/uat/settings',undefined,admin)).requireReporterVerification,true);
-  await invitedReporterLogin({identity:'policy-pass@example.invalid',password:'Aa1!'},'web',403);
+  await invitedReporterLogin({identity:'policy-pass@example.invalid',password:'Aa1!password'},'web',401);
   const beforeInvite=outbox.length;
-  const immediate=await json('POST','users'+webParam,{name:'No invitation',email:'no-invite@example.invalid',password:'Aa1!'},webAdmin,201);
+  const immediate=await json('POST','users'+webParam,{name:'No invitation',email:'no-invite@example.invalid',password:'Aa1!password'},webAdmin,201);
   assert.equal(immediate.pending,false);
   assert.equal(outbox.length,beforeInvite);
-  await invitedReporterLogin({identity:immediate.email,password:'Aa1!'},'web',200);
+  await invitedReporterLogin({identity:immediate.email,password:'Aa1!password'},'web',200);
   await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
   await json('POST','reporter-verification'+webParam,pendingWebInvitation);
   assert.deepEqual((await json('GET','session'+webParam)).passwordPolicy,strictPolicy);
@@ -1342,6 +1426,71 @@ try {
   assert.equal((await json('GET','issues?status=Closed&before='+closedFirst.nextBefore,undefined,bulk.access_token)).items.length,102);
   await json('GET','issues?limit=501',undefined,bulk.access_token,400);
   assert.equal((await json('GET','issues?limit=500',undefined,bulk.access_token)).items.length,500);
+  const bulkRead=(route,status)=>json('GET',route,undefined,bulk.access_token,status);
+  const browseDay=new Date().toISOString().slice(0,10), browseStart=Date.parse(browseDay+'T00:00:00Z');
+  await db.prepare(`UPDATE issues SET created=?+number,updated=1234,
+    due_date=CASE WHEN number<=105 THEN ? END,
+    area=CASE WHEN number<=60 THEN printf('Work %02d',number) ELSE area END WHERE workspace='bulk'`).bind(browseStart,browseDay).run();
+  await db.prepare("UPDATE issues SET description='Ångström [*?]' WHERE workspace='bulk' AND number=37").run();
+  const overviewPath='dashboard?today='+browseDay;
+  const browseOverview=await bulkRead(overviewPath);
+  assert.deepEqual(browseOverview.counts,{Closed:602,Open:603});
+  assert.deepEqual(browseOverview.recent.map(i=>i.id),[1205,1204,1203,1202,1201]);
+  assert.deepEqual(browseOverview.reported,[{created:browseStart,n:1205}]);
+  assert.equal(browseOverview.due.items.length,50);
+  assert.ok(browseOverview.recent.concat(browseOverview.due.items).every(i=>!Object.hasOwn(i,'description')));
+  const dueNext=await bulkRead('issue-due?'+new URLSearchParams({today:browseDay,after:browseOverview.due.next}));
+  assert.deepEqual(dueNext.items.map(i=>i.id),[101,103,105]);assert.equal(dueNext.next,null);
+  await json('GET',overviewPath,undefined,undefined,401);
+  await bulkRead(overviewPath+'&workspace=uat',403);
+  await bulkRead('dashboard?today=2020-02-31',400);
+  await bulkRead('issue-due?today='+browseDay+'&after=broken',400);
+  const browseFiltered='issue-search?mine=1&status=Resolved&priority=Low&assignment=none&order=updated';
+  const browseFirst=await bulkRead(browseFiltered+'&areas=1');
+  assert.equal(browseFirst.items.length,50);assert.equal(browseFirst.items[0].id,1204);
+  assert.equal(browseFirst.areas.length,50);assert.ok(browseFirst.nextArea);
+  const browseAreas=await bulkRead('issue-areas?'+new URLSearchParams({mine:'1',after:browseFirst.nextArea}));
+  assert.equal(browseAreas.areas.length,11);assert.equal(browseAreas.nextArea,null);
+  const browseNext=await bulkRead(browseFiltered+'&after='+encodeURIComponent(browseFirst.next));
+  assert.equal(browseNext.items[0].id,1104);assert.ok(!Object.hasOwn(browseNext,'areas'));
+  for(const params of [{q:'ÅNGSTRÖM [*?]'},{q:'bulk-037'},{area:'Work 37'},{q:'custom label',areaAlias:'Work 37'}]){
+    const matches=await bulkRead('issue-search?'+new URLSearchParams(params));
+    assert.deepEqual(matches.items.map(i=>i.id),[37]);assert.equal(matches.next,null);
+    assert.ok(!Object.hasOwn(matches.items[0],'description'));
+  }
+  await bulkRead('issue-search?workspace=uat',403);await bulkRead('issue-search?after=42',400);
+  await db.prepare("UPDATE issues SET priority='High' WHERE workspace='bulk' AND number<=51").run();
+  const ranked=await bulkRead('issue-search?order=priority');
+  assert.deepEqual(ranked.items.map(i=>i.id),Array.from({length:50},(_,i)=>51-i));
+  const rankedMore=await bulkRead('issue-search?order=priority&after='+encodeURIComponent(ranked.next));
+  assert.deepEqual(rankedMore.items.slice(0,2).map(i=>i.id),[1,1205]);
+  const memberId=await db.prepare(`INSERT INTO users(workspace,name,email,password,salt,role,created)
+    VALUES('bulk','Browser reporter','browse@example.invalid','','','reporter',?) RETURNING id`).bind(Date.now()).first('id');
+  const memberKey=randomBytes(32).toString('hex');
+  await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'api')").bind(
+    createHash('sha256').update(memberKey).digest('hex'),memberId,Date.now()+600000).run();
+  await db.prepare("UPDATE issues SET assignee_id=? WHERE workspace='bulk' AND number=7").bind(memberId).run();
+  await db.prepare("UPDATE issues SET reporter_id=? WHERE workspace='bulk' AND number=9").bind(memberId).run();
+  const memberRead=route=>json('GET',route,undefined,memberKey);
+  assert.deepEqual((await memberRead(overviewPath)).due.items.map(i=>i.id),[7,9]);
+  const personal=await memberRead('issue-search?mine=1&areas=1');
+  assert.deepEqual(personal.items.map(i=>i.id),[9]);assert.deepEqual(personal.areas,['Work 09']);
+  assert.deepEqual((await memberRead('issue-search?assignment=mine')).items.map(i=>i.id),[7]);
+  // A restored legacy issue's public number comes from its global row ID. Place
+  // it directly after a cursor, between newer numbered issues and the bulk seed.
+  const addMixed=db.prepare(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
+    VALUES('bulk',?,?,'Mixed numbering','Fixture','Low','General','Open',?,1,1,1) RETURNING id`);
+  const legacyPublic=await addMixed.bind(null,'bulk-legacy',bulk.user.id).first('id');
+  for(const delta of [1,2])await addMixed.bind(legacyPublic+delta,'bulk-post-restore-'+delta,bulk.user.id).first();
+  const mixedFirst=await bulkRead('issues?limit=2');
+  assert.deepEqual(mixedFirst.items.map(i=>i.id),[legacyPublic+2,legacyPublic+1]);
+  const mixedNext=await bulkRead('issues?limit=2&before='+mixedFirst.nextBefore);
+  assert.deepEqual(mixedNext.items.map(i=>i.id),[legacyPublic,1205]);
+  assert.deepEqual((await bulkRead('issues?limit=2&status=Open&before='+mixedFirst.nextBefore)).items.map(i=>i.id),[legacyPublic,1205]);
+  assert.deepEqual((await bulkRead('issues?limit=2&before='+mixedNext.nextBefore)).items.map(i=>i.id),[1204,1203]);
+  assert.equal((await bulkRead('issues/'+legacyPublic)).id,legacyPublic);
+
+
   // Deleting closes the issue with an automatic comment. Only its reporter or an administrator may do it.
   const deleter=await json('POST','users',{name:'Delete tester',email:'delete-tester@example.invalid',password},admin,201);
   await json('POST','reporter-verification',reporterInvitation(deleter.email));
@@ -1432,6 +1581,7 @@ try {
   await call('login'+param,{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':'192.0.2.50'},body:JSON.stringify({identity:'nobody',password})});
   assert.ok(!(await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email));
   // The setup key restores the site owner's access, and nothing else can.
+  scenarioAddress='192.0.2.181';
   const recovered='recovered-'+password;
   await json('POST','admin/recover',{identity:owner.name,password:recovered},null,403);
   await json('POST','admin/recover',{identity:owner.name,password:recovered,setupKey:'incorrect'},null,403);
@@ -1456,15 +1606,20 @@ try {
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
   await verifyTrackerFeedback(ownerAgain.access_token);
   await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
+  await verifyAdminMfa({db,call,json,owner:ownerAgain.access_token,password,encryptionKey});
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
+  await verifyAttachmentRecovery({db,bucket,call});
   console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
   console.log('Passed: all six UTC deadline milestones, active administrators, retry and concurrent delivery.');
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');
   if(coverageDir){
     const response=await runtime.dispatchFetch('http://coverage.invalid/');
     const counters=await response.json();
-    assert.ok(counters[resolve('server/api.mjs')]);
+    for(const moduleName of ['api','project-lifecycle','project-deadlines','reporter-fixes']){
+      assert.ok(Object.values(counters[resolve('server/'+moduleName+'.mjs')]?.s??{}).some(count=>count>0),
+        'Missing Worker execution counters for '+moduleName);
+    }
     await writeFile(join(coverageDir,'worker.json'),JSON.stringify(counters));
   }
 } finally { await runtime.dispose(); }
