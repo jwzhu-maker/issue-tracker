@@ -36,6 +36,11 @@ test('file limits apply per batch, allow exact boundaries and count ordinary fil
 test('API accepts normal JSON, converts multipart versions and keeps arbitrary downloads separate from preview media',async()=>{
   const request = body => new Request(url,{method:'PATCH',body});
   assert.deepEqual(await issueBody(request('{"version":2}')),{b:{version:2},files:[]});
+  const report={title:'多语言',description:'界'.repeat(12000)};
+  assert.deepEqual((await issueBody(request(JSON.stringify(report)))).b,report);
+  const escaped=JSON.stringify(report).replaceAll('界',String.raw`\u754c`);
+  assert.deepEqual((await issueBody(request(escaped))).b,report);
+  await assert.rejects(issueBody(request(' '.repeat(80001))),{status:413});
   for (const text of ['[]','null','{','42']) await assert.rejects(issueBody(request(text)),{status:400});
   for (const version of ['3','3.4','-1','abc']) {
     const {b}=await issueBody(multipart([['version',version]]));
