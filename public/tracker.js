@@ -91,7 +91,7 @@ function dueBy(issue) {
 }
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','bars'],['users','User management','users'],['api','API access','code']];
-let assignment='', ordering='newest', visibleRows=50;
+let workAreaFilter='', assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',filter='',priority='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
 const rosterCode=()=>rosterProject?.code??workspaceCode;
@@ -131,7 +131,7 @@ function clearAccount() {
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
-  managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; assignment=''; ordering='newest';
+  managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; workAreaFilter=''; assignment=''; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
 }
@@ -179,6 +179,8 @@ function updateWorkspacePanels() {
     breakdown.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut();
     translateTree(breakdown);
   }
+  const areaSelect=root.querySelector('#work-area-filter');
+  if(areaSelect)areaSelect.innerHTML=workAreaFilterOptions();
   if(root.querySelector('#results'))updateResults();
   updateActivityPanel();
 }
@@ -555,12 +557,25 @@ const step=504/(range-1),slots=a.map((reported,i)=>{const day=date(start+i*86400
 return `<g class="chart-slot"><line class="chart-guide" x1="${x(i)}" x2="${x(i)}" y1="15" y2="125"/><circle class="chart-focus reported" cx="${x(i)}" cy="${y(reported)}" r="4"/><circle class="chart-focus resolved" cx="${x(i)}" cy="${y(b[i])}" r="4"/><rect class="chart-hover" x="${left}" y="10" width="${right-left}" height="120" tabindex="0" role="img" aria-label="${esc(tf('{date}: {reported} reported, {resolved} resolved',{date:day,reported,resolved:b[i]}))}" data-date="${day}" data-reported="${reported}" data-resolved="${b[i]}"/></g>`;}).join('');
 return `<div class="chart-wrap"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M28 ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/><text x="13" y="${y(max*i/4)+4}" text-anchor="end">${max*i/4}</text>`).join('')}<path d="${line(a)} L532 125H28Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/><text x="${x(i)}" y="149" text-anchor="middle">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</text>`:'').join('')}${slots}</svg><div class="graph-tooltip" role="status" hidden></div></div>`;}
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
-function table(rows){return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority||assignment?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
-function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Review and track issues across the testing workspace.'}</p></div>${action('new','Report issue','primary','plus')}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}<option value="Resolved" ${filter==='Resolved'?'selected':''}>Resolved (Fixed and Closed)</option></select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
+function table(rows){return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority||workAreaFilter||assignment?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
+function workAreaFilterOptions(){
+  const names=new Set();
+  for(const issue of issues){
+    if(issue.area && (page!=='mine'||issue.reporter_id===me?.id))names.add(issue.area);
+  }
+  if(workAreaFilter)names.add(workAreaFilter);
+  const areas=[...names];
+  const options=areas.map(area=>({area,label:workAreaLabel(area,areas)}))
+    .sort((a,b)=>a.label.localeCompare(b.label,locale()))
+    .map(({area,label})=>`<option value="${esc(area)}" ${area===workAreaFilter?'selected':''} data-no-i18n>${esc(label)}</option>`);
+  return `<option value="">${esc(t('All work areas'))}</option>`+options.join('');
+}
+function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Review and track issues across the testing workspace.'}</p></div>${action('new','Report issue','primary','plus')}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}<option value="Resolved" ${filter==='Resolved'?'selected':''}>Resolved (Fixed and Closed)</option></select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="work-area-filter" aria-label="Filter by work area">${workAreaFilterOptions()}</select><select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
 function results(){
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
   const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id) &&
     (!filter||(filter==='Resolved'?['Fixed','Closed'].includes(i.status):i.status===filter)) && (!priority||i.priority===priority) &&
+    (!workAreaFilter||i.area===workAreaFilter) &&
     (!assignment || (assignment==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
     [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),i.reporter,i.assignee]
       .some(s=>s?.toLowerCase().includes(query)));
@@ -1347,7 +1362,7 @@ function navigate(target,project=null,restoringHistory=false){
   if(!restoringHistory)recordNavigation(trackerView(target,project));
   navigationRequest++;
   rosterProject=project;
-  page=project?'workspaces':target;q='';filter='';priority='';assignment='';ordering='newest';visibleRows=50;
+  page=project?'workspaces':target;q='';filter='';priority='';workAreaFilter='';assignment='';ordering='newest';visibleRows=50;
   if(page!=='users'){
     storageRequest++;storageUsage=null;storageState='loading';
   }
@@ -1820,7 +1835,20 @@ function syncStatusFields(form) {
   form.elements.comment.required = fixing;
   syncStatusSubmit(form);
 }
-root.addEventListener('change',e=>{if(e.target.id==='range'){range=Number(e.target.value);updateActivityPanel();}if(['status-filter','priority-filter','assignment-filter','issue-order'].includes(e.target.id)){visibleRows=50;if(e.target.id==='status-filter')filter=e.target.value;else if(e.target.id==='priority-filter')priority=e.target.value;else if(e.target.id==='assignment-filter')assignment=e.target.value;else ordering=e.target.value;updateResults();}});
+root.addEventListener('change',e=>{
+  const {id,value}=e.target;
+  switch(id){
+    case 'range': range=Number(value);updateActivityPanel();return;
+    case 'status-filter': filter=value;break;
+    case 'priority-filter': priority=value;break;
+    case 'work-area-filter': workAreaFilter=value;break;
+    case 'assignment-filter': assignment=value;break;
+    case 'issue-order': ordering=value;break;
+    default: return;
+  }
+  visibleRows=50;
+  updateResults();
+});
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 const request=navigationRequest;
 try{
