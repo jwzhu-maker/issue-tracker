@@ -90,7 +90,7 @@ const deferred=()=>{
 test('the workspace opens on the first issue page without waiting for older issues or the activity chart',async t=>{
   const older=deferred(),activity=deferred();
   const latest={...ticket,id:3,title:'Latest issue',created:3};
-  const previous={...ticket,id:2,title:'Older issue',created:2};
+  const previous={...ticket,id:2,title:'Older issue',area:'Archive & storage',created:2};
   const {action,find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='issues')return url.searchParams.has('before')?older.promise:{items:[latest],nextBefore:3};
     if(route==='activity')return activity.promise;
@@ -108,6 +108,7 @@ test('the workspace opens on the first issue page without waiting for older issu
   older.resolve({items:[previous],nextBefore:null});await settle();
   assert.equal(find('#query'),query);
   assert.equal(query.value,'Older');
+  assert.deepEqual([...find('#work-area-filter').options].map(o=>o.value),['','Archive & storage','UI']);
   assert.match(find('#results').textContent,/Older issue/);
   assert.equal(find('[data-issue-total]').textContent,'2');
   await action('nav-overview');
@@ -244,20 +245,28 @@ test('an older Worker history refresh does not clear a new draft or turn a saved
   assert.equal(draft.value,'Do not erase this');
 });
 
-test('My reports combines reporter, search, priority and status filters, then resets them when navigating',async t=>{
-  const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2},
+test('My reports combines reporter, search, priority, work area and status filters, then resets them when navigating',async t=>{
+  const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2,area:'Office'},
     {...ticket,id:3,title:'Layout',area:'Billing',priority:'Low',status:'Fixed'}];
   const {action,find,window,change}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
   await action('nav-mine');
   assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
   assert.doesNotMatch(find('#results').textContent,/Other reporter/);
+  const area=find('#work-area-filter');
+  assert.deepEqual([...area.options].map(o=>o.value),['','Billing','UI']);
+  change(area,'Billing');
+  assert.deepEqual([...find('#results').querySelectorAll('.issue-link b')].map(el=>el.textContent),['Layout']);
   const query=find('#query');
   query.value='BILLING';query.dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.match(find('#results').textContent,/Layout/);assert.doesNotMatch(find('#results').textContent,/Save failed/);
   change(find('#priority-filter'),'High');assert.match(find('#results').textContent,/No issues found/);
   change(find('#priority-filter'),'Low');change(find('#status-filter'),'Fixed');
   assert.match(find('#results').textContent,/MOBILE-003/);
+  change(area,'UI');assert.match(find('#results').textContent,/Adjust the search or filters/);
+  change(area,'');assert.match(find('#results').textContent,/Layout/);
+  change(area,'Billing');
   await action('nav-issues');assert.equal(find('#query').value,'');
+  assert.equal(find('#work-area-filter').value,'');
   assert.equal(find('#results').querySelectorAll('tbody tr').length,3);
 });
 
