@@ -28,6 +28,7 @@ const enc = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const digest = async s => hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
+const reporterProofHash=(proof,versioned)=>digest(versioned?'reporter-invite-v2:'+proof:proof);
 async function attachmentDigest(file) {
   if (crypto.DigestStream) {
     const stream=new crypto.DigestStream('SHA-256');
@@ -379,7 +380,7 @@ async function handle(req,env) {
       ? (await sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id).all()).results : [];
     return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
-      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB},passwordPolicy:passwordPolicyFromSettings(settings)});
+      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB},reporterPasswordSetup:true,passwordPolicy:passwordPolicyFromSettings(settings)});
   }
   if(p==='/api/logout'&&method==='POST') {
     if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
@@ -480,13 +481,16 @@ async function handle(req,env) {
     await limit('reporter-verification:'+ip,60,600000);
     if(requestedRecord?.delete_at)fail(403,'This project is archived.');
     const {invitation,password}=await readJSON(req);
-    const match=typeof invitation==='string' && /^(\d{1,16})\.([0-9a-f]{64})$/.exec(invitation);
+    const match=typeof invitation==='string' && /^(?:v2\.)?(\d{1,16})\.([0-9a-f]{64})$/.exec(invitation);
     const invalid='This verification link is invalid or expired. Ask your administrator for a new invitation.';
     if(!match) fail(400,invalid);
     const target=`id=? AND workspace=? AND pending=? AND blocked=0 AND verification_hash=? AND created>unixepoch('subsec')*1000-${DAY}`;
-    const args=[match[1],selected,awaitingEmail,await digest(match[2])];
+    const args=[match[1],selected,awaitingEmail,await reporterProofHash(match[2],invitation.startsWith('v2.'))];
     const invited=await sql('SELECT password,salt FROM users WHERE '+target,...args).first();
     if(!invited)fail(400,invalid);
+    // Stale pages must never redeem a link without installing a recipient-chosen password.
+    if(p==='/api/reporter-verification' && password===undefined)
+      fail(409,'Reload this invitation page to choose your password. Your link has not been used.');
     const chosen=enforcePasswordPolicy(passwordInput(password,'new password'),await passwordPolicyFor(selected));
     // Old invitation emails included an initial password. Retire it on redemption too.
     if(invited.password && await passwordHash(chosen,invited.salt)===invited.password)fail(400,'Choose a different password.');
@@ -1091,10 +1095,11 @@ async function handle(req,env) {
       if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
       const email=field(b.email,'email',254);
       if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
-      const proof=random(), proofHash=await digest(proof);
+      const proof=random(), proofHash=await reporterProofHash(proof,true);
       const link=new URL('/projects/'+memberCode+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
       const reporter=await createUser(b,'reporter',memberWorkspace,awaitingEmail,proofHash,true);
-      link.hash='verify-reporter='+reporter.id+'.'+proof;
+      // The previous Worker rejects this versioned token without changing the account.
+      link.hash='verify-reporter=v2.'+reporter.id+'.'+proof;
       const delivered=await sendTrackerEmail(env,{to:[reporter.email],subject:'Verify your reporter email',
         text:`Your administrator invited you to the “${memberCode}” project. Open this single-use link within 24 hours to choose your password and verify your email:
 ${link.href}

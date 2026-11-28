@@ -13,6 +13,7 @@ import { build } from 'esbuild';
 import { api } from '../server/api.mjs';
 
 const setupKey = randomBytes(32).toString('hex');
+const proxyKey = randomBytes(32).toString('hex');
 const encryptionKey=randomBytes(32).toString('hex');
 const password = randomBytes(24).toString('hex');
 const coverageDir=process.env.TRACKER_COVERAGE_DIR;
@@ -97,7 +98,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     outbox.push(mail);
     return Response.json({id:'fixture'});
   },
-  bindings: {ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
+  bindings: {TRUSTED_PROXY_SECRET:proxyKey,ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
 const call = (path,options) => runtime.dispatchFetch('http://localhost/api/'+path,options);
 // Independent scenarios model different clients. Rate-limit tests set their own explicit addresses.
@@ -128,7 +129,9 @@ function reporterInvitation(email,workspace='issue-tracker',chosenPassword=passw
   assert.ok(!mail.text.includes(chosenPassword));
   const link=new URL(mail.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.pathname,'/projects/'+workspace+'/login');
-  return {invitation:new URLSearchParams(link.hash.slice(1)).get('verify-reporter'),password:chosenPassword};
+  const invitation=new URLSearchParams(link.hash.slice(1)).get('verify-reporter');
+  assert.match(invitation,/^v2\.\d+\.[a-f0-9]{64}$/);
+  return {invitation,password:chosenPassword};
 }
 async function verifyProjectHealth(db,project,actor,reader,otherProject,activeMember){
   const route='v2/project-health', read=(suffix='')=>json('GET',route+suffix,undefined,reader);
@@ -795,13 +798,26 @@ try {
   await json('PATCH','users/'+created.id,{blocked:true},admin);
   await json('POST','reporter-verification',invite,null,400);
   await json('PATCH','users/'+created.id,{blocked:false},admin);
-  await json('POST','reporter-verification',{invitation:invite.invitation},null,400);
+  assert.match((await json('POST','reporter-verification',{invitation:invite.invitation},null,409)).error,/Reload this invitation page/);
   await json('POST','reporter-verification/set-password',invite);
   const verified=(await json('GET','users',undefined,admin)).find(user=>user.id===created.id);
   assert.equal(verified.awaitingVerification,false);
   assert.deepEqual(verified.assignment_roles,[]);
   await json('POST','reporter-verification',invite,null,400);
   assert.ok((await invitedReporterLogin({...credentials,api:true},'uat',200)).access_token);
+  // Positive sign-ins through one trusted proxy still use separate visitor buckets.
+  const proxyAddress='198.51.100.6', visitors=['203.0.113.31','203.0.113.32'];
+  for(const address of visitors){
+    const signedIn=await call('v2/login',{method:'POST',headers:{'Content-Type':'application/json',
+      'cf-connecting-ip':proxyAddress,'x-client-ip':address,'x-proxy-secret':proxyKey},
+      body:JSON.stringify({...credentials,api:true})});
+    assert.equal(signedIn.status,200);
+    assert.ok((await signedIn.json()).access_token);
+  }
+  const signInBucket=address=>createHash('sha256').update('auth-ip:'+address).digest('hex');
+  for(const address of visitors) assert.equal(await db.prepare('SELECT total FROM attempts WHERE bucket=?')
+    .bind(signInBucket(address)).first('total'),1);
+  assert.equal(await db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(signInBucket(proxyAddress)).first(),null);
   const failed={name:'Mail failure',email:'fail@example.invalid',password};
   await json('POST','users',failed,admin,503);
   assert.equal(await db.prepare('SELECT id FROM users WHERE email=?').bind(failed.email).first(),null);
@@ -815,9 +831,12 @@ try {
   await json('POST','reporter-verification',stale,null,400);
   // Outstanding invitations from an older deployment have a password that was emailed.
   const oldCredential=await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(created.id).first();
-  await db.prepare('UPDATE users SET password=?,salt=? WHERE id=?').bind(oldCredential.password,oldCredential.salt,newInvitation.id).run();
   const legacyInvitation=reporterInvitation(old.email);
-  await json('POST','reporter-verification',legacyInvitation,null,400);
+  legacyInvitation.invitation=legacyInvitation.invitation.slice(3);
+  const legacyProofHash=createHash('sha256').update(legacyInvitation.invitation.split('.')[1]).digest('hex');
+  await db.prepare('UPDATE users SET password=?,salt=?,verification_hash=? WHERE id=?')
+    .bind(oldCredential.password,oldCredential.salt,legacyProofHash,newInvitation.id).run();
+  await json('POST','reporter-verification',{invitation:legacyInvitation.invitation},null,409);
   await json('POST','reporter-verification',{...legacyInvitation,password:'new-'+password});
   await invitedReporterLogin({identity:old.email,password},'uat',401);
   await invitedReporterLogin({identity:old.email,password:'new-'+password},'uat',200);

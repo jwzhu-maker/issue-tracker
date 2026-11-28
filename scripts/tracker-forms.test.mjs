@@ -1427,7 +1427,7 @@ test('a project administrator can set the deadline, password policy and email ve
 test('adding a reporter with email verification asks only for their name and address',async t=>{
   const admin={...tester,role:'admin'};
   const {find,action,submit,calls}=await app(t,'/projects/mobile',admin,(route,method)=>{
-    if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},requireReporterVerification:true};
+    if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},requireReporterVerification:true,reporterPasswordSetup:true};
     if(route==='users' && method==='POST')return {pending:true};
   });
   await action('nav-users');await action('add-member');
@@ -1435,6 +1435,17 @@ test('adding a reporter with email verification asks only for their name and add
   find('[name=name]').value='Reporter';find('[name=email]').value='invited@example.invalid';
   await submit();
   assert.deepEqual(JSON.parse(calls.find(c=>c.route==='users'&&c.method==='POST').body),{name:'Reporter',email:'invited@example.invalid'});
+});
+
+test('reporter creation waits when the active backend cannot send a password setup invitation',async t=>{
+  const admin={...tester,role:'admin'};
+  const {find,action,calls}=await app(t,'/projects/mobile',admin,route=>{
+    if(route==='session')return {user:admin,workspace:{name:'Mobile',code:'mobile'},requireReporterVerification:true};
+  });
+  await action('nav-users');await action('add-member');
+  assert.equal(find('[data-form=add-member]'),null);
+  assert.match(find('.toast').textContent,/invitations are temporarily unavailable/);
+  assert.ok(!calls.some(call=>call.route==='users' && call.method==='POST'));
 });
 
 test('a privileged sign-in presents the second factor only after verifying the password',async t=>{
@@ -1474,7 +1485,7 @@ test('an administrator enrolls an authenticator and sees the one-time recovery c
 
 test('a reporter confirms their email before the sign-in form appears',async t=>{
   const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-reporter=8.proof',null,
-    route=>route==='reporter-verification/set-password'?{ok:true}:undefined);
+    route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true}:route==='reporter-verification/set-password'?{ok:true}:undefined);
   assert.equal(find('dialog form').dataset.form,'verify-reporter');
   assert.ok(calls.every(call=>call.method==='GET'));
   find('[name=password]').value='recipient-chosen';
@@ -1485,6 +1496,25 @@ test('a reporter confirms their email before the sign-in form appears',async t=>
   assert.equal(window.location.hash,'');
   assert.equal(find('dialog form').dataset.form,'login');
   assert.match(find('.form-intro').textContent,/Email verified/);
+});
+
+test('new frontend handles outstanding legacy links when the previous backend is still live',async t=>{
+  const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-reporter=8.proof',null,
+    route=>route==='reporter-verification'?{ok:true}:undefined);
+  assert.equal(find('dialog [name=password]'),null);
+  await submit();
+  const verify=calls.find(call=>call.route==='reporter-verification');
+  assert.deepEqual(JSON.parse(verify.body),{invitation:'8.proof'});
+  assert.equal(window.location.hash,'');
+  assert.match(find('.form-intro').textContent,/password you received/);
+});
+
+test('new invite waits for a compatible backend without clearing its link or posting credentials',async t=>{
+  const {find,calls,window}=await app(t,'/projects/mobile/login#verify-reporter=v2.8.proof',null);
+  assert.match(find('dialog').textContent,/temporarily unavailable/);
+  assert.equal(find('dialog form'),null);
+  assert.equal(window.location.hash,'#verify-reporter=v2.8.proof');
+  assert.ok(calls.every(call=>call.method==='GET'));
 });
 
 test('admins can switch project templates and save a custom work area for the issue picker',async t=>{
