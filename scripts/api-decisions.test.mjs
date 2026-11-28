@@ -58,7 +58,7 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
 test('anonymous sessions return public workspace metadata and password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
   const {request,calls}=handler({rows:()=>[{accessStatus:403}],read:(query,[code])=>code==='mobile' && query.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',name:'Mobile QA'}:undefined});
   assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
-    user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},
+    user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},reporterPasswordSetup:true,
     passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},
   });
   assert.equal((await request('session?workspace=bad%20code')).status,400);

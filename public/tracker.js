@@ -32,7 +32,7 @@ function setWorkspaceCode(code){
   if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
   history.replaceState(state,'',url);
 }
-let workspaceMissing = false, workspaceDeleteAt=null, requireReporterVerification;
+let workspaceMissing = false, workspaceDeleteAt=null, requireReporterVerification, reporterPasswordSetup=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
@@ -511,6 +511,7 @@ async function refresh(includeFixSummary=false){
   if(epoch!==accountEpoch)return;
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
   requireReporterVerification=session.requireReporterVerification;
+  reporterPasswordSetup=session.reporterPasswordSetup===true;
   const code=session.workspace?.code??workspaceCode;
   if(session.user && (session.user.workspace || 'uat') !== code) throw Error('Workspace mismatch.');
   if(session.workspace?.isDefaultWorkspace)defaultWorkspaceCode=code;
@@ -1945,6 +1946,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
 }
 if(a==='add-member'){
   const verify=rosterProject?rosterProject.policy?.requireReporterVerification:requireReporterVerification;
+  if(verify && !reporterPasswordSetup){toast('Reporter invitations are temporarily unavailable. Reload and try again shortly.');return;}
   const credentials=verify?`<p class="help">Invited reporters receive a single-use link by email to choose their password.</p>`:
     inp('Initial password','password','password',newPasswordAttrs(rosterPolicy()))+`<p class="password-help">${passwordHelp(rosterPolicy())}</p>`;
   modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${credentials}${err}<button class="primary">Create account</button></form>`);
@@ -2083,10 +2085,15 @@ root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.fo
 const request=navigationRequest;
 try{
  if(mode==='verify-reporter'){
-   await send('reporter-verification/set-password',{invitation:new URLSearchParams(location.hash.slice(1)).get('verify-reporter'),password:b.password});
+   const invitation=new URLSearchParams(location.hash.slice(1)).get('verify-reporter');
+   if(reporterPasswordSetup) await send('reporter-verification/set-password',{invitation,password:b.password});
+   else {
+     if(invitation?.startsWith('v2.')) throw Error('Password setup is temporarily unavailable. Reload this link and try again shortly.');
+     await send('reporter-verification',{invitation});
+   }
    window.history.replaceState(null,'',location.pathname+location.search);
    auth();
-   document.querySelector('.form-intro').textContent=t('Email verified. Sign in with your new password.');
+   document.querySelector('.form-intro').textContent=t(reporterPasswordSetup?'Email verified. Sign in with your new password.':'Email verified. Sign in with the password you received.');
  }else if(mode==='sample-review' && publicSample()){
    const now=Date.now(), scenario=Number(b.scenario);
    demoAttempts=sampleAttempts(demoAttempts,now);
@@ -2432,7 +2439,12 @@ try{
   if(view){await restoreTrackerView(view);return;}
   const route=projectRoute?'/'+projectRoute[2]:location.pathname;const linked=new URLSearchParams(location.search).get('issue');
   if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-reporter')){
-    modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${inp('New password','password','password',newPasswordAttrs())}<p class="password-help">${passwordHelp(passwordPolicy)}</p>${err}<button class="primary">Verify email</button></form>`);
+    const invitation=new URLSearchParams(location.hash.slice(1)).get('verify-reporter');
+    if(!reporterPasswordSetup && invitation.startsWith('v2.')){
+      modal('Verify email',`<p>${esc(t('Password setup is temporarily unavailable. Reload this link and try again shortly.'))}</p>`);
+      return;
+    }
+    modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${reporterPasswordSetup?inp('New password','password','password',newPasswordAttrs())+`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${err}<button class="primary">Verify email</button></form>`);
   }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
