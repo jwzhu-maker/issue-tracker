@@ -162,6 +162,48 @@
       "when": 1795322953616,
       "tag": "0022_reporter_fix_digests",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1795622400023,
+      "tag": "0023_project_export_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1795622400024,
+      "tag": "0024_attachment_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1795622400025,
+      "tag": "0025_project_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1795622400026,
+      "tag": "0026_role_credential_revocation",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1795622400027,
+      "tag": "0027_issue_browser",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1795622400028,
+      "tag": "0028_admin_mfa",
+      "breakpoints": true
     }
   ]
 }

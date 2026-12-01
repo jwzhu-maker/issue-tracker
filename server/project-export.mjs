@@ -19,56 +19,143 @@ function* jsonEntry(path,value,now){
   if(data.length%512)yield padding.subarray(0,512-data.length%512);
 }
 
-async function* archive(env,project,now){
-  yield* jsonEntry('project.json',{name:project.name,code:project.code,created:project.created,
-    exportedAt:now,deleteAt:project.delete_at??null,formatVersion:1},now);
-  const scope='(SELECT code FROM workspaces WHERE code=?1 AND created=?2)';
-  // Default-workspace external feedback uses a blocked, synthetic author.
-  // Export that identity only when a ticket in this archive references it.
-  const memberScope=`(r.workspace=${scope} OR (?1='uat' AND r.workspace=':feedback' AND r.email=''
-    AND EXISTS (SELECT 1 FROM issues i WHERE i.workspace=${scope} AND i.reporter_id=r.id)))`;
-  const sources={
-    members:['users r','r.id,r.name,r.email,r.role,r.blocked,r.pending,r.assignment_roles,r.created',memberScope],
-    settings:['workspace_limits r','r.*','r.workspace='+scope],
-    workAreas:['workspace_work_areas r','r.*','r.workspace='+scope],
-    reviews:['project_reviews r','r.*','r.workspace='+scope],
-    issues:['issues r','r.*','r.workspace='+scope],
-    events:['events r JOIN issues i ON i.id=r.issue_id','r.*','i.workspace='+scope],
-    files:['files r JOIN issues i ON i.id=r.issue_id','r.*','i.workspace='+scope],
-  };
-  for(const [name,[from,columns,filter]] of Object.entries(sources)){
-    let cursor=0,page=0;
-    while(true){
-      const {results}=await env.DB.prepare(`SELECT r.rowid AS export_cursor,${columns} FROM ${from}
-        WHERE ${filter} AND r.rowid>?3 ORDER BY r.rowid LIMIT 50`).bind(project.workspace,project.created,cursor).all();
-      if(!results.length)break;
-      cursor=results.at(-1).export_cursor;
-      for(const row of results)delete row.export_cursor;
-      yield* jsonEntry(name+'/'+ ++page+'.json',results,now);
-      if(name==='files'){
-        for(const file of results){
-          const object=await env.BUCKET.get(file.id);
-          if(!object || object.size!==file.size)throw Error('Attachment unavailable during export');
-          yield header('attachments/'+encodeURIComponent(file.id),file.size,now);
-          yield* object.body;
-          if(file.size%512)yield padding.subarray(0,512-file.size%512);
-        }
-      }
-      if(results.length<50)break;
-    }
+// Copy only exportable fields. Never place credentials or invitation proofs in a snapshot.
+const projectScope='(SELECT workspace FROM project_export_runs WHERE id=?1)';
+const issueScope='i.workspace='+projectScope;
+const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}='uat' AND ${user}.workspace=':feedback' AND ${user}.email='' AND ${user}.blocked=3
+  AND EXISTS (SELECT 1 FROM issues i WHERE ${issueScope} AND i.reporter_id=${user}.id)))`;
+const sources=[
+  ['members','users r','id workspace name email role blocked pending assignment_roles locale created',memberScope('r')],
+  ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
+  ['workAreas','workspace_work_areas r','workspace project_type work_areas revision','r.workspace='+projectScope],
+  ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
+  ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time created updated version','r.workspace='+projectScope],
+  ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind',issueScope],
+  ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version',issueScope],
+  ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
+  ['fixDays','reporter_fix_days r JOIN users u ON u.id=r.reporter_id','reporter_id day fixed_count seen_count retry_at',memberScope('u')],
+  ['deadlineEmails','deadline_emails r JOIN users u ON u.id=r.user_id','user_id deadline days retry_at','u.workspace='+projectScope],
+  ['lifecycle','workspace_lifecycle r','id workspace activity_at check_at warned_at delete_at','r.workspace='+projectScope],
+];
+export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
+const leaseMs=15*60000;
+
+async function snapshot(db,project,id,now,credential){
+  const table=credential.table==='api_tokens'?'api_tokens':'sessions';
+  const statements=[
+    db.prepare('DELETE FROM project_export_runs WHERE workspace=? AND expires<=?').bind(project.workspace,now),
+    db.prepare(`INSERT INTO project_export_runs(id,workspace,expires)
+      SELECT ?,w.code,? FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+      WHERE w.code=? AND w.created=? AND l.id IS ? AND (l.delete_at IS NULL OR l.delete_at>unixepoch('subsec')*1000)
+        AND EXISTS (SELECT 1 FROM ${table} s JOIN users u ON u.id=s.user_id
+          WHERE s.token=? AND s.expires>unixepoch('subsec')*1000 AND u.id=? AND u.blocked=0 AND u.pending=0
+            ${credential.browserOnly?"AND s.kind='browser'":''}
+            AND ((u.workspace=w.code AND u.role IN ('admin','project-admin','sub-admin')) OR (u.workspace='uat' AND u.role='admin')))
+      ON CONFLICT(workspace) DO NOTHING`).bind(id,now+leaseMs,project.workspace,project.created,project.lifecycleId??null,credential.key,credential.userId),
+    db.prepare(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name,w.created,l.delete_at AS deleteAt
+      FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+      WHERE w.code=${projectScope}`).bind(id),
+  ];
+  for(const [section,from,fields,where] of sources){
+    const columns=fields.split(' ').map(name=>`'${name}',r.${name}`).join(',');
+    statements.push(db.prepare(`INSERT INTO project_export_rows(run_id,section,sequence,payload,object_key)
+      SELECT ?1,?2,r.rowid,json_object(${columns}),${section==='files'?'r.id':'NULL'}
+      FROM ${from} WHERE ${where}`).bind(id,section));
   }
-  yield padding;
+  // All tables, including the object IDs to retain, enter one D1 transaction.
+  const results=await db.batch(statements);
+  return results[2].results[0];
 }
 
-export function projectExport(env,project,now){
-  const entries=archive(env,project,now);
+async function* archive(env,id,metadata,now){
+  const db=env.DB;
+  let renewed=now;
+  async function keepAlive(){
+    const time=Date.now();
+    if(time-renewed<leaseMs/3)return;
+    const result=await db.prepare('UPDATE project_export_runs SET expires=? WHERE id=? AND expires>?')
+      .bind(time+leaseMs,id,time).run();
+    if(!result.meta.changes)throw Error('Export expired during download');
+    renewed=time;
+  }
+  async function* contents(){
+    yield* jsonEntry('project.json',{...metadata,exportedAt:now,formatVersion:2},now);
+    for(const [section] of sources){
+      let cursor=0,page=0;
+      while(true){
+        await keepAlive();
+        // Cap serialized bytes as well as row count, including for large historical review text.
+        // Always advance by at least one record; D1 already limits one row to 2 MiB.
+        const {results}=await db.prepare(`WITH candidates AS (
+          SELECT sequence,length(CAST(payload AS BLOB)) AS bytes FROM project_export_rows
+          WHERE run_id=?1 AND section=?2 AND sequence>?3 ORDER BY sequence LIMIT 50
+        ), budgets AS (
+          SELECT sequence,sum(bytes) OVER (ORDER BY sequence) AS bytes FROM candidates
+        ) SELECT sequence,payload FROM project_export_rows WHERE run_id=?1 AND section=?2
+          AND sequence IN (SELECT sequence FROM budgets WHERE bytes<=262144 OR sequence=(SELECT min(sequence) FROM candidates))
+          ORDER BY sequence`).bind(id,section,cursor).all();
+        if(!results.length)break;
+        cursor=results.at(-1).sequence;
+        const rows=results.map(r=>JSON.parse(r.payload));
+        yield* jsonEntry(section+'/'+ ++page+'.json',rows,now);
+        if(section==='files'){
+          for(const file of rows){
+            await keepAlive();
+            const object=await env.BUCKET.get(file.id);
+            if(!object || object.size!==file.size)throw Error('Attachment unavailable during export');
+            yield header('attachments/'+encodeURIComponent(file.id),file.size,now);
+            let size=0;
+            for await(const bytes of object.body){
+              await keepAlive();
+              size+=bytes.byteLength;
+              yield bytes;
+            }
+            if(size!==file.size)throw Error('Incomplete attachment during export');
+            if(size%512)yield padding.subarray(0,512-size%512);
+          }
+        }
+      }
+    }
+  }
+  // The final record binds the length and digest of all preceding TAR entries
+  // against accidental corruption/truncation. Both are checked by the restore utility.
+  const hash=new crypto.DigestStream('SHA-256'), writer=hash.getWriter();
+  let length=0;
+  try{
+    for await(const bytes of contents()){
+      await writer.write(bytes);
+      length+=bytes.byteLength;
+      yield bytes;
+    }
+    await keepAlive();
+    await writer.close();
+    const sha256=Array.from(new Uint8Array(await hash.digest),n=>n.toString(16).padStart(2,'0')).join('');
+    yield* jsonEntry('integrity.json',{length,sha256},now);
+    yield padding;
+  }finally{
+    writer.releaseLock();
+  }
+}
+
+export async function projectExport(env,project,now,credential){
+  const id=crypto.randomUUID();
+  const metadata=await snapshot(env.DB,project,id,now,credential);
+  if(!metadata)return Response.json({error:'An export is already running or project access changed. Refresh and retry.'},
+    {status:409,headers:{'Cache-Control':'no-store','Retry-After':'5'}});
+  const entries=archive(env,id,metadata,now);
+  async function release(){
+    try{await env.DB.prepare('DELETE FROM project_export_runs WHERE id=?').bind(id).run();}
+    catch{console.error('Project export snapshot will expire');}
+  }
   const stream=new ReadableStream({
     async pull(controller){
-      const {done,value}=await entries.next();
-      if(done)controller.close();else controller.enqueue(value);
+      try{
+        const {done,value}=await entries.next();
+        if(done){await release();controller.close();}else controller.enqueue(value);
+      }catch(error){await release();controller.error(error);}
     },
-    async cancel(){await entries.return();}
+    async cancel(){try{await entries.return();}finally{await release();}}
   });
   return new Response(stream,{headers:{'Content-Type':'application/x-tar','Cache-Control':'private, no-store',
-    'Content-Disposition':'attachment; filename="'+project.code+'-project.tar"','X-Content-Type-Options':'nosniff'}});
+    'Content-Disposition':'attachment; filename="'+metadata.code+'-project.tar"','X-Content-Type-Options':'nosniff'}});
 }

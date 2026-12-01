@@ -58,7 +58,7 @@ test('writes accept same-origin and the configured frontend, and reject unrelate
 test('anonymous sessions return public workspace metadata and password policy; bearer scope mismatch and invalid codes stop requests early',async()=>{
   const {request,calls}=handler({rows:()=>[{accessStatus:403}],read:(query,[code])=>code==='mobile' && query.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',name:'Mobile QA'}:undefined});
   assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
-    user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},
+    user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},reporterPasswordSetup:true,
     passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},
   });
   assert.equal((await request('session?workspace=bad%20code')).status,400);
@@ -103,6 +103,26 @@ test('draft analysis checks access and input before calling the provider, and va
   reply={area:'Database',priority:'Urgent'};
   assert.equal((await request(route,{method:'POST',body})).status,503);
   assert.equal(provider.mock.callCount(),3);
+});
+
+test('draft analysis has daily project and site budgets and sends only the opening of a long description',async t=>{
+  const exhausted=new Set();
+  const {request}=handler({env:{OPENAI_API_KEY:'fixture'},read:(query,args)=>query.startsWith('INSERT INTO attempts')
+    ?{total:exhausted.has(args[0])?1e6:1,expires:Date.now()+86400000}:undefined});
+  const sent=[];
+  const provider=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+    sent.push(JSON.parse(JSON.parse(options.body).messages.at(-1).content));
+    return Response.json({choices:[{message:{content:JSON.stringify({area:'General',priority:'Low'})}}]});
+  });
+  const route='issues/analyze?workspace=mobile', body={title:'Long log',description:'界'.repeat(12000)};
+  assert.equal((await request(route,{method:'POST',body})).status,200);
+  assert.equal(sent[0].description,'界'.repeat(4000));
+  for(const [bucket,message] of [['ai-project:mobile',/This project has used today’s AI allowance/],['ai-site',/today’s limit for this site/]]){
+    exhausted.clear();exhausted.add(digest(bucket));
+    const refused=await request(route,{method:'POST',body});
+    assert.equal(refused.status,429);assert.match((await refused.json()).error,message);
+  }
+  assert.equal(provider.mock.callCount(),1);
 });
 
 test('login throttle stops the request before authenticating or issuing a session',async()=>{
@@ -247,13 +267,14 @@ test('project-admin policy updates cannot overwrite owner-managed limits on conf
   const current={storageMiB:100,videoMiB:21,passwordMinLength:10,passwordRequireUpper:0,
     passwordRequireLower:0,passwordRequireNumber:0,passwordRequireSymbol:0};
   const {request,calls}=handler({read:query=>query.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',name:'Mobile'}
-    :query.includes('FROM workspace_limits WHERE workspace=?')?current:undefined});
+    :query.includes('FROM workspace_limits WHERE workspace=?')?current:undefined,
+    batch:commands=>commands.map(c=>({meta:{changes:1},results:c.query.startsWith('SELECT name,coalesce')?[{name:'Mobile',code:'mobile'}]:[current]}))});
   const body={minLength:12,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:false};
   assert.equal((await request('workspaces/mobile/settings',{method:'PATCH',body})).status,200);
-  const write=calls.find(call=>call.kind==='batch').commands[0];
+  const write=calls.find(call=>call.kind==='batch').commands[1];
   assert.match(write.query,/DO UPDATE SET password_min_length=excluded\.password_min_length/);
   assert.doesNotMatch(write.query,/DO UPDATE SET storage_mib=excluded\.storage_mib/);
-  assert.deepEqual(write.args,['mobile',100,21,12,1,1,1,0]);
+  assert.deepEqual(write.args,['mobile',12,1,1,1,0]);
 });
 
 test('a password reset stops when the caller session is revoked before the guarded write',async()=>{
@@ -302,7 +323,7 @@ test('ordinary users cannot export statistics, manage users, or see storage tota
 test('invalid reporter details and duplicate names or emails are reported without revealing the conflicting record',async()=>{
   const {request}=handler({env:{RESEND_API_KEY:'fixture',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'},read:query=>{
     if(query.includes('FROM workspace_codes c'))return {workspace:'mobile',code:'mobile'};
-    if(query.includes('FROM workspace_limits'))return null;
+    if(query.startsWith('SELECT') && query.includes('FROM workspace_limits'))return {requireReporterVerification:0};
     throw Error('UNIQUE constraint failed: users.email');
   }});
   const valid={name:'Reporter',email:'reporter@example.invalid',password};
@@ -479,7 +500,9 @@ test('the connecting address limits sign-in unless a proxy proves it may name th
   const env={TRUSTED_PROXY_SECRET:'proxy-secret'};
   assert.equal(await ipBucket(named,{}),digest('auth-ip:198.51.100.1'));
   assert.equal(await ipBucket(named,env),digest('auth-ip:203.0.113.5'));
-  assert.equal(await ipBucket({...named,'x-client-ip':'2001:DB8::1'},env),digest('auth-ip:2001:db8::1'));
+  // A forwarded IPv6 address counts as its /64 network, like a connecting one.
+  assert.equal(await ipBucket({...named,'x-client-ip':'2001:DB8::1'},env),digest('auth-ip:2001:db8:0:0::/64'));
+  assert.equal(await ipBucket({...named,'x-client-ip':'2001:db8::ffff:1'},env),digest('auth-ip:2001:db8:0:0::/64'));
   for(const headers of [{...named,'x-proxy-secret':'guess'},{...connecting,'x-client-ip':'203.0.113.5'},
     {...named,'x-proxy-secret':undefined},{...named,'x-client-ip':'not an address'}]){
     for(const key of Object.keys(headers)) if(headers[key]===undefined) delete headers[key];

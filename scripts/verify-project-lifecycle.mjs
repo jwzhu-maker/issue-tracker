@@ -17,8 +17,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const lead={email:'lifecycle-admin@example.invalid',name:'Lifecycle admin',password};
   const member={email:'lifecycle-member@example.invalid',name:'Lifecycle member',password};
   await json('POST','workspaces',{code:project,name:'Retention test',admin:lead},owner,201);
-  await json('POST',path+'/admins',{email:'second-admin@example.invalid',name:'Second',password},owner,201);
-  await json('PATCH',path+'/settings',{minLength:8,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false,
+  const second={email:'second-admin@example.invalid',name:'Second',password};
+  await json('POST',path+'/admins',second,owner,201);
+  await json('PATCH',path+'/settings',{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false,
     storageMiB:null,videoMiB:20,requireReporterVerification:false},owner);
   await json('POST',path+'/members',member,owner,201);
   const login=async(account,status=200)=>{
@@ -28,6 +29,18 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
     assert.equal(response.status,status,body.error);
     return body.access_token;
   };
+  async function browserLogin(pw){
+    const response=await call('login?workspace='+project,{method:'POST',headers:{'cf-connecting-ip':'192.0.2.191'},
+      body:JSON.stringify({identity:second.email,password:pw,admin:true})});
+    assert.equal(response.status,200);
+    return response.headers.get('set-cookie').split(';')[0];
+  }
+  const browserRequest=(cookie,method,route,body)=>call(route+'?workspace='+project,{method,
+    headers:{cookie,'sec-fetch-site':'same-origin'},body:body&&JSON.stringify(body)});
+  const secondCookie=await browserLogin(password);
+  const tokenResponse=await browserRequest(secondCookie,'POST','tokens',{name:'Archived export',validity_days:1});
+  assert.equal(tokenResponse.status,201);
+  const exportToken=await tokenResponse.json();
   const admin=await login(lead), reporter=await login(member);
   const mode=(status,actor,expected=200)=>json('PATCH',path+'/lifecycle',{status},actor,expected);
   const row=()=>db.prepare('SELECT * FROM workspace_lifecycle WHERE workspace=?').bind(project).first();
@@ -36,7 +49,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await mode('Archive',reporter,403);
   await json('PATCH','workspaces/web/lifecycle',{status:'Archive'},admin,403);
   await json('PATCH','workspaces/uat/lifecycle',{status:'Archive'},owner,403);
-  const issue=await json('POST','issues',{title:'Backup ticket',description:'Visible in the export'},reporter,201);
+  const description='多语言'.repeat(4000);
+  const issue=await json('POST','issues',{title:'Backup ticket',description},reporter,201);
+  assert.equal((await json('GET','issues/'+issue.id,undefined,reporter)).description,description);
   const file=crypto.randomUUID(), bytes='attachment bytes';
   await bucket.put(file,bytes);
   await db.prepare("INSERT INTO files(id,issue_id,name,type,size) SELECT ?,id,'notes.txt','text/plain',? FROM issues WHERE workspace=? AND number=?")
@@ -51,21 +66,62 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
     .bind(now-100*day,now,project).run();
   const notices=()=>outbox.filter(m=>m.subject==='Your project will be archived in two weeks');
   await dueNotice();await tick(now);await tick(now);
-  assert.equal(notices().length,1);
-  assert.deepEqual(notices()[0].to,[lead.email,'second-admin@example.invalid']);
+  assert.deepEqual(notices().map(mail=>mail.to),[[lead.email],[second.email]]);
+  assert.ok(notices().every(mail=>!mail.cc && !mail.bcc));
   assert.equal((await row()).check_at,now+14*day);
   assert.equal((await row()).delete_at,null);
   await login(member);
   assert.equal((await row()).warned_at,null);
   assert.ok((await row()).check_at>now+60*day);
 
+  for(const route of ['issues','issues/'+issue.id,'assignees']){
+    await dueNotice();
+    await json('GET','issues?workspace=uat',undefined,exportToken.access_token,403);
+    await json('GET','session?workspace='+project);
+    assert.equal((await row()).activity_at,now-100*day);
+    await json('GET',route,undefined,exportToken.access_token);
+    const touched=await row();
+    assert.ok(touched.activity_at>=now);assert.ok(touched.check_at>now+60*day);
+    await json('GET',route,undefined,exportToken.access_token);
+    assert.equal((await row()).activity_at,touched.activity_at);
+  }
+  // An address the provider refuses must neither hold back archiving nor repeat the notice
+  // to the other administrators. If every address is refused, the site owner is told instead.
+  const ownerEmail=await db.prepare("SELECT email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 ORDER BY id LIMIT 1").first('email');
+  const readdress=(from,to)=>db.prepare('UPDATE users SET email=? WHERE workspace=? AND email=?').bind(to,project,from).run();
+  let noticesBefore=notices().length;
+  await readdress(second.email,'rejected-second@example.invalid');
+  await dueNotice();await tick(now);await tick(now);
+  assert.deepEqual(notices().slice(noticesBefore).map(mail=>mail.to),[[lead.email]]);
+  assert.equal((await row()).check_at,now+14*day);
+  noticesBefore=notices().length;
+  await readdress(lead.email,'rejected-lead@example.invalid');
+  await dueNotice();await tick(now);await tick(now);
+  assert.deepEqual(notices().slice(noticesBefore).map(mail=>mail.to),[[ownerEmail]]);
+  assert.equal((await row()).check_at,now+14*day);
+  await readdress('rejected-lead@example.invalid',lead.email);await readdress('rejected-second@example.invalid',second.email);
+  // A disabled or inactive administrator must not receive an archive notice.
+  await db.prepare("UPDATE users SET blocked=CASE WHEN email=? THEN 1 ELSE 2 END WHERE workspace=? AND role='admin'").bind(lead.email,project).run();
+  noticesBefore=notices().length;
   await dueNotice();await tick(now);
+  assert.deepEqual(notices().slice(noticesBefore).map(mail=>mail.to),[[ownerEmail]]);
+  await db.prepare("UPDATE users SET blocked=0 WHERE workspace=? AND role='admin'").bind(project).run();
   await tick(now+14*day-1);assert.equal((await row()).delete_at,null);
   await tick(now+14*day);
   assert.equal((await row()).delete_at,threeMonthsAfter(now+14*day));
   await login(member,403);
   assert.equal((await call('issues',{headers:{Authorization:'Bearer '+reporter}})).status,401);
   const archivedAdmin=await login(lead);
+  assert.equal((await browserRequest(secondCookie,'POST','tokens',{name:'New archived token',validity_days:1})).status,403);
+  assert.equal((await browserRequest(secondCookie,'DELETE','tokens/'+exportToken.id)).status,200);
+  await json('GET','issues',undefined,exportToken.access_token,401);
+  const newPassword='rotated-'+password;
+  assert.equal((await browserRequest(secondCookie,'POST','account/password',{currentPassword:password,password:newPassword})).status,200);
+  assert.equal((await browserRequest(secondCookie,'GET','issues')).status,401);
+  const reauthenticated=await browserLogin(newPassword);
+  assert.equal((await browserRequest(reauthenticated,'POST','account/logout-all',{})).status,200);
+  assert.equal((await browserRequest(reauthenticated,'GET','issues')).status,401);
+  assert.equal((await json('GET','session',undefined,archivedAdmin)).user.email,lead.email);
   assert.equal((await row()).delete_at,threeMonthsAfter(now+14*day));
   assert.equal((await json('GET','issues/'+issue.id,undefined,archivedAdmin)).title,'Backup ticket');
   const exportResponse=await exported(archivedAdmin);
@@ -90,8 +146,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await json('GET','issues/'+issue.id,undefined,archivedAdmin,401);
   await mode('Active',admin,401);
   // An R2 outage cannot discard the only copy of the object key.
-  await maintainProjects({DB:db,BUCKET:{delete:async()=>{throw Error('simulated R2 outage');}}},now);
-  assert.ok(await db.prepare('SELECT id FROM files WHERE id=?').bind(file).first());
+  await maintainProjects({DB:db,BUCKET:{list:options=>bucket.list(options),delete:async()=>{throw Error('simulated R2 outage');}}},now);
+  assert.ok(await db.prepare('SELECT id FROM pending_uploads WHERE id=? AND expires=0').bind(file).first());
+  assert.ok(await bucket.head(file));
   await tick(now+3600000);await tick(now+3600000);
   assert.equal(await row(),null);
   assert.equal(await bucket.head(file),null);
