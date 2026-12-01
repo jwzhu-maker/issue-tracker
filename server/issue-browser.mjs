@@ -48,24 +48,23 @@ export async function dashboardIssues(db,sql,user,today,now){
     reported:reported.results,due:issuePage(due.results,dueOrder)};
 }
 
-// SQLite lower() handles ASCII. Fold the non-ASCII uppercase characters needed by
-// this search too, keeping all user-supplied text in bound values. instr() treats
-// brackets, percent signs and other pattern characters literally.
-function substringMatch(fields,query,bind){
+// SQLite lower() handles ASCII. Each non-ASCII uppercase letter that matters to this
+// search is folded with one replace() pass over the row text. Their code points are
+// integers written through char(), so the statement needs no extra bound values; the
+// search itself stays bound, and instr() treats pattern characters literally. Capping
+// the distinct folded letters bounds the work one search asks of the shared database.
+// (D1 limits GLOB and LIKE patterns to 50 bytes, too short for a search phrase.)
+const maxFoldedLetters=24;
+const codePoints=text=>'char('+Array.from(text,ch=>ch.codePointAt(0)).join(',')+')';
+function substringMatch(fields,query,bind,fail){
   let separator=0xe000;
   while(query.includes(String.fromCharCode(separator)))separator++;
   const delimiter=bind(String.fromCharCode(separator));
   let text='lower('+fields.map(f=>"COALESCE("+f+",'')").join('||'+delimiter+'||')+')';
-  const variants=new Set([...query].flatMap(ch=>[ch,ch.toUpperCase()]));
-  const pairs=[...variants].filter(ch=>[...ch].length===1&&ch.codePointAt(0)>127&&ch!==ch.toLowerCase()).map(ch=>[ch,ch.toLowerCase()]);
-  if(pairs.length<=6){
-    for(const [upper,lower] of pairs)text='replace('+text+','+bind(upper)+','+bind(lower)+')';
-  }else{
-    const source=bind(JSON.stringify(pairs));
-    text='(WITH RECURSIVE fold(value,step) AS (SELECT '+text+',0 UNION ALL '+
-      "SELECT replace(value,json_extract("+source+",'$['||step||'][0]'),json_extract("+source+",'$['||step||'][1]')),step+1 "+
-      'FROM fold WHERE step<json_array_length('+source+')) SELECT value FROM fold WHERE step=json_array_length('+source+'))';
-  }
+  const letters=[...new Set([...query].flatMap(ch=>[ch,ch.toUpperCase()]))]
+    .filter(ch=>[...ch].length===1&&ch.codePointAt(0)>127&&ch!==ch.toLowerCase());
+  if(letters.length>maxFoldedLetters)fail(400,'Search for a shorter phrase.');
+  for(const upper of letters)text='replace('+text+','+codePoints(upper)+','+codePoints(upper.toLowerCase())+')';
   return 'instr('+text+','+bind(query.toLowerCase())+')>0';
 }
 
@@ -108,7 +107,7 @@ export async function searchIssuePage(db,sql,user,params,fail){
   if(query){
     if(query.length>512)fail(400,'Search text is too long.');
     const issueCode="printf('%s-%03d',(SELECT UPPER(COALESCE(current_code,code)) FROM workspaces WHERE code="+scope+"),"+publicNumber+")";
-    const matches=[substringMatch(['i.title','i.description',issueCode,'i.area','u.name','a.name'],query,bind)];
+    const matches=[substringMatch(['i.title','i.description',issueCode,'i.area','u.name','a.name'],query,bind,fail)];
     const aliases=params.getAll('areaAlias');
     if(aliases.length>100)fail(400,'Too many work areas.');
     if(aliases.length)matches.push('i.area IN (SELECT value FROM json_each('+bind(JSON.stringify(aliases))+'))');

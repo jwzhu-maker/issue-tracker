@@ -91,6 +91,8 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       if(deadlineAttempts.length<=2)return new Response(null,{status:503});
     }
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
+    // The provider refuses an undeliverable recipient permanently.
+    if(mail.to[0].startsWith('rejected-')) return Response.json({name:'validation_error'},{status:422});
     if(mail.subject==='Your issue tracker workspace is ready'){
       confirmationAttempts.push(request.headers.get('Idempotency-Key'));
       if(confirmationAttempts.length===1) return new Response(null,{status:503});
@@ -1478,6 +1480,21 @@ try {
     assert.ok(!Object.hasOwn(matches.items[0],'description'));
   }
   await bulkRead('issue-search?workspace=uat',403);await bulkRead('issue-search?after=42',400);
+  // Searches fold non-ASCII case in either direction. Each distinct letter costs a pass over
+  // every candidate row, so one search may fold at most 24 of them.
+  await db.prepare("UPDATE issues SET title='Проверка платёжного шлюза в İzmir' WHERE workspace='bulk' AND number=38").run();
+  const alphabet='ЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
+  for(const [q,expected] of [['ПРОВЕРКА ПЛАТЁЖНОГО ШЛЮЗА',[38]],['пРоВеРкА',[38]],['İzmir',[38]],['*',[37]],['?',[37]],[']',[37]],
+    [alphabet.slice(0,24),[]]]){
+    assert.deepEqual((await bulkRead('issue-search?'+new URLSearchParams({q}))).items.map(i=>i.id),expected,q);
+  }
+  assert.equal((await bulkRead('issue-search?'+new URLSearchParams({q:alphabet.slice(0,25)}),400)).error,'Search for a shorter phrase.');
+  // Text searches have a per-account allowance; filters and paging do not.
+  const searchBucket=createHash('sha256').update('issue-search:'+bulk.user.id).digest('hex');
+  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
+  await bulkRead('issue-search?q=seeded',429);
+  assert.equal((await bulkRead('issue-search?status=Open')).items.length,50);
+  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(searchBucket).run();
   await db.prepare("UPDATE issues SET priority='High' WHERE workspace='bulk' AND number<=51").run();
   const ranked=await bulkRead('issue-search?order=priority');
   assert.deepEqual(ranked.items.map(i=>i.id),Array.from({length:50},(_,i)=>51-i));

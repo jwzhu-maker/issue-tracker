@@ -1,4 +1,4 @@
-import {factorClaim,manageMfa} from './admin-mfa.mjs';
+import {factorAttempt,factorClaim,manageMfa} from './admin-mfa.mjs';
 import {cancelPendingUploads,legacyAttachmentInventory,reclaimPendingUploads,uploadLeaseMs,uploadMetadata} from './attachment-recovery.mjs';
 import {deadlineNotice} from './project-deadlines.mjs';
 import {recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
@@ -318,7 +318,7 @@ async function handle(req,env) {
   if(user?.lifecycleId && !user.delete_at && user.activityAt<=now-DAY)await recordProjectActivity(db,user.lifecycleId,now);
   const admin=()=>{if(!isWorkspaceAdmin(user)) fail(403,'Administrator access required.');};
   const cookie='; Path=/; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
-  async function limit(scopeKey, maximum, duration, cost = 1) {
+  async function limit(scopeKey, maximum, duration, cost = 1, message) {
     const bucket = await digest(scopeKey);
     const hit = await sql(`INSERT INTO attempts(bucket,total,expires) VALUES(?,?,?)
       ON CONFLICT(bucket) DO UPDATE SET
@@ -326,7 +326,7 @@ async function handle(req,env) {
         expires=CASE WHEN attempts.expires<=? THEN excluded.expires ELSE attempts.expires END
       RETURNING total,expires`,bucket,cost,now+duration,now,maximum+1,now).first();
     if (hit.total > maximum) {
-      fail(429, duration===600000?'Too many attempts. Try again in ten minutes.':'Upload allowance reached. Try again later.',
+      fail(429, message ?? (duration===600000?'Too many attempts. Try again in ten minutes.':'Upload allowance reached. Try again later.'),
         {'Retry-After': String(Math.max(1,Math.ceil((hit.expires-now)/1000)))});
     }
     return {first:hit.total===cost,bucket};
@@ -407,14 +407,14 @@ async function handle(req,env) {
       if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) fail(401,'Check your credentials and workspace access.');
       if(u.pending===awaitingEmail) fail(403,'Open the verification email before signing in.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
-      let claim=null,mfaLimit=null;
+      let claim=null,factorBuckets=[null,null];
       if(isWorkspaceAdmin(u) && u.mfaSecret!=null){
         if(!b.factor)return json({error:'Enter an authenticator or recovery code.',secondFactorRequired:true},401);
-        mfaLimit=await limit('mfa-login:'+u.id,10,600000);
+        factorBuckets=await factorAttempt(limit,u.id);
         claim=await factorClaim({env,fail,sql,digest},u.id,u.mfaSecret,b.factor);
       }
       const signedIn=await session(u,b.api===true,claim);
-      await sql('DELETE FROM attempts WHERE bucket IN (?,?,?)',clientLimit.bucket,accountLimit.bucket,mfaLimit?.bucket??null).run();
+      await sql('DELETE FROM attempts WHERE bucket IN (?,?,?,?)',clientLimit.bucket,accountLimit.bucket,...factorBuckets).run();
       return signedIn;
     }
     const setupKeyIsValid = async () => Boolean(env.ADMIN_SETUP_HASH) && await digest(String(b.setupKey||'')) === String(env.ADMIN_SETUP_HASH).toLowerCase();
@@ -954,6 +954,8 @@ async function handle(req,env) {
   }
   if(method==='GET' && p==='/api/issue-areas')return json(await issueAreaPage(sql,user,url.searchParams));
   if(method==='GET' && p==='/api/issue-search'){
+    // Text searches scan every candidate row in the shared database. Filters and paging alone use indexes.
+    if(url.searchParams.get('q')?.trim())await limit('issue-search:'+user.id,300,600000,1,'Too many searches. Try again in a few minutes.');
     return json(await searchIssuePage(db,sql,user,url.searchParams,fail));
   }
   if(p==='/api/project-health' && method==='GET'){

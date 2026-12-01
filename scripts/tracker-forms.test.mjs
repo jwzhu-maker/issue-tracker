@@ -1475,11 +1475,16 @@ test('an administrator enrolls an authenticator and sees the one-time recovery c
     if(route==='account/mfa/confirm' && method==='POST')return {recoveryCodes:['RECOVERYTEST']};
   });
   await action('account-security');await action('account-mfa');
+  assert.match(find('dialog').textContent,/signs this account out everywhere, including here, and revokes its API access tokens/);
   find('[name=currentPassword]').value='local-password';await submit();
   assert.equal(find('input[readonly]').value,'ABCDEFG2');
-  find('[name=factor]').value='123456';await submit();
+  assert.match(find('dialog').textContent,/signs this account out everywhere/);
+  // Authenticator apps show grouped digits; the field accepts them as displayed.
+  const code=find('[name=factor]');code.value='123 456';
+  assert.equal(code.validity.valid,true);
+  await submit();
   const payload=JSON.parse(calls.find(c=>c.route==='account/mfa/confirm').body);
-  assert.deepEqual(payload,{proof:'pending-enrollment',factor:'123456'});
+  assert.deepEqual(payload,{proof:'pending-enrollment',factor:'123 456'});
   assert.equal(find('dialog pre').textContent,'RECOVERYTEST');
 });
 
@@ -2879,4 +2884,88 @@ test('mobile menu exposes its state, focuses navigation and returns focus on Esc
   document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   assert.equal(toggle.getAttribute('aria-expanded'),'false');
   assert.equal(document.activeElement,toggle);
+});
+
+const pagedSession={workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+
+test('saving an issue from a later page keeps the loaded pages and the reader in place',async t=>{
+  const admin={...tester,role:'admin'}, refreshed=deferred(), searches=[];
+  const later={...ticket,id:8,title:'Second match'}, saved={...later,version:2,priority:'Low'};
+  let edited=false;
+  const {action,find,submit}=await app(t,'/?workspace=mobile',admin,(route,method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:admin};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issues/8'&&method==='GET')return {...(edited?saved:later),files:[],history:[]};
+    if(route==='issues/8/triage'){edited=true;return {...saved,historyEntry:{kind:'triage',actor:'Dev',version:2,created:2,status:'Open',comment:'Priority: High → Low'}};}
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      const page=url.searchParams.has('after')?{items:[edited?saved:later],next:null}:
+        {items:[{...ticket,id:7,title:'First match'}],next:'[1,7]',areas:['UI'],nextArea:null};
+      return edited&&!url.searchParams.has('after')?refreshed.promise.then(()=>page):page;
+    }
+  });
+  const rows=()=>[...find('#results').querySelectorAll('tbody tr')];
+  await action('nav-issues');await action('more-issues');
+  assert.equal(rows().length,2);
+  await action('issue-8');await action('triage');
+  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  // The saved row changes at once, and the second page stays while the refresh runs.
+  assert.equal(rows().length,2);
+  assert.match(rows()[1].querySelector('.pri').textContent,/Low/);
+  assert.doesNotMatch(find('#results').textContent,/Loading/);
+  refreshed.resolve();await settle();await settle();
+  assert.equal(rows().length,2);
+  assert.match(rows()[0].textContent,/First match/);
+  assert.match(rows()[1].textContent,/Second match/);
+  assert.match(rows()[1].querySelector('.pri').textContent,/Low/);
+  const afterEdit=searches.slice(2);
+  assert.ok(afterEdit.some(p=>!p.has('after')) && afterEdit.some(p=>p.get('after')==='[1,7]'));
+});
+
+test('Show more issues keeps keyboard focus on the results and the due list',async t=>{
+  const today=new Date().toISOString().slice(0,10), nextIssues=deferred(), nextDue=deferred();
+  const {action,find,document}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:4},recent:[],reported:[],
+      due:{items:[{...ticket,id:5,title:'Due first',due_date:today}],next:JSON.stringify([today,'',5])}};
+    if(route==='issue-due')return nextDue.promise;
+    if(route==='issue-search')return url.searchParams.has('after')?nextIssues.promise:
+      {items:[{...ticket,id:7,title:'First match'}],next:'[1,7]',areas:[],nextArea:null};
+  });
+  find('dialog').open=false;
+  const press=key=>{const button=find('[data-action="'+key+'"]');button.focus();button.click();};
+  press('more-due');await settle();
+  assert.equal(document.activeElement,find('.due-panel [data-more-pending]'));
+  nextDue.resolve({items:[{...ticket,id:6,title:'Due second',due_date:today}],next:null});await settle();
+  assert.ok(find('[data-due-id="6"]').contains(document.activeElement));
+  await action('nav-issues');
+  press('more-issues');await settle();
+  assert.equal(document.activeElement,find('#results [data-more-pending]'));
+  nextIssues.resolve({items:[{...ticket,id:8,title:'Second match'}],next:null});await settle();
+  assert.equal(document.activeElement,find('[data-action="issue-8"]'));
+});
+
+test('tapping a field outside the open mobile menu closes it and keeps focus in the field',async t=>{
+  const {action,find,document}=await app(t,'/?workspace=mobile',tester);
+  await action('nav-issues');
+  const toggle=find('[data-action="menu"]'), query=find('#query');
+  await action('menu');
+  assert.equal(document.activeElement,find('.sidebar nav button'));
+  query.focus();query.click();await settle();
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(document.activeElement,query);
+});
+
+test('a refused search explains why instead of offering a retry',async t=>{
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return url.searchParams.get('q')?{error:'Search for a shorter phrase.',httpStatus:400}:
+      {items:[{...ticket,id:7,title:'First match'}],next:null,areas:[],nextArea:null};
+  });
+  await action('nav-issues');
+  const query=find('#query');query.value='ЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await delay(220);await settle();
+  assert.match(find('#results').textContent,/Search for a shorter phrase\./);
+  assert.equal(find('#results [data-action="more-issues"]'),null);
 });
