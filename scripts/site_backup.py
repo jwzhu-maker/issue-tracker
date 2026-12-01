@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ import subprocess
 import sys
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 FORMAT = "issue-tracker/d1-r2/1"
@@ -125,7 +127,7 @@ def statements(source):
         yield tail
 
 
-def restore_sql(source, target, keys):
+def restore_sql(source, target, keys, *, enforce_foreign_keys=False):
     # Only checked backup payloads are accepted. Restrict SQLite to this fresh DB,
     # including when a supplied SQL dump contains an unexpected statement.
     def authorize(action, arg, value, _schema, _trigger):
@@ -139,6 +141,8 @@ def restore_sql(source, target, keys):
 
     with closing(sqlite3.connect(target, isolation_level=None)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
+        if enforce_foreign_keys:
+            db.execute("PRAGMA foreign_keys=ON")
         db.set_authorizer(authorize)
         for statement in statements(source):
             db.execute(statement)
@@ -241,6 +245,91 @@ def recover(root, expected, destination):
     return len(keys)
 
 
+def identifier(value):
+    return '"' + value.replace('"', '""') + '"'
+
+
+def sql_literal(value):
+    if value is None:
+        return "NULL"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value) if math.isfinite(value) else ("9e999" if value > 0 else "-9e999")
+    if isinstance(value, bytes):
+        return "X'" + value.hex() + "'"
+    # SQL source cannot contain a literal NUL. Keep all text bytes intact.
+    if "\0" in value:
+        return "CAST(X'" + value.encode("utf-8").hex() + "' AS TEXT)"
+    return "'" + value.replace("'", "''") + "'"
+
+
+def write_ordered_import(database, output):
+    with closing(sqlite3.connect(database)) as db:
+        schema = dict(db.execute(
+            "SELECT name, sql FROM sqlite_schema WHERE type='table' "
+            "AND name NOT GLOB 'sqlite_*' ORDER BY name"
+        ))
+        if any(not ddl or re.match(r"CREATE\s+VIRTUAL\s+TABLE", ddl, re.I) for ddl in schema.values()):
+            raise ValueError("Unsupported table in D1 import")
+        deps = {
+            table: {target for (target,) in db.execute(
+                'SELECT "table" FROM pragma_foreign_key_list(?)', (table,))}
+            for table in schema
+        }
+        if any(not refs <= schema.keys() for refs in deps.values()):
+            raise ValueError("D1 import has an unknown foreign-key target")
+        try:
+            order = tuple(TopologicalSorter({t: sorted(d) for t, d in deps.items()}).static_order())
+        except CycleError as error:
+            raise ValueError("D1 import requires acyclic foreign-key dependencies") from error
+
+        def write_rows(stream, table, columns):
+            names = ", ".join(map(identifier, columns))
+            name = identifier(table)
+            for row in db.execute(f"SELECT {names} FROM {name}"):
+                stream.write(f"INSERT INTO {name} ({names}) VALUES ("
+                             + ",".join(map(sql_literal, row)) + ");\n")
+
+        with output.open("x", encoding="utf-8", newline="\n") as stream:
+            for table in order:
+                stream.write(schema[table] + ";\n")
+            for table in order:
+                cols = [name for name, hidden in db.execute(
+                    "SELECT name, hidden FROM pragma_table_xinfo(?) ORDER BY cid", (table,))
+                    if hidden == 0]
+                write_rows(stream, table, cols)
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sqlite_sequence'").fetchone():
+                stream.write("DELETE FROM sqlite_sequence;\n")
+                write_rows(stream, "sqlite_sequence", ("name", "seq"))
+            # Replaying rows with app triggers enabled would change the snapshot.
+            for (ddl,) in db.execute(
+                "SELECT sql FROM sqlite_schema WHERE type IN ('index','trigger','view') "
+                "AND sql IS NOT NULL ORDER BY CASE type WHEN 'index' THEN 0 "
+                "WHEN 'view' THEN 1 ELSE 2 END, name"
+            ):
+                stream.write(ddl + ";\n")
+
+
+def prepare_d1_import(root, fingerprint, destination):
+    """Build a local SQL import candidate without connecting to the provider."""
+    payload, keys = checked_manifest(root, fingerprint)
+    with new_directory(destination):
+        native = destination / ".checked-source.sql"
+        shutil.copyfile(root / "database.sql", native)
+        if digest(native) != payload["database_sha256"]:
+            raise ValueError("Copied SQL failed readback")
+        scratch = destination / ".restore-check.sqlite"
+        restore_sql(native, scratch, keys)
+        ordered = destination / "database.d1.sql"
+        write_ordered_import(scratch, ordered)
+        scratch.unlink()
+        restore_sql(ordered, scratch, keys, enforce_foreign_keys=True)
+        scratch.unlink()
+        native.unlink()
+    return len(keys)
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -258,11 +347,18 @@ def main():
     recovery.add_argument("--backup", required=True, type=Path)
     recovery.add_argument("--manifest-sha256", required=True)
     recovery.add_argument("--destination", required=True, type=Path)
+    ordered = actions.add_parser("prepare-d1-import", help="Create ordered SQL from a verified pair (offline)")
+    ordered.add_argument("--backup", required=True, type=Path)
+    ordered.add_argument("--manifest-sha256", required=True)
+    ordered.add_argument("--destination", required=True, type=Path)
     args = parser.parse_args()
     try:
         if args.action == "capture":
             provider = Cloudflare(args.account, args.database, args.bucket, args.config)
             print("Manifest SHA-256:", capture(provider, args.destination, args.commit))
+        elif args.action == "prepare-d1-import":
+            print("D1 import SQL prepared; verified paired R2 objects:",
+                  prepare_d1_import(args.backup, args.manifest_sha256, args.destination))
         else:
             print("Verified R2 objects:", recover(args.backup, args.manifest_sha256, args.destination))
     except (OSError, ValueError, KeyError, sqlite3.Error):
