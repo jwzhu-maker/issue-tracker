@@ -85,11 +85,26 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
     await json('GET',route,undefined,exportToken.access_token);
     assert.equal((await row()).activity_at,touched.activity_at);
   }
+  // An address the provider refuses must neither hold back archiving nor repeat the notice
+  // to the other administrators. If every address is refused, the site owner is told instead.
+  const ownerEmail=await db.prepare("SELECT email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 ORDER BY id LIMIT 1").first('email');
+  const readdress=(from,to)=>db.prepare('UPDATE users SET email=? WHERE workspace=? AND email=?').bind(to,project,from).run();
+  let noticesBefore=notices().length;
+  await readdress(second.email,'rejected-second@example.invalid');
+  await dueNotice();await tick(now);await tick(now);
+  assert.deepEqual(notices().slice(noticesBefore).map(mail=>mail.to),[[lead.email]]);
+  assert.equal((await row()).check_at,now+14*day);
+  noticesBefore=notices().length;
+  await readdress(lead.email,'rejected-lead@example.invalid');
+  await dueNotice();await tick(now);await tick(now);
+  assert.deepEqual(notices().slice(noticesBefore).map(mail=>mail.to),[[ownerEmail]]);
+  assert.equal((await row()).check_at,now+14*day);
+  await readdress('rejected-lead@example.invalid',lead.email);await readdress('rejected-second@example.invalid',second.email);
   // A disabled or inactive administrator must not receive an archive notice.
   await db.prepare("UPDATE users SET blocked=CASE WHEN email=? THEN 1 ELSE 2 END WHERE workspace=? AND role='admin'").bind(lead.email,project).run();
+  noticesBefore=notices().length;
   await dueNotice();await tick(now);
-  const ownerEmail=await db.prepare("SELECT email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 ORDER BY id LIMIT 1").first('email');
-  assert.deepEqual(notices().slice(2).map(mail=>mail.to),[[ownerEmail]]);
+  assert.deepEqual(notices().slice(noticesBefore).map(mail=>mail.to),[[ownerEmail]]);
   await db.prepare("UPDATE users SET blocked=0 WHERE workspace=? AND role='admin'").bind(project).run();
   await tick(now+14*day-1);assert.equal((await row()).delete_at,null);
   await tick(now+14*day);

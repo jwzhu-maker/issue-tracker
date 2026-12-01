@@ -1,5 +1,5 @@
 import {reclaimPendingUploads,reconcileLateUploads} from './attachment-recovery.mjs';
-import {sendTrackerEmail} from './email.mjs';
+import {deliverTrackerEmail} from './email.mjs';
 
 const day=86400000;
 const notice=14*day;
@@ -56,17 +56,30 @@ async function processProject(env,row,now){
       .bind(deletion,row.id,row.warned_at,now).run();
     return;
   }
+  const siteOwner=async()=>(await db.prepare("SELECT id,email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 AND pending=0 ORDER BY id LIMIT 1").all()).results;
   let {results:admins}=await db.prepare(`SELECT id,email FROM users WHERE workspace=? AND role IN ('admin','project-admin','sub-admin')
     AND blocked=0 AND pending=0 ORDER BY id`).bind(row.workspace).all();
-  if(!admins.length){
-    admins=(await db.prepare("SELECT id,email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 AND pending=0 ORDER BY id LIMIT 1").all()).results;
-  }
+  if(!admins.length)admins=await siteOwner();
   if(!admins.length || !env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM)throw Error('Project archive notice has no delivery route');
-  for(const admin of admins){
-    const sent=await sendTrackerEmail(env,{to:[admin.email],subject:'Your project will be archived in two weeks',
-      text:`No member has used “${row.name}” (${row.code}) recently. This project will be archived in two weeks unless a member signs in or uses the project through the API. After archiving, only project administrators can sign in. Reactivate the project within three months to retain its issues and files.`},
-      'archive-notice/'+row.id+'/'+row.activity_at+'/'+admin.id);
-    if(!sent)throw Error('Project archive notice delivery failed');
+  // A transient failure retries the whole notice; each recipient's idempotency key keeps
+  // earlier deliveries from repeating. An address the provider refuses is skipped, so it
+  // can neither hold back archiving nor make the other administrators receive the notice again.
+  const notify=async recipients=>{
+    let delivered=0;
+    for(const admin of recipients){
+      const outcome=await deliverTrackerEmail(env,{to:[admin.email],subject:'Your project will be archived in two weeks',
+        text:`No member has used “${row.name}” (${row.code}) recently. This project will be archived in two weeks unless a member signs in or uses the project through the API. After archiving, only project administrators can sign in. Reactivate the project within three months to retain its issues and files.`},
+        'archive-notice/'+row.id+'/'+row.activity_at+'/'+admin.id);
+      if(outcome==='failed')throw Error('Project archive notice delivery failed');
+      if(outcome==='sent')delivered++;
+      else console.error('Project archive notice was refused for administrator',row.id,admin.id);
+    }
+    return delivered;
+  };
+  if(!await notify(admins)){
+    // Every address was refused. The site owner receives the notice instead.
+    const owner=(await siteOwner()).filter(person=>!admins.some(admin=>admin.id===person.id));
+    if(!owner.length || !await notify(owner))throw Error('Project archive notice has no deliverable recipient');
   }
   await db.prepare('UPDATE workspace_lifecycle SET warned_at=?,check_at=? WHERE id=? AND activity_at=? AND warned_at IS NULL AND delete_at IS NULL')
     .bind(now,Math.max(now+notice,threeMonthsAfter(row.activity_at)),row.id,row.activity_at).run();

@@ -181,7 +181,15 @@ function rememberIssue(issue) {
     }
     load.areas=null;
     void refreshDashboard(load);
-    if(page==='issues'||page==='mine')startIssueSearch();
+    if(page==='issues'||page==='mine'){
+      // Show the saved row at once, then refresh the pages already read in the background.
+      const list=load.list, at=list?.items.findIndex(i=>i.id===issue.id)??-1;
+      if(at>=0 && (list.items[at].version??0)<=(issue.version??0)){
+        list.items[at]=issue;
+        if(root.querySelector('#results'))updateResults();
+      }
+      void refreshIssueSearch(load);
+    }
     return;
   }
   const at=issues.findIndex(i=>i.id===issue.id);
@@ -344,7 +352,7 @@ function dueList(rows,today,onHome) {
 function dueListNotice(count) {
   if(workspaceLoad&&workspaceLoad.issues!=='ready')return loadNotice('issues');
   const due=workspaceLoad?.overview?.due;
-  if(due?.loading)return '<p class="help" role="status">Loading…</p>';
+  if(due?.loading)return '<p class="help" role="status" tabindex="-1" data-more-pending>Loading…</p>';
   if(due?.next)return (due.failed?'<p class="help" role="status">Could not load all issues.</p>':'')+action('more-due',due.failed?'Retry':'Show more issues','outline');
   return count?'':'<p class="help">No issues due today or overdue.</p>';
 }
@@ -356,6 +364,8 @@ function dueSection() {
 }
 function refreshDueSection(section) {
   const list=section.querySelector('.due-list'), today=localDateValue(Date.now()), rows=dueIssues(today);
+  const notice=section.querySelector('[data-due-notice]');
+  const focused=notice.contains(document.activeElement)?document.activeElement:null, before=new Set(list.children);
   const existing=new Map([...list.children].map(row=>[Number(row.dataset.dueId),row]));
   const wanted=new Set(rows.map(issue=>issue.id));
   for(const [id,row] of existing)if(!wanted.has(id))row.remove();
@@ -376,9 +386,9 @@ function refreshDueSection(section) {
     if(row!==next)list.insertBefore(row,next??null);
   }
   list.dataset.day=today;
-  const notice=section.querySelector('[data-due-notice]');
   notice.innerHTML=dueListNotice(rows.length);
   translateTree(notice);
+  keepFocus(notice,focused,[...list.children].find(row=>!before.has(row)));
 }
 root.addEventListener('toggle',event=>{
   const editor=event.target;
@@ -695,7 +705,7 @@ async function readSearchPage(load,list){
   const params=new URLSearchParams(list.params);
   if(!load.areas?.[list.view])params.set('areas','1');
   if(list.next)params.set('after',list.next);
-  list.loading=true;list.failed=false;
+  list.loading=true;list.failed=false;list.refused=null;
   if(root.querySelector('#results'))updateResults();
   try{
     const result=await api('issue-search?'+params,{isCurrent});
@@ -703,23 +713,58 @@ async function readSearchPage(load,list){
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
     list.next=result.next;
-    if(result.areas){
-      load.areas??={};load.areas[list.view]={items:result.areas,next:result.nextArea};
-      const select=root.querySelector('#work-area-filter');
-      if(select)select.innerHTML=workAreaFilterOptions();
+    rememberAreas(load,list.view,result);
+  }catch(error){
+    if(isCurrent()){
+      list.failed=true;
+      // A rejected search (for example, too many different letters) needs new text, not a retry.
+      if(error.status===400||error.status===429)list.refused={message:error.message,retry:error.status===429};
     }
-  }catch{if(isCurrent())list.failed=true;}
+  }
   if(isCurrent()){
     list.loading=false;
     if(root.querySelector('#results'))updateResults();
   }
+}
+function rememberAreas(load,view,result){
+  if(!result.areas)return;
+  load.areas??={};load.areas[view]={items:result.areas,next:result.nextArea};
+  const select=root.querySelector('#work-area-filter');
+  if(select)select.innerHTML=workAreaFilterOptions();
+}
+// After an edit, read again as many results as are on screen without clearing them, so
+// the reader keeps their place. A newer search, refresh or page change supersedes this one.
+async function refreshIssueSearch(load){
+  const shown=load.list;
+  if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
+  const refresh=load.refresh=(load.refresh??0)+1;
+  const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view;
+  const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view};
+  try{
+    for(let read=0;read<20;read++){
+      const params=new URLSearchParams(shown.params);
+      if(!load.areas?.[shown.view])params.set('areas','1');
+      if(fresh.next)params.set('after',fresh.next);
+      const result=await api('issue-search?'+params,{isCurrent});
+      if(!isCurrent())return;
+      const seen=new Set(fresh.items.map(i=>i.id));
+      fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
+      fresh.next=result.next;
+      rememberAreas(load,shown.view,result);
+      if(!fresh.next || fresh.items.length>=shown.items.length)break;
+    }
+  }catch{return;}
+  if(!isCurrent())return;
+  load.list=fresh;
+  if(root.querySelector('#results'))updateResults();
 }
 function results(){
   if(workspaceLoad?.paged){
     const list=workspaceLoad.list;
     const rows=list?.items??[];
     const loading=!list||list.loading;
-    const notice=loading?'<p role="status" class="help">Loading…</p>':list.failed?
+    const notice=loading?'<p role="status" class="help" tabindex="-1" data-more-pending>Loading…</p>':list.refused?
+      '<p role="status" class="help">'+esc(t(list.refused.message))+'</p>'+(list.refused.retry?action('more-issues','Retry','text-btn'):''):list.failed?
       '<p role="status" class="help">Could not load all issues.</p>'+action('more-issues','Retry','text-btn'):
       list.next?action('more-issues','Show more issues','outline'):'';
     return (rows.length||(!loading&&!list.failed)?table(rows):'')+notice;
@@ -736,7 +781,23 @@ function results(){
   const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
   return (incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?action('more-issues','Show more issues','outline'): '');
 }
-function updateResults(){const element=document.getElementById('results');element.innerHTML=results();translateTree(element);}
+function updateResults(){
+  const element=document.getElementById('results');
+  const focused=element.contains(document.activeElement)?document.activeElement:null;
+  const shown=element.querySelectorAll('tbody tr').length;
+  element.innerHTML=results();translateTree(element);
+  keepFocus(element,focused,element.querySelectorAll('tbody tr')[shown]);
+}
+// A rebuilt "Show more" region must not drop keyboard focus to the page. Focus moves to
+// the first row that was added, or else stays on the same control or the loading notice.
+function keepFocus(container,focused,addedRow){
+  if(!focused||focused.isConnected)return;
+  const control=focused.dataset.action;
+  const more=focused.hasAttribute('data-more-pending')||Boolean(control?.startsWith('more-'));
+  const same=control?[...container.querySelectorAll('[data-action]')].find(el=>el.dataset.action===control):null;
+  const target=(more&&addedRow?.querySelector('button,a,summary'))||same||(more?container.querySelector('[data-more-pending]'):null);
+  target?.focus();
+}
 function roleLabel(role,project=workspaceCode) {
   if (role === 'admin') return t(isDefaultProject(project) ? 'Site owner' : 'project-admin');
   return t(canonicalRole(role) === 'project-admin' ? 'project-admin' : 'Reporter');
@@ -821,7 +882,7 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre></details></section></div>`;
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><p>An administrator with two-step verification also sends factor with a current authenticator or recovery code.</p></details></section></div>`;
 }
 
 
@@ -1819,6 +1880,8 @@ if(a==='account-mfa' && isWorkspaceAdmin(me)){
       modal('Two-step verification','<p>Authenticator setup is unavailable. Contact your site owner.</p>','',true);return;
     }
     modal('Two-step verification',`<form data-form="${enabled?'mfa-remove':'mfa-begin'}">
+      <p class="help">${enabled?'Removing the authenticator signs this account out everywhere, including here, and revokes its API access tokens.':
+        'Turning on two-step verification signs this account out everywhere, including here, and revokes its API access tokens.'}</p>
       ${inp('Current password','currentPassword','password','autocomplete="current-password" maxlength="256"')}
       ${enabled?inp('Authenticator or recovery code','factor','text','autocomplete="one-time-code" maxlength="64" spellcheck="false"'):''}
       ${err}<button class="primary">${enabled?'Remove authenticator':'Set up authenticator'}</button></form>`,'',true);
@@ -1989,19 +2052,25 @@ function hideGraphTooltip(wrap) {
 }
 // Start loading the report form's choices as soon as the pointer or focus reaches a Report issue button.
 for(const type of ['pointerover','focusin'])root.addEventListener(type,e=>{if(e.target.closest?.('[data-action="new"]'))prefetchIssueChoices();});
-function setMobileMenu(open) {
+// Focus returns to the toggle only when the menu itself is dismissed. A tap or focus move
+// elsewhere, such as into a search field, closes the menu and leaves focus where it went.
+function setMobileMenu(open,returnFocus=true) {
   const toggle=root.querySelector('[data-action="menu"]');
   const sidebar=root.querySelector('#workspace-navigation');
   sidebar.classList.toggle('shown',open);
   toggle.setAttribute('aria-expanded',String(open));
   if(open)sidebar.querySelector('nav button')?.focus();
-  else toggle.focus();
+  else if(returnFocus)toggle.focus();
 }
+root.addEventListener('focusout',event=>{
+  const sidebar=root.querySelector('#workspace-navigation.shown'), next=event.relatedTarget;
+  if(sidebar?.contains(event.target) && next && !sidebar.contains(next) && !next.closest?.('[data-action="menu"]'))setMobileMenu(false,false);
+});
 
 root.addEventListener('click',async e=>{
   const btn=e.target.closest('[data-action]');
   const menuOpen=root.querySelector('#workspace-navigation.shown');
-  if(menuOpen && !e.target.closest('#workspace-navigation,[data-action="menu"],dialog'))setMobileMenu(false);
+  if(menuOpen && !e.target.closest('#workspace-navigation,[data-action="menu"],dialog'))setMobileMenu(false,false);
   if(!btn||busy)return;
   const fromMenu=menuOpen?.contains(btn);
   if(fromMenu)setMobileMenu(false);
@@ -2187,7 +2256,8 @@ try{
    modal('Set up authenticator',`<form data-form="mfa-confirm"><p>Add an account in your authenticator using this setup key, then enter its six-digit code.</p>
      <label>Setup key<input readonly spellcheck="false" value="${esc(setupKey)}"></label>
      <input type="hidden" name="proof" value="${esc(proof)}">
-     ${inp('Authenticator code','factor','text','autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"')}
+     ${inp('Authenticator code','factor','text','autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{3} ?[0-9]{3}" maxlength="7"')}
+     <p class="help">Turning on two-step verification signs this account out everywhere, including here, and revokes its API access tokens.</p>
      ${err}<button class="primary">Enable two-step verification</button></form>`);
  }else if(mode==='mfa-confirm'){
    const {recoveryCodes}=await send('account/mfa/confirm',b);

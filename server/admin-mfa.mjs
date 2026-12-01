@@ -47,11 +47,22 @@ async function matchingStep(secret,code){
   return null;
 }
 
+// Authenticator apps often show "123 456", and recovery codes are easier to read in groups.
+const factorText=code=>typeof code==='string'?code.replace(/[\s-]/g,''):code;
+
+// Sign-in and authenticator removal draw on one budget per account: ten guesses in ten
+// minutes and thirty in a day. A successful factor clears both buckets.
+export async function factorAttempt(limit,id){
+  const recent=await limit('mfa-factor:'+id,10,600000);
+  const daily=await limit('mfa-factor-day:'+id,30,86400000,1,'Too many authenticator attempts. Try again later.');
+  return [recent.bucket,daily.bucket];
+}
+
 // The claim statement must be in the same D1 batch as the operation it authorizes.
 // Only a successful claim changes one row. Reused codes and stale enrollments change zero.
 export async function factorClaim({env,fail,sql,digest},id,enrollment,code){
   if(typeof code!=='string'||code.length>64)fail(403,invalidCode);
-  const normalized=code.replace(/[- ]/g,'').toUpperCase();
+  const normalized=factorText(code).toUpperCase();
   if(/^[A-Z2-7]{26}$/.test(normalized)){
     return sql(`DELETE FROM admin_mfa_recovery WHERE user_id=? AND code_hash=?
       AND EXISTS (SELECT 1 FROM admin_mfa WHERE user_id=? AND secret=?)`,id,await digest(normalized),id,enrollment);
@@ -59,7 +70,7 @@ export async function factorClaim({env,fail,sql,digest},id,enrollment,code){
   let secret;
   try{secret=await open(env,fail,enrollment,'authenticator:'+id);}
   catch{fail(503,unavailable);}
-  const step=await matchingStep(secret,code);
+  const step=await matchingStep(secret,normalized);
   if(step===null)fail(403,invalidCode);
   return sql('UPDATE admin_mfa SET last_step=? WHERE user_id=? AND secret=? AND last_step<?',step,id,enrollment,step);
 }
@@ -76,9 +87,11 @@ export async function manageMfa({env,fail,sql,digest,db,user,key,body,action,lim
   if(action==='remove'){
     if(!enrollment)fail(409,'Your account changed. Sign in again.');
     await verifyPassword(body.currentPassword);
+    const buckets=await factorAttempt(limit,id);
     const claim=await factorClaim({env,fail,sql,digest},id,enrollment,body.factor);
     const [,removed]=await db.batch([claim,sql(`DELETE FROM admin_mfa WHERE changes()=1 AND user_id=? AND secret=? AND EXISTS (${live})`,id,enrollment,...credentials)]);
     if(!removed.meta.changes)fail(403,invalidCode);
+    await sql('DELETE FROM attempts WHERE bucket IN (?,?)',...buckets).run();
     return {ok:true};
   }
   if(enrollment)fail(409,'Your account changed. Sign in again.');
@@ -95,7 +108,7 @@ export async function manageMfa({env,fail,sql,digest,db,user,key,body,action,lim
     try{setup=JSON.parse(await open(env,fail,body.proof,context));}catch{/* An invalid or expired enrollment must be restarted. */}
   }
   if(!setup || setup.expires<=Date.now())fail(400,'Authenticator setup expired. Start again.');
-  const step=await matchingStep(setup.secret,body.factor);
+  const step=await matchingStep(setup.secret,factorText(body.factor));
   if(step===null)fail(403,invalidCode);
   const ciphertext=await seal(env,fail,setup.secret,'authenticator:'+id);
   const codes=Array.from({length:8},()=>base32(crypto.getRandomValues(new Uint8Array(16))));

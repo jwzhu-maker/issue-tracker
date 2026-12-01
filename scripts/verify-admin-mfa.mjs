@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHmac} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import {api} from '../server/api.mjs';
 
 // Independent RFC 6238 implementation representing an authenticator app.
@@ -70,7 +70,9 @@ export async function verifyAdminMfa({db,call,json,owner,password,encryptionKey}
   }
   assert.equal((await login(code)).status,403);
   const freshCode=authenticatorCode(setupKey,currentStep()+1);
-  const attempts=await Promise.all([login(freshCode,{api:true}),login(freshCode,{api:true})]);
+  // Authenticator apps group digits. Either spelling is the same single-use code.
+  const grouped=separator=>freshCode.slice(0,3)+separator+freshCode.slice(3);
+  const attempts=await Promise.all([login(grouped(' '),{api:true}),login(grouped('-'),{api:true})]);
   assert.deepEqual(attempts.map(r=>r.status).sort(),[200,403]);
   const postEnrollment=(await attempts.find(r=>r.ok).json()).access_token;
   await json('POST','account/mfa/remove'+query,{factor:recoveryCodes[0],currentPassword:password},postEnrollment,403);
@@ -89,7 +91,23 @@ export async function verifyAdminMfa({db,call,json,owner,password,encryptionKey}
     assert.equal(response.status,403);
   }
   assert.ok(limited);
+  // Removal draws on the same factor budget as sign-in.
+  const removalLimited=await request('account/mfa/remove','POST',{currentPassword:password,factor:'not-valid'},recoveredCookie);
+  assert.equal(removalLimited.status,429);
+  const adminId=await db.prepare('SELECT id FROM users WHERE workspace=? AND email=?').bind(project,identity).first('id');
+  const bucket=name=>createHash('sha256').update(name+':'+adminId).digest('hex');
+  // A new ten-minute window still cannot exceed thirty guesses a day.
+  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(bucket('mfa-factor')).run();
+  await db.prepare('UPDATE attempts SET total=30 WHERE bucket=?').bind(bucket('mfa-factor-day')).run();
+  const daily=await invalidLogin();
+  assert.equal(daily.status,429);
+  assert.equal((await daily.json()).error,'Too many authenticator attempts. Try again later.');
+  assert.ok(Number(daily.headers.get('Retry-After'))>600);
+  await db.prepare('DELETE FROM attempts WHERE bucket IN (?,?)').bind(bucket('mfa-factor'),bucket('mfa-factor-day')).run();
+  assert.equal((await request('account/mfa/remove','POST',{currentPassword:password,factor:'not-valid'},recoveredCookie)).status,403);
   assert.equal((await request('account/mfa/remove','POST',{currentPassword:password,factor:recoveryCodes[1]},recoveredCookie)).status,200);
+  // A successful factor clears both counts.
+  assert.equal(await db.prepare('SELECT 1 FROM attempts WHERE bucket IN (?,?)').bind(bucket('mfa-factor'),bucket('mfa-factor-day')).first(),null);
   assert.equal((await request('issues','GET',undefined,recoveredCookie)).status,401);
   await json('GET','issues',undefined,postEnrollment,401);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM admin_mfa_recovery').first()).n,0);
