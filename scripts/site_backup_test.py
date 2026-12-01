@@ -1,8 +1,11 @@
+import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from site_backup import Cloudflare, capture, checked_manifest, object_path, prepare_d1_import, recover
 
@@ -44,6 +47,44 @@ class FakeCloudflare:
         return {"ETag": item["ETag"], "ContentLength": len(self.objects[key]),
                 "ContentType": "application/octet-stream", "Metadata": {"origin": "fixture"}}
 
+    # The live database. By default it holds exactly what the dump describes.
+    source = None
+
+    def query(self, sql):
+        with closing(sqlite3.connect(self.source or ":memory:")) as db:
+            if not self.source:
+                db.executescript(self.sql)
+            cursor = db.execute(sql)
+            names = [column[0] for column in cursor.description]
+            return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+def d1_literal(value):
+    """Write a value the way Wrangler's D1 export does, including its line-break encoding."""
+    if value is None:
+        return "NULL"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, bytes):
+        return "X'" + value.hex() + "'"
+    quoted = value.replace("'", "''")
+    if "\n" not in value and "\r" not in value:
+        return "'" + quoted + "'"
+    quoted = quoted.replace("\r", "\\r").replace("\n", "\\n")
+    return "replace(replace('" + quoted + "','\\r',char(13)),'\\n',char(10))"
+
+
+def d1_dump(database):
+    with closing(sqlite3.connect(database)) as db:
+        lines = ["PRAGMA defer_foreign_keys=TRUE;"]
+        for name, sql in db.execute("SELECT name, sql FROM sqlite_schema WHERE type='table' ORDER BY rowid"):
+            lines.append(sql + ";")
+            for row in db.execute(f'SELECT * FROM "{name}"'):
+                lines.append(f'INSERT INTO "{name}" VALUES(' + ",".join(map(d1_literal, row)) + ");")
+        lines += [sql + ";" for (sql,) in db.execute(
+            "SELECT sql FROM sqlite_schema WHERE type IN ('index','trigger') AND sql IS NOT NULL ORDER BY rowid")]
+        return "\n".join(lines) + "\n"
+
 
 class BackupTests(unittest.TestCase):
     def setUp(self):
@@ -56,7 +97,9 @@ class BackupTests(unittest.TestCase):
 
     def test_roundtrip_preserves_both_projects_credentials_revocations_and_objects(self):
         fingerprint = capture(self.provider, self.archive, COMMIT)
-        payload, keys = checked_manifest(self.archive, fingerprint)
+        payload, keys, checks = checked_manifest(self.archive, fingerprint)
+        self.assertEqual(checks["exact_text"], [])
+        self.assertEqual(checks["fingerprints"]["users"][0], 2)
         self.assertEqual(payload["code_commit"], COMMIT)
         self.assertEqual(payload["objects"][0]["metadata"]["Metadata"], {"origin": "fixture"})
         self.assertEqual(keys, {k: len(v) for k, v in self.provider.objects.items()})
@@ -166,6 +209,76 @@ class BackupTests(unittest.TestCase):
             capture(self.provider, self.archive, COMMIT)
         self.assertFalse((self.root / "escape.sqlite").exists())
         self.assertFalse(self.archive.exists())
+
+    def test_text_that_the_d1_dump_encodes_ambiguously_restores_exactly(self):
+        source = self.root / "live.sqlite"
+        texts = {
+            1: "C:\\new\\reports\nsecond line\r\nliteral \\r too",  # literal escapes and real breaks
+            2: "only a literal \\n, no line break",
+            3: "a real\nline break",
+            4: "plain",
+        }
+        with closing(sqlite3.connect(source)) as db:
+            db.executescript(SQL)
+            db.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
+            db.executemany("INSERT INTO notes VALUES (?, ?)", texts.items())
+            # The application's role trigger must not fire while text is corrected.
+            db.execute("CREATE TABLE revoked (user_id INTEGER)")
+            db.execute("UPDATE users SET role='C:\\new\nadmin' WHERE id=1")
+            db.execute("CREATE TRIGGER revoke AFTER UPDATE OF role ON users BEGIN INSERT INTO revoked VALUES (NEW.id); END")
+            db.commit()
+        self.provider.sql = d1_dump(source)
+        with closing(sqlite3.connect(":memory:")) as naive:
+            naive.executescript(self.provider.sql)
+            self.assertNotEqual(naive.execute("SELECT body FROM notes WHERE id=1").fetchone()[0], texts[1])
+        self.provider.source = source
+        fingerprint = capture(self.provider, self.archive, COMMIT)
+        exact = json.loads((self.archive / "exact-text.json").read_text(encoding="utf-8"))
+        self.assertEqual({(cell["table"], cell["key"][0]) for cell in exact}, {("notes", 1), ("users", 1)})
+        recover(self.archive, fingerprint, self.restored)
+        prepared = self.root / "prepared"
+        prepare_d1_import(self.archive, fingerprint, prepared)
+        with closing(sqlite3.connect(":memory:")) as ordered:
+            ordered.executescript((prepared / "database.d1.sql").read_text(encoding="utf-8"))
+            for db in (sqlite3.connect(self.restored / "database.sqlite"), ordered):
+                with closing(db) if db is not ordered else mock.MagicMock():
+                    self.assertEqual(dict(db.execute("SELECT id, body FROM notes")), texts)
+                    self.assertEqual(db.execute("SELECT role FROM users WHERE id=1").fetchone(), ("C:\\new\nadmin",))
+                    self.assertEqual(db.execute("SELECT * FROM revoked").fetchall(), [])
+                    self.assertEqual(db.execute("SELECT name FROM sqlite_schema WHERE type='trigger'").fetchall(), [("revoke",)])
+
+    def test_backup_that_cannot_reproduce_d1_fails_capture_and_tampered_text_fails_recovery(self):
+        source = self.root / "live.sqlite"
+        with closing(sqlite3.connect(source)) as db:
+            db.executescript(SQL)
+            db.execute("INSERT INTO api_tokens VALUES (2, NULL)")
+            db.commit()
+        self.provider.source = source  # The dump below misses the second token.
+        with self.assertRaisesRegex(ValueError, "fingerprints"):
+            capture(self.provider, self.archive, COMMIT)
+        self.assertFalse(self.archive.exists())
+        self.provider.source = None
+        fingerprint = capture(self.provider, self.archive, COMMIT)
+        (self.archive / "exact-text.json").write_text("[]\n ", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Exact text checksum"):
+            recover(self.archive, fingerprint, self.restored)
+        self.assertFalse(self.restored.exists())
+
+    def test_d1_queries_go_through_wrangler_and_fail_closed(self):
+        provider = Cloudflare("a" * 32, "db", "bucket", Path("wrangler.json"))
+        reply = json.dumps([{"results": [{"n": 1}], "success": True}])
+        with mock.patch("site_backup.subprocess.run",
+                        return_value=subprocess.CompletedProcess([], 0, reply, "")) as run:
+            self.assertEqual(provider.query("SELECT 1 AS n"), [{"n": 1}])
+        command = run.call_args.args[0]
+        self.assertEqual(command[:5], ["wrangler", "d1", "execute", "db", "--remote"])
+        self.assertIn("--json", command)
+        self.assertEqual(command[-2:], ["--command", "SELECT 1 AS n"])
+        for result in (subprocess.CompletedProcess([], 1, "", "denied"),
+                       subprocess.CompletedProcess([], 0, json.dumps([{"success": False}]), "")):
+            with mock.patch("site_backup.subprocess.run", return_value=result):
+                with self.assertRaises(ValueError):
+                    provider.query("SELECT 1")
 
     def test_r2_pagination_rejects_repeated_token(self):
         provider = Cloudflare("a" * 32, "db", "bucket", Path("wrangler.json"))
