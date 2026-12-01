@@ -65,7 +65,11 @@ function substringMatch(fields,query,bind,fail){
     .filter(ch=>[...ch].length===1&&ch.codePointAt(0)>127&&ch!==ch.toLowerCase());
   if(letters.length>maxFoldedLetters)fail(400,'Search for a shorter phrase.');
   for(const upper of letters)text='replace('+text+','+codePoints(upper)+','+codePoints(upper.toLowerCase())+')';
-  return 'instr('+text+','+bind(query.toLowerCase())+')>0';
+  // Lowercasing a whole phrase writes Σ at the end of a word as ς, while folding the stored
+  // text letter by letter writes σ. Treat the two forms of sigma as one on both sides.
+  const needle=query.toLowerCase().replaceAll('ς','σ');
+  if(needle.includes('σ'))text='replace('+text+','+codePoints('ς')+','+codePoints('σ')+')';
+  return 'instr('+text+','+bind(needle)+')>0';
 }
 
 function areaQuery(sql,user,mine,after=''){

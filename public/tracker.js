@@ -755,6 +755,15 @@ async function refreshIssueSearch(load){
     }
   }catch{return;}
   if(!isCurrent())return;
+  // A refresh reads at most 20 pages. Keep the rows already shown after that point, and
+  // their cursor, so a long list keeps every row and the reader's place.
+  if(fresh.next && fresh.items.length<shown.items.length){
+    const ids=new Set(fresh.items.map(i=>i.id));
+    let boundary=-1;
+    for(let k=fresh.items.length-1;k>=0&&boundary<0;k--)boundary=shown.items.findIndex(i=>i.id===fresh.items[k].id);
+    fresh.items.push(...shown.items.slice(boundary+1).filter(i=>!ids.has(i.id)));
+    fresh.next=shown.next;
+  }
   load.list=fresh;
   if(root.querySelector('#results'))updateResults();
 }
