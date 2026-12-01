@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { workspaceCode, issueBody, memberName, byteRange } from '../server/api.mjs';
+import { workspaceCode, issueBody, memberName, byteRange, clientBucket } from '../server/api.mjs';
 import { selectionError } from '../public/attachments.js';
 import { storageEstimate, storagePanel } from '../public/storage.js';
 
@@ -69,6 +69,16 @@ test('backend accepts valid preview signatures and rejects media mislabeled as e
   }
 });
 
+test('preview signatures are checked as bytes, whatever the binary size fields contain',async()=>{
+  const accepts=async(type,signature)=>(await issueBody(multipart([['files',new Blob([Buffer.from(signature,'hex')],{type}),'evidence']]))).files.length;
+  // RIFF lengths 43,467 and 43,000 (c3 a9 / f0 a7) and every low byte decode to different UTF-8 text.
+  for(const size of ['c3a90000','f0a70000','ffffff7f','80000000'])
+    assert.equal(await accepts('image/webp','52494646'+size+'5745425056503820'),1,size);
+  for(const size of ['00000080','000000ff','0000c3a9'])
+    assert.equal(await accepts('video/mp4',size+'667479706d703432'),1,size);
+  await assert.rejects(accepts('image/webp','52494646c3a9000057454242'),{status:400});
+});
+
 test('backend rejects oversized videos and combined payloads after parsing as well as excessive streaming bodies',async()=>{
   const entry=(name,bytes,type)=>['files',new Blob([bytes],{type}),name];
   await assert.rejects(issueBody(multipart([entry('clip.mp4',new Uint8Array(20*mb+1),'video/mp4')])),{status:400});
@@ -107,4 +117,13 @@ test('byte ranges serve one satisfiable range and fall back to the whole file fo
     assert.equal(byteRange(header,size),'unsatisfiable',header);
   for (const header of [null,'','bytes=','bytes=-','bytes=5-2','bytes=0-1,4-5','items=0-1','bytes=a-b','bytes=0-1 ','bytes=99999999999999999999-'])
     assert.equal(byteRange(header,10),null,String(header));
+});
+
+test('client limits count an IPv6 /64 as one client and IPv4-mapped addresses as IPv4',()=>{
+  for(const [address,bucket] of [
+    ['2001:db8:1:2::1','2001:db8:1:2::/64'],['2001:DB8:1:2:ffff:ffff:ffff:ffff','2001:db8:1:2::/64'],
+    ['2001:0db8:0001:0002:0000:0000:0000:0001','2001:db8:1:2::/64'],['2001:db8:1:3::1','2001:db8:1:3::/64'],
+    ['::ffff:198.51.100.7','198.51.100.7'],['::ffff:c633:6407','198.51.100.7'],['198.51.100.7','198.51.100.7'],
+    ['local','local'],['1:2:3:4:5:6:7:8:9','1:2:3:4:5:6:7:8:9'],['::ffff:300.1.1.1','::ffff:300.1.1.1'],
+  ])assert.equal(clientBucket(address),bucket,address);
 });

@@ -105,6 +105,26 @@ test('draft analysis checks access and input before calling the provider, and va
   assert.equal(provider.mock.callCount(),3);
 });
 
+test('draft analysis has daily project and site budgets and sends only the opening of a long description',async t=>{
+  const exhausted=new Set();
+  const {request}=handler({env:{OPENAI_API_KEY:'fixture'},read:(query,args)=>query.startsWith('INSERT INTO attempts')
+    ?{total:exhausted.has(args[0])?1e6:1,expires:Date.now()+86400000}:undefined});
+  const sent=[];
+  const provider=t.mock.method(globalThis,'fetch',async(_url,options)=>{
+    sent.push(JSON.parse(JSON.parse(options.body).messages.at(-1).content));
+    return Response.json({choices:[{message:{content:JSON.stringify({area:'General',priority:'Low'})}}]});
+  });
+  const route='issues/analyze?workspace=mobile', body={title:'Long log',description:'界'.repeat(12000)};
+  assert.equal((await request(route,{method:'POST',body})).status,200);
+  assert.equal(sent[0].description,'界'.repeat(4000));
+  for(const [bucket,message] of [['ai-project:mobile',/This project has used today’s AI allowance/],['ai-site',/today’s limit for this site/]]){
+    exhausted.clear();exhausted.add(digest(bucket));
+    const refused=await request(route,{method:'POST',body});
+    assert.equal(refused.status,429);assert.match((await refused.json()).error,message);
+  }
+  assert.equal(provider.mock.callCount(),1);
+});
+
 test('login throttle stops the request before authenticating or issuing a session',async()=>{
   const {request,calls}=handler({read:()=>({total:61})});
   const response=await request('login?workspace=mobile',{method:'POST',body:{identity:user.email,password},authenticated:false});
@@ -480,7 +500,9 @@ test('the connecting address limits sign-in unless a proxy proves it may name th
   const env={TRUSTED_PROXY_SECRET:'proxy-secret'};
   assert.equal(await ipBucket(named,{}),digest('auth-ip:198.51.100.1'));
   assert.equal(await ipBucket(named,env),digest('auth-ip:203.0.113.5'));
-  assert.equal(await ipBucket({...named,'x-client-ip':'2001:DB8::1'},env),digest('auth-ip:2001:db8::1'));
+  // A forwarded IPv6 address counts as its /64 network, like a connecting one.
+  assert.equal(await ipBucket({...named,'x-client-ip':'2001:DB8::1'},env),digest('auth-ip:2001:db8:0:0::/64'));
+  assert.equal(await ipBucket({...named,'x-client-ip':'2001:db8::ffff:1'},env),digest('auth-ip:2001:db8:0:0::/64'));
   for(const headers of [{...named,'x-proxy-secret':'guess'},{...connecting,'x-client-ip':'203.0.113.5'},
     {...named,'x-proxy-secret':undefined},{...named,'x-client-ip':'not an address'}]){
     for(const key of Object.keys(headers)) if(headers[key]===undefined) delete headers[key];
