@@ -4,7 +4,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from site_backup import Cloudflare, capture, checked_manifest, object_path, recover
+from site_backup import Cloudflare, capture, checked_manifest, object_path, prepare_d1_import, recover
 
 COMMIT = "a" * 40
 SQL = """
@@ -93,6 +93,47 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(expected, actual)
             self.assertEqual(db.execute("SELECT name FROM d1_migrations ORDER BY id").fetchall(),
                              [(m.name,) for m in migrations])
+
+    def test_ordered_d1_sql_restores_fk_graph_sequences_and_trigger_side_effects(self):
+        self.provider.sql += """
+        CREATE TABLE zz_parent(id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO zz_parent(id) VALUES (1), (4);
+        DELETE FROM zz_parent WHERE id=4;
+        CREATE TABLE aa_child(id INTEGER PRIMARY KEY, parent INTEGER REFERENCES zz_parent(id), note TEXT);
+        INSERT INTO aa_child VALUES (1, 1, CAST(X'610062' AS TEXT));
+        CREATE TABLE audit (message TEXT);
+        CREATE TRIGGER audit_child AFTER INSERT ON aa_child BEGIN
+          INSERT INTO audit VALUES ('trigger; fired');
+        END;
+        """
+        fingerprint = capture(self.provider, self.archive, COMMIT)
+        target = self.root / "prepared"
+        self.assertEqual(prepare_d1_import(self.archive, fingerprint, target), 3)
+        self.assertEqual([x.name for x in target.iterdir()], ["database.d1.sql"])
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executescript((target / "database.d1.sql").read_text())
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(db.execute("SELECT hex(note) FROM aa_child").fetchone(), ("610062",))
+            self.assertEqual(db.execute("SELECT * FROM audit").fetchall(), [])
+            self.assertEqual(db.execute("INSERT INTO zz_parent DEFAULT VALUES").lastrowid, 5)
+            db.execute("INSERT INTO aa_child VALUES (2,5,'new')")
+            self.assertEqual(db.execute("SELECT * FROM audit").fetchall(), [("trigger; fired",)])
+        with self.assertRaises(FileExistsError):
+            prepare_d1_import(self.archive, fingerprint, target)
+
+    def test_ordered_d1_sql_refuses_tampered_pair_and_cyclic_schema(self):
+        fingerprint = capture(self.provider, self.archive, COMMIT)
+        object_path(self.archive, "attachment-2").write_bytes(b"nope")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            prepare_d1_import(self.archive, fingerprint, self.restored)
+        self.assertFalse(self.restored.exists())
+        self.provider.sql += "CREATE TABLE cycle(id INTEGER PRIMARY KEY, parent REFERENCES cycle(id));"
+        other = self.root / "cyclic"
+        other_fingerprint = capture(self.provider, other, COMMIT)
+        with self.assertRaisesRegex(ValueError, "acyclic"):
+            prepare_d1_import(other, other_fingerprint, self.restored)
+        self.assertFalse(self.restored.exists())
 
     def test_missing_attachment_blocks_snapshot_and_leaves_no_partial_output(self):
         self.provider.objects = {"attachment-2": b"\xffxyz"}
