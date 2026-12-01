@@ -1519,6 +1519,9 @@ try {
   // Searches fold non-ASCII case in either direction. Each distinct letter costs a pass over
   // every candidate row, so one search may fold at most 24 of them.
   await db.prepare("UPDATE issues SET title='Проверка платёжного шлюза в İzmir' WHERE workspace='bulk' AND number=38").run();
+  await db.prepare("UPDATE issues SET title='ΚΟΣΜΟΣ',description='ο κόσμος' WHERE workspace='bulk' AND number=39").run();
+  for(const q of ['ΚΟΣΜΟΣ','κοσμος','κοσμοσ','ΚΌΣΜΟΣ'])
+    assert.deepEqual((await bulkRead('issue-search?'+new URLSearchParams({q}))).items.map(i=>i.id),[39],q);
   const alphabet='ЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
   for(const [q,expected] of [['ПРОВЕРКА ПЛАТЁЖНОГО ШЛЮЗА',[38]],['пРоВеРкА',[38]],['İzmir',[38]],['*',[37]],['?',[37]],[']',[37]],
     [alphabet.slice(0,24),[]]]){

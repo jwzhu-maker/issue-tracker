@@ -2969,3 +2969,33 @@ test('a refused search explains why instead of offering a retry',async t=>{
   assert.match(find('#results').textContent,/Search for a shorter phrase\./);
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
+
+test('an edit refresh keeps the rows shown beyond the twenty pages it reads again',async t=>{
+  const admin={...tester,role:'admin'}, pages=22, edited=2000-21*50-3;
+  let saved=false;
+  const row=id=>({...ticket,id,title:'Row '+id,version:id===edited&&saved?2:1,priority:id===edited&&saved?'Low':'High'});
+  const page=n=>Array.from({length:50},(_,k)=>row(2000-n*50-k));
+  const {action,find,submit}=await app(t,'/?workspace=mobile',admin,(route,method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:admin};
+    if(route==='dashboard')return {counts:{Open:pages*50},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issues/'+edited&&method==='GET')return {...row(edited),files:[],history:[]};
+    if(route==='issues/'+edited+'/triage'){
+      saved=true;
+      return {...row(edited),historyEntry:{kind:'triage',actor:'Dev',version:2,created:2,status:'Open',comment:'Priority: High → Low'}};
+    }
+    if(route==='issue-search'){
+      const n=Number(url.searchParams.get('after')??0);
+      return {items:page(n),next:n+1<pages?String(n+1):null,areas:[],nextArea:null};
+    }
+  });
+  const rows=()=>find('#results').querySelectorAll('tbody tr');
+  await action('nav-issues');
+  for(let n=1;n<pages;n++)await action('more-issues');
+  assert.equal(rows().length,pages*50);
+  await action('issue-'+edited);await action('triage');
+  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  await delay(100);await settle();
+  assert.equal(rows().length,pages*50);
+  assert.match(find('[data-action="issue-'+edited+'"]').closest('tr').querySelector('.pri').textContent,/Low/);
+  assert.equal(find('#results [data-action="more-issues"]'),null);
+});
