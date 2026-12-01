@@ -9,9 +9,9 @@ send data through the Issue Tracker website or create a web backup endpoint.
 database and to list/read the exact live R2 bucket. The current ChatGPT Sites
 deployment does not expose those provider credentials or a supported paired
 storage restore. Do not treat this tool, or merging its PR, as clearing the
-rollout gate for #65. The tested recovery output is local SQLite and R2 bytes
-with their keys and supported S3 metadata, not a hosted recovery or database
-rebinding. Neither this tool nor Sites version restore rolls back live data.
+rollout gate for #65. The tested recovery output is local SQLite, an ordered D1 import
+file, and R2 bytes with their original keys and supported S3 metadata. Hosted
+recovery and database rebinding were not exercised. Neither this tool nor Sites version restore rolls back live data.
 
 ## Capture with owner-controlled Cloudflare storage
 
@@ -62,10 +62,48 @@ bytes in `objects/`, and `manifest.json` with original object keys and metadata.
 The local paths of objects are the SHA-256 of the original key, not the object
 keys themselves.
 
+## Prepare SQL for a fresh D1 target
+
+Wrangler’s native local dump did not import directly into fresh local D1:
+dependent rows appeared before their referenced tables. Keep the original
+dump and manifest intact. Generate an ordered SQL file from the verified pair
+in a new private directory on the same encrypted volume:
+
+```sh
+python3 scripts/site_backup.py prepare-d1-import \
+  --backup "$ENCRYPTED_BACKUP_ROOT/incident-pair" \
+  --manifest-sha256 "$EXPECTED_FINGERPRINT" \
+  --destination "$ENCRYPTED_BACKUP_ROOT/ordered-import"
+```
+
+The command checks the SQL and every object against the manifest, writes all
+tables before inserting data in foreign-key order, and restores sequences before
+installing indexes, views and triggers. It checks the generated SQL by replaying
+it with foreign keys enabled. It refuses cyclic foreign keys and virtual tables.
+It does not connect to D1 or R2. Treat the resulting SQL like the original
+backup, and allow room for the ordered SQL and a temporary SQLite copy.
+
+For a local rehearsal, use a disposable Wrangler configuration and a fresh
+local persistence directory. This command does not apply the migrations first:
+the import contains both schema and applied migration history.
+
+```sh
+wrangler d1 execute "$DISPOSABLE_DB" --local --config "$REHEARSAL_CONFIG" \
+  --persist-to "$EMPTY_LOCAL_STATE" \
+  --file "$ENCRYPTED_BACKUP_ROOT/ordered-import/database.d1.sql"
+```
+
+Restore each attachment into the paired isolated R2 target using the original
+key, bytes and metadata from the manifest. The tool does not upload objects.
+The local rehearsal compared all 18 tables, including 23 migration records and
+sequences, and verified the original app’s sign-in, workspace isolation, and
+attachment reads and writes with two synthetic workspaces. Do not use the local
+result as evidence that the hosted provider accepts the same import.
+
 ## Before claiming this is a live rollback path
 
 - Prove a supported extraction **and** restoration method for the actual host.
-- Rehearse importing the native SQL into a new isolated D1 database and writing
+- Rehearse importing the ordered SQL into a new isolated D1 database and writing
   each object under its **original** key into a new private R2 bucket. Recover
   their ordinary HTTP/custom metadata from the manifest, then re-read and hash
   every object. Do not import over existing production data. D1 and R2 are
