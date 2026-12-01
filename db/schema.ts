@@ -17,6 +17,14 @@ export const workspaceCodes = sqliteTable('workspace_codes', {
 export const users = sqliteTable('users', {
   id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
 },t=>[uniqueIndex('workspace_users_name').on(t.workspace,sql`${t.name} COLLATE NOCASE`),uniqueIndex('workspace_users_email').on(t.workspace,t.email)]);
+export const adminMfa=sqliteTable('admin_mfa',{
+  userId:integer('user_id').primaryKey().notNull().references(()=>users.id,{onDelete:'cascade'}),
+  secret:text('secret').notNull(), lastStep:integer('last_step').notNull(),
+});
+export const adminMfaRecovery=sqliteTable('admin_mfa_recovery',{
+  userId:integer('user_id').notNull().references(()=>adminMfa.userId,{onDelete:'cascade'}),
+  codeHash:text('code_hash').notNull(),
+},t=>[primaryKey({columns:[t.userId,t.codeHash]})]);
 export const deadlineEmails=sqliteTable('deadline_emails',{
   userId:integer('user_id').notNull().references(()=>users.id,{onDelete:'cascade'}),
   deadline:text('deadline').notNull(), days:integer('days').notNull(),
@@ -32,9 +40,20 @@ export const apiTokens=sqliteTable('api_tokens',{
   id:id(),user_id:integer('user_id').notNull().references(()=>users.id),name:text('name').notNull(),token:text('token').notNull(),created:integer('created').notNull(),expires:integer('expires').notNull()
 },t=>[uniqueIndex('api_tokens_token').on(t.token),index('api_tokens_user').on(t.user_id),index('api_tokens_expiry').on(t.expires)]);
 export const attempts=sqliteTable('attempts',{bucket:text('bucket').primaryKey(),total:integer('total').notNull(),expires:integer('expires').notNull()},t=>[index('attempts_expiry').on(t.expires)]);
-export const issues=sqliteTable('issues',{id:id(),workspace:workspace(),number:integer('number'),assignee_id:integer('assignee_id').references(()=>users.id),due_date:text('due_date'),due_time:text('due_time'),ref:text('ref').notNull().unique(),title:text('title').notNull(),description:text('description').notNull(),priority:text('priority').notNull(),area:text('area').notNull(),status:text('status').notNull(),reporter_id:integer('reporter_id').notNull().references(()=>users.id),created:integer('created').notNull(),updated:integer('updated').notNull(),version:integer('version').notNull()},t=>[uniqueIndex('workspace_issue_number').on(t.workspace,t.number)]);
+export const issues=sqliteTable('issues',{id:id(),workspace:workspace(),number:integer('number'),assignee_id:integer('assignee_id').references(()=>users.id),due_date:text('due_date'),due_time:text('due_time'),ref:text('ref').notNull().unique(),requestHash:text('request_hash'),title:text('title').notNull(),description:text('description').notNull(),priority:text('priority').notNull(),area:text('area').notNull(),status:text('status').notNull(),reporter_id:integer('reporter_id').notNull().references(()=>users.id),created:integer('created').notNull(),updated:integer('updated').notNull(),version:integer('version').notNull()},t=>[uniqueIndex('workspace_issue_number').on(t.workspace,t.number),
+  index('workspace_issue_created').on(t.workspace,t.created),index('workspace_issue_updated').on(t.workspace,t.updated),
+  index('workspace_issue_due').on(t.workspace,t.due_date),index('workspace_issue_status').on(t.workspace,t.status),
+  index('workspace_issue_area').on(t.workspace,t.area)]);
 export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[index('events_issue').on(t.issue_id,t.version)]);
 export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull()},t=>[index('files_issue').on(t.issue_id)]);
+
+export const pendingUploads = sqliteTable('pending_uploads', {
+  id:text('id').primaryKey(), workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'restrict'}),
+  expires:integer('expires').notNull(),
+},t=>[index('pending_uploads_expiry').on(t.expires),index('pending_uploads_workspace').on(t.workspace)]);
+export const attachmentScan = sqliteTable('attachment_scan', {
+  id:integer('id').primaryKey(), cursor:text('cursor').notNull().default(''), nextAt:integer('next_at').notNull().default(0),
+});
 
 export const workspaceLimits = sqliteTable('workspace_limits', {
   workspace: text('workspace').primaryKey(),
@@ -83,3 +102,14 @@ export const projectReviews = sqliteTable('project_reviews', {
   uniqueIndex('project_reviews_snapshot').on(t.workspace, t.fingerprint),
   index('project_reviews_history').on(t.workspace, t.id),
 ]);
+
+export const projectExportRuns = sqliteTable('project_export_runs', {
+  id:text('id').primaryKey(), workspace:text('workspace').notNull().unique(), expires:integer('expires').notNull(),
+}, t=>[index('project_export_runs_expiry').on(t.expires)]);
+
+export const projectExportRows = sqliteTable('project_export_rows', {
+  runId:text('run_id').notNull().references(()=>projectExportRuns.id,{onDelete:'cascade'}),
+  section:text('section').notNull(), sequence:integer('sequence').notNull(),
+  payload:text('payload').notNull(), objectKey:text('object_key'),
+}, t=>[primaryKey({columns:[t.runId,t.section,t.sequence]}),
+  index('project_export_object').on(t.objectKey).where(sql`${t.objectKey} IS NOT NULL`)]);

@@ -1,3 +1,5 @@
+import {recordProjectActivity} from './project-lifecycle.mjs';
+
 // All issue data is selected through the authorized workspace in the same SQLite snapshot.
 export const publicNumber = 'COALESCE(i.number,i.id)';
 export const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
@@ -13,12 +15,14 @@ const issueFields = {
 const issueJoins = `FROM issues i JOIN users u ON u.id=i.reporter_id
     AND (u.workspace=i.workspace OR (i.workspace='uat' AND u.workspace=':feedback'))
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
-const issueColumns=Object.entries(issueFields).map(([name,expr])=>expr+' AS '+name).join(',');
+const columns=fields=>fields.map(([name,expr])=>expr+' AS '+name).join(',');
+const issueColumns=columns(Object.entries(issueFields));
+export const summaryProjection='SELECT '+columns(Object.entries(issueFields).filter(([name])=>name!=='description'))+' '+issueJoins;
 export const projection = 'SELECT '+issueColumns+' '+issueJoins;
 
 export function credentialUserSelect(table, key, now, browserOnly, fields='u.*,l.delete_at') {
   const alias=table==='sessions'?'s':'t';
-  return `SELECT ${fields} FROM ${table} ${alias} JOIN users u ON u.id=${alias}.user_id
+  return `SELECT ${fields},l.id AS lifecycleId,l.activity_at AS activityAt FROM ${table} ${alias} JOIN users u ON u.id=${alias}.user_id
     LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace
     WHERE ${alias}.token=${key} AND ${alias}.expires>${now} AND u.blocked=0 AND u.pending=0`+
     (browserOnly?" AND s.kind='browser'":'');
@@ -59,7 +63,7 @@ function accessQuery(bearer) {
     ), actor AS (
       ${session} ${bearer?'UNION ALL '+named:''} ORDER BY priority LIMIT 1
     ), access AS (
-      SELECT actor.workspace,CASE
+      SELECT actor.workspace,CASE WHEN actor.delete_at IS NULL AND actor.activityAt<=?5-86400000 THEN actor.lifecycleId END AS activityDue,CASE
         WHEN actor.workspace IS NULL OR (actor.delete_at AND
           (actor.delete_at<=?5 OR actor.role NOT IN ('admin','project-admin','sub-admin'))) THEN 401
         WHEN (?1 IS NOT NULL OR ${bearer}=0) AND actor.workspace<>selected.workspace THEN 403
@@ -76,13 +80,21 @@ function listQuery(params) {
   if(!Number.isInteger(limit)||limit<1||limit>pageLimit||(before!==null&&(!Number.isSafeInteger(before)||before<1))){
     return {error:`Choose a limit from 1 to ${pageLimit} and a positive issue number for before.`};
   }
-  const args=[],conditions=['i.workspace='+scope];
-  if(status){conditions.push(issueStatus+'=?');args.push(status);}
-  if(before!==null){conditions.push('i.number<?');args.push(before);}
-  return {limit,args:[...args,limit+1],sql:`, page AS (
-    SELECT i.number AS sortNumber,${issueColumns}
-    ${issueJoins} WHERE ${conditions.join(' AND ')} ORDER BY i.number DESC LIMIT ?
-  ) SELECT accessStatus,${Object.keys(issueFields).join(',')} FROM access LEFT JOIN page ON true ORDER BY sortNumber DESC`};
+  const args=[];
+  // The access CTE binds parameters 1–5. Both index ranges share the remaining bindings.
+  const bind=value=>'?'+(5+args.push(value));
+  const statusFilter=status?' AND '+issueStatus+'='+bind(status):'';
+  const cutoff=before===null?null:bind(before);
+  const maximum=bind(limit+1);
+  const branch=(sortNumber,numberCondition)=>`SELECT ${sortNumber} AS sortNumber,${issueColumns}
+    ${issueJoins} WHERE i.workspace=${scope} AND i.number ${numberCondition}${statusFilter}`+
+    (cutoff?' AND '+sortNumber+'<'+cutoff:'');
+  // SQLite can merge the indexed workspace/number range with the NULL-number rowid
+  // range directly. Both use the same public number as the detail route and cursor.
+  return {limit,args,sql:`, page AS (
+    ${branch('i.number','IS NOT NULL')} UNION ALL ${branch('i.id','IS NULL')}
+    ORDER BY sortNumber DESC LIMIT ${maximum}
+  ) SELECT accessStatus,activityDue,${Object.keys(issueFields).join(',')} FROM access LEFT JOIN page ON true ORDER BY sortNumber DESC`};
 }
 
 // Separate rows keep large histories within D1's per-row size limit. Ordering matches the API.
@@ -101,7 +113,7 @@ const detailQuery=`, target AS (
       CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END,'kind',e.kind,'comment',e.comment,
       'created',e.created,'version',e.version,'actor',u.name)
       FROM events e JOIN users u ON u.id=e.actor_id WHERE e.issue_id=(SELECT id FROM target)
-  ) SELECT accessStatus,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;
+  ) SELECT accessStatus,activityDue,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;
 
 export async function readIssues({db,headers,requested,defaultWorkspace,now,digest,params,numberText,fail}) {
   const credentials=await credentialKeys(headers,digest,requested);
@@ -117,10 +129,12 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
   if(accessStatus===403)fail(403,'This session belongs to a different workspace.');
   if(accessStatus!==200)fail(401,'Sign in to access the testing workspace.');
   if(query.error)fail(number===null?400:404,query.error);
+  if(results[0].activityDue)await recordProjectActivity(db,results[0].activityDue,now);
   if(number===null){
     const items=results[0].id===null?[]:results.slice(0,query.limit).map(row=>{
       const item={...row};
       delete item.accessStatus;
+      delete item.activityDue;
       return item;
     });
     return {items,nextBefore:results.length>query.limit?items.at(-1).id:null};
