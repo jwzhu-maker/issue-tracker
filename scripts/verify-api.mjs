@@ -238,6 +238,20 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   assert.equal((await json('GET','issues/17?workspace=operations',undefined,siteOwner)).title,'Existing UAT ticket');
   await rename('operations',{code:'other-site'},mobileAdmin,403);
   await json('POST','workspaces',{code:occupied,name:'Duplicate alias',admin:adminAccount},siteOwner,409);
+
+  // A project administrator can reserve at most ten codes. The site owner can release earlier ones.
+  const held=()=>db.prepare('SELECT count(*) AS n FROM workspace_codes WHERE workspace=?').bind(project).first('n');
+  const spare=[];
+  while(await held()<10){spare.push('spare-'+spare.length);await rename(project,{code:spare.at(-1)},mobileAdmin);}
+  assert.match((await rename(project,{code:'one-too-many'},mobileAdmin,400)).error,/already has 10 workspace codes/);
+  await rename(project,{code:publicCode},mobileAdmin);
+  await json('DELETE','workspaces/'+publicCode+'/codes/'+spare[0],undefined,mobileAdmin,403);
+  for(const code of [publicCode,project])await json('DELETE','workspaces/'+publicCode+'/codes/'+code,undefined,siteOwner,409);
+  await json('DELETE','workspaces/'+publicCode+'/codes/'+spare[0],undefined,siteOwner);
+  assert.equal(await db.prepare('SELECT 1 FROM workspace_codes WHERE code=?').bind(spare[0]).first(),null);
+  await rename(project,{code:'one-too-many'},mobileAdmin);
+  await rename(project,{code:publicCode},mobileAdmin);
+  assert.equal(await held(),10);
 }
 
 async function verifyTrackerFeedback(owner){
@@ -1159,6 +1173,13 @@ try {
   assert.equal((await signInFrom('198.51.100.7')).status,429);
   assert.equal((await signInFrom('198.51.100.7',account.email)).status,429);
   assert.equal((await signInFrom('203.0.113.9')).status,200);
+  // One host holds a whole IPv6 /64. Its addresses share one client allowance, so it cannot
+  // reach the account-wide ceiling and lock the account for everyone else.
+  const guessFrom=address=>call('login'+param,{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':address},
+    body:JSON.stringify({identity:account.name,password:'incorrect-'+replacementPassword})});
+  for(let host=1;host<=21;host++)assert.equal((await guessFrom('2001:db8:5:7::'+host.toString(16))).status,host<=20?401:429);
+  assert.equal((await signInFrom('::ffff:198.51.100.7')).status,429);
+  assert.equal((await signInFrom('2001:db8:5:8::1')).status,200);
   // A ceiling across every client still bounds a distributed guessing run.
   await seedLimit('auth-account-all:user:'+mobileReporter.id,100);
   assert.equal((await signInFrom('203.0.113.9')).status,429);
@@ -1379,6 +1400,21 @@ try {
   await invitedReporterLogin({identity:immediate.email,password:'Aa1!password'},'web',200);
   await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
   await json('POST','reporter-verification'+webParam,pendingWebInvitation);
+  // Invitations are mail from the site's sender. Each mailbox, whatever its case or +tag, and
+  // each project has a daily allowance, so inviting and cancelling cannot flood an address.
+  const inviteBucket=key=>createHash('sha256').update(key).digest('hex');
+  const seedInvites=(key,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+    .bind(inviteBucket(key),total,Date.now()+86400000).run();
+  const beforeFlood=outbox.length;
+  await seedInvites('reporter-invite-mailbox:flood@example.invalid',5);
+  assert.match((await json('POST','users'+webParam,{name:'Flood target',email:'Flood+again@Example.invalid',password:'Aa1!password'},webAdmin,429)).error,
+    /several invitations today/);
+  await seedInvites('reporter-invite-project:web',100);
+  assert.match((await json('POST','users'+webParam,{name:'Project limit',email:'project-limit@example.invalid',password:'Aa1!password'},webAdmin,429)).error,
+    /today’s invitation limit/);
+  assert.equal(outbox.length,beforeFlood);
+  assert.equal(await db.prepare("SELECT 1 FROM users WHERE workspace='web' AND email IN ('Flood+again@Example.invalid','project-limit@example.invalid')").first(),null);
+  await db.prepare('DELETE FROM attempts WHERE bucket IN (?,?)').bind(inviteBucket('reporter-invite-mailbox:flood@example.invalid'),inviteBucket('reporter-invite-project:web')).run();
   assert.deepEqual((await json('GET','session'+webParam)).passwordPolicy,strictPolicy);
   const webSession=(await json('GET','session',undefined,webAdmin)).workspace;
   assert.equal(webSession.name,settings.name);assert.equal(webSession.videoMiB,21);
