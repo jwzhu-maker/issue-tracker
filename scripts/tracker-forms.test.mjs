@@ -3038,4 +3038,7 @@ test('issue dialog follows the displayed list and respects its ends and form con
   assert.equal(position(),'3 / 3');
   await action('previous-issue');
   assert.equal(position(),'2 / 3');
+  await key('Escape',find('dialog select'));
+  assert.equal(find('dialog').open,false);
+  assert.ok(find('#results [data-action="issue-2"]'));
 });

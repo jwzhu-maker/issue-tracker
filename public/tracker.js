@@ -1474,7 +1474,7 @@ function openIssue(id,sequence=[],keepOpen=false){
     return;
   }
   detail=null;
-  modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`,'',keepOpen);
+  modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`,'issue-detail-modal',keepOpen);
   void loadIssueDetail(id,currentDialog());
 }
 async function loadIssueDetail(id,isCurrent){
@@ -1496,7 +1496,7 @@ async function loadIssueDetail(id,isCurrent){
   bindIssueDetail(issue);
 }
 function showIssueDetail(i,keepOpen=false){
-  modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'',keepOpen);
+  modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'issue-detail-modal',keepOpen);
   bindIssueDetail(i);
 }
 function issueDetailContents(i){
@@ -1578,6 +1578,12 @@ function recordNavigation(view){
       (previous.dialog??null)===view.dialog)return;
   if(view.project && previous.target==='workspaces' && !previous.dialog)view.fromDirectory=true;
   history.pushState({...history.state,trackerView:view},'');
+}
+function dismissDialog(dialog){
+  recordDialogDismissal();
+  modalRevision++;
+  dialog.close();
+  destination=null;
 }
 function recordDialogDismissal(){
   if(savedTrackerView()?.dialog)recordNavigation(visiblePage());
@@ -1906,7 +1912,7 @@ if(a.startsWith('reject-')){
 if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
-if(a==='dismiss'){recordDialogDismissal();modalRevision++;document.querySelector('dialog').close();destination=null;return;}
+if(a==='dismiss')return dismissDialog(document.getElementById('modal'));
 if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');return;}
 if(a==='new')return newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
@@ -2142,6 +2148,15 @@ root.addEventListener('focusout',event=>{
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
 root.addEventListener('keydown', event => {
+  if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing){
+    const dialog=event.target.closest('dialog[open]');
+    if(dialog?.matches('.issue-detail-modal')){
+      event.preventDefault();
+      event.stopPropagation();
+      dismissDialog(dialog);
+      return;
+    }
+  }
   const direction={ArrowLeft:'previous-issue',ArrowUp:'previous-issue',ArrowRight:'next-issue',ArrowDown:'next-issue'}[event.key];
   if(direction&&!busy&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
     event.target.closest('#modal[open]')?.querySelector('.issue-navigation')&&
