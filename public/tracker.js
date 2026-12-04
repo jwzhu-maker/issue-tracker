@@ -32,7 +32,7 @@ function setWorkspaceCode(code){
   if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
   history.replaceState(state,'',url);
 }
-let workspaceMissing = false, workspaceDeleteAt=null, requireReporterVerification, reporterPasswordSetup=false;
+let workspaceMissing = false, workspaceDeleteAt=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
@@ -522,6 +522,7 @@ async function refresh(includeFixSummary=false){
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
+  requestEmailVerification=session.requestEmailVerification===true;
   const code=session.workspace?.code??workspaceCode;
   if(session.user && (session.user.workspace || 'uat') !== code) throw Error('Workspace mismatch.');
   if(session.workspace?.isDefaultWorkspace)defaultWorkspaceCode=code;
@@ -941,7 +942,7 @@ function showCreatedApiToken(token){
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
     ${action('create-workspace','Create workspace','primary','plus')}</div>
@@ -2044,14 +2045,18 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
     const ai=Boolean(document.getElementById('export-ai')?.checked);
     if(format==='csv'){
       // Let the browser consume the streamed response directly, including for AI POST exports.
-      // A separate tab displays any server error without replacing the tracker or its draft.
+      // A separate tab displays any server error without replacing the tracker or its draft:
+      // the response's Content-Disposition makes a successful export a download.
       if(ai){
+        // Each AI export spends the AI allowance, so a repeated click does not send another.
+        const button=document.querySelector('[data-action="download-csv"]');
+        if(button){button.disabled=true;setTimeout(()=>{button.disabled=false;},10000);}
         const form=document.createElement('form');
         form.method='POST';form.action=workspaceUrl('/api/v2/'+path);form.target='_blank';
         document.body.append(form);form.submit();form.remove();
       }else{
         const link=document.createElement('a');
-        link.href=workspaceUrl('/api/v2/'+path);link.target='_blank';link.rel='noopener';link.download='';
+        link.href=workspaceUrl('/api/v2/'+path);link.target='_blank';link.rel='noopener';
         document.body.append(link);link.click();link.remove();
       }
       feedback.textContent=t('Download started.');
@@ -2143,7 +2148,8 @@ root.addEventListener('click',async e=>{
   }catch(error){toast(error.message);}finally{busy=false;}
 });
 root.addEventListener('cancel',event=>{
-  if(event.target.matches('dialog'))recordDialogDismissal();
+  // Escape dismisses a dialog the same way its close button does, including any pending destination.
+  if(event.target.matches('dialog')){recordDialogDismissal();destination=null;}
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -2233,17 +2239,20 @@ root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.fo
 const request=navigationRequest;
 try{
  if(mode==='verify-request'){
-   await send('register/verify',{request:new URLSearchParams(location.hash.slice(1)).get('verify-request')});
+   if(verificationLink?.kind!=='verify-request')throw Error('This verification link is invalid or expired. Request access again.');
+   await send('register/verify',{request:verificationLink.token,password:b.password});
+   verificationLink=null;
    window.history.replaceState(null,'',location.pathname+location.search);
    auth();
    document.querySelector('.form-intro').textContent=t('Email verified. Your workspace administrator must approve access before you can sign in.');
  }else if(mode==='verify-reporter'){
-   const invitation=new URLSearchParams(location.hash.slice(1)).get('verify-reporter');
+   const invitation=verificationLink?.kind==='verify-reporter'?verificationLink.token:null;
    if(reporterPasswordSetup) await send('reporter-verification/set-password',{invitation,password:b.password});
    else {
      if(invitation?.startsWith('v2.')) throw Error('Password setup is temporarily unavailable. Reload this link and try again shortly.');
      await send('reporter-verification',{invitation});
    }
+   verificationLink=null;
    window.history.replaceState(null,'',location.pathname+location.search);
    auth();
    document.querySelector('.form-intro').textContent=t(reporterPasswordSetup?'Email verified. Sign in with your new password.':'Email verified. Sign in with the password you received.');
@@ -2587,24 +2596,48 @@ try{
     el.append(' ',reload);
   }
 }finally{busy=false;if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;maybeShowLoginAlert();}});
+// A verification link carries a single-use secret in its fragment. Read it once and take it out of the
+// address bar, so navigation does not copy it into later history entries. The form submits the kept value.
+let verificationLink=null;
+const currentRoute=()=>projectRoute?'/'+projectRoute[2]:location.pathname;
+function readVerificationLink(){
+  const params=new URLSearchParams(location.hash.slice(1));
+  const kind=['verify-request','verify-reporter'].find(name=>params.has(name));
+  return kind?{kind,token:params.get(kind)}:null;
+}
+function showVerificationLink(link){
+  if(link.kind==='verify-reporter' && !reporterPasswordSetup && link.token.startsWith('v2.')){
+    // Keep the link in the address bar so a reload can redeem it once the backend is ready.
+    modal('Verify email',`<p>${esc(t('Password setup is temporarily unavailable. Reload this link and try again shortly.'))}</p>`);
+    return;
+  }
+  verificationLink=link;
+  window.history.replaceState(null,'',location.pathname+location.search);
+  const password=inp('New password','password','password',newPasswordAttrs())+`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`;
+  if(link.kind==='verify-request'){
+    // Confirm only on a click, so a mail scanner that opens the link cannot confirm the request.
+    modal('Verify email',`<form data-form="verify-request"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to request access to this project.</p>${password}${err}<button class="primary">Verify email</button></form>`);
+  }else{
+    modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${reporterPasswordSetup?password:''}${err}<button class="primary">Verify email</button></form>`);
+  }
+}
+// A link pasted into a tab that already shows the sign-in page changes only the fragment.
+window.addEventListener('hashchange',()=>{
+  const link=currentRoute()==='/login'?readVerificationLink():null;
+  if(link)showVerificationLink(link);
+});
 async function boot(){let fixes;try{fixes=await refresh(true);}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
 render();
 if(workspaceMissing || sessionError || workspaceDeleteAt)return;
 try{
+  const route=currentRoute();
+  // A verification link takes precedence over a view saved in this history entry.
+  const link=route==='/login'?readVerificationLink():null;
+  if(link){showVerificationLink(link);return;}
   const view=savedTrackerView();
   if(view){await restoreTrackerView(view);return;}
-  const route=projectRoute?'/'+projectRoute[2]:location.pathname;const linked=new URLSearchParams(location.search).get('issue');
-  if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-reporter')){
-    const invitation=new URLSearchParams(location.hash.slice(1)).get('verify-reporter');
-    if(!reporterPasswordSetup && invitation.startsWith('v2.')){
-      modal('Verify email',`<p>${esc(t('Password setup is temporarily unavailable. Reload this link and try again shortly.'))}</p>`);
-      return;
-    }
-    modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${reporterPasswordSetup?inp('New password','password','password',newPasswordAttrs())+`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${err}<button class="primary">Verify email</button></form>`);
-  }else if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-request')){
-    // Confirm only on a click, so a mail scanner that opens the link cannot confirm the request.
-    modal('Verify email',`<form data-form="verify-request"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to request access to this project.</p>${err}<button class="primary">Verify email</button></form>`);
-  }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
+  const linked=new URLSearchParams(location.search).get('issue');
+  if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
   }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
