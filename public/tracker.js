@@ -1917,13 +1917,13 @@ if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');ret
 if(a==='new')return newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
 if(a==='account-mfa' && isWorkspaceAdmin(me)){
-  modal('Two-step verification','<p role="status">Loading…</p>');
+  modal('Two-step verification','<div class="details" role="status">Loading…</div>');
   const isCurrent=currentDialog();
   try{
     const {enabled,available}=await api('account/mfa',{isCurrent});
     if(!isCurrent())return;
     if(!enabled && !available){
-      modal('Two-step verification','<p>Authenticator setup is unavailable. Contact your site owner.</p>','',true);return;
+      modal('Two-step verification','<div class="details">Authenticator setup is unavailable. Contact your site owner.</div>','',true);return;
     }
     modal('Two-step verification',`<form data-form="${enabled?'mfa-remove':'mfa-begin'}">
       <p class="help">${enabled?'Removing the authenticator signs this account out everywhere, including here, and revokes its API access tokens.':
@@ -1932,7 +1932,7 @@ if(a==='account-mfa' && isWorkspaceAdmin(me)){
       ${enabled?inp('Authenticator or recovery code','factor','text','autocomplete="one-time-code" maxlength="64" spellcheck="false"'):''}
       ${err}<button class="primary">${enabled?'Remove authenticator':'Set up authenticator'}</button></form>`,'',true);
   }catch(error){
-    if(isCurrent())modal('Two-step verification',`<p class="error" role="alert">${esc(error.message)}</p>${action('account-mfa','Retry','outline')}`,'',true);
+    if(isCurrent())modal('Two-step verification',`<div class="details"><p class="error" role="alert">${esc(error.message)}</p>${action('account-mfa','Retry','outline')}</div>`,'',true);
   }
   return;
 }
