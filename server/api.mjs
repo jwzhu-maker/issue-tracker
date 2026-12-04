@@ -777,8 +777,9 @@ async function handle(req,env) {
       const updated=await sql(`UPDATE users SET assignment_roles=? WHERE workspace=? AND id=? AND assignment_roles=? AND blocked!=${deletedAccess}
         AND EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
           WHERE s.token=? AND s.user_id=? AND s.expires>unixepoch('subsec')*1000 AND actor.workspace=? AND actor.blocked=0 AND actor.pending=0
-          AND (actor.role='admin' OR (actor.workspace=? AND actor.role IN ('project-admin','sub-admin'))))`,
-        JSON.stringify(roles),project,b.id,JSON.stringify(previous),key,user.id,scope,project).run();
+          AND (actor.role='admin' OR (actor.workspace=? AND actor.role IN ('project-admin','sub-admin'))))
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
+        JSON.stringify(roles),project,b.id,JSON.stringify(previous),key,user.id,scope,project,project).run();
       if(!updated.meta.changes) fail(409,'Member or roles changed. Reopen Project settings and try again.');
       return json({id:b.id,assignment_roles:roles});
     }

@@ -997,6 +997,21 @@ try {
     headers:{Authorization:'Bearer '+transient,'Content-Type':'application/json'},body:JSON.stringify(areaChange)}),{DB:guardedDB});
   assert.equal(revokedAreaWrite.status,409,'revocation between authorization and the write prevents a change');
   assert.deepEqual(await json('GET','work-areas',undefined,webAdmin),initialAreas);
+  const webAdminId=(await json('GET','session',undefined,webAdmin)).user.id;
+  const archivalDB={prepare(query){
+    const statement=db.prepare(query);
+    if(!query.startsWith('UPDATE users SET assignment_roles='))return statement;
+    return {bind(...args){const bound=statement.bind(...args);return {async run(){
+      await db.prepare("UPDATE workspace_lifecycle SET delete_at=? WHERE workspace='web'").bind(Date.now()+86400000).run();
+      return bound.run();
+    }};}};
+  }};
+  const archivedRoleWrite=await api(new Request('http://localhost/api/v2/workspaces/web/member-roles',{method:'PATCH',
+    headers:{Authorization:'Bearer '+webAdmin,'Content-Type':'application/json'},
+    body:JSON.stringify({id:webAdminId,assignment_roles:['Tester'],previous_roles:[]})}),{DB:archivalDB});
+  assert.equal(archivedRoleWrite.status,409,'an archive racing an assignment role update prevents the change');
+  await db.prepare("UPDATE workspace_lifecycle SET delete_at=NULL WHERE workspace='web'").run();
+  assert.deepEqual((await json('GET','v2/assignees',undefined,webAdmin)).find(u=>u.id===webAdminId).assignment_roles,[]);
   await json('PATCH',configPath,areaChange,subAdmin,403);
   await json('PATCH','workspaces/'+project+'/work-areas',areaChange,mobileToken,403);
   await json('PATCH',configPath,{...areaChange,workAreas:['A'.repeat(61)]},webAdmin,400);
