@@ -1441,15 +1441,40 @@ function issueSummary(i){
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
     </div>`;
 }
-function openIssue(id){
+let issueSequence=[];
+function issueNavigation(id){
+  const index=issueSequence.indexOf(id);
+  if(index<0)return '';
+  const control=(step,label,shortcut,keys,disabled)=>`<div class="issue-nav-control">
+    <button type="button" class="outline" data-action="${step}" aria-keyshortcuts="${keys}" ${disabled?'disabled':''}>${label}</button>
+    <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
+  </div>`;
+  return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
+    ${control('previous-issue','&lt; '+esc(t('Previous')),'← / ↑','ArrowLeft ArrowUp',index===0)}
+    <span aria-live="polite">${index+1} / ${issueSequence.length}</span>
+    ${control('next-issue',esc(t('Next'))+' &gt;','→ / ↓','ArrowRight ArrowDown',index===issueSequence.length-1)}
+  </nav>`;
+}
+function moveIssue(direction){
+  const nav=root.querySelector('#modal[open] .issue-navigation');
+  const button=nav?.querySelector(`[data-action="${direction}"]`);
+  if(!button||button.disabled)return;
+  const index=issueSequence.indexOf(Number(nav.dataset.current));
+  openIssue(issueSequence[index+(direction==='previous-issue'?-1:1)],issueSequence,true);
+  const dialog=root.querySelector('#modal');
+  dialog.scrollTop=0;
+  (dialog.querySelector(`[data-action="${direction}"]:enabled`)||dialog.querySelector('.issue-navigation button:enabled'))?.focus();
+}
+function openIssue(id,sequence=[],keepOpen=false){
+  issueSequence=sequence;
   const summary=findIssue(id);
   if(!me){
     if(!summary)throw Error('Issue unavailable.');
-    showIssueDetail(summary);
+    showIssueDetail(summary,keepOpen);
     return;
   }
   detail=null;
-  modal(issueDialogTitle(id),`<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`);
+  modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`,'issue-detail-modal',keepOpen);
   void loadIssueDetail(id,currentDialog());
 }
 async function loadIssueDetail(id,isCurrent){
@@ -1471,7 +1496,7 @@ async function loadIssueDetail(id,isCurrent){
   bindIssueDetail(issue);
 }
 function showIssueDetail(i,keepOpen=false){
-  modal(issueDialogTitle(i.id),`<div class="details">${issueDetailContents(i)}</div>`,'',keepOpen);
+  modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'issue-detail-modal',keepOpen);
   bindIssueDetail(i);
 }
 function issueDetailContents(i){
@@ -1553,6 +1578,12 @@ function recordNavigation(view){
       (previous.dialog??null)===view.dialog)return;
   if(view.project && previous.target==='workspaces' && !previous.dialog)view.fromDirectory=true;
   history.pushState({...history.state,trackerView:view},'');
+}
+function dismissDialog(dialog){
+  recordDialogDismissal();
+  modalRevision++;
+  dialog.close();
+  destination=null;
 }
 function recordDialogDismissal(){
   if(savedTrackerView()?.dialog)recordNavigation(visiblePage());
@@ -1773,7 +1804,13 @@ if(a==='more-issues'){
   else{visibleRows+=50;updateResults();}
   return;
 }
-if(a.startsWith('issue-'))return openIssue(Number(a.slice(6)));
+if(a==='previous-issue'||a==='next-issue')return moveIssue(a);
+if(a.startsWith('issue-')){
+  const list=trigger.closest('.issue-table,.due-list');
+  const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
+    trigger.closest('#modal')?issueSequence:[];
+  return openIssue(Number(a.slice(6)),sequence);
+}
 if(menuDialogs.has(a)){
   if(openMenuDialog(a) && trigger?.closest('.sidebar')){
     navigationRequest++;
@@ -1875,18 +1912,18 @@ if(a.startsWith('reject-')){
 if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
-if(a==='dismiss'){recordDialogDismissal();modalRevision++;document.querySelector('dialog').close();destination=null;return;}
+if(a==='dismiss')return dismissDialog(document.getElementById('modal'));
 if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');return;}
 if(a==='new')return newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
 if(a==='account-mfa' && isWorkspaceAdmin(me)){
-  modal('Two-step verification','<p role="status">Loading…</p>');
+  modal('Two-step verification','<div class="details" role="status">Loading…</div>');
   const isCurrent=currentDialog();
   try{
     const {enabled,available}=await api('account/mfa',{isCurrent});
     if(!isCurrent())return;
     if(!enabled && !available){
-      modal('Two-step verification','<p>Authenticator setup is unavailable. Contact your site owner.</p>','',true);return;
+      modal('Two-step verification','<div class="details">Authenticator setup is unavailable. Contact your site owner.</div>','',true);return;
     }
     modal('Two-step verification',`<form data-form="${enabled?'mfa-remove':'mfa-begin'}">
       <p class="help">${enabled?'Removing the authenticator signs this account out everywhere, including here, and revokes its API access tokens.':
@@ -1895,7 +1932,7 @@ if(a==='account-mfa' && isWorkspaceAdmin(me)){
       ${enabled?inp('Authenticator or recovery code','factor','text','autocomplete="one-time-code" maxlength="64" spellcheck="false"'):''}
       ${err}<button class="primary">${enabled?'Remove authenticator':'Set up authenticator'}</button></form>`,'',true);
   }catch(error){
-    if(isCurrent())modal('Two-step verification',`<p class="error" role="alert">${esc(error.message)}</p>${action('account-mfa','Retry','outline')}`,'',true);
+    if(isCurrent())modal('Two-step verification',`<div class="details"><p class="error" role="alert">${esc(error.message)}</p>${action('account-mfa','Retry','outline')}</div>`,'',true);
   }
   return;
 }
@@ -2127,6 +2164,23 @@ root.addEventListener('focusout',event=>{
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
 root.addEventListener('keydown', event => {
+  if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing){
+    const dialog=event.target.closest('dialog[open]');
+    if(dialog?.matches('.issue-detail-modal')){
+      event.preventDefault();
+      event.stopPropagation();
+      dismissDialog(dialog);
+      return;
+    }
+  }
+  const direction={ArrowLeft:'previous-issue',ArrowUp:'previous-issue',ArrowRight:'next-issue',ArrowDown:'next-issue'}[event.key];
+  if(direction&&!busy&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
+    event.target.closest('#modal[open]')?.querySelector('.issue-navigation')&&
+    !event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
+    event.preventDefault();
+    moveIssue(direction);
+    return;
+  }
   if(event.key==='Escape' && root.querySelector('#workspace-navigation.shown') && !root.querySelector('dialog[open]')){
     event.preventDefault();
     setMobileMenu(false);
