@@ -2999,3 +2999,46 @@ test('an edit refresh keeps the rows shown beyond the twenty pages it reads agai
   assert.match(find('[data-action="issue-'+edited+'"]').closest('tr').querySelector('.pri').textContent,/Low/);
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
+
+test('issue dialog follows the displayed list and respects its ends and form controls',async t=>{
+  const rows=['Session expires early','Login process is too long','Account settings'].map((title,index)=>({
+    ...ticket,id:index+1,title,description:'It takes more than 15 seconds for the database to verify the login credentials.',
+  }));
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  await action('nav-issues');
+  await action('issue-2');
+  const key=async(key,element=find('dialog'))=>{
+    element.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    await settle();
+  };
+  for(const [action,label,shortcut] of [
+    ['previous-issue','< Previous','← / ↑'],['next-issue','Next >','→ / ↓'],
+  ]){
+    const button=find(`[data-action="${action}"]`);
+    assert.equal(button.textContent,label);
+    assert.equal(button.nextElementSibling.textContent,shortcut);
+  }
+  const position=()=>find('.issue-navigation span').textContent;
+  assert.equal(position(),'2 / 3');
+  await key('ArrowDown',find('dialog select'));
+  assert.equal(position(),'2 / 3');
+  await key('ArrowLeft');
+  assert.equal(find('.details h3').textContent,rows[2].title);
+  assert.ok(find('[data-action="previous-issue"]').disabled);
+  await key('ArrowUp');
+  assert.equal(position(),'1 / 3');
+  await action('next-issue');await key('ArrowDown');
+  assert.equal(find('.details h3').textContent,rows[0].title);
+  assert.ok(find('[data-action="next-issue"]').disabled);
+  await key('ArrowRight');
+  assert.equal(position(),'3 / 3');
+  await action('previous-issue');
+  assert.equal(position(),'2 / 3');
+  await key('Escape',find('dialog select'));
+  assert.equal(find('dialog').open,false);
+  assert.ok(find('#results [data-action="issue-2"]'));
+});
