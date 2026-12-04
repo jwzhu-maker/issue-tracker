@@ -1445,12 +1445,14 @@ let issueSequence=[];
 function issueNavigation(id){
   const index=issueSequence.indexOf(id);
   if(index<0)return '';
-  const control=(step,label,arrow,keys,disabled)=>
-    `<button type="button" class="outline" data-action="${step}" aria-keyshortcuts="${keys}" title="${esc(t(label))} (${arrow})" ${disabled?'disabled':''}>${esc(t(label))}</button>`;
+  const control=(step,label,shortcut,keys,disabled)=>`<div class="issue-nav-control">
+    <button type="button" class="outline" data-action="${step}" aria-keyshortcuts="${keys}" ${disabled?'disabled':''}>${label}</button>
+    <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
+  </div>`;
   return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
-    ${control('previous-issue','Previous issue','← / ↑','ArrowLeft ArrowUp',index===0)}
+    ${control('previous-issue','&lt; '+esc(t('Previous')),'← / ↑','ArrowLeft ArrowUp',index===0)}
     <span aria-live="polite">${index+1} / ${issueSequence.length}</span>
-    ${control('next-issue','Next issue','→ / ↓','ArrowRight ArrowDown',index===issueSequence.length-1)}
+    ${control('next-issue',esc(t('Next'))+' &gt;','→ / ↓','ArrowRight ArrowDown',index===issueSequence.length-1)}
   </nav>`;
 }
 function moveIssue(direction){
