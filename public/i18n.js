@@ -1503,7 +1503,79 @@ for(const [code,[previous,next]] of Object.entries({
   Object.assign(dictionaries[code],{Previous:previous,Next:next});
 }
 
-export const requiredTranslationKeys = [...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
+const accessRequestKeys=[
+  'Request received. Open the verification link we emailed you within 24 hours. Your workspace administrator then reviews your request. If this name or email is already registered here, no new request is created, so ask your administrator.',
+  'Email verified. Your workspace administrator must approve access before you can sign in.',
+  'Confirm your email address to request access to this project.',
+  'This verification link is invalid or expired. Request access again.',
+  'This address has received several verification emails today. Try again tomorrow.',
+  'This project cannot accept more access requests today. Try again tomorrow.',
+  'Workspace sign-up is busy. Try again tomorrow.',
+  'Too many sample downloads. Try again in a few minutes.',
+  'Use a workspace name without hidden characters.',
+  'Use a project name without hidden characters.',
+];
+for(const [code,values] of Object.entries({
+  'zh-CN':['请求已收到。请在 24 小时内打开我们通过电子邮件发送的验证链接，之后工作区管理员会审核你的请求。如果此名称或电子邮件已在这里注册，则不会创建新请求，请联系你的管理员。',
+    '电子邮件已验证。工作区管理员批准访问后你才能登录。','确认你的电子邮件地址以申请访问此项目。',
+    '此验证链接无效或已过期。请重新申请访问。','此地址今天已收到多封验证邮件。请明天再试。',
+    '此项目今天无法再接受访问请求。请明天再试。','工作区注册目前繁忙。请明天再试。',
+    '示例下载次数过多。请几分钟后再试。','请使用不含隐藏字符的工作区名称。','请使用不含隐藏字符的项目名称。'],
+  'zh-TW':['請求已收到。請在 24 小時內開啟我們透過電子郵件寄送的驗證連結，之後工作區管理員會審核你的請求。如果此名稱或電子郵件已在這裡註冊，則不會建立新請求，請聯絡你的管理員。',
+    '電子郵件已驗證。工作區管理員核准存取後你才能登入。','確認你的電子郵件地址以申請存取此專案。',
+    '此驗證連結無效或已過期。請重新申請存取。','此地址今天已收到多封驗證郵件。請明天再試。',
+    '此專案今天無法再接受存取請求。請明天再試。','工作區註冊目前繁忙。請明天再試。',
+    '範例下載次數過多。請幾分鐘後再試。','請使用不含隱藏字元的工作區名稱。','請使用不含隱藏字元的專案名稱。'],
+  de:['Anfrage erhalten. Öffne innerhalb von 24 Stunden den Bestätigungslink, den wir dir per E-Mail gesendet haben. Danach prüft dein Workspace-Administrator deine Anfrage. Wenn dieser Name oder diese E-Mail hier bereits registriert ist, wird keine neue Anfrage erstellt. Wende dich dann an deinen Administrator.',
+    'E-Mail bestätigt. Dein Workspace-Administrator muss den Zugriff genehmigen, bevor du dich anmelden kannst.','Bestätige deine E-Mail-Adresse, um Zugriff auf dieses Projekt anzufragen.',
+    'Dieser Bestätigungslink ist ungültig oder abgelaufen. Frage den Zugriff erneut an.','Diese Adresse hat heute bereits mehrere Bestätigungs-E-Mails erhalten. Versuche es morgen erneut.',
+    'Dieses Projekt kann heute keine weiteren Zugriffsanfragen annehmen. Versuche es morgen erneut.','Die Workspace-Registrierung ist ausgelastet. Versuche es morgen erneut.',
+    'Zu viele Beispiel-Downloads. Versuche es in einigen Minuten erneut.','Verwende einen Workspace-Namen ohne versteckte Zeichen.','Verwende einen Projektnamen ohne versteckte Zeichen.'],
+  fr:['Demande reçue. Ouvrez dans les 24 heures le lien de vérification que nous vous avons envoyé par e-mail. L’administrateur de votre espace de travail examinera ensuite votre demande. Si ce nom ou cet e-mail est déjà enregistré ici, aucune nouvelle demande n’est créée ; contactez alors votre administrateur.',
+    'E-mail vérifié. L’administrateur de votre espace de travail doit approuver l’accès avant que vous puissiez vous connecter.','Confirmez votre adresse e-mail pour demander l’accès à ce projet.',
+    'Ce lien de vérification est invalide ou a expiré. Demandez l’accès à nouveau.','Cette adresse a déjà reçu plusieurs e-mails de vérification aujourd’hui. Réessayez demain.',
+    'Ce projet ne peut plus accepter de demandes d’accès aujourd’hui. Réessayez demain.','L’inscription aux espaces de travail est saturée. Réessayez demain.',
+    'Trop de téléchargements d’exemple. Réessayez dans quelques minutes.','Utilisez un nom d’espace de travail sans caractères masqués.','Utilisez un nom de projet sans caractères masqués.'],
+  es:['Solicitud recibida. Abre en un plazo de 24 horas el enlace de verificación que te enviamos por correo. Después, el administrador de tu espacio de trabajo revisará tu solicitud. Si este nombre o correo ya está registrado aquí, no se crea una nueva solicitud, así que consulta a tu administrador.',
+    'Correo verificado. El administrador de tu espacio de trabajo debe aprobar el acceso antes de que puedas iniciar sesión.','Confirma tu dirección de correo para solicitar acceso a este proyecto.',
+    'Este enlace de verificación no es válido o ha caducado. Solicita acceso de nuevo.','Esta dirección ya ha recibido varios correos de verificación hoy. Inténtalo de nuevo mañana.',
+    'Este proyecto no puede aceptar más solicitudes de acceso hoy. Inténtalo de nuevo mañana.','El registro de espacios de trabajo está saturado. Inténtalo de nuevo mañana.',
+    'Demasiadas descargas de ejemplo. Inténtalo de nuevo en unos minutos.','Usa un nombre de espacio de trabajo sin caracteres ocultos.','Usa un nombre de proyecto sin caracteres ocultos.'],
+  ms:['Permintaan diterima. Buka pautan pengesahan yang kami e-mel kepada anda dalam masa 24 jam. Pentadbir ruang kerja anda kemudian akan menyemak permintaan anda. Jika nama atau e-mel ini sudah didaftarkan di sini, tiada permintaan baharu dibuat, jadi hubungi pentadbir anda.',
+    'E-mel disahkan. Pentadbir ruang kerja anda mesti meluluskan akses sebelum anda boleh log masuk.','Sahkan alamat e-mel anda untuk meminta akses ke projek ini.',
+    'Pautan pengesahan ini tidak sah atau telah tamat tempoh. Minta akses sekali lagi.','Alamat ini telah menerima beberapa e-mel pengesahan hari ini. Cuba lagi esok.',
+    'Projek ini tidak dapat menerima lebih banyak permintaan akses hari ini. Cuba lagi esok.','Pendaftaran ruang kerja sedang sibuk. Cuba lagi esok.',
+    'Terlalu banyak muat turun sampel. Cuba lagi dalam beberapa minit.','Gunakan nama ruang kerja tanpa aksara tersembunyi.','Gunakan nama projek tanpa aksara tersembunyi.'],
+  ja:['リクエストを受け付けました。24 時間以内に、メールでお送りした確認リンクを開いてください。その後、ワークスペースの管理者がリクエストを確認します。この名前またはメールアドレスがすでに登録されている場合、新しいリクエストは作成されないため、管理者に問い合わせてください。',
+    'メールアドレスを確認しました。サインインするには、ワークスペースの管理者がアクセスを承認する必要があります。','このプロジェクトへのアクセスを申請するには、メールアドレスを確認してください。',
+    'この確認リンクは無効か期限切れです。もう一度アクセスを申請してください。','このアドレスには今日すでに複数の確認メールが送信されています。明日もう一度お試しください。',
+    'このプロジェクトは今日これ以上アクセスリクエストを受け付けられません。明日もう一度お試しください。','ワークスペースの登録が混み合っています。明日もう一度お試しください。',
+    'サンプルのダウンロードが多すぎます。数分後にもう一度お試しください。','非表示の文字を含まないワークスペース名を使用してください。','非表示の文字を含まないプロジェクト名を使用してください。'],
+  ko:['요청을 받았습니다. 이메일로 보낸 인증 링크를 24시간 이내에 여세요. 그런 다음 워크스페이스 관리자가 요청을 검토합니다. 이 이름이나 이메일이 이미 여기에 등록되어 있으면 새 요청이 생성되지 않으므로 관리자에게 문의하세요.',
+    '이메일이 인증되었습니다. 로그인하려면 워크스페이스 관리자가 액세스를 승인해야 합니다.','이 프로젝트에 대한 액세스를 요청하려면 이메일 주소를 확인하세요.',
+    '이 인증 링크가 잘못되었거나 만료되었습니다. 액세스를 다시 요청하세요.','이 주소는 오늘 이미 여러 인증 이메일을 받았습니다. 내일 다시 시도하세요.',
+    '이 프로젝트는 오늘 더 이상 액세스 요청을 받을 수 없습니다. 내일 다시 시도하세요.','워크스페이스 가입이 혼잡합니다. 내일 다시 시도하세요.',
+    '샘플 다운로드가 너무 많습니다. 몇 분 후에 다시 시도하세요.','숨겨진 문자가 없는 워크스페이스 이름을 사용하세요.','숨겨진 문자가 없는 프로젝트 이름을 사용하세요.'],
+  pt:['Pedido recebido. Abra, no prazo de 24 horas, o link de verificação que lhe enviámos por e-mail. Depois, o administrador do seu espaço de trabalho analisa o pedido. Se este nome ou e-mail já estiver registado aqui, não é criado um novo pedido; fale com o seu administrador.',
+    'E-mail verificado. O administrador do seu espaço de trabalho tem de aprovar o acesso antes de poder iniciar sessão.','Confirme o seu endereço de e-mail para pedir acesso a este projeto.',
+    'Este link de verificação é inválido ou expirou. Peça acesso novamente.','Este endereço já recebeu vários e-mails de verificação hoje. Tente novamente amanhã.',
+    'Este projeto não pode aceitar mais pedidos de acesso hoje. Tente novamente amanhã.','O registo de espaços de trabalho está sobrecarregado. Tente novamente amanhã.',
+    'Demasiadas transferências de exemplo. Tente novamente dentro de alguns minutos.','Use um nome de espaço de trabalho sem caracteres ocultos.','Use um nome de projeto sem caracteres ocultos.'],
+  ar:['تم استلام الطلب. افتح رابط التحقق الذي أرسلناه إليك عبر البريد الإلكتروني خلال 24 ساعة. بعد ذلك يراجع مسؤول مساحة العمل طلبك. إذا كان هذا الاسم أو البريد الإلكتروني مسجلًا هنا بالفعل، فلن يتم إنشاء طلب جديد، لذا تواصل مع المسؤول.',
+    'تم التحقق من البريد الإلكتروني. يجب أن يوافق مسؤول مساحة العمل على الوصول قبل أن تتمكن من تسجيل الدخول.','أكّد عنوان بريدك الإلكتروني لطلب الوصول إلى هذا المشروع.',
+    'رابط التحقق هذا غير صالح أو منتهي الصلاحية. اطلب الوصول مرة أخرى.','تلقى هذا العنوان عدة رسائل تحقق اليوم. حاول مرة أخرى غدًا.',
+    'لا يمكن لهذا المشروع قبول مزيد من طلبات الوصول اليوم. حاول مرة أخرى غدًا.','التسجيل في مساحات العمل مزدحم. حاول مرة أخرى غدًا.',
+    'عدد كبير جدًا من تنزيلات النموذج. حاول مرة أخرى بعد بضع دقائق.','استخدم اسم مساحة عمل بدون أحرف مخفية.','استخدم اسم مشروع بدون أحرف مخفية.'],
+  hi:['अनुरोध मिल गया। हमारे भेजे गए ईमेल में दिए सत्यापन लिंक को 24 घंटे के भीतर खोलें। इसके बाद आपके कार्यस्थान के व्यवस्थापक आपके अनुरोध की समीक्षा करेंगे। अगर यह नाम या ईमेल यहाँ पहले से पंजीकृत है, तो नया अनुरोध नहीं बनाया जाता, इसलिए अपने व्यवस्थापक से संपर्क करें।',
+    'ईमेल सत्यापित हो गया। साइन इन करने से पहले आपके कार्यस्थान के व्यवस्थापक को एक्सेस स्वीकृत करना होगा।','इस प्रोजेक्ट के एक्सेस का अनुरोध करने के लिए अपने ईमेल पते की पुष्टि करें।',
+    'यह सत्यापन लिंक अमान्य है या इसकी समय-सीमा समाप्त हो गई है। फिर से एक्सेस का अनुरोध करें।','इस पते पर आज पहले ही कई सत्यापन ईमेल भेजे जा चुके हैं। कल फिर कोशिश करें।',
+    'यह प्रोजेक्ट आज और एक्सेस अनुरोध स्वीकार नहीं कर सकता। कल फिर कोशिश करें।','कार्यस्थान पंजीकरण अभी व्यस्त है। कल फिर कोशिश करें।',
+    'बहुत अधिक नमूना डाउनलोड। कुछ मिनट बाद फिर कोशिश करें।','छिपे हुए अक्षरों के बिना कार्यस्थान का नाम इस्तेमाल करें।','छिपे हुए अक्षरों के बिना प्रोजेक्ट का नाम इस्तेमाल करें।'],
+})){
+  Object.assign(dictionaries[code],Object.fromEntries(accessRequestKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
