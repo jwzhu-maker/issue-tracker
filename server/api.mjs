@@ -22,13 +22,20 @@ export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
 const DAY = 86400000;
-// pending=1 awaits administrator approval; pending=2 awaits mailbox ownership.
-const awaitingEmail = 2;
+// pending=1 awaits administrator approval; pending=2 awaits mailbox ownership. pending=3 is a
+// self-service request that must prove mailbox ownership before it awaits approval.
+const awaitingEmail = 2, awaitingRequestEmail = 3;
+const unverifiedEmail = pending => pending===awaitingEmail || pending===awaitingRequestEmail;
+const REQUEST_VERIFICATION_LIFETIME = 86400000;
+const DEVICE_TRUST_LIFETIME = 90*86400000;
+const accountCeiling = 100;
 const enc = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const digest = async s => hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
 const reporterProofHash=(proof,versioned)=>digest(versioned?'reporter-invite-v2:'+proof:proof);
+// A distinct prefix keeps an invitation link and an access-request link from redeeming each other.
+const requestProofHash=proof=>digest('reporter-request-v1:'+proof);
 async function attachmentDigest(file) {
   if (crypto.DigestStream) {
     const stream=new crypto.DigestStream('SHA-256');
@@ -37,7 +44,7 @@ async function attachmentDigest(file) {
   }
   return hex(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()));
 }
-const passwordSalt = () => 'v2:'+random();
+const passwordSalt = () => 'v3:'+random();
 // Behind a proxy every visitor arrives from the proxy's own address, so a shared limit would let
 // one visitor lock out the rest. A proxy may name the real client, but only together with a
 // secret it shares with this Worker (TRUSTED_PROXY_SECRET); otherwise the connecting address stands.
@@ -110,10 +117,26 @@ function enforcePasswordPolicy(password,policy) {
   if(missing.length) fail(400,'Use a password with '+missing.join(', ')+'.');
   return password;
 }
+// Cloudflare Workers has rejected PBKDF2 calls above 100,000 iterations. A v3 hash chains six such
+// passes, each keyed by the previous output, so it costs the same as 600,000 iterations.
+const PBKDF2_ITERATIONS = 100000, PASSWORD_ROUNDS = 6;
+async function pbkdf2(secret,salt) {
+  const key = await crypto.subtle.importKey('raw',secret,'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:PBKDF2_ITERATIONS},key,256));
+}
+const passwordRounds = salt => salt.startsWith('v3:') ? PASSWORD_ROUNDS : 1;
 async function passwordHash(password,salt) {
-  // Older accounts hashed a trimmed password. New credentials preserve every character.
-  const key = await crypto.subtle.importKey('raw',enc.encode(salt.startsWith('v2:')?password:password.trim()),'PBKDF2',false,['deriveBits']);
-  return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:100000},key,256));
+  if(salt.startsWith('v3:')) {
+    let bits = enc.encode(password);
+    for(let round=0; round<PASSWORD_ROUNDS; round++) bits = await pbkdf2(bits,salt+':'+round);
+    return hex(bits);
+  }
+  // Older accounts hashed a trimmed password. Later credentials preserve every character.
+  return hex(await pbkdf2(enc.encode(salt.startsWith('v2:')?password:password.trim()),salt));
+}
+// Spend PBKDF2 passes whose result is discarded, so every sign-in costs the same whatever the account's hash version.
+async function passwordDelay(rounds) {
+  for(let round=0; round<rounds; round++) await pbkdf2(enc.encode('sign-in-delay'),'sign-in-delay:'+round);
 }
 class RequestError extends Error {
   constructor(status, message, headers = {}) {
@@ -201,8 +224,8 @@ export function memberName(value) {
   }
   return name;
 }
-function projectLabel(value,label) {
-  const name=field(value,label,60);
+function projectLabel(value,label,max=60) {
+  const name=field(value,label,max);
   if(hiddenNameCharacters.test(name)) fail(400,'Use a '+label+' without hidden characters.');
   return name;
 }
@@ -280,7 +303,7 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
-async function handle(req,env) {
+async function handle(req,env,ctx) {
   const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
   const origin = req.headers.get('origin');
   const authorization = req.headers.get('authorization');
@@ -291,24 +314,6 @@ async function handle(req,env) {
         (!authorization && req.headers.has('cookie') && fetchSite !== 'same-origin'))) {
       fail(403,'Cross-origin changes are restricted.');
     }
-  }
-  if (p==='/api/sample/statistics' && method==='GET') {
-    const format=url.searchParams.get('format');
-    if (!['csv','xlsx'].includes(format)) fail(400,'Choose Excel or CSV.');
-    const now=Date.now();
-    const language=url.searchParams.get('language')||'en';
-    if (!locales.includes(language)) fail(400,'Choose a supported display language.');
-    const entries=url.searchParams.get('attempts')||'[]';
-    if (entries.length>160) fail(400,'Invalid sample review selection.');
-    let attempts;
-    try {attempts=sampleAttempts(JSON.parse(entries),now);} catch {fail(400,'Invalid sample review selection.');}
-    const {issues}=sample(now);
-    const counts=Object.fromEntries(statuses.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
-    for (const issue of issues) counts[issue.status][issue.priority]++;
-    const details=url.searchParams.get('includeReviews')==='1'?{
-      issues:issues.map(i=>({...i,number:i.id})),reviews:sampleReviewLog(issues,attempts,now,language),
-    }:undefined;
-    return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
   }
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
@@ -364,6 +369,26 @@ async function handle(req,env) {
     await limit('ai-site',Number(env.AI_DAILY_REQUESTS)||2000,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
   }
   const ip = await clientAddress(req, env);
+  if (p==='/api/sample/statistics' && method==='GET') {
+    // Building a workbook costs CPU, and anyone can ask for one.
+    await limit('sample-statistics:'+ip,30,600000,1,'Too many sample downloads. Try again in a few minutes.');
+    const format=url.searchParams.get('format');
+    if (!['csv','xlsx'].includes(format)) fail(400,'Choose Excel or CSV.');
+    const now=Date.now();
+    const language=url.searchParams.get('language')||'en';
+    if (!locales.includes(language)) fail(400,'Choose a supported display language.');
+    const entries=url.searchParams.get('attempts')||'[]';
+    if (entries.length>160) fail(400,'Invalid sample review selection.');
+    let attempts;
+    try {attempts=sampleAttempts(JSON.parse(entries),now);} catch {fail(400,'Invalid sample review selection.');}
+    const {issues}=sample(now);
+    const counts=Object.fromEntries(statuses.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
+    for (const issue of issues) counts[issue.status][issue.priority]++;
+    const details=url.searchParams.get('includeReviews')==='1'?{
+      issues:issues.map(i=>({...i,number:i.id})),reviews:sampleReviewLog(issues,attempts,now,language),
+    }:undefined;
+    return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
+  }
   const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
   async function session(u,api=false,claim=null) {
     const raw=random(), ttl=api?1:7;
@@ -423,7 +448,9 @@ async function handle(req,env) {
     if(hit.first) {
       await db.batch([sql('DELETE FROM attempts WHERE expires<=?',now),sql('DELETE FROM sessions WHERE expires<=?',now),sql('DELETE FROM api_tokens WHERE expires<=?',now)]);
       // Unanswered access requests expire, which also releases any name or email they were holding.
-      try { await db.batch([sql("DELETE FROM users WHERE pending=1 AND blocked=0 AND role='reporter' AND created<?",now-PENDING_REQUEST_LIFETIME)]); }
+      // An access request whose mailbox was never confirmed expires with its link.
+      try { await db.batch([sql(`DELETE FROM users WHERE blocked=0 AND role='reporter'
+        AND ((pending=1 AND created<?) OR (pending=? AND created<?))`,now-PENDING_REQUEST_LIFETIME,awaitingRequestEmail,now-REQUEST_VERIFICATION_LIFETIME)]); }
       catch { console.error('Expired access requests could not be removed'); }
     }
     const b=await readJSON(req);
@@ -433,15 +460,28 @@ async function handle(req,env) {
       const accountKey=u?'user:'+u.id:'identity:'+selected+':'+identity.toLowerCase();
       // Count attempts by account and client so one visitor cannot lock out everyone else.
       const clientLimit = await limit('auth-account:'+accountKey+':'+ip,20,600000);
-      const hash=await passwordHash(pw,u?.salt||'invalid-account');
-      // A shared counter may reject failed guesses but must not lock out a valid password.
-      // Per-client limits still apply before password verification.
+      const salt=u?.salt||'v3:invalid-account';
+      const hash=await passwordHash(pw,salt);
+      // Every sign-in spends PASSWORD_ROUNDS+1 PBKDF2 passes, so its duration reveals neither whether
+      // the account exists nor its hash version. A v2 account spends them on its v3 replacement.
+      const upgradeSalt=u?.salt.startsWith('v2:') ? passwordSalt() : null;
+      const upgradeHash=upgradeSalt ? await passwordHash(pw,upgradeSalt) : null;
+      if(!upgradeSalt) await passwordDelay(PASSWORD_ROUNDS+1-passwordRounds(salt));
+      const accountBucket=await digest('auth-account-all:'+accountKey);
       if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) {
-        await limit('auth-account-all:'+accountKey,100,600000);
+        await limit('auth-account-all:'+accountKey,accountCeiling,600000);
         fail(401,'Check your credentials and workspace access.');
       }
-      const accountBucket=await digest('auth-account-all:'+accountKey);
-      if(u.pending===awaitingEmail) fail(403,'Open the verification email before signing in.');
+      // Failures from every client share one ceiling. Once it is exhausted, a correct password from a
+      // browser that has not signed in to this account before gets the same answer as a wrong guess,
+      // so guessing spread across many addresses cannot confirm a password. A browser that signed in
+      // within DEVICE_TRUST_LIFETIME is still admitted, so the attack cannot lock its owner out.
+      const deviceToken=(req.headers.get('cookie')||'').match(/(?:^|;\s*)it_device=([a-f0-9]{64})(?:;|$)/)?.[1];
+      const deviceBucket=token=>digest('auth-device:'+u.id+':'+token);
+      const shared=await sql('SELECT total,expires FROM attempts WHERE bucket=? AND expires>?',accountBucket,now).first();
+      if(shared?.total>accountCeiling && !(deviceToken && await sql('SELECT 1 FROM attempts WHERE bucket=? AND expires>?',await deviceBucket(deviceToken),now).first()))
+        fail(429,'Too many attempts. Try again in ten minutes.',{'Retry-After':String(Math.max(1,Math.ceil((shared.expires-now)/1000)))});
+      if(unverifiedEmail(u.pending)) fail(403,'Open the verification email before signing in.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
       let claim=null,factorBuckets=[null,null];
       if(isWorkspaceAdmin(u) && u.mfaSecret!=null){
@@ -450,7 +490,20 @@ async function handle(req,env) {
         claim=await factorClaim({env,fail,sql,digest},u.id,u.mfaSecret,b.factor);
       }
       const signedIn=await session(u,b.api===true,claim);
-      await sql('DELETE FROM attempts WHERE bucket IN (?,?,?,?)',clientLimit.bucket,accountBucket,...factorBuckets).run();
+      // The shared failure count is left to expire. Clearing it here would let the owner's own
+      // sign-in give a distributed guessing run a fresh allowance.
+      await sql('DELETE FROM attempts WHERE bucket IN (?,?,?)',clientLimit.bucket,...factorBuckets).run();
+      // Remember this browser for the account. Bearer sign-ins return a token and set no cookie.
+      if(b.api!==true){
+        const device=deviceToken||random();
+        await sql('INSERT INTO attempts(bucket,total,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET expires=excluded.expires',
+          await deviceBucket(device),now+DEVICE_TRUST_LIFETIME).run();
+        signedIn.headers.append('Set-Cookie','it_device='+device+'; Path=/api; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'')+'; Max-Age='+DEVICE_TRUST_LIFETIME/1000);
+      }
+      if(upgradeHash){
+        try { await sql('UPDATE users SET password=?,salt=? WHERE id=? AND password=? AND salt=?',upgradeHash,upgradeSalt,u.id,u.password,u.salt).run(); }
+        catch { console.error('Password hash upgrade will retry at the next sign-in'); }
+      }
       return signedIn;
     }
     const setupKeyIsValid = async () => Boolean(env.ADMIN_SETUP_HASH) && await digest(String(b.setupKey||'')) === String(env.ADMIN_SETUP_HASH).toLowerCase();
@@ -477,9 +530,41 @@ async function handle(req,env) {
     if(!setup && selected!==defaultWorkspace && !await sql('SELECT 1 FROM workspaces WHERE code=?',selected).first()) fail(404,'Workspace unavailable. Check your project link.');
     if(setup&&!await setupKeyIsValid()) fail(403,'The administrator setup key is incorrect.');
     if(setup) return session(await createUser(b,'admin',selected));
-    try { await createUser(b,'reporter',selected,true); }
-    catch(e) { if(!(e instanceof RequestError && e.status===409)) throw e; }
-    return json({pending:true},202);
+    if((await limitsFor(selected)).requireReporterVerification===0){
+      try { await createUser(b,'reporter',selected,true); }
+      catch(e) { if(!(e instanceof RequestError && e.status===409)) throw e; }
+      return json({pending:true},202);
+    }
+    // The project requires verified addresses, so the requester proves the mailbox before an
+    // administrator sees the request. The answer is the same whether or not an account was created.
+    if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
+    const email=field(b.email,'email',254);
+    if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
+    // Requests have their own mailbox allowance, so a stranger cannot use up the invitations an administrator sends.
+    await limit('reporter-request-mailbox:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
+    await limit('reporter-request-project:'+selected,100,DAY,1,'This project cannot accept more access requests today. Try again tomorrow.');
+    const proof=random(), proofHash=await requestProofHash(proof);
+    let requester;
+    try { requester=await createUser(b,'reporter',selected,awaitingRequestEmail,proofHash); }
+    catch(e) { if(e instanceof RequestError && e.status===409) return json({pending:true,verifyEmail:true},202); throw e; }
+    const code=(await projectRecord(selected))?.code??selected;
+    const link=new URL('/projects/'+code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+    link.hash='verify-request=v1.'+requester.id+'.'+proof;
+    const deliver=async()=>{
+      const delivered=await sendTrackerEmail(env,{to:[requester.email],subject:'Confirm your reporter access request',
+        text:`Someone asked for reporter access to the “${code}” project with this email address. Open this single-use link within 24 hours to confirm it:
+${link.href}
+
+The project administrator reviews the request after you confirm. If you did not ask for access, ignore this email and the request expires.`},
+        'reporter-request/'+proofHash);
+      // An undelivered request releases its name and email at once, so the person can ask again.
+      if(!delivered) await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',requester.id,awaitingRequestEmail,proofHash).run();
+    };
+    // Mail after answering: a response that waited for delivery would take longer than the answer for
+    // an existing name or email, and reveal who is registered.
+    if(ctx?.waitUntil) ctx.waitUntil(deliver().catch(()=>console.error('Access request email could not be sent')));
+    else await deliver();
+    return json({pending:true,verifyEmail:true},202);
   }
   async function userInsert(b,role,workspace,pending=false,adminLimit=null,verificationHash=null,managed=false,afterWorkspace=false) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase();
@@ -538,15 +623,35 @@ async function handle(req,env) {
     if(!changed.meta.changes) fail(400,invalid);
     return json({ok:true});
   }
+  if (p === '/api/register/verify' && method === 'POST') {
+    await limit('request-verification:'+ip,60,600000);
+    if(requestedRecord?.delete_at)fail(403,'This project is archived.');
+    const {request}=await readJSON(req);
+    const match=typeof request==='string' && /^v1\.(\d{1,16})\.([0-9a-f]{64})$/.exec(request);
+    const invalid='This verification link is invalid or expired. Request access again.';
+    if(!match) fail(400,invalid);
+    // Confirming the mailbox only queues the request. An administrator still approves it.
+    const changed=await sql(`UPDATE users SET pending=1,verification_hash=NULL WHERE id=? AND workspace=? AND pending=? AND blocked=0
+      AND role='reporter' AND verification_hash=? AND created>unixepoch('subsec')*1000-?
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=users.workspace AND delete_at IS NOT NULL)`,
+      match[1],selected,awaitingRequestEmail,await requestProofHash(match[2]),REQUEST_VERIFICATION_LIFETIME).run();
+    if(!changed.meta.changes) fail(400,invalid);
+    return json({ok:true});
+  }
   if (p === '/api/workspace-signup' && method === 'POST') {
     if (!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
     await limit('workspace-signup:'+ip,20,600000);
     const b=await readJSON(req), code=workspaceCode(b.code);
-    const name=field(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
+    const name=projectLabel(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
     if (!/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(email)) fail(400,'Enter a valid email address.');
     if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
     const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
     await limit('workspace-signup-email:'+mailbox(email),3,600000);
+    // Each attempt mails an address the requester names. Bound it per mailbox, per client and for the site each day.
+    const busy='Workspace sign-up is busy. Try again tomorrow.';
+    await limit('workspace-signup-email-day:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
+    await limit('workspace-signup-day:'+ip,30,DAY,1,busy);
+    await limit('workspace-signup-site',Number(env.WORKSPACE_SIGNUP_DAILY_LIMIT)||500,DAY,1,busy);
     const proof=random().slice(0,16).toUpperCase(), tokenHash=await digest(proof);
     await db.batch([
       sql('DELETE FROM workspace_verifications WHERE expires<=?',now),
@@ -816,7 +921,7 @@ async function handle(req,env) {
           fail(400,'Choose a warning threshold from 1 to 36500 days.');
         if(b.deadline!=null && !validCalendarDate(b.deadline)) fail(400,'Enter a valid project deadline.');
         const siteOwner=isSiteOwner(user);
-        const name=b.name===undefined ? undefined : field(b.name,'project name',80);
+        const name=b.name===undefined ? undefined : projectLabel(b.name,'project name',80);
         const code=b.code===undefined ? undefined : workspaceCode(b.code);
         const codeTaken=async()=>{
           const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
@@ -967,7 +1072,7 @@ async function handle(req,env) {
     }
     if(method==='GET') return json((await sql('SELECT COALESCE(current_code,code) AS code,name FROM workspaces WHERE code<>? ORDER BY name',defaultWorkspace).all()).results);
     if(method==='POST'){
-      const b=await readJSON(req), code=workspaceCode(b.code), name=field(b.name,'workspace name',80);
+      const b=await readJSON(req), code=workspaceCode(b.code), name=projectLabel(b.name,'workspace name',80);
       if(code===defaultWorkspace) fail(409,'This workspace code is already in use.');
       const firstAdmin=await userInsert(b.admin||{},'admin',code,false,null,null,false,true);
       const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
@@ -1156,7 +1261,7 @@ async function handle(req,env) {
   if(memberRoute && !memberId){
     if(method==='GET') {
       const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',memberWorkspace).all();
-      return json(results.map(u=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),awaitingVerification:u.pending===awaitingEmail})));
+      return json(results.map(u=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),awaitingVerification:unverifiedEmail(u.pending)})));
     }
     if(method==='POST') {
       const b=await readJSON(req);
@@ -1190,8 +1295,8 @@ Sign in with ${reporter.email} after verification.`},
     }
   }
   if(memberAction==='invitation' && method==='DELETE'){
-    const result=await sql(`DELETE FROM users WHERE id=? AND workspace=? AND pending=? AND ${currentCredential}
-      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,awaitingEmail,...actorArgs,memberWorkspace).run();
+    const result=await sql(`DELETE FROM users WHERE id=? AND workspace=? AND pending IN (?,?) AND ${currentCredential}
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,awaitingEmail,awaitingRequestEmail,...actorArgs,memberWorkspace).run();
     if(!result.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
   }
@@ -1584,8 +1689,8 @@ Sign in with ${reporter.email} after verification.`},
     return new Response(obj.body,{status:range?206:200,headers:{...download,...partial,'Accept-Ranges':'bytes','Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(range?range.end-range.start+1:f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
 }
-export async function api(req,env) {
-  try { return await handle(req,env); }
+export async function api(req,env,ctx) {
+  try { return await handle(req,env,ctx); }
   catch(e) {
     if((String(e.message)+' '+e.cause?.message).includes('project is archived'))
       return json({error:'This project is archived. Only project administrators can sign in before its deletion date.'},403);

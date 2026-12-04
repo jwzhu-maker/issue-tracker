@@ -2232,7 +2232,12 @@ root.addEventListener('change',e=>{
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 const request=navigationRequest;
 try{
- if(mode==='verify-reporter'){
+ if(mode==='verify-request'){
+   await send('register/verify',{request:new URLSearchParams(location.hash.slice(1)).get('verify-request')});
+   window.history.replaceState(null,'',location.pathname+location.search);
+   auth();
+   document.querySelector('.form-intro').textContent=t('Email verified. Your workspace administrator must approve access before you can sign in.');
+ }else if(mode==='verify-reporter'){
    const invitation=new URLSearchParams(location.hash.slice(1)).get('verify-reporter');
    if(reporterPasswordSetup) await send('reporter-verification/set-password',{invitation,password:b.password});
    else {
@@ -2266,7 +2271,9 @@ try{
    const workspace=await send('workspace-signup/verify',b);
    location.assign(workspaceUrl('/admin',workspace.code));
  }else if(mode==='register'){
-   await send('register',b);auth('login');document.querySelector('.form-intro').textContent=t('Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.');
+   const request=await send('register',b);auth('login');document.querySelector('.form-intro').textContent=t(request.verifyEmail
+     ?'Request received. Open the verification link we emailed you within 24 hours. Your workspace administrator then reviews your request. If this name or email is already registered here, no new request is created, so ask your administrator.'
+     :'Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.');
  }else if(mode==='recover'){
    await send('admin/recover',b);
    auth('admin');document.querySelector('.form-intro').textContent=t('Password reset. Sign in with the new password.');
@@ -2594,6 +2601,9 @@ try{
       return;
     }
     modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${reporterPasswordSetup?inp('New password','password','password',newPasswordAttrs())+`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${err}<button class="primary">Verify email</button></form>`);
+  }else if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-request')){
+    // Confirm only on a click, so a mail scanner that opens the link cannot confirm the request.
+    modal('Verify email',`<form data-form="verify-request"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to request access to this project.</p>${err}<button class="primary">Verify email</button></form>`);
   }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}

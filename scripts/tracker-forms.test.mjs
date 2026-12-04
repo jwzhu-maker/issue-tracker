@@ -1509,6 +1509,23 @@ test('a reporter confirms their email before the sign-in form appears',async t=>
   assert.match(find('.form-intro').textContent,/Email verified/);
 });
 
+test('an access requester confirms their mailbox with a click, then waits for approval',async t=>{
+  const link='v1.41.'+'a'.repeat(64);
+  const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-request='+link,null,
+    route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true}:route==='register/verify'?{ok:true}:undefined);
+  assert.equal(find('dialog form').dataset.form,'verify-request');
+  assert.equal(find('dialog [name=password]'),null);
+  // Opening the link alone sends nothing, so a mail scanner cannot confirm the request.
+  assert.ok(calls.every(call=>call.method==='GET'));
+  await submit();
+  const verify=calls.find(call=>call.route==='register/verify');
+  assert.equal(verify.workspace,'mobile');
+  assert.deepEqual(JSON.parse(verify.body),{request:link});
+  assert.equal(window.location.hash,'');
+  assert.equal(find('dialog form').dataset.form,'login');
+  assert.match(find('.form-intro').textContent,/Email verified.*approve/);
+});
+
 test('new frontend handles outstanding legacy links when the previous backend is still live',async t=>{
   const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-reporter=8.proof',null,
     route=>route==='reporter-verification'?{ok:true}:undefined);
@@ -1638,6 +1655,15 @@ test('reporters request access in the named workspace without entering it',async
   assert.equal(find('form').dataset.form,'login');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
   assert.ok(!calls.some(c=>c.route==='issues'));
+});
+
+test('a request in a project that verifies email tells the requester to open the emailed link',async t=>{
+  const {action,find,submit}=await app(t,'/login?workspace=mobile',null,route=>route==='register'?{pending:true,verifyEmail:true}:undefined);
+  await action('register');
+  for(const [name,value] of Object.entries({name:'Dev',email:'a@b.test',password:'test-only-password'}))find('[name='+name+']').value=value;
+  await submit();
+  assert.match(find('.form-intro').textContent,/verification link we emailed you within 24 hours/);
+  assert.match(find('.form-intro').textContent,/already registered/);
 });
 
 test('report submission includes multiple files, shows Open even with an older Worker and returns directly to the issue list',async t=>{

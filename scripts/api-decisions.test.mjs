@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash, pbkdf2Sync} from 'node:crypto';
 import {api} from '../server/api.mjs';
+import {emailSubject, emailText} from '../server/email.mjs';
 
 const token = 'a'.repeat(64);
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -9,9 +10,15 @@ const password = 'local-fixture-only';
 const user = {id:7, name:'Lead', email:'lead@example.invalid', workspace:'mobile', role:'admin',
   blocked:0, pending:0, salt:'fixture', password:pbkdf2Sync(password,'fixture',100000,32,'sha256').toString('hex')};
 const ticket = {id:3, status:'Open', version:4};
+// A v3 password hash chains six 100,000-iteration PBKDF2 passes.
+const v3Hash = (secret,salt) => {
+  let bits=Buffer.from(secret);
+  for(let round=0;round<6;round++)bits=pbkdf2Sync(bits,salt+':'+round,100000,32,'sha256');
+  return bits.toString('hex');
+};
 
 // Stub storage responses at the handler boundary. verify-api exercises the actual SQL and buckets.
-function handler({session=user, read, rows, write, batch, bucket, env={}}={}) {
+function handler({session=user, read, rows, write, batch, bucket, env={}, ctx}={}) {
   const calls=[];
   function execute(kind, query, args, answer) {
     calls.push({kind,query,args});
@@ -36,7 +43,7 @@ function handler({session=user, read, rows, write, batch, bucket, env={}}={}) {
     return api(new Request('https://tracker.test/api/v2/'+route,{
       method,body:body===undefined?undefined:JSON.stringify(body),
       headers:{...(authenticated?{Authorization:'Bearer '+token}:{}),...headers},
-    }),environment);
+    }),environment,ctx);
   }
   const raw=(route,init)=>api(new Request('https://tracker.test/api/v2/'+route,init),environment);
   return {request,calls,raw};
@@ -164,15 +171,21 @@ for(const isAPI of [true,false]){
     const before=Date.now(),duration=(isAPI?1:7)*86400000;
     const response=await request('login?workspace=mobile',{method:'POST',body:{...credentials,api:isAPI},authenticated:false});
     assert.equal(response.status,200);
-    const data=await response.json(),cookie=response.headers.get('Set-Cookie');
+    const data=await response.json(),cookies=response.headers.getSetCookie();
+    const cookie=cookies.find(value=>value.startsWith('it_session'))??null;
     assert.deepEqual(Object.keys(data.user).sort(),['blocked','email','id','locale','name','pending','role','workspace']);
     assert.equal(data.user.locale,null);
     const [hashed,expires,kind]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
     assert.ok(expires>=before+duration && expires<=Date.now()+duration);
     assert.equal(kind,isAPI?'api':'browser');
-    if(isAPI){assert.equal(cookie,null);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
+    if(isAPI){assert.deepEqual(cookies,[]);assert.equal(data.expires_in,86400);assert.equal(hashed,digest(data.access_token));}
     else{
       assert.match(cookie,/^it_session_mobile=([a-f0-9]{64}); Path=\/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800$/);
+      // The browser is remembered for this account, so a later guessing run cannot lock it out.
+      const device=cookies.find(value=>value.startsWith('it_device='));
+      assert.match(device,/^it_device=([a-f0-9]{64}); Path=\/api; HttpOnly; SameSite=Lax; Secure; Max-Age=7776000$/);
+      const remembered=calls.find(c=>c.query?.startsWith('INSERT INTO attempts(bucket,total,expires) VALUES(?,1,?)'));
+      assert.equal(remembered.args[0],digest('auth-device:'+user.id+':'+device.split(';')[0].split('=')[1]));
       assert.ok(!('access_token' in data));assert.equal(hashed,digest(cookie.split(';')[0].split('=')[1]));
     }
   });
@@ -244,8 +257,8 @@ test('project administrators reset member passwords with a fresh hash and revoke
   // A peer administrator can never set the first administrator's password.
   assert.match(update.query,/AND id != \(SELECT MIN\(id\) FROM users WHERE workspace=\? AND role='admin'\) AND EXISTS/);
   const [hash,salt,id,workspace,firstAdminWorkspace,sessionKey,actorId,,actorWorkspace]=update.args;
-  assert.equal(salt.startsWith('v2:'),true);
-  assert.equal(hash,pbkdf2Sync(replacement,salt,100000,32,'sha256').toString('hex'));
+  assert.equal(salt.startsWith('v3:'),true);
+  assert.equal(hash,v3Hash(replacement,salt));
   assert.deepEqual([id,workspace,firstAdminWorkspace],['8','mobile','mobile']);
   assert.deepEqual([sessionKey,actorId,actorWorkspace],[digest(token),user.id,'mobile']);
   assert.match(revoke.query,/DELETE FROM sessions WHERE user_id=\? AND changes\(\)=1/);
@@ -336,7 +349,8 @@ test('invalid reporter details and duplicate names or emails are reported withou
 
 test('self-registration records a pending reporter with a hashed password, while an unknown project cannot accept requests',async()=>{
   let exists=false;
-  const {request,calls}=handler({read:q=>q.includes('attempts')?{total:1}:q.startsWith('SELECT 1')?(exists?{present:1}:null):user});
+  const {request,calls}=handler({read:q=>q.includes('attempts')?{total:1}:q.startsWith('SELECT 1')?(exists?{present:1}:null)
+    :q.includes('FROM workspace_limits')?{requireReporterVerification:0}:user});
   const body={name:'Applicant',email:'QA@EXAMPLE.INVALID',password};
   async function register(){return request('register?workspace=mobile',{method:'POST',authenticated:false,body});}
   assert.equal((await register()).status,404);
@@ -346,7 +360,57 @@ test('self-registration records a pending reporter with a hashed password, while
   const insert=calls.find(c=>c.query?.startsWith('INSERT INTO users'));
   const [name,email,hash,salt,role,,scope,approvalPending]=insert.args;
   assert.deepEqual([name,email,role,scope,approvalPending],['Applicant','qa@example.invalid','reporter','mobile',1]);
-  assert.equal(hash,pbkdf2Sync(password,salt,100000,32,'sha256').toString('hex'));
+  assert.equal(hash,v3Hash(password,salt));
+});
+
+test('when a project requires verified email, a self-service request must confirm the mailbox before approval',async t=>{
+  const mail={RESEND_API_KEY:'fixture',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'};
+  let duplicate=false;
+  const reader=q=>q.includes('attempts')?{total:1}:q.startsWith('SELECT 1')?{present:1}
+    :q.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile-qa',name:'Mobile QA'}
+    :q.startsWith('INSERT INTO users')?(duplicate?(()=>{throw Error('UNIQUE constraint failed: users.email');})():{id:41,email:'qa@example.invalid'}):undefined;
+  const body={name:'Applicant',email:'QA@EXAMPLE.INVALID',password};
+  const register=env=>handler({read:reader,env}).request('register?workspace=mobile',{method:'POST',authenticated:false,body});
+  assert.equal((await register({})).status,503);
+  const sent=[];
+  t.mock.method(globalThis,'fetch',async(_url,options)=>{sent.push(JSON.parse(options.body));return Response.json({id:'fixture'});});
+  const {request,calls}=handler({read:reader,env:mail});
+  const accepted=await request('register?workspace=mobile',{method:'POST',authenticated:false,body});
+  assert.equal(accepted.status,202);assert.deepEqual(await accepted.json(),{pending:true,verifyEmail:true});
+  const insert=calls.find(c=>c.query?.startsWith('INSERT INTO users'));
+  const [,,hash,salt,,,,pending,proofHash]=insert.args;
+  assert.equal(pending,3);assert.equal(hash,v3Hash(password,salt));
+  assert.equal(sent.length,1);assert.deepEqual(sent[0].to,['qa@example.invalid']);
+  const link=new URL(sent[0].text.match(/https:\S+/)[0]);
+  assert.equal(link.origin+link.pathname,'https://frontend.test/projects/mobile-qa/login');
+  const [,id,proof]=/^verify-request=v1\.(\d+)\.([0-9a-f]{64})$/.exec(link.hash.slice(1));
+  assert.equal(id,'41');assert.equal(proofHash,digest('reporter-request-v1:'+proof));
+  assert.ok(calls.some(c=>c.query?.startsWith('INSERT INTO attempts')&&c.args[0]===digest('reporter-request-mailbox:qa@example.invalid')));
+  // In the Worker the email is sent after the answer, so a new request answers as fast as a duplicate.
+  // An undelivered request is removed, so the name and email are free to try again.
+  const deferred=[];
+  t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
+  const later=handler({read:reader,env:mail,ctx:{waitUntil:promise=>deferred.push(promise)}});
+  const quick=await later.request('register?workspace=mobile',{method:'POST',authenticated:false,body});
+  assert.equal(quick.status,202);assert.equal(deferred.length,1);
+  assert.ok(!later.calls.some(c=>c.query?.startsWith('DELETE FROM users')));
+  await Promise.all(deferred);
+  const released=later.calls.find(c=>c.query?.startsWith('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?'));
+  assert.deepEqual(released.args.slice(0,2),[41,3]);
+  // An existing name or email gets the same answer and no email.
+  duplicate=true;
+  const repeated=await handler({read:reader,env:mail}).request('register?workspace=mobile',{method:'POST',authenticated:false,body});
+  assert.equal(repeated.status,202);assert.deepEqual(await repeated.json(),{pending:true,verifyEmail:true});assert.equal(sent.length,1);
+  // Confirming the link only queues the request for an administrator.
+  const confirm=handler({read:reader,write:q=>q.startsWith('UPDATE users SET pending=1')?1:undefined});
+  const confirmed=await confirm.request('register/verify?workspace=mobile',{method:'POST',authenticated:false,body:{request:'v1.41.'+proof}});
+  assert.equal(confirmed.status,200);
+  const update=confirm.calls.find(c=>c.query?.startsWith('UPDATE users SET pending=1'));
+  assert.match(update.query,/pending=\? AND blocked=0\s+AND role='reporter' AND verification_hash=\?/);
+  assert.deepEqual(update.args.slice(0,4),['41','mobile',3,digest('reporter-request-v1:'+proof)]);
+  const rejected=handler({read:reader,write:()=>0});
+  for(const request of ['v1.41.'+proof,'v2.41.'+proof,'41.'+proof,42])
+    assert.equal((await rejected.request('register/verify?workspace=mobile',{method:'POST',authenticated:false,body:{request}})).status,400);
 });
 
 test('workspace provisioning requires valid first-admin details, reserves UAT and maps a competing creation to 409',async()=>{
@@ -520,8 +584,43 @@ test('guesses are counted per account and client, plus a looser ceiling for the 
     ?{total:args[0]===digest('auth-account-all:user:7')?101:1,expires:Date.now()+600000}:user});
   const refused=await ceiling.request('login?workspace=mobile',{method:'POST',body:{...credentials,password:'wrong'},authenticated:false,headers});
   assert.equal(refused.status,429);assert.ok(!ceiling.calls.some(c=>c.query?.startsWith('INSERT INTO sessions')));
-  const legitimate=await ceiling.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers});
-  assert.equal(legitimate.status,200);
+  // A correct password from a browser this account has not seen gets the same answer as a wrong guess.
+  const saturated=(known)=>handler({read:(query,args)=>query.startsWith('INSERT INTO attempts')?{total:1,expires:Date.now()+600000}
+    :query.startsWith('SELECT total,expires FROM attempts')?{total:101,expires:Date.now()+600000}
+    :query.startsWith('SELECT 1 FROM attempts')?(known.includes(args[0])?{present:1}:null):user});
+  const unknown=await saturated([]).request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers});
+  const tooMany={error:'Too many attempts. Try again in ten minutes.'};
+  assert.equal(unknown.status,429);assert.deepEqual(await unknown.json(),tooMany);assert.deepEqual(await refused.json(),tooMany);
+  assert.ok(Number(unknown.headers.get('Retry-After'))>0);assert.deepEqual(unknown.headers.getSetCookie(),[]);
+  const device='d'.repeat(64), trusted=saturated([digest('auth-device:7:'+device)]);
+  const known=await trusted.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers:{...headers,cookie:'it_device='+device,'sec-fetch-site':'same-origin'}});
+  assert.equal(known.status,200);
+  // A successful sign-in leaves the shared failure count to expire.
+  const cleared=trusted.calls.find(c=>c.query?.startsWith('DELETE FROM attempts WHERE bucket IN'));
+  assert.ok(!cleared.args.includes(digest('auth-account-all:user:7')));
+  assert.ok(cleared.args.includes(digest('auth-account:user:7:198.51.100.1')));
+  assert.equal((await saturated([digest('auth-device:7:'+device)]).request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,
+    headers:{...headers,cookie:'it_device='+'e'.repeat(64),'sec-fetch-site':'same-origin'}})).status,429);
+});
+
+test('sign-in does the same hashing work for unknown, current and older accounts and upgrades a v2 hash',async t=>{
+  const derive=t.mock.method(crypto.subtle,'deriveBits');
+  const legacySalt='v2:fixture', legacy={...user,salt:legacySalt,password:pbkdf2Sync(password,legacySalt,100000,32,'sha256').toString('hex')};
+  const current={...user,salt:'v3:fixture',password:v3Hash(password,'v3:fixture')};
+  for(const account of [null,user,legacy,current]){
+    derive.mock.resetCalls();
+    await signIn(account).request('login?workspace=mobile',{method:'POST',body:{...credentials,password:'wrong-password'},authenticated:false});
+    assert.equal(derive.mock.callCount(),7,'every sign-in spends seven PBKDF2 passes');
+  }
+  const {request,calls}=signIn(legacy);
+  assert.equal((await request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
+  const upgrade=calls.find(c=>c.query?.startsWith('UPDATE users SET password=?,salt=?'));
+  const [hash,salt,id,oldHash,oldSalt]=upgrade.args;
+  assert.ok(salt.startsWith('v3:'));assert.equal(hash,v3Hash(password,salt));
+  assert.deepEqual([id,oldHash,oldSalt],[user.id,legacy.password,legacySalt]);
+  const unchanged=signIn(current);
+  assert.equal((await unchanged.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
+  assert.ok(!unchanged.calls.some(c=>c.query?.startsWith('UPDATE users SET password')));
 });
 
 test('the first sign-in of a window clears expired access requests, and a failing sweep never blocks sign-in',async()=>{
@@ -529,8 +628,10 @@ test('the first sign-in of a window clears expired access requests, and a failin
   const earliest=Date.now()-30*86400000;
   assert.equal((await request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
   const expiry=calls.filter(c=>c.kind==='batch').flatMap(c=>c.commands).find(c=>c.query.startsWith('DELETE FROM users'));
-  assert.match(expiry.query,/pending=1 AND blocked=0 AND role='reporter' AND created</);
+  assert.match(expiry.query,/blocked=0 AND role='reporter'\s+AND \(\(pending=1 AND created<\?\) OR \(pending=\? AND created<\?\)\)/);
   assert.ok(expiry.args[0]>=earliest && expiry.args[0]<=Date.now()-30*86400000);
+  // Requests that never confirmed their mailbox expire with their 24-hour link.
+  assert.equal(expiry.args[1],3);assert.ok(expiry.args[2]>=earliest+29*86400000 && expiry.args[2]<=Date.now()-86400000);
   const quiet=test.mock.method(console,'error',()=>{});
   const busy=handler({read:query=>query.includes('attempts')?{total:1}:user,batch:commands=>{
     if(commands[0].query.startsWith('DELETE FROM users')) throw Error('database busy');
@@ -622,4 +723,16 @@ test('deleting closes the issue with an automatic comment naming the person, for
   assert.equal(stranger.response.status,403);assert.ok(stranger.calls.every(c=>c.kind==='first'));
   const stale=await remove(reporter,3);
   assert.equal(stale.response.status,409);assert.ok(!stale.calls.some(c=>c.kind==='batch'));
+});
+
+test('outgoing email drops control, invisible and direction-changing characters but keeps line breaks',async t=>{
+  assert.equal(emailSubject('Fixed issues · Mobile\r\nBcc: x@example.invalid\u202E'),'Fixed issues · MobileBcc: x@example.invalid');
+  assert.equal(emailText('Project “A\u2066B\u200Bc”\nLink:\thttps://example.invalid\u0007'),'Project “ABc”\nLink:https://example.invalid');
+  // Joiners that some scripts and emoji need are kept.
+  assert.equal(emailText('می\u200Cخواهم 👩\u200D💻'),'می\u200Cخواهم 👩\u200D💻');
+  const sent=[];
+  t.mock.method(globalThis,'fetch',async(_url,options)=>{sent.push(JSON.parse(options.body));return Response.json({id:'fixture'});});
+  const {deliverTrackerEmail}=await import('../server/email.mjs');
+  await deliverTrackerEmail({RESEND_API_KEY:'k',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'},{to:['a@example.invalid'],subject:'A\u202EB',text:'C\u202ED\nE'});
+  assert.deepEqual([sent[0].subject,sent[0].text],['AB','CD\nE']);
 });
