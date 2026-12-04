@@ -2003,8 +2003,24 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
   feedback.textContent=t('Preparing your report…');
   try {
     const endpoint=publicSample()?'sample/statistics?language='+encodeURIComponent(locale())+'&attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
-    const response=await requestApi(endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':''),
-      {method:document.getElementById('export-ai')?.checked?'POST':'GET'});
+    const path=endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':'');
+    const ai=Boolean(document.getElementById('export-ai')?.checked);
+    if(format==='csv'){
+      // Let the browser consume the streamed response directly, including for AI POST exports.
+      // A separate tab displays any server error without replacing the tracker or its draft.
+      if(ai){
+        const form=document.createElement('form');
+        form.method='POST';form.action=workspaceUrl('/api/v2/'+path);form.target='_blank';
+        document.body.append(form);form.submit();form.remove();
+      }else{
+        const link=document.createElement('a');
+        link.href=workspaceUrl('/api/v2/'+path);link.target='_blank';link.rel='noopener';link.download='';
+        document.body.append(link);link.click();link.remove();
+      }
+      feedback.textContent=t('Download started.');
+      return;
+    }
+    const response=await requestApi(path,{method:ai?'POST':'GET'});
     const expected=format==='csv'?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     if (!response.headers.get('Content-Type')?.startsWith(expected)) throw Error('The report is unavailable. Please try again shortly.');
     const link=document.createElement('a');
