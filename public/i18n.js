@@ -1492,15 +1492,15 @@ for(const [code,values] of Object.entries(followUpTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(followUpKeys.map((key,index)=>[key,values[index]])));
 }
 
-const issueNavigationKeys=['Previous issue','Next issue'];
+const issueNavigationKeys=['Previous','Next'];
 for(const [code,[previous,next]] of Object.entries({
-  'zh-CN':['上一个问题','下一个问题'],'zh-TW':['上一個問題','下一個問題'],
-  de:['Vorheriges Issue','Nächstes Issue'],fr:['Problème précédent','Problème suivant'],
-  es:['Incidencia anterior','Incidencia siguiente'],ms:['Isu sebelumnya','Isu seterusnya'],
-  ja:['前の課題','次の課題'],ko:['이전 이슈','다음 이슈'],pt:['Problema anterior','Próximo problema'],
-  ar:['المشكلة السابقة','المشكلة التالية'],hi:['पिछला मुद्दा','अगला मुद्दा'],
+  'zh-CN':['上一个','下一个'],'zh-TW':['上一個','下一個'],
+  de:['Zurück','Weiter'],fr:['Précédent','Suivant'],
+  es:['Anterior','Siguiente'],ms:['Sebelumnya','Seterusnya'],
+  ja:['前へ','次へ'],ko:['이전','다음'],pt:['Anterior','Próximo'],
+  ar:['السابق','التالي'],hi:['पिछला','अगला'],
 })){
-  Object.assign(dictionaries[code],{'Previous issue':previous,'Next issue':next});
+  Object.assign(dictionaries[code],{Previous:previous,Next:next});
 }
 
 export const requiredTranslationKeys = [...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];

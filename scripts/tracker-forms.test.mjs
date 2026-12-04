@@ -3015,6 +3015,13 @@ test('issue dialog follows the displayed list and respects its ends and form con
     element.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
     await settle();
   };
+  for(const [action,label,shortcut] of [
+    ['previous-issue','< Previous','← / ↑'],['next-issue','Next >','→ / ↓'],
+  ]){
+    const button=find(`[data-action="${action}"]`);
+    assert.equal(button.textContent,label);
+    assert.equal(button.nextElementSibling.textContent,shortcut);
+  }
   const position=()=>find('.issue-navigation span').textContent;
   assert.equal(position(),'2 / 3');
   await key('ArrowDown',find('dialog select'));
