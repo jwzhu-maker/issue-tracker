@@ -4,6 +4,7 @@ import {deadlineNotice} from './project-deadlines.mjs';
 import {recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
 import {projectExport} from './project-export.mjs';
 import {sendTrackerEmail} from './email.mjs';
+import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
@@ -215,18 +216,17 @@ export function byteRange(header, size) {
 // Latin words spelled with Cyrillic or Greek lookalikes, would let one account pose as another.
 // Each word is judged alone, so a name may still combine words from different alphabets.
 // A name written entirely in lookalike letters is not detected.
-const hiddenNameCharacters = /[\p{Cc}\u{2028}\u{2029}\u{200B}\u{2060}\u{FEFF}\u{61C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}]/u;
 export function memberName(value) {
   const name = field(value,'name',60);
   const mixesAlphabets = word => /\p{Script=Latin}/u.test(word) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(word);
-  if(hiddenNameCharacters.test(name) || name.split(/[\s._'’-]+/u).some(mixesAlphabets)) {
+  if(hasHiddenCharacters(name) || name.split(/[\s._'’-]+/u).some(mixesAlphabets)) {
     fail(400,'Use a name without hidden characters or letters from mixed alphabets.');
   }
   return name;
 }
 function projectLabel(value,label,max=60) {
   const name=field(value,label,max);
-  if(hiddenNameCharacters.test(name)) fail(400,'Use a '+label+' without hidden characters.');
+  if(hasHiddenCharacters(name)) fail(400,'Use a '+label+' without hidden characters.');
   return name;
 }
 function configuredAreas(value) {
@@ -244,7 +244,7 @@ function assignmentRoles(value) {
   const roles = new Map();
   for (const entry of value) {
     const label = field(entry,'assignment role',60);
-    if (hiddenNameCharacters.test(label)) fail(400,'Use a role name without hidden characters.');
+    if (hasHiddenCharacters(label)) fail(400,'Use a role name without hidden characters.');
     const key = label.toLowerCase();
     const preset = assignmentRoleChoices.find(choice => choice.toLowerCase() === key);
     if (!roles.has(key)) roles.set(key, preset || label);
@@ -390,15 +390,15 @@ async function handle(req,env,ctx) {
     return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
   }
   const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
-  async function session(u,api=false,claim=null) {
+  async function session(u,api=false,claim=null,upgradedPassword=null) {
     const raw=random(), ttl=api?1:7;
     // Compare the observed enrollment when issuing a session. Enrollment may have
     // changed after password verification, including while the request body was read.
     const checkMfa=isWorkspaceAdmin(u);
     const insert=sql(`INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,? FROM users
-      WHERE id=? AND password=? AND role=? AND blocked=0 AND pending=0
+      WHERE id=? AND password IN (?,?) AND role=? AND blocked=0 AND pending=0
       ${checkMfa?'AND (SELECT secret FROM admin_mfa WHERE user_id=users.id) IS ?':''}
-      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,u.role,
+      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,upgradedPassword??u.password,u.role,
       ...(checkMfa?[u.mfaSecret??null]:[]));
     const created=claim?(await db.batch([claim,insert]))[1]:await insert.run();
     if(claim && !created.meta.changes)fail(403,'Check your authenticator or recovery code.');
@@ -437,7 +437,9 @@ async function handle(req,env,ctx) {
       ? (await sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id).all()).results : [];
     return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
-      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB},reporterPasswordSetup:true,passwordPolicy:passwordPolicyFromSettings(settings)});
+      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB},reporterPasswordSetup:true,
+      // Public: tells the access-request form whether the password is chosen after email verification.
+      requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings)});
   }
   if(p==='/api/logout'&&method==='POST') {
     if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
@@ -457,30 +459,38 @@ async function handle(req,env,ctx) {
     if(p==='/api/login') {
       const identity=field(b.identity,'name or email',254), pw=passwordInput(b.password);
       const u=await sql('SELECT * FROM users LEFT JOIN (SELECT user_id,secret AS mfaSecret FROM admin_mfa) ON user_id=users.id WHERE workspace=? AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)',selected,identity,identity).first();
-      const accountKey=u?'user:'+u.id:'identity:'+selected+':'+identity.toLowerCase();
-      // Count attempts by account and client so one visitor cannot lock out everyone else.
-      const clientLimit = await limit('auth-account:'+accountKey+':'+ip,20,600000);
+      // Limits count the name or email as typed, whether or not it names an account. Counting by
+      // account would let a client learn that an identity exists, or that a name and an email
+      // belong to the same person, from which bucket fills up.
+      const identityKey='identity:'+selected+':'+identity.toLowerCase();
+      // Count attempts by identity and client so one visitor cannot lock out everyone else.
+      const clientLimit = await limit('auth-account:'+identityKey+':'+ip,20,600000);
       const salt=u?.salt||'v3:invalid-account';
       const hash=await passwordHash(pw,salt);
-      // Every sign-in spends PASSWORD_ROUNDS+1 PBKDF2 passes, so its duration reveals neither whether
-      // the account exists nor its hash version. A v2 account spends them on its v3 replacement.
-      const upgradeSalt=u?.salt.startsWith('v2:') ? passwordSalt() : null;
+      // An older hash is replaced by v3 at a successful sign-in. Its salt is derived from the old one,
+      // so overlapping sign-ins compute the same replacement and neither invalidates the other.
+      // A v1 hash trimmed the password, so it is kept when the typed password has surrounding spaces.
+      const upgradeSalt=u && !u.salt.startsWith('v3:') && (u.salt.startsWith('v2:') || pw===pw.trim())
+        ? 'v3:'+u.salt.replace(/^v2:/,'') : null;
       const upgradeHash=upgradeSalt ? await passwordHash(pw,upgradeSalt) : null;
+      // Every sign-in spends PASSWORD_ROUNDS+1 PBKDF2 passes, so its duration reveals neither whether
+      // the account exists nor its hash version.
       if(!upgradeSalt) await passwordDelay(PASSWORD_ROUNDS+1-passwordRounds(salt));
-      const accountBucket=await digest('auth-account-all:'+accountKey);
+      const sharedKey='auth-account-all:'+identityKey;
+      const shared=await sql('SELECT total FROM attempts WHERE bucket=? AND expires>?',await digest(sharedKey),now).first();
       if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) {
-        await limit('auth-account-all:'+accountKey,accountCeiling,600000);
+        await limit(sharedKey,accountCeiling,600000);
         fail(401,'Check your credentials and workspace access.');
       }
       // Failures from every client share one ceiling. Once it is exhausted, a correct password from a
       // browser that has not signed in to this account before gets the same answer as a wrong guess,
-      // so guessing spread across many addresses cannot confirm a password. A browser that signed in
-      // within DEVICE_TRUST_LIFETIME is still admitted, so the attack cannot lock its owner out.
+      // through the same counter write, so guessing spread across many addresses cannot confirm a
+      // password. A browser that signed in within DEVICE_TRUST_LIFETIME is still admitted, so the
+      // attack cannot lock its owner out.
       const deviceToken=(req.headers.get('cookie')||'').match(/(?:^|;\s*)it_device=([a-f0-9]{64})(?:;|$)/)?.[1];
       const deviceBucket=token=>digest('auth-device:'+u.id+':'+token);
-      const shared=await sql('SELECT total,expires FROM attempts WHERE bucket=? AND expires>?',accountBucket,now).first();
       if(shared?.total>accountCeiling && !(deviceToken && await sql('SELECT 1 FROM attempts WHERE bucket=? AND expires>?',await deviceBucket(deviceToken),now).first()))
-        fail(429,'Too many attempts. Try again in ten minutes.',{'Retry-After':String(Math.max(1,Math.ceil((shared.expires-now)/1000)))});
+        await limit(sharedKey,accountCeiling,600000);
       if(unverifiedEmail(u.pending)) fail(403,'Open the verification email before signing in.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
       let claim=null,factorBuckets=[null,null];
@@ -489,7 +499,7 @@ async function handle(req,env,ctx) {
         factorBuckets=await factorAttempt(limit,u.id);
         claim=await factorClaim({env,fail,sql,digest},u.id,u.mfaSecret,b.factor);
       }
-      const signedIn=await session(u,b.api===true,claim);
+      const signedIn=await session(u,b.api===true,claim,upgradeHash);
       // The shared failure count is left to expire. Clearing it here would let the owner's own
       // sign-in give a distributed guessing run a fresh allowance.
       await sql('DELETE FROM attempts WHERE bucket IN (?,?,?)',clientLimit.bucket,...factorBuckets).run();
@@ -518,7 +528,7 @@ async function handle(req,env,ctx) {
       const target="workspace=? AND role='admin' AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)";
       const result=await db.batch([
         sql('UPDATE users SET password=?,salt=? WHERE '+target,hash,salt,defaultWorkspace,identity,identity),
-        sql('DELETE FROM sessions WHERE changes()=1 AND user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
+        sql('DELETE FROM sessions WHERE changes()>0 AND user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
         sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
       ]);
       if(!result[0].meta.changes) fail(404,'Administrator account not found.');
@@ -536,23 +546,26 @@ async function handle(req,env,ctx) {
       return json({pending:true},202);
     }
     // The project requires verified addresses, so the requester proves the mailbox before an
-    // administrator sees the request. The answer is the same whether or not an account was created.
+    // administrator sees the request, and chooses the password only then, as an invited reporter
+    // does. Whoever names an address they do not control therefore cannot sign in to the account
+    // its owner confirms. The answer is the same whether or not an account was created.
     if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
-    const email=field(b.email,'email',254);
+    // Invalid details are refused before they spend the address's or the project's allowance.
+    const {email}=memberIdentity(b);
     if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
     // Requests have their own mailbox allowance, so a stranger cannot use up the invitations an administrator sends.
     await limit('reporter-request-mailbox:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
     await limit('reporter-request-project:'+selected,100,DAY,1,'This project cannot accept more access requests today. Try again tomorrow.');
     const proof=random(), proofHash=await requestProofHash(proof);
     let requester;
-    try { requester=await createUser(b,'reporter',selected,awaitingRequestEmail,proofHash); }
+    try { requester=await createUser({name:b.name,email:b.email},'reporter',selected,awaitingRequestEmail,proofHash); }
     catch(e) { if(e instanceof RequestError && e.status===409) return json({pending:true,verifyEmail:true},202); throw e; }
     const code=(await projectRecord(selected))?.code??selected;
     const link=new URL('/projects/'+code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
     link.hash='verify-request=v1.'+requester.id+'.'+proof;
     const deliver=async()=>{
       const delivered=await sendTrackerEmail(env,{to:[requester.email],subject:'Confirm your reporter access request',
-        text:`Someone asked for reporter access to the “${code}” project with this email address. Open this single-use link within 24 hours to confirm it:
+        text:`Someone asked for reporter access to the “${code}” project with this email address. Open this single-use link within 24 hours to confirm it and choose your password:
 ${link.href}
 
 The project administrator reviews the request after you confirm. If you did not ask for access, ignore this email and the request expires.`},
@@ -566,13 +579,17 @@ The project administrator reviews the request after you confirm. If you did not 
     else await deliver();
     return json({pending:true,verifyEmail:true},202);
   }
-  async function userInsert(b,role,workspace,pending=false,adminLimit=null,verificationHash=null,managed=false,afterWorkspace=false) {
+  function memberIdentity(b) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase();
     if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)) fail(400,'Use a name without @ and a valid email.');
     memberName(name);
+    return {name,email};
+  }
+  async function userInsert(b,role,workspace,pending=false,adminLimit=null,verificationHash=null,managed=false,afterWorkspace=false) {
+    const {name,email}=memberIdentity(b);
     const salt=passwordSalt();
-    // An invited account has no usable password until its mailbox owner chooses one.
-    const hash=pending===awaitingEmail ? '' :
+    // An invited or self-requested account has no usable password until its mailbox owner chooses one.
+    const hash=unverifiedEmail(pending) ? '' :
       await passwordHash(enforcePasswordPolicy(passwordInput(b.password),await passwordPolicyFor(workspace)),salt);
     const guards=[],guardArgs=[];
     if(afterWorkspace)guards.push('changes()=1');
@@ -626,15 +643,18 @@ The project administrator reviews the request after you confirm. If you did not 
   if (p === '/api/register/verify' && method === 'POST') {
     await limit('request-verification:'+ip,60,600000);
     if(requestedRecord?.delete_at)fail(403,'This project is archived.');
-    const {request}=await readJSON(req);
+    const {request,password}=await readJSON(req);
     const match=typeof request==='string' && /^v1\.(\d{1,16})\.([0-9a-f]{64})$/.exec(request);
     const invalid='This verification link is invalid or expired. Request access again.';
     if(!match) fail(400,invalid);
-    // Confirming the mailbox only queues the request. An administrator still approves it.
-    const changed=await sql(`UPDATE users SET pending=1,verification_hash=NULL WHERE id=? AND workspace=? AND pending=? AND blocked=0
+    const chosen=enforcePasswordPolicy(passwordInput(password,'new password'),await passwordPolicyFor(selected));
+    const salt=passwordSalt(), hash=await passwordHash(chosen,salt);
+    // The mailbox owner sets the password here. Confirming only queues the request: an
+    // administrator still approves it.
+    const changed=await sql(`UPDATE users SET password=?,salt=?,pending=1,verification_hash=NULL WHERE id=? AND workspace=? AND pending=? AND blocked=0
       AND role='reporter' AND verification_hash=? AND created>unixepoch('subsec')*1000-?
       AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=users.workspace AND delete_at IS NOT NULL)`,
-      match[1],selected,awaitingRequestEmail,await requestProofHash(match[2]),REQUEST_VERIFICATION_LIFETIME).run();
+      hash,salt,match[1],selected,awaitingRequestEmail,await requestProofHash(match[2]),REQUEST_VERIFICATION_LIFETIME).run();
     if(!changed.meta.changes) fail(400,invalid);
     return json({ok:true});
   }
@@ -759,6 +779,8 @@ The project administrator reviews the request after you confirm. If you did not 
         user.id,name,hashed,now,expires,key,user.id,now,scope,user.id,now,MAX_API_TOKENS).first();
       if(!created && (await sql('SELECT delete_at FROM workspace_lifecycle WHERE workspace=?',scope).first())?.delete_at)
         fail(403,'Reactivate this archived project before making changes.');
+      if(!created && !await sql("SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>? AND kind='browser'",key,user.id,now).first())
+        fail(409,'Your account changed. Sign in again.');
       if(!created) fail(409,`You can keep up to ${MAX_API_TOKENS} active API access tokens. Revoke one or wait for it to expire.`);
       return json({id:created.id,name,created:now,expires,access_token:raw},201);
     }
@@ -824,8 +846,13 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!isSiteOwner(user))fail(403,'Site owner access required.');
     const workspace=await projectRecord(earlierCode[1]);
     if(!workspace)fail(404,'Workspace not found.');
-    const released=await sql(`DELETE FROM workspace_codes WHERE code=? AND workspace=? AND code NOT IN (?,?) AND ${currentCredential}`,
-      workspaceCode(earlierCode[2]),workspace.workspace,workspace.workspace,workspace.code,...actorArgs).run();
+    // Read the original and current codes in the write itself, so a rename that lands between the
+    // lookup above and this DELETE cannot lose its current code to another project.
+    const released=await sql(`DELETE FROM workspace_codes WHERE code=? AND workspace=? AND code NOT IN (
+        SELECT code FROM workspaces WHERE code=workspace_codes.workspace
+        UNION ALL SELECT current_code FROM workspaces WHERE code=workspace_codes.workspace AND current_code IS NOT NULL)
+      AND ${currentCredential}`,
+      workspaceCode(earlierCode[2]),workspace.workspace,...actorArgs).run();
     if(!released.meta.changes)fail(409,'Only an earlier code of this project can be released.');
     return json({ok:true});
   }
@@ -1036,18 +1063,28 @@ The project administrator reviews the request after you confirm. If you did not 
         AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`;
       const targetArgs=[id,project,...actorArgs,project];
       if (b.role === 'reporter') return returnToReporter(id, project);
-      let update;
-      if(typeof b.blocked==='boolean'){
-        update=sql('UPDATE users SET blocked=? WHERE blocked IN (0,1) AND '+target,Number(b.blocked),...targetArgs);
+      // Only a change takes effect: a repeated or stale unblock cannot sign an active administrator
+      // out. Blocking and a new password revoke the account's sessions and tokens in the same write.
+      let update, revokeWhen=null, revokeArgs=[];
+      const blocking=typeof b.blocked==='boolean';
+      if(blocking){
+        update=sql('UPDATE users SET blocked=? WHERE blocked=? AND '+target,Number(b.blocked),Number(!b.blocked),...targetArgs);
+        if(b.blocked)revokeWhen='blocked=1';
       }else{
         const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(project));
-        const salt=passwordSalt();
-        update=sql('UPDATE users SET password=?,salt=? WHERE '+target,await passwordHash(password,salt),salt,...targetArgs);
+        const salt=passwordSalt(), hash=await passwordHash(password,salt);
+        update=sql('UPDATE users SET password=?,salt=? WHERE '+target,hash,salt,...targetArgs);
+        revokeWhen='password=?';revokeArgs=[hash];
       }
-      const result=await db.batch([update,
-        sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',...targetArgs),
-        sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',...targetArgs)]);
-      if(!result[0].meta.changes) fail(404,'Project administrator not found.');
+      const writes=[update];
+      if(revokeWhen)writes.push(
+        sql('DELETE FROM sessions WHERE changes()=1 AND user_id IN (SELECT id FROM users WHERE '+target+' AND '+revokeWhen+')',...targetArgs,...revokeArgs),
+        sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+' AND '+revokeWhen+')',...targetArgs,...revokeArgs));
+      const result=await db.batch(writes);
+      if(!result[0].meta.changes){
+        if(blocking && await sql('SELECT 1 FROM users WHERE '+target,...targetArgs).first())fail(409,'Access could not be changed. Refresh the member list.');
+        fail(404,'Project administrator not found.');
+      }
       return json({ok:true});
     }
   }
@@ -1179,8 +1216,11 @@ The project administrator reviews the request after you confirm. If you did not 
     const context=b.context==null||b.context===''?'':field(b.context,'project context',800);
     const language=b.language||user.locale||'en';
     if (!locales.includes(language)) fail(400,'Choose a supported display language.');
+    // The review is written after a provider call of up to 30 seconds. Recheck the requester and the
+    // project's status in those writes, as other changes do.
+    const guard={sql:`${currentCredential} AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,args:[...actorArgs,scope]};
     const result=await generateReview({sql,db,workspace:scope,user,key:env.OPENAI_API_KEY,
-      context,language,now,limit,aiBudget,fail});
+      context,language,now,limit,aiBudget,fail,guard});
     return json(result,result.pending?202:result.reused?200:201);
   }
   if(p==='/api/statistics'&&['GET','POST'].includes(method)){
@@ -1397,12 +1437,18 @@ Sign in with ${reporter.email} after verification.`},
     }
     if(typeof b.blocked!=='boolean') fail(400,'Select an account state.');
     if(Number(memberId)===user.id) fail(400,'You must keep your current administrator account active.');
-    const target="id=? AND workspace=? AND blocked IN (0,1) AND role='reporter'";
-    const r=await db.batch([sql(`UPDATE users SET blocked=? WHERE ${target} AND ${currentCredential}
-      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,Number(b.blocked),memberId,memberWorkspace,...actorArgs,memberWorkspace),
-      sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+') AND changes()=1',memberId,memberWorkspace),
-      sql(`DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE ${target} AND blocked=?) AND ${currentCredential}
-        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,Number(b.blocked),...actorArgs,memberWorkspace)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
+    // Only a change of state takes effect, so a repeated or stale unblock cannot sign an active
+    // reporter out. Blocking revokes the reporter's sessions and tokens in the same write.
+    const target="id=? AND workspace=? AND role='reporter'";
+    const writes=[sql(`UPDATE users SET blocked=? WHERE ${target} AND blocked=? AND ${currentCredential}
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,Number(b.blocked),memberId,memberWorkspace,Number(!b.blocked),...actorArgs,memberWorkspace)];
+    if(b.blocked)writes.push(
+      sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+' AND blocked=1) AND changes()=1',memberId,memberWorkspace),
+      sql(`DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE ${target} AND blocked=1) AND ${currentCredential}
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,...actorArgs,memberWorkspace));
+    const r=await db.batch(writes);
+    if(!r[0].meta.changes) fail(404,'Reporter not found.');
+    return json({ok:true});}
   const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
@@ -1692,9 +1738,10 @@ Sign in with ${reporter.email} after verification.`},
 export async function api(req,env,ctx) {
   try { return await handle(req,env,ctx); }
   catch(e) {
+    if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
+    // The archive trigger refuses a sign-in session for a member of an archived project.
     if((String(e.message)+' '+e.cause?.message).includes('project is archived'))
       return json({error:'This project is archived. Only project administrators can sign in before its deletion date.'},403);
-    if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
     console.error('Issue tracker request failed',req.method,new URL(req.url).pathname,e.name);
     return json({error:'The request could not be completed. Please try again.'},500);
   }

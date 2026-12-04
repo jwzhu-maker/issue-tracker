@@ -1514,16 +1514,28 @@ test('an access requester confirms their mailbox with a click, then waits for ap
   const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-request='+link,null,
     route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true}:route==='register/verify'?{ok:true}:undefined);
   assert.equal(find('dialog form').dataset.form,'verify-request');
-  assert.equal(find('dialog [name=password]'),null);
+  // The secret leaves the address bar at once, so later navigation cannot copy it into history.
+  assert.equal(window.location.hash,'');
   // Opening the link alone sends nothing, so a mail scanner cannot confirm the request.
   assert.ok(calls.every(call=>call.method==='GET'));
+  find('[name=password]').value='mailbox-owner-choice';
   await submit();
   const verify=calls.find(call=>call.route==='register/verify');
   assert.equal(verify.workspace,'mobile');
-  assert.deepEqual(JSON.parse(verify.body),{request:link});
+  assert.deepEqual(JSON.parse(verify.body),{request:link,password:'mailbox-owner-choice'});
   assert.equal(window.location.hash,'');
   assert.equal(find('dialog form').dataset.form,'login');
   assert.match(find('.form-intro').textContent,/Email verified.*approve/);
+});
+
+test('a verification link pasted into an open sign-in page is offered without a reload, ahead of any saved view',async t=>{
+  const link='v1.41.'+'b'.repeat(64);
+  const {find,window}=await app(t,'/projects/mobile/login',null,
+    route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true}:undefined);
+  window.location.hash='verify-request='+link;
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  assert.equal(find('dialog form')?.dataset.form,'verify-request');
+  assert.equal(window.location.hash,'');
 });
 
 test('new frontend handles outstanding legacy links when the previous backend is still live',async t=>{
@@ -1657,11 +1669,14 @@ test('reporters request access in the named workspace without entering it',async
   assert.ok(!calls.some(c=>c.route==='issues'));
 });
 
-test('a request in a project that verifies email tells the requester to open the emailed link',async t=>{
-  const {action,find,submit}=await app(t,'/login?workspace=mobile',null,route=>route==='register'?{pending:true,verifyEmail:true}:undefined);
+test('a request in a project that verifies email asks for no password and tells the requester to open the emailed link',async t=>{
+  const {action,find,submit,calls}=await app(t,'/login?workspace=mobile',null,route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},requestEmailVerification:true}
+    :route==='register'?{pending:true,verifyEmail:true}:undefined);
   await action('register');
-  for(const [name,value] of Object.entries({name:'Dev',email:'a@b.test',password:'test-only-password'}))find('[name='+name+']').value=value;
+  assert.equal(find('[name=password]'),null);
+  for(const [name,value] of Object.entries({name:'Dev',email:'a@b.test'}))find('[name='+name+']').value=value;
   await submit();
+  assert.deepEqual(JSON.parse(calls.find(call=>call.route==='register').body),{name:'Dev',email:'a@b.test'});
   assert.match(find('.form-intro').textContent,/verification link we emailed you within 24 hours/);
   assert.match(find('.form-intro').textContent,/already registered/);
 });

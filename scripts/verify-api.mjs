@@ -122,8 +122,11 @@ async function invitedReporterLogin(credentials,workspace,expected) {
   }
   return body;
 }
+// The disposable D1 database, set once the migrations have run.
+let runtimeDatabase;
 // A self-service request in a project that verifies email is confirmed through the emailed link.
 async function requestAccess(param,account,workspace='issue-tracker') {
+  const db=runtimeDatabase;
   const before=outbox.length;
   assert.deepEqual(await json('POST','register'+param,account,null,202),{pending:true,verifyEmail:true});
   // The Worker mails the link after answering.
@@ -136,12 +139,16 @@ async function requestAccess(param,account,workspace='issue-tracker') {
   assert.equal(link.pathname,'/projects/'+workspace+'/login');
   const request=new URLSearchParams(link.hash.slice(1)).get('verify-request');
   assert.match(request,/^v1\.\d+\.[a-f0-9]{64}$/);
-  // Until the mailbox is confirmed, the request can neither sign in nor be confirmed by an invitation route.
-  await json('POST','login'+param,{identity:account.email,password:account.password},null,403);
+  // The password typed when requesting is not kept: the mailbox owner chooses it from the link.
+  const stored=await db.prepare('SELECT password,pending FROM users WHERE email=? AND pending=3').bind(account.email.toLowerCase()).first();
+  assert.deepEqual(stored,{password:'',pending:3});
+  // Until the mailbox is confirmed, the request cannot sign in or be confirmed through an invitation route.
+  await json('POST','login'+param,{identity:account.email,password:account.password},null,401);
   await json('POST','reporter-verification/set-password'+param,{invitation:'v2.'+request.slice(3),password:account.password},null,400);
-  await json('POST','register/verify'+param,{request:request.slice(0,-1)+(request.endsWith('0')?'1':'0')},null,400);
-  assert.deepEqual(await json('POST','register/verify'+param,{request}),{ok:true});
+  await json('POST','register/verify'+param,{request:request.slice(0,-1)+(request.endsWith('0')?'1':'0'),password:account.password},null,400);
   await json('POST','register/verify'+param,{request},null,400);
+  assert.deepEqual(await json('POST','register/verify'+param,{request,password:account.password}),{ok:true});
+  await json('POST','register/verify'+param,{request,password:account.password},null,400);
 }
 function reporterInvitation(email,workspace='issue-tracker',chosenPassword=password) {
   const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
@@ -419,6 +426,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
 }
 try {
   const db=await runtime.getD1Database('DB');
+  runtimeDatabase=db;
   const migrations=(await readdir('drizzle')).filter(name=>name.endsWith('.sql')).sort();
   const {entries}=JSON.parse(await readFile('drizzle/meta/_journal.json','utf8'));
   assert.deepEqual(entries.map(({tag})=>tag+'.sql'),migrations);
@@ -531,19 +539,17 @@ try {
   const oldLoginResponse=await call('login?workspace=migration-check',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.217'},
     body:JSON.stringify({identity:'earlier@example.invalid',password:oldPassword,api:true})});
   assert.equal(oldLoginResponse.status,200);
-  // A hash from before v2 trimmed the password, so it is kept until the member chooses a new one.
-  assert.equal(await db.prepare('SELECT salt FROM users WHERE id=-7').first('salt'),'old');
+  // A hash from before v2 trimmed the password. Signing in with a password that has no surrounding
+  // spaces replaces it with v3, whose salt derives from the old one.
+  const v3Of=(secret,salt)=>{let bits=Buffer.from(secret);for(let round=0;round<6;round++)bits=pbkdf2Sync(bits,salt+':'+round,100000,32,'sha256');return bits.toString('hex');};
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=-7').first(),{password:v3Of(oldPassword,'v3:old'),salt:'v3:old'});
   const oldLogin=await oldLoginResponse.json();
   // A v2 hash is replaced by the stronger v3 form at the next successful sign-in.
   await db.prepare("UPDATE users SET password=?,salt='v2:upgrade' WHERE id=-7").bind(pbkdf2Sync(oldPassword,'v2:upgrade',100000,32,'sha256').toString('hex')).run();
   const v2Login=()=>call('login?workspace=migration-check',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.218'},
     body:JSON.stringify({identity:'earlier@example.invalid',password:oldPassword,api:true})});
   assert.equal((await v2Login()).status,200);
-  const rehashed=await db.prepare('SELECT password,salt FROM users WHERE id=-7').first();
-  assert.ok(rehashed.salt.startsWith('v3:'));
-  let chained=Buffer.from(oldPassword);
-  for(let round=0;round<6;round++)chained=pbkdf2Sync(chained,rehashed.salt+':'+round,100000,32,'sha256');
-  assert.equal(rehashed.password,chained.toString('hex'));
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=-7').first(),{password:v3Of(oldPassword,'v3:upgrade'),salt:'v3:upgrade'});
   assert.equal((await v2Login()).status,200);
   await json('POST','account/password',{currentPassword:oldPassword,password:'newshort'},oldLogin.access_token,400);
   await db.batch([
@@ -1263,9 +1269,12 @@ try {
   const signInFrom=(address,identity=account.name,cookie)=>call('login'+param,{method:'POST',
     headers:{'Content-Type':'application/json','cf-connecting-ip':address,...(cookie?{cookie,'sec-fetch-site':'same-origin'}:{})},
     body:JSON.stringify({identity,password:replacementPassword})});
-  await seedLimit('auth-account:user:'+mobileReporter.id+':198.51.100.7',20);
+  // Limits count the name or email as typed, so a full bucket says nothing about which account,
+  // if any, it names: the same person's email has its own allowance.
+  const identityKey=identity=>'identity:'+project+':'+identity.toLowerCase();
+  await seedLimit('auth-account:'+identityKey(account.name)+':198.51.100.7',20);
   assert.equal((await signInFrom('198.51.100.7')).status,429);
-  assert.equal((await signInFrom('198.51.100.7',account.email)).status,429);
+  assert.equal((await signInFrom('198.51.100.7',account.email)).status,200);
   const remembered=await signInFrom('203.0.113.9');
   assert.equal(remembered.status,200);
   const knownBrowser=remembered.headers.getSetCookie().find(value=>value.startsWith('it_device=')).split(';')[0];
@@ -1278,7 +1287,7 @@ try {
   assert.equal((await signInFrom('2001:db8:5:8::1')).status,200);
   // Once failures from every client exhaust the shared ceiling, a correct password from an unknown
   // browser is answered exactly like a wrong guess. A browser that signed in before still gets in.
-  await seedLimit('auth-account-all:user:'+mobileReporter.id,100);
+  await seedLimit('auth-account-all:'+identityKey(account.name),100);
   const wrong=await guessFrom('203.0.113.11'), unknownBrowser=await signInFrom('203.0.113.12');
   assert.equal(wrong.status,429);assert.equal(unknownBrowser.status,429);
   assert.deepEqual(await unknownBrowser.json(),await wrong.json());
@@ -1287,7 +1296,7 @@ try {
   assert.equal((await signInFrom('203.0.113.13',account.name,knownBrowser)).status,200);
   // The owner's sign-in leaves the shared count in place for the rest of its window.
   assert.equal((await signInFrom('203.0.113.14')).status,429);
-  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(bucketKey('auth-account-all:user:'+mobileReporter.id)).run();
+  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(bucketKey('auth-account-all:'+identityKey(account.name))).run();
   // A project starts with the administrator provisioned by the site owner.
   const webParam='?workspace=web', webDirectory='workspaces/web/admins';
   const firstWeb=(await json('GET','session',undefined,webAdmin)).user;
