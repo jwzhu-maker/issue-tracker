@@ -1441,15 +1441,38 @@ function issueSummary(i){
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
     </div>`;
 }
-function openIssue(id){
+let issueSequence=[];
+function issueNavigation(id){
+  const index=issueSequence.indexOf(id);
+  if(index<0)return '';
+  const control=(step,label,arrow,keys,disabled)=>
+    `<button type="button" class="outline" data-action="${step}" aria-keyshortcuts="${keys}" title="${esc(t(label))} (${arrow})" ${disabled?'disabled':''}>${esc(t(label))}</button>`;
+  return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
+    ${control('previous-issue','Previous issue','← / ↑','ArrowLeft ArrowUp',index===0)}
+    <span aria-live="polite">${index+1} / ${issueSequence.length}</span>
+    ${control('next-issue','Next issue','→ / ↓','ArrowRight ArrowDown',index===issueSequence.length-1)}
+  </nav>`;
+}
+function moveIssue(direction){
+  const nav=root.querySelector('#modal[open] .issue-navigation');
+  const button=nav?.querySelector(`[data-action="${direction}"]`);
+  if(!button||button.disabled)return;
+  const index=issueSequence.indexOf(Number(nav.dataset.current));
+  openIssue(issueSequence[index+(direction==='previous-issue'?-1:1)],issueSequence,true);
+  const dialog=root.querySelector('#modal');
+  dialog.scrollTop=0;
+  (dialog.querySelector(`[data-action="${direction}"]:enabled`)||dialog.querySelector('.issue-navigation button:enabled'))?.focus();
+}
+function openIssue(id,sequence=[],keepOpen=false){
+  issueSequence=sequence;
   const summary=findIssue(id);
   if(!me){
     if(!summary)throw Error('Issue unavailable.');
-    showIssueDetail(summary);
+    showIssueDetail(summary,keepOpen);
     return;
   }
   detail=null;
-  modal(issueDialogTitle(id),`<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`);
+  modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`,'',keepOpen);
   void loadIssueDetail(id,currentDialog());
 }
 async function loadIssueDetail(id,isCurrent){
@@ -1471,7 +1494,7 @@ async function loadIssueDetail(id,isCurrent){
   bindIssueDetail(issue);
 }
 function showIssueDetail(i,keepOpen=false){
-  modal(issueDialogTitle(i.id),`<div class="details">${issueDetailContents(i)}</div>`,'',keepOpen);
+  modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'',keepOpen);
   bindIssueDetail(i);
 }
 function issueDetailContents(i){
@@ -1773,7 +1796,13 @@ if(a==='more-issues'){
   else{visibleRows+=50;updateResults();}
   return;
 }
-if(a.startsWith('issue-'))return openIssue(Number(a.slice(6)));
+if(a==='previous-issue'||a==='next-issue')return moveIssue(a);
+if(a.startsWith('issue-')){
+  const list=trigger.closest('.issue-table,.due-list');
+  const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
+    trigger.closest('#modal')?issueSequence:[];
+  return openIssue(Number(a.slice(6)),sequence);
+}
 if(menuDialogs.has(a)){
   if(openMenuDialog(a) && trigger?.closest('.sidebar')){
     navigationRequest++;
@@ -2111,6 +2140,14 @@ root.addEventListener('focusout',event=>{
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
 root.addEventListener('keydown', event => {
+  const direction={ArrowLeft:'previous-issue',ArrowUp:'previous-issue',ArrowRight:'next-issue',ArrowDown:'next-issue'}[event.key];
+  if(direction&&!busy&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
+    event.target.closest('#modal[open]')?.querySelector('.issue-navigation')&&
+    !event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
+    event.preventDefault();
+    moveIssue(direction);
+    return;
+  }
   if(event.key==='Escape' && root.querySelector('#workspace-navigation.shown') && !root.querySelector('dialog[open]')){
     event.preventDefault();
     setMobileMenu(false);
