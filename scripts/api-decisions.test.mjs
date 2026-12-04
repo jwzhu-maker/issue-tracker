@@ -518,8 +518,10 @@ test('guesses are counted per account and client, plus a looser ceiling for the 
     [digest('auth-ip:198.51.100.1'),digest('auth-account:user:7:198.51.100.1'),digest('auth-account-all:user:7')]);
   const ceiling=handler({read:(query,args)=>query.startsWith('INSERT INTO attempts')
     ?{total:args[0]===digest('auth-account-all:user:7')?101:1,expires:Date.now()+600000}:user});
-  const refused=await ceiling.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers});
+  const refused=await ceiling.request('login?workspace=mobile',{method:'POST',body:{...credentials,password:'wrong'},authenticated:false,headers});
   assert.equal(refused.status,429);assert.ok(!ceiling.calls.some(c=>c.query?.startsWith('INSERT INTO sessions')));
+  const legitimate=await ceiling.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers});
+  assert.equal(legitimate.status,200);
 });
 
 test('the first sign-in of a window clears expired access requests, and a failing sweep never blocks sign-in',async()=>{
@@ -542,8 +544,8 @@ test('an administrator can reject only a pending reporter request in their own p
   const {request,calls}=handler({write:()=>1});
   assert.equal((await request('users/9',{method:'DELETE'})).status,200);
   const removal=calls.find(c=>c.kind==='run');
-  assert.match(removal.query,/^DELETE FROM users WHERE id=\? AND workspace=\? AND role='reporter' AND pending=1$/);
-  assert.deepEqual(removal.args,['9','mobile']);
+  assert.match(removal.query,/^DELETE FROM users WHERE id=\? AND workspace=\? AND role='reporter' AND pending=1 AND EXISTS/);
+  assert.deepEqual(removal.args,['9','mobile',digest(token),user.id,user.role,'mobile']);
   assert.equal((await handler({write:()=>0}).request('users/9',{method:'DELETE'})).status,404);
   const ordinary=handler({session:{...user,role:'reporter'}});
   assert.equal((await ordinary.request('users/9',{method:'DELETE'})).status,403);

@@ -254,7 +254,7 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   assert.equal(await held(),10);
 }
 
-async function verifyTrackerFeedback(owner){
+async function verifyTrackerFeedback(db,owner){
   const project='external-feedback-test';
   const fictional={name:'External feedback tester',email:'external-feedback@example.invalid',password};
   await json('POST','workspaces',{code:project,name:'External feedback test',admin:fictional},owner,201);
@@ -293,6 +293,10 @@ async function verifyTrackerFeedback(owner){
   await json('GET','issues/'+saved.id+'?workspace=operations',undefined,member,403);
   const sourceAccount=(await json('GET','session?workspace='+project,undefined,member)).user;
   assert.equal(sourceAccount.email,fictional.email);
+  const feedbackBucket=createHash('sha256').update('feedback-project:'+project).digest('hex');
+  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)').bind(feedbackBucket,20,Date.now()+86400000).run();
+  await json('POST',endpoint,draft,member,429);
+  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(feedbackBucket).run();
   const download=await call('workspaces/operations/export',{headers:{Authorization:'Bearer '+owner}});
   assert.equal(download.status,200);
   const archive=readTar(Buffer.from(await download.arrayBuffer()));
@@ -594,6 +598,12 @@ try {
   assert.deepEqual(await json('GET',reviewRoute,undefined,token),{items:[],nextBefore:null});
   const daily=reviewRoute+'/daily';
   await json('GET',daily,undefined,null,401);
+  const aiBucket=createHash('sha256').update('ai-site').digest('hex');
+  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)').bind(aiBucket,2000,Date.now()+86400000).run();
+  await json('POST',reviewRoute,requestReview,token,429);
+  assert.equal(reviewInputs.length,0);
+  assert.equal(await db.prepare('SELECT COUNT(*) FROM project_reviews WHERE report IS NULL').first('COUNT(*)'),0);
+  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(aiBucket).run();
   const generation=json('POST',reviewRoute,requestReview,token,201);
   await Promise.race([providerStarted.promise,generation.then(()=>assert.fail('Provider was never called'))]);
   const otherRequest={context:'Release readiness',language:'fr'};
@@ -974,6 +984,19 @@ try {
   assert.equal(constructionReport.status,200);
   assert.match(await constructionReport.text(),/Largest outstanding module groups: Electrical \(1\)/);
   const areaChange={projectType:'Tunnel construction',workAreas:['Boring','boring','Track laying'],revision:initialAreas.revision};
+  const transient=(await json('POST','v2/login?workspace=web',{identity:otherOwner.email,password,admin:true,api:true})).access_token;
+  const guardedDB={prepare(query){
+    const statement=db.prepare(query);
+    if(!query.includes('INSERT INTO workspace_work_areas'))return statement;
+    return {bind(...args){const bound=statement.bind(...args);return {async first(){
+      await db.prepare('DELETE FROM sessions WHERE token=?').bind(createHash('sha256').update(transient).digest('hex')).run();
+      return bound.first();
+    }};}};
+  }};
+  const revokedAreaWrite=await api(new Request('http://localhost/api/v2/'+configPath,{method:'PATCH',
+    headers:{Authorization:'Bearer '+transient,'Content-Type':'application/json'},body:JSON.stringify(areaChange)}),{DB:guardedDB});
+  assert.equal(revokedAreaWrite.status,409,'revocation between authorization and the write prevents a change');
+  assert.deepEqual(await json('GET','work-areas',undefined,webAdmin),initialAreas);
   await json('PATCH',configPath,areaChange,subAdmin,403);
   await json('PATCH','workspaces/'+project+'/work-areas',areaChange,mobileToken,403);
   await json('PATCH',configPath,{...areaChange,workAreas:['A'.repeat(61)]},webAdmin,400);
@@ -1180,9 +1203,10 @@ try {
   for(let host=1;host<=21;host++)assert.equal((await guessFrom('2001:db8:5:7::'+host.toString(16))).status,host<=20?401:429);
   assert.equal((await signInFrom('::ffff:198.51.100.7')).status,429);
   assert.equal((await signInFrom('2001:db8:5:8::1')).status,200);
-  // A ceiling across every client still bounds a distributed guessing run.
+  // Exhausting the shared failure counter cannot lock out a correct password from another client.
   await seedLimit('auth-account-all:user:'+mobileReporter.id,100);
-  assert.equal((await signInFrom('203.0.113.9')).status,429);
+  assert.equal((await guessFrom('203.0.113.11')).status,429);
+  assert.equal((await signInFrom('203.0.113.9')).status,200);
   // A project starts with the administrator provisioned by the site owner.
   const webParam='?workspace=web', webDirectory='workspaces/web/admins';
   const firstWeb=(await json('GET','session',undefined,webAdmin)).user;
@@ -1679,7 +1703,7 @@ try {
   await verifyFreeWorkspaceSignup(db,owner.email);
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');
-  await verifyTrackerFeedback(ownerAgain.access_token);
+  await verifyTrackerFeedback(db,ownerAgain.access_token);
   await verifyProjectLifecycle({db,bucket,call,json,owner:ownerAgain.access_token,password,outbox});
   await verifyAdminMfa({db,call,json,owner:ownerAgain.access_token,password,encryptionKey});
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});

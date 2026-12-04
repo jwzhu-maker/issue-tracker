@@ -74,6 +74,7 @@
   },
   "type": "module",
   "overrides": {
+    "ws": "8.23.1",
     "miniflare": {
       "sharp": "0.35.5"
     },
