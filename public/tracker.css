@@ -468,3 +468,23 @@ button[data-analyze]:disabled {
     padding-inline: 16px;
   }
 }
+
+.issue-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px clamp(12px, 4vw, 24px);
+  border-bottom: 1px solid var(--line);
+  background: #faf8fc;
+}
+.issue-navigation span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.issue-navigation button { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--purple); }
+.issue-navigation button:disabled { opacity: .45; cursor: default; }
+.issue-navigation button::before, .issue-navigation button::after {
+  width: 6px; height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+}
+.issue-navigation [data-action="previous-issue"]::before { content: ""; transform: rotate(135deg); }
+.issue-navigation [data-action="next-issue"]::after { content: ""; transform: rotate(-45deg); }
