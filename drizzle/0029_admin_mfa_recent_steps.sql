@@ -1,0 +1,1 @@
+ALTER TABLE `admin_mfa` ADD `recent_steps` integer DEFAULT 0 NOT NULL;

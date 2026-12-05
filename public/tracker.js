@@ -116,7 +116,10 @@ async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
       headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
     });
   if(response.status===401 && epoch===accountEpoch && isCurrent() && me && path!=='login'){
-    clearAccount();render();auth(workspaceDeleteAt?'admin':'login');
+    // A form being submitted keeps its dialog and draft, including staged files. Its error offers
+    // sign-in in a new tab, after which the same form can be submitted again.
+    if(submittingForm)sessionLapsed=true;
+    else {clearAccount();render();auth(workspaceDeleteAt?'admin':'login');}
   }
   if(!response.ok) {
     // A proxy or gateway can answer with a page instead of the API's JSON error.
@@ -898,7 +901,18 @@ function apiView(){
 }
 
 
-let destination=null,detail=null,busy=false;
+let destination=null,detail=null,busy=false,submittingForm=false,sessionLapsed=false;
+// After a session lapsed during a submission, bring the page in line with the account the browser
+// now has: the same one, another one signed in from a new tab, or none.
+async function resumeAfterLapse(){
+  if(!sessionLapsed)return;
+  sessionLapsed=false;
+  const previous=me?.id;
+  try{await refresh();}catch{clearAccount();}
+  if(me?.id===previous)return;
+  render();
+  if(!me)auth(workspaceDeleteAt?'admin':'login');
+}
 function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
 function syncExportControls(feedback, preparing, preserveResult=false){
   if(!feedback)return;
@@ -1463,15 +1477,22 @@ function issueNavigation(id){
     ${control('next-issue',esc(t('Next'))+' &gt;','→ / ↓','ArrowRight ArrowDown',index===issueSequence.length-1)}
   </nav>`;
 }
+// Notes and files can still be staged even after changing the status back.
+function issueDraftChanged(container){
+  const form=container?.querySelector('form[data-form="update"]');
+  return Boolean(form&&(form.elements.status.value!==form.dataset.currentStatus||
+    form.elements.comment.value!==''||Number(form.dataset.attachmentCount)>0));
+}
+// Closing an issue with Escape or its close button asks first when the update form holds a draft.
+function closeIssueDialog(dialog){
+  if(issueDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this issue?')))return;
+  dismissDialog(dialog);
+}
 function moveIssue(direction){
   const nav=root.querySelector('#modal[open] .issue-navigation');
   const button=nav?.querySelector(`[data-action="${direction}"]`);
   if(!button||button.disabled)return;
-  const form=nav.parentElement.querySelector('form[data-form="update"]');
-  // Notes and files can still be staged even after changing the status back.
-  const dirty=form&&(form.elements.status.value!==form.dataset.currentStatus||
-    form.elements.comment.value!==''||Number(form.dataset.attachmentCount)>0);
-  if(dirty&&!window.confirm(t('Discard unsaved changes and open another issue?')))return;
+  if(issueDraftChanged(nav.parentElement)&&!window.confirm(t('Discard unsaved changes and open another issue?')))return;
   const index=issueSequence.indexOf(Number(nav.dataset.current));
   openIssue(issueSequence[index+(direction==='previous-issue'?-1:1)],issueSequence,true);
   const dialog=root.querySelector('#modal');
@@ -1597,6 +1618,7 @@ function dismissDialog(dialog){
   modalRevision++;
   dialog.close();
   destination=null;
+  void resumeAfterLapse();
 }
 function recordDialogDismissal(){
   if(savedTrackerView()?.dialog)recordNavigation(visiblePage());
@@ -1925,7 +1947,10 @@ if(a.startsWith('reject-')){
 if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
-if(a==='dismiss')return dismissDialog(document.getElementById('modal'));
+if(a==='dismiss'){
+  const dialog=document.getElementById('modal');
+  return dialog.matches('.issue-detail-modal')?closeIssueDialog(dialog):dismissDialog(dialog);
+}
 if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');return;}
 if(a==='new')return newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
@@ -2178,7 +2203,7 @@ root.addEventListener('click',async e=>{
 });
 root.addEventListener('cancel',event=>{
   // Escape dismisses a dialog the same way its close button does, including any pending destination.
-  if(event.target.matches('dialog')){recordDialogDismissal();destination=null;}
+  if(event.target.matches('dialog')){recordDialogDismissal();destination=null;void resumeAfterLapse();}
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -2204,7 +2229,7 @@ root.addEventListener('keydown', event => {
     if(dialog?.matches('.issue-detail-modal')){
       event.preventDefault();
       event.stopPropagation();
-      dismissDialog(dialog);
+      closeIssueDialog(dialog);
       return;
     }
   }
@@ -2266,6 +2291,7 @@ root.addEventListener('change',e=>{
 });
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 const request=navigationRequest;
+submittingForm=true;
 try{
  if(mode==='verify-request'){
    if(verificationLink?.kind!=='verify-request')throw Error('This verification link is invalid or expired. Request access again.');
@@ -2423,16 +2449,19 @@ try{
    toast('Assignment roles saved');
  }else if(mode==='work-areas'){
    const workAreas=b.workAreas.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
-   await send('workspaces/'+form.dataset.project+'/work-areas',{
+   const saved=await send('workspaces/'+form.dataset.project+'/work-areas',{
      projectType:b.typePreset||b.customType,workAreas,revision:Number(form.dataset.revision),
    },'PATCH');
    forgetIssueChoices();
-   if(request===navigationRequest && form.isConnected){recordDialogDismissal();form.closest('dialog').close();}
+   // Project settings stays open, so edits in its other sections are kept. The form takes the saved
+   // list and revision, so it can be saved again.
+   if(form.isConnected){form.dataset.revision=String(saved.revision);configureWorkAreas(form,saved.workAreas);}
    toast('Work areas saved');
  }else if(mode==='project-lifecycle'){
    const {project,status}=form.dataset;
    await send('workspaces/'+project+'/lifecycle',{status},'PATCH');
-   if(project===workspaceCode){await refresh();render();}
+   // Reactivating the open project restores what a sign-in shows, including its reminders.
+   if(project===workspaceCode){const fixes=await refresh(true);render();startLoginReminders(fixes);}
    else {await navigate('workspaces');workspaceSettings(project);}
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
@@ -2588,7 +2617,7 @@ try{
    await send(rosterPath('/'+form.dataset.id),{password:b.password},'PATCH');
    await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);toast(reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);toast(reporter.deliveryUncertain?'The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.':reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
    forgetIssueChoices();await refreshRoster(request);toast('Account access updated');
@@ -2598,6 +2627,13 @@ try{
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
   el.hidden=false;el.textContent=t(error.message);
+  if(error.status===401 && sessionLapsed){
+    el.textContent=t('Your session has expired. Sign in again in a new tab to keep this form, then submit it again.');
+    const link=document.createElement('a');
+    link.className='text-btn';link.target='_blank';link.rel='noopener';
+    link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login');link.textContent=t('Sign in in a new tab');
+    el.append(' ',link);
+  }
   if(error.secondFactorRequired && (mode==='login'||mode==='admin')){
     const label=form.querySelector('[data-login-factor]'),input=label.querySelector('input');
     label.hidden=false;input.disabled=false;input.required=true;input.focus();
@@ -2624,7 +2660,13 @@ try{
     reload.dataset.action='issue-'+detail.id;
     el.append(' ',reload);
   }
-}finally{busy=false;if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;maybeShowLoginAlert();}});
+}finally{
+  submittingForm=false;busy=false;
+  if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;
+  maybeShowLoginAlert();
+  // A submission that succeeded after signing in again elsewhere settles the page's account.
+  if(sessionLapsed && !form.querySelector('.form-error:not([hidden])'))void resumeAfterLapse();
+}});
 // A verification link carries a single-use secret in its fragment. Read it once and take it out of the
 // address bar, so navigation does not copy it into later history entries. The form submits the kept value.
 let verificationLink=null;

@@ -20,6 +20,8 @@ export const users = sqliteTable('users', {
 export const adminMfa=sqliteTable('admin_mfa',{
   userId:integer('user_id').primaryKey().notNull().references(()=>users.id,{onDelete:'cascade'}),
   secret:text('secret').notNull(), lastStep:integer('last_step').notNull(),
+  // Bit 0 marks last_step-1 as used, bit 1 marks last_step-2.
+  recentSteps:integer('recent_steps').notNull().default(0),
 });
 export const adminMfaRecovery=sqliteTable('admin_mfa_recovery',{
   userId:integer('user_id').notNull().references(()=>adminMfa.userId,{onDelete:'cascade'}),
