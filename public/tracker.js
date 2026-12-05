@@ -900,6 +900,11 @@ function apiView(){
 
 let destination=null,detail=null,busy=false;
 function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
+function syncExportControls(feedback, preparing, preserveResult=false){
+  if(!feedback)return;
+  for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
+  if(!preserveResult)feedback.textContent=preparing?t('Preparing your report…'):'';
+}
 function toast(msg){const el=document.querySelector('.toast');el.textContent=t(msg);el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),3200);}
 const inp=(label,name,type='text',attrs='')=>{
   const input=`<input name="${name}" type="${type}" required ${attrs}>`;
@@ -2035,7 +2040,9 @@ if(a==='export-stats' && canExport()){
     <div class="export-options">${formats.map(([format,label,note])=>`<button type="button" data-action="download-${format}"
       aria-labelledby="export-${format}-label" aria-describedby="export-${format}-note">
       <strong id="export-${format}-label">${label}</strong><span id="export-${format}-note">${note}</span>${ic('download',18)}</button>`).join('')}</div>
-    <p role="status" id="export-status"></p><button type="button" class="outline" data-action="export-sign-in" hidden>Sign in</button></div>`,'export-modal');return;
+    <p role="status" id="export-status"></p><button type="button" class="outline" data-action="export-sign-in" hidden>Sign in</button></div>`,'export-modal');
+  syncExportControls(document.getElementById('export-status'),exportingStatistics);
+  return;
 }
 if(a==='export-sign-in'){
   clearAccount();render();return auth('admin');
@@ -2044,15 +2051,13 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
   const feedback=document.getElementById('export-status');
   if(!feedback || exportingStatistics)return;
   const format=a.slice('download-'.length), csv=format==='csv';
-  const revision=modalRevision, epoch=accountEpoch;
+  const revision=modalRevision, epoch=accountEpoch, project=workspaceCode;
   const dialog=feedback.closest('dialog');
-  const current=()=>revision===modalRevision && epoch===accountEpoch && dialog.open;
-  const buttons=dialog.querySelectorAll('.export-options button');
+  const current=()=>revision===modalRevision && epoch===accountEpoch && project===workspaceCode && dialog.open && feedback.isConnected;
   const signIn=dialog.querySelector('[data-action="export-sign-in"]');
   exportingStatistics=true;
-  for(const button of buttons)button.disabled=true;
   signIn.hidden=true;
-  feedback.textContent=t('Preparing your report…');
+  syncExportControls(feedback,true);
   try {
     const endpoint=publicSample()?'sample/statistics?language='+encodeURIComponent(locale())+'&attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
     const path=endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':'');
@@ -2085,7 +2090,8 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
     }
   } finally {
     exportingStatistics=false;
-    for(const button of buttons)button.disabled=false;
+    const visible=document.getElementById('export-status');
+    syncExportControls(visible,false,visible===feedback);
   }
   return;
 }
@@ -2156,11 +2162,14 @@ root.addEventListener('click',async e=>{
   if(!btn||busy)return;
   const fromMenu=menuOpen?.contains(btn);
   if(fromMenu)setMobileMenu(false);
-  busy=true;
+  // Downloads have their own in-flight lock. Let Close, Escape, and
+  // navigation remain available while a report is being prepared.
+  const locksUi=!['download-csv','download-xlsx'].includes(btn.dataset.action);
+  if(locksUi)busy=true;
   try{
     await click(btn.dataset.action,btn);
     if(fromMenu && document.activeElement===document.body)root.querySelector('[data-action="menu"]')?.focus();
-  }catch(error){toast(error.message);}finally{busy=false;}
+  }catch(error){toast(error.message);}finally{if(locksUi)busy=false;}
 });
 root.addEventListener('cancel',event=>{
   // Escape dismisses a dialog the same way its close button does, including any pending destination.
