@@ -1492,15 +1492,21 @@ for(const [code,values] of Object.entries(followUpTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(followUpKeys.map((key,index)=>[key,values[index]])));
 }
 
-const issueNavigationKeys=['Previous','Next'];
-for(const [code,[previous,next]] of Object.entries({
-  'zh-CN':['上一个','下一个'],'zh-TW':['上一個','下一個'],
-  de:['Zurück','Weiter'],fr:['Précédent','Suivant'],
-  es:['Anterior','Siguiente'],ms:['Sebelumnya','Seterusnya'],
-  ja:['前へ','次へ'],ko:['이전','다음'],pt:['Anterior','Próximo'],
-  ar:['السابق','التالي'],hi:['पिछला','अगला'],
+const issueNavigationKeys=['Previous','Next','Discard unsaved changes and open another issue?'];
+for(const [code,values] of Object.entries({
+  'zh-CN':['上一个','下一个','放弃未保存的更改并打开另一个问题吗？'],
+  'zh-TW':['上一個','下一個','放棄未儲存的變更並開啟另一個問題嗎？'],
+  de:['Zurück','Weiter','Ungespeicherte Änderungen verwerfen und ein anderes Problem öffnen?'],
+  fr:['Précédent','Suivant','Ignorer les modifications non enregistrées et ouvrir un autre ticket ?'],
+  es:['Anterior','Siguiente','¿Descartar los cambios sin guardar y abrir otra incidencia?'],
+  ms:['Sebelumnya','Seterusnya','Buang perubahan yang belum disimpan dan buka isu lain?'],
+  ja:['前へ','次へ','保存していない変更を破棄して別の課題を開きますか？'],
+  ko:['이전','다음','저장하지 않은 변경 사항을 버리고 다른 이슈를 열까요?'],
+  pt:['Anterior','Próximo','Descartar as alterações não guardadas e abrir outro problema?'],
+  ar:['السابق','التالي','هل تريد تجاهل التغييرات غير المحفوظة وفتح مشكلة أخرى؟'],
+  hi:['पिछला','अगला','सहेजे नहीं गए बदलाव छोड़कर दूसरी समस्या खोलें?'],
 })){
-  Object.assign(dictionaries[code],{Previous:previous,Next:next});
+  Object.assign(dictionaries[code],Object.fromEntries(issueNavigationKeys.map((key,index)=>[key,values[index]])));
 }
 
 export const requiredTranslationKeys = [...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys];

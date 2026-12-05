@@ -3049,3 +3049,52 @@ test('issue dialog follows the displayed list and respects its ends and form con
   assert.equal(find('dialog').open,false);
   assert.ok(find('#results [data-action="issue-2"]'));
 });
+
+for(const [scenario,draft] of [
+  ['status only',({find,change})=>change(find('[name=status]'),'In progress')],
+  ['comment after reverting the status',({find,change})=>{
+    change(find('[name=status]'),'Fixed');
+    find('[name=comment]').value='Keep this fix note';
+    change(find('[name=status]'),'Open');
+  }],
+  ['evidence with unchanged status',({find,window,drag})=>{
+    drag(find('.attachment-drop'),'drop',[new window.File(['proof'],'evidence.txt')]);
+  }],
+]){
+  test('issue navigation protects '+scenario,async t=>{
+    const rows=[1,2,3].map(id=>({...ticket,id,title:'Issue '+id,status:scenario.startsWith('evidence')?'Fixed':'Open'}));
+    const ui=await app(t,'/?workspace=mobile',tester,route=>{
+      if(route==='issues')return rows;
+      const issue=rows.find(row=>route==='issues/'+row.id);
+      if(issue)return {...issue,files:[],history:[]};
+    });
+    const {action,find,window,calls}=ui;
+    const prompts=[];
+    let discard=false;
+    window.confirm=message=>{prompts.push(message);return discard;};
+    await action('nav-issues');
+    await action('issue-2');
+    draft(ui);
+    const form=find('form[data-form=update]');
+    const original=[form.elements.status.value,form.elements.comment.value,form.dataset.attachmentCount];
+    await action('previous-issue');
+    assert.equal(prompts.length,1);
+    assert.match(prompts[0],/Discard unsaved changes/);
+    assert.equal(find('.details h3').textContent,'Issue 2');
+    assert.equal(find('form[data-form=update]'),form);
+    assert.deepEqual([form.elements.status.value,form.elements.comment.value,form.dataset.attachmentCount],original);
+    assert.ok(!calls.some(call=>call.route==='issues/3'));
+    discard=true;
+    find('[data-action=next-issue]').dispatchEvent(new window.KeyboardEvent('keydown',{
+      key:'ArrowRight',bubbles:true,cancelable:true,
+    }));
+    await settle();
+    assert.equal(prompts.length,2);
+    assert.equal(find('.details h3').textContent,'Issue 1');
+    await action('previous-issue');
+    assert.equal(prompts.length,2);
+    assert.equal(find('.details h3').textContent,'Issue 2');
+    assert.equal(find('[name=comment]').value,'');
+    assert.ok(!calls.some(call=>call.method!=='GET'));
+  });
+}
