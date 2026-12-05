@@ -55,6 +55,8 @@ const deadlineAttempts=[];
 const fixEmailAttempts=[];
 const reviewInputs=[];
 const outlookInputs=[];
+const aiRequests=[];
+let outlookUnavailable=false;
 const outlookFixture='Focus on high-priority outstanding work.';
 const providerStarted=Promise.withResolvers();
 const finishFirstReview=Promise.withResolvers();
@@ -66,9 +68,21 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   outboundService: async request=>{
     if(request.url==='https://api.openai.com/v1/chat/completions') {
-      const input=JSON.parse((await request.json()).messages.at(-1).content);
+      const {model,reasoning_effort,store,max_completion_tokens,response_format,messages}=await request.json();
+      const name=response_format?.json_schema?.name??'export';
+      aiRequests.push({name,model,reasoning_effort,store,max_completion_tokens});
+      const input=JSON.parse(messages.at(-1).content);
+      if(name==='issue_classification') {
+        const schema=response_format.json_schema;
+        assert.equal(schema.strict,true);
+        assert.ok(schema.schema.properties.area.enum.includes('General'));
+        assert.ok(schema.schema.properties.priority.enum.includes('Medium'));
+        if(input.title==='Provider unavailable') return new Response(null,{status:503});
+        return Response.json({choices:[{message:{content:JSON.stringify({area:'General',priority:'Medium'})}}]});
+      }
       if(input.metrics && input.counts) {
         outlookInputs.push(input);
+        if(outlookUnavailable) return new Response(null,{status:503});
         return Response.json({choices:[{finish_reason:'stop',message:{content:outlookFixture}}]});
       }
       reviewInputs.push(input);
@@ -588,6 +602,8 @@ try {
     assert.equal(list.nextBefore,null);
     assert.deepEqual(paged.items,list.items);
   }
+  assert.deepEqual(await json('POST','issues/analyze',{title:'测试问题',description:'页面加载很慢。'},token),{area:'General',priority:'Medium'});
+  await json('POST','issues/analyze',{title:'Provider unavailable',description:'Synthetic test.'},token,503);
   const reviewRoute='v2/project-reviews';
   const requestReview={context:'Retail checkout UAT',language:'en'};
   await json('GET',reviewRoute,undefined,null,401);
@@ -657,6 +673,30 @@ try {
   assert.equal(outlookInputs.length,2);
   assert.ok(outlookInputs.every(input=>Object.keys(input).sort().join(',')==='counts,metrics'));
   assert.doesNotMatch(JSON.stringify(outlookInputs),/Existing UAT ticket|Retail checkout UAT|QA reporter/);
+  const verifyExport=async (method,expected)=>{
+    const file=await call('v2/statistics?format=csv',{method,headers:{Authorization:'Bearer '+admin}});
+    assert.equal(file.status,200);
+    const csv=await file.text();
+    assert.match(csv,/Deadline assessment/);
+    assert.match(csv,expected);
+  };
+  await verifyExport('GET',/Not requested/);
+  assert.equal(outlookInputs.length,2,'Plain export must not call the provider');
+  outlookUnavailable=true;
+  try {
+    await verifyExport('POST',/Unavailable for this export/);
+  } finally {
+    outlookUnavailable=false;
+  }
+  assert.equal(outlookInputs.length,3);
+  const aiTokenLimits={issue_classification:100,project_review:950,export:200};
+  assert.deepEqual([...new Set(aiRequests.map(request=>request.name))].sort(),Object.keys(aiTokenLimits).sort());
+  for(const request of aiRequests) {
+    assert.deepEqual(request,{
+      name:request.name,model:'gpt-6-luna',reasoning_effort:'none',store:false,
+      max_completion_tokens:aiTokenLimits[request.name],
+    });
+  }
   const attempts=encodeURIComponent(JSON.stringify([[1,Date.now()]]));
   const sampleFile=await call('v2/sample/statistics?format=csv&includeReviews=1&attempts='+attempts);
   assert.equal(sampleFile.status,200);
