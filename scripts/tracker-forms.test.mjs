@@ -717,6 +717,31 @@ test('one AI CSV request is in flight and a quota denial remains visible',async 
   assert.equal(find('[data-action=download-csv]').disabled,false);
 });
 
+test('reopening the export dialog shows the pending request and restores controls after it settles',async t=>{
+  const report=deferred();
+  const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='statistics')return method==='POST'?report.promise:new Response('CSV',{headers:{'Content-Type':'text/csv'}});
+  });
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');find('#export-ai').checked=true;
+  await action('download-csv');
+  await action('dismiss');assert.equal(find('dialog').open,false);
+  await action('export-stats');
+  assert.match(find('#export-status').textContent,/Preparing/);
+  assert.equal(find('[data-action=download-csv]').disabled,true);
+  assert.equal(find('[data-action=download-xlsx]').disabled,true);
+  await action('download-csv');
+  assert.deepEqual(calls.filter(c=>c.route==='statistics').map(c=>c.method),['POST']);
+  report.resolve({error:'AI unavailable',httpStatus:429});await settle();
+  assert.equal(find('#export-status').textContent,'');
+  assert.equal(find('[data-action=download-csv]').disabled,false);
+  assert.equal(find('[data-action=download-xlsx]').disabled,false);
+  assert.equal(click.mock.callCount(),0);
+  await action('download-csv');
+  assert.deepEqual(calls.filter(c=>c.route==='statistics').map(c=>c.method),['POST','GET']);
+  assert.equal(click.mock.callCount(),1);
+});
+
 test('overview offers Excel to project admins and handles a failed download without saving a file',async t=>{
   let denied=true;
   const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
