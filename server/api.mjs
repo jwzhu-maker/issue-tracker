@@ -431,12 +431,16 @@ async function handle(req,env) {
       const identity=field(b.identity,'name or email',254), pw=passwordInput(b.password);
       const u=await sql('SELECT * FROM users LEFT JOIN (SELECT user_id,secret AS mfaSecret FROM admin_mfa) ON user_id=users.id WHERE workspace=? AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)',selected,identity,identity).first();
       const accountKey=u?'user:'+u.id:'identity:'+selected+':'+identity.toLowerCase();
-      // Guesses are counted per account and client, so one visitor cannot lock an account for
-      // everyone else. A looser ceiling per account still bounds guessing spread across clients.
+      // Count attempts by account and client so one visitor cannot lock out everyone else.
       const clientLimit = await limit('auth-account:'+accountKey+':'+ip,20,600000);
-      const accountLimit = await limit('auth-account-all:'+accountKey,100,600000);
       const hash=await passwordHash(pw,u?.salt||'invalid-account');
-      if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) fail(401,'Check your credentials and workspace access.');
+      // A shared counter may reject failed guesses but must not lock out a valid password.
+      // Per-client limits still apply before password verification.
+      if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) {
+        await limit('auth-account-all:'+accountKey,100,600000);
+        fail(401,'Check your credentials and workspace access.');
+      }
+      const accountBucket=await digest('auth-account-all:'+accountKey);
       if(u.pending===awaitingEmail) fail(403,'Open the verification email before signing in.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
       let claim=null,factorBuckets=[null,null];
@@ -446,7 +450,7 @@ async function handle(req,env) {
         claim=await factorClaim({env,fail,sql,digest},u.id,u.mfaSecret,b.factor);
       }
       const signedIn=await session(u,b.api===true,claim);
-      await sql('DELETE FROM attempts WHERE bucket IN (?,?,?,?)',clientLimit.bucket,accountLimit.bucket,...factorBuckets).run();
+      await sql('DELETE FROM attempts WHERE bucket IN (?,?,?,?)',clientLimit.bucket,accountBucket,...factorBuckets).run();
       return signedIn;
     }
     const setupKeyIsValid = async () => Boolean(env.ADMIN_SETUP_HASH) && await digest(String(b.setupKey||'')) === String(env.ADMIN_SETUP_HASH).toLowerCase();
@@ -477,7 +481,7 @@ async function handle(req,env) {
     catch(e) { if(!(e instanceof RequestError && e.status===409)) throw e; }
     return json({pending:true},202);
   }
-  async function userInsert(b,role,workspace,pending=false,adminLimit=null,verificationHash=null,managed=false) {
+  async function userInsert(b,role,workspace,pending=false,adminLimit=null,verificationHash=null,managed=false,afterWorkspace=false) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase();
     if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)) fail(400,'Use a name without @ and a valid email.');
     memberName(name);
@@ -486,6 +490,7 @@ async function handle(req,env) {
     const hash=pending===awaitingEmail ? '' :
       await passwordHash(enforcePasswordPolicy(passwordInput(b.password),await passwordPolicyFor(workspace)),salt);
     const guards=[],guardArgs=[];
+    if(afterWorkspace)guards.push('changes()=1');
     if(adminLimit!==null){guards.push(projectAdminCount+' < ?');guardArgs.push(workspace,adminLimit);}
     if(managed){
       guards.push(currentCredential,'NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)');
@@ -702,7 +707,8 @@ async function handle(req,env) {
   async function returnToReporter(id, project) {
     const roleFilter = project === defaultWorkspace ? delegatedRoleFilter : "role='admin'";
     const changed=await sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND blocked!=${deletedAccess} AND ${roleFilter}
-      AND id != ${firstProjectAdmin} AND ${currentCredential}`,id,project,project,...actorArgs).run();
+      AND id != ${firstProjectAdmin} AND ${currentCredential}
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,id,project,project,...actorArgs,project).run();
     if (!changed.meta.changes) fail(409,'Only an additional administrator in this project can be returned to reporter.');
     return json({ok:true});
   }
@@ -753,9 +759,13 @@ async function handle(req,env) {
       const b=await readJSON(req), projectType=projectLabel(b.projectType,'project type');
       const workAreas=configuredAreas(b.workAreas);
       if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
-      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision) VALUES(?,?,?,1)
+      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision)
+        SELECT ?,?,?,1 WHERE ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w
+          JOIN workspace_lifecycle l ON l.workspace=w.code WHERE w.code=? AND w.created=? AND l.id=? AND l.delete_at IS NULL
+          UNION ALL SELECT 1 FROM workspaces w WHERE w.code=? AND w.code='uat' AND w.created=?)
         ON CONFLICT(workspace) DO UPDATE SET project_type=excluded.project_type,work_areas=excluded.work_areas,revision=revision+1
-        WHERE revision=? RETURNING revision`,project,projectType,JSON.stringify(workAreas),b.revision).first();
+        WHERE revision=? RETURNING revision`,project,projectType,JSON.stringify(workAreas),...actorArgs,
+        project,workspace.created,workspace.lifecycleId,project,workspace.created,b.revision).first();
       if(!saved) fail(409,'Work areas changed. Reopen Project settings to load the latest list.');
       return json({projectType,workAreas,revision:saved.revision});
     }
@@ -766,9 +776,10 @@ async function handle(req,env) {
       const previous=assignmentRoles(b.previous_roles);
       const updated=await sql(`UPDATE users SET assignment_roles=? WHERE workspace=? AND id=? AND assignment_roles=? AND blocked!=${deletedAccess}
         AND EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
-          WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=? AND actor.blocked=0 AND actor.pending=0
-          AND (actor.role='admin' OR (actor.workspace=? AND actor.role IN ('project-admin','sub-admin'))))`,
-        JSON.stringify(roles),project,b.id,JSON.stringify(previous),key,user.id,now,scope,project).run();
+          WHERE s.token=? AND s.user_id=? AND s.expires>unixepoch('subsec')*1000 AND actor.workspace=? AND actor.blocked=0 AND actor.pending=0
+          AND (actor.role='admin' OR (actor.workspace=? AND actor.role IN ('project-admin','sub-admin'))))
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
+        JSON.stringify(roles),project,b.id,JSON.stringify(previous),key,user.id,scope,project,project).run();
       if(!updated.meta.changes) fail(409,'Member or roles changed. Reopen Project settings and try again.');
       return json({id:b.id,assignment_roles:roles});
     }
@@ -888,7 +899,10 @@ async function handle(req,env) {
         return json({items:results.slice(0,20),hasMore:results.length>20});
       }
       if(method==='DELETE' && fileId) {
-        const removed=await sql('DELETE FROM files WHERE id=? AND issue_id IN (SELECT id FROM issues WHERE workspace=?)',fileId,project).run();
+        const removed=await sql(`DELETE FROM files WHERE id=? AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
+          AND ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+            WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL)`,
+          fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null).run();
         if(!removed.meta.changes) fail(404,'Attachment not found in this workspace.');
         // The deletion trigger durably queues R2 cleanup. An active export can
         // finish reading the object before the scheduled job reclaims its bytes.
@@ -913,8 +927,9 @@ async function handle(req,env) {
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project,false,null,true),workspace.code),201);
     if(id && method==='PATCH'){
       const b=await readJSON(req);
-      const target=`id=? AND workspace=? AND ${adminFilter} AND ${currentCredential}`;
-      const targetArgs=[id,project,...actorArgs];
+      const target=`id=? AND workspace=? AND ${adminFilter} AND ${currentCredential}
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`;
+      const targetArgs=[id,project,...actorArgs,project];
       if (b.role === 'reporter') return returnToReporter(id, project);
       let update;
       if(typeof b.blocked==='boolean'){
@@ -954,11 +969,14 @@ async function handle(req,env) {
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=field(b.name,'workspace name',80);
       if(code===defaultWorkspace) fail(409,'This workspace code is already in use.');
-      const firstAdmin=await userInsert(b.admin||{},'admin',code);
+      const firstAdmin=await userInsert(b.admin||{},'admin',code,false,null,null,false,true);
       const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
-      try {await db.batch([sql('INSERT INTO workspaces(code,name,created) VALUES(?,?,?)',code,name,now),firstAdmin,
-        sql('INSERT INTO workspace_work_areas(workspace,project_type) VALUES(?,?)',code,projectType)]);}
+      let created;
+      try {created=await db.batch([sql(`INSERT INTO workspaces(code,name,created) SELECT ?,?,? WHERE ${currentCredential}`,
+        code,name,now,...actorArgs),firstAdmin,
+        sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT ?,? WHERE changes()=1',code,projectType)]);}
       catch(e){if(/unique/i.test(e.message)) fail(409,'This workspace code is already in use.');throw e;}
+      if(!created[0].meta.changes)fail(409,'Your access changed. Sign in again.');
       return json({code,name},201);
     }
   }
@@ -1057,7 +1075,7 @@ async function handle(req,env) {
     const language=b.language||user.locale||'en';
     if (!locales.includes(language)) fail(400,'Choose a supported display language.');
     const result=await generateReview({sql,db,workspace:scope,user,key:env.OPENAI_API_KEY,
-      context,language,now,limit,fail});
+      context,language,now,limit,aiBudget,fail});
     return json(result,result.pending?202:result.reused?200:201);
   }
   if(p==='/api/statistics'&&['GET','POST'].includes(method)){
@@ -1172,7 +1190,8 @@ Sign in with ${reporter.email} after verification.`},
     }
   }
   if(memberAction==='invitation' && method==='DELETE'){
-    const result=await sql('DELETE FROM users WHERE id=? AND workspace=? AND pending=?',memberId,memberWorkspace,awaitingEmail).run();
+    const result=await sql(`DELETE FROM users WHERE id=? AND workspace=? AND pending=? AND ${currentCredential}
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,awaitingEmail,...actorArgs,memberWorkspace).run();
     if(!result.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
   }
@@ -1183,8 +1202,8 @@ Sign in with ${reporter.email} after verification.`},
     // Evaluate eligibility and capacity in the write so simultaneous requests share the cap.
     const changed=await sql(`UPDATE users SET role=? WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0
         AND ${projectAdminCount} < ?
-        AND EXISTS (SELECT 1 FROM ${credentialTable} WHERE token=? AND user_id=? AND expires>?)`,
-        memberWorkspace === defaultWorkspace ? 'project-admin' : 'admin', id, memberWorkspace, memberWorkspace, projectAdminLimit, key, user.id, now).run();
+        AND ${currentCredential} AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
+        memberWorkspace === defaultWorkspace ? 'project-admin' : 'admin', id, memberWorkspace, memberWorkspace, projectAdminLimit, ...actorArgs, memberWorkspace).run();
     if (!changed.meta.changes) {
       const target = await sql('SELECT role,blocked,pending FROM users WHERE id=? AND workspace=?',id,memberWorkspace).first();
       if (!target) fail(404,'Reporter not found in this project.');
@@ -1198,7 +1217,8 @@ Sign in with ${reporter.email} after verification.`},
   }
   if(memberId && !memberAction && method==='DELETE'){
     // Only an unanswered request can be rejected. Deleting it frees its name and email for the real person.
-    const r=await sql("DELETE FROM users WHERE id=? AND workspace=? AND role='reporter' AND pending=1",memberId,memberWorkspace).run();
+    const r=await sql(`DELETE FROM users WHERE id=? AND workspace=? AND role='reporter' AND pending=1 AND ${currentCredential}
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,...actorArgs,memberWorkspace).run();
     if(!r.meta.changes) fail(404,'Pending request not found.');
     return json({ok:true});
   }
@@ -1212,11 +1232,13 @@ Sign in with ${reporter.email} after verification.`},
       if(previous===deletedAccess || next===previous) fail(409,'Choose a different access state for a current member.');
       // Compare the state in the write so an older roster cannot undo a later decision.
       const writes=[sql(`UPDATE users SET blocked=? WHERE id=? AND workspace=? AND pending=0 AND blocked=?
-        AND (? != ? OR id != ${firstProjectAdmin})`,next,memberId,memberWorkspace,previous,next,deletedAccess,memberWorkspace)];
+        AND (? != ? OR id != ${firstProjectAdmin}) AND ${currentCredential}
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,next,memberId,memberWorkspace,previous,next,deletedAccess,memberWorkspace,...actorArgs,memberWorkspace)];
       if(next!==0){
         const target='SELECT id FROM users WHERE id=? AND workspace=? AND blocked=?';
-        writes.push(sql('DELETE FROM sessions WHERE user_id IN ('+target+')',memberId,memberWorkspace,next),
-          sql('DELETE FROM api_tokens WHERE user_id IN ('+target+')',memberId,memberWorkspace,next));
+        writes.push(sql('DELETE FROM sessions WHERE user_id IN ('+target+') AND changes()=1',memberId,memberWorkspace,next),
+          sql(`DELETE FROM api_tokens WHERE user_id IN (${target}) AND ${currentCredential}
+            AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,next,...actorArgs,memberWorkspace));
       }
       const [changed]=await db.batch(writes);
       if(!changed.meta.changes) fail(409,'Access could not be changed. Refresh the member list.');
@@ -1239,19 +1261,20 @@ Sign in with ${reporter.email} after verification.`},
         ? (isSiteOwner(user) ? "actor.role='admin'" : "actor.role IN ('project-admin','sub-admin')")
         : "actor.role='admin'";
       const activeAdministrator=`SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
-        WHERE s.token=? AND s.user_id=? AND s.expires>? AND actor.workspace=?
-        AND actor.blocked=0 AND actor.pending=0 AND ${administratorRole}`;
+        WHERE s.token=? AND s.user_id=? AND s.expires>unixepoch('subsec')*1000 AND actor.workspace=?
+        AND actor.blocked=0 AND actor.pending=0 AND ${administratorRole}
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`;
       const target=`id=? AND workspace=? AND ${manageableRoles} AND blocked!=${deletedAccess}${protectsFirstAdmin ? ` AND id != ${firstProjectAdmin}` : ''}`;
       const targetArgs=protectsFirstAdmin ? [memberId,memberWorkspace,memberWorkspace] : [memberId,memberWorkspace];
       const salt=passwordSalt(), hash=await passwordHash(password,salt);
       const r=await db.batch([
         sql(`UPDATE users SET password=?,salt=? WHERE ${target} AND EXISTS (${activeAdministrator})`,
-          hash,salt,...targetArgs,key,user.id,now,scope),
+          hash,salt,...targetArgs,key,user.id,scope,memberWorkspace),
         sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',memberId),
         sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',memberId,memberId,hash),
       ]);
       if(!r[0].meta.changes) {
-        if(!await sql(activeAdministrator,key,user.id,now,scope).first()) fail(409,'Your access changed. Sign in again.');
+        if(!await sql(activeAdministrator,key,user.id,scope,memberWorkspace).first()) fail(409,'Your access changed. Sign in again.');
         if(protectsFirstAdmin && (await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first())?.id===Number(memberId))
           fail(403,'The first project administrator changes their own password in Account security.');
         fail(404,'User not found.');
@@ -1263,15 +1286,18 @@ Sign in with ${reporter.email} after verification.`},
       return returnToReporter(memberId,memberWorkspace);
     }
     if(b.approve===true){
-      const r=await sql('UPDATE users SET pending=0 WHERE id=? AND workspace=? AND pending=1 AND blocked=0',memberId,memberWorkspace).run();
+      const r=await sql(`UPDATE users SET pending=0 WHERE id=? AND workspace=? AND pending=1 AND blocked=0 AND ${currentCredential}
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,...actorArgs,memberWorkspace).run();
       if(!r.meta.changes) fail(404,'Pending request not found.');return json({ok:true});
     }
     if(typeof b.blocked!=='boolean') fail(400,'Select an account state.');
     if(Number(memberId)===user.id) fail(400,'You must keep your current administrator account active.');
     const target="id=? AND workspace=? AND blocked IN (0,1) AND role='reporter'";
-    const r=await db.batch([sql('UPDATE users SET blocked=? WHERE '+target,Number(b.blocked),memberId,memberWorkspace),
-      sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace),
-      sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',memberId,memberWorkspace)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
+    const r=await db.batch([sql(`UPDATE users SET blocked=? WHERE ${target} AND ${currentCredential}
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,Number(b.blocked),memberId,memberWorkspace,...actorArgs,memberWorkspace),
+      sql('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE '+target+') AND changes()=1',memberId,memberWorkspace),
+      sql(`DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE ${target} AND blocked=?) AND ${currentCredential}
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,Number(b.blocked),...actorArgs,memberWorkspace)]);if(!r[0].meta.changes) fail(404,'Reporter not found.');return json({ok:true});}
   const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
@@ -1428,6 +1454,9 @@ Sign in with ${reporter.email} after verification.`},
     const b=await readJSON(req,80000);
     const title=field(b.title,'title',160), description=field(b.description,'description',12000);
     if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
+    await limit('feedback-user:'+user.id,5,DAY,1,'Your daily feedback limit has been reached. Try again later.');
+    await limit('feedback-project:'+scope,20,DAY,1,'This project has reached its daily feedback limit. Try again later.');
+    await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
     let reporterId=user.id;
     if(scope!==defaultWorkspace){
       // A source project's users can be purged. Keep external reports under one

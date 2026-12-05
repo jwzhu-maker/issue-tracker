@@ -52,7 +52,7 @@ async function analyze(key, evidence) {
   return Object.fromEntries(fields.map(k => [k, result[k].trim()]));
 }
 
-export async function generateReview({sql, db, workspace, user, key, context, language, now, limit, fail}) {
+export async function generateReview({sql, db, workspace, user, key, context, language, now, limit, aiBudget, fail}) {
   const day = new Date(now).toISOString().slice(0,10);
   const existing = () => dailyReview(sql, workspace, day, Date.now());
   const cached = await existing();
@@ -92,6 +92,7 @@ export async function generateReview({sql, db, workspace, user, key, context, la
     fail(409, 'The review could not be completed. Please try again.');
   }
   try {
+    await aiBudget(workspace);
     const [previous] = await readReviews(sql, workspace, null, 1);
     let report;
     try {
