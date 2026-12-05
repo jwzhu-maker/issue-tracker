@@ -1459,6 +1459,11 @@ function moveIssue(direction){
   const nav=root.querySelector('#modal[open] .issue-navigation');
   const button=nav?.querySelector(`[data-action="${direction}"]`);
   if(!button||button.disabled)return;
+  const form=nav.parentElement.querySelector('form[data-form="update"]');
+  // Notes and files can still be staged even after changing the status back.
+  const dirty=form&&(form.elements.status.value!==form.dataset.currentStatus||
+    form.elements.comment.value!==''||Number(form.dataset.attachmentCount)>0);
+  if(dirty&&!window.confirm(t('Discard unsaved changes and open another issue?')))return;
   const index=issueSequence.indexOf(Number(nav.dataset.current));
   openIssue(issueSequence[index+(direction==='previous-issue'?-1:1)],issueSequence,true);
   const dialog=root.querySelector('#modal');
