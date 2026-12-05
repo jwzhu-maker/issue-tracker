@@ -2308,6 +2308,7 @@ root.addEventListener('change',e=>{
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 const request=navigationRequest;
 submittingForm=true;
+let submissionFailed=false;
 try{
  if(mode==='verify-request'){
    if(verificationLink?.kind!=='verify-request')throw Error('This verification link is invalid or expired. Request access again.');
@@ -2640,6 +2641,7 @@ try{
  }
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Account access updated');}
 }catch(error){
+  submissionFailed=true;
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
   el.hidden=false;el.textContent=t(error.message);
@@ -2680,8 +2682,9 @@ try{
   submittingForm=false;busy=false;
   if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;
   maybeShowLoginAlert();
-  // A submission that succeeded after signing in again elsewhere settles the page's account.
-  if(sessionLapsed && !form.querySelector('.form-error:not([hidden])'))void resumeAfterLapse();
+  // A submission that succeeded after signing in again elsewhere settles the page's account. Its
+  // own outcome decides this: an error shown by an earlier attempt may still be on the form.
+  if(sessionLapsed && !submissionFailed)void resumeAfterLapse();
 }});
 // A verification link carries a single-use secret in its fragment. Read it once and take it out of the
 // address bar, so navigation does not copy it into later history entries. The form submits the kept value.

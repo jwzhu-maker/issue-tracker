@@ -3208,6 +3208,25 @@ test('after a lapsed submission, another account signed in from the new tab neve
   assert.doesNotMatch(document.body.textContent,/private-member@example\.invalid/);
 });
 
+test('a retry that succeeds after signing in again elsewhere settles the page on the browser\'s account',async t=>{
+  const other={...tester,id:42,name:'Other reporter'};
+  let account=tester, expired=true;
+  const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {user:account,workspace:{name:'Mobile',code:'mobile'}};
+    if(route==='issues' && method==='POST')return expired?{error:'Sign in to access the testing workspace.',httpStatus:401}:{...ticket,id:5,title:'Checkout fails'};
+  });
+  const {action,find,submit}=ui;
+  await action('new');
+  find('[name=title]').value='Checkout fails';find('[name=description]').value='Steps';
+  await submit();
+  assert.match(find('dialog .form-error').textContent,/session has expired/);
+  // Another account signs in from the new tab, and the same form is submitted again.
+  account=other;expired=false;
+  await submit();await settle();
+  assert.match(find('.profile').textContent,/Other reporter/);
+  assert.doesNotMatch(find('.profile').textContent,new RegExp(tester.name));
+});
+
 test('a session that lapses while submitting keeps the form and its draft, and offers sign-in in a new tab',async t=>{
   let signedIn=true;
   const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
