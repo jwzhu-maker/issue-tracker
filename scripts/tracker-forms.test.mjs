@@ -655,15 +655,21 @@ test('administrator creates and blocks a reporter and exports the project totals
   await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(5)').textContent,'Active');
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
-  let exported,filename;
-  t.mock.method(URL,'createObjectURL',blob=>{exported=blob;return 'blob:local-test';});
-  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
+  let downloadUrl;
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloadUrl=this.href;});
   await action('export-stats');
   assert.match(find('dialog').textContent,/Mobile <QA>/);
   await action('download-csv');
-  assert.equal(filename,'mobile-statistics-2026-11-18.csv');
-  assert.equal(await exported.text(),'Issue count\r\n2');
-  assert.equal(calls.at(-1).format,'csv');
+  assert.equal(new URL(downloadUrl).pathname,'/api/v2/statistics');
+  assert.equal(new URL(downloadUrl).searchParams.get('format'),'csv');
+  assert.ok(!calls.some(c=>c.route==='statistics'));
+  let posted;
+  t.mock.method(window.HTMLFormElement.prototype,'submit',function(){posted={method:this.method,action:this.action,target:this.target};});
+  find('#export-ai').checked=true;
+  await action('download-csv');
+  assert.equal(posted.method,'post');
+  assert.equal(new URL(posted.action).searchParams.get('format'),'csv');
+  assert.equal(posted.target,'_blank');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
 });
 
@@ -2352,7 +2358,7 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
       return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
     }
   });
-  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.href;});
   await action('nav-reviews');
   assert.equal(find('main h1').textContent,'Évaluations de projet par l’IA');
   assert.equal(find('[data-action="new-review"]').textContent.trim(),'Générer une évaluation');
@@ -2369,7 +2375,8 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
   assert.equal(find('main').querySelectorAll('.review-card').length,3);
   await action('export-stats');await action('download-csv');
   assert.ok(downloaded);
-  assert.ok(calls.some(c=>c.route==='sample/statistics'));
+  assert.equal(new URL(downloaded).pathname,'/api/v2/sample/statistics');
+  assert.equal(new URL(downloaded).searchParams.get('language'),'fr');
   assert.ok(!calls.some(c=>['project-reviews','statistics','login'].includes(c.route)));
 });
 
