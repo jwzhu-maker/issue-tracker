@@ -533,9 +533,18 @@ try {
         db.prepare("UPDATE workspace_lifecycle SET warned_at=1,check_at=2 WHERE workspace='migration-check'"),
       ]);
     }
+    if(name==='0029_admin_mfa_recent_steps.sql'){
+      // An enrollment from before 0029 may already have used the two steps below last_step.
+      await db.batch([
+        db.prepare("INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(-29,'migration-check','Earlier admin','earlier-admin@example.invalid','unused','unused','admin',1)"),
+        db.prepare("INSERT INTO admin_mfa(user_id,secret,last_step) VALUES(-29,'migration-check',100)"),
+      ]);
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
+  assert.deepEqual(await db.prepare('SELECT last_step,recent_steps FROM admin_mfa WHERE user_id=-29').first(),{last_step:100,recent_steps:3});
+  await db.prepare('DELETE FROM users WHERE id=-29').run();
   assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
     {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
   assert.equal(await db.prepare("SELECT reporter_digest_hour FROM workspace_limits WHERE workspace='migration-check'").first('reporter_digest_hour'),-1);
