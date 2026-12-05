@@ -655,21 +655,19 @@ test('administrator creates and blocks a reporter and exports the project totals
   await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(5)').textContent,'Active');
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
-  let downloadUrl;
-  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloadUrl=this.href;});
+  let filename;
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
   await action('export-stats');
   assert.match(find('dialog').textContent,/Mobile <QA>/);
   await action('download-csv');
-  assert.equal(new URL(downloadUrl).pathname,'/api/v2/statistics');
-  assert.equal(new URL(downloadUrl).searchParams.get('format'),'csv');
-  assert.ok(!calls.some(c=>c.route==='statistics'));
-  let posted;
-  t.mock.method(window.HTMLFormElement.prototype,'submit',function(){posted={method:this.method,action:this.action,target:this.target};});
+  assert.equal(filename,'mobile-statistics-2026-11-18.csv');
+  assert.equal(calls.at(-1).route,'statistics');
+  assert.equal(calls.at(-1).format,'csv');
+  assert.equal(calls.at(-1).method,'GET');
   find('#export-ai').checked=true;
   await action('download-csv');
-  assert.equal(posted.method,'post');
-  assert.equal(new URL(posted.action).searchParams.get('format'),'csv');
-  assert.equal(posted.target,'_blank');
+  assert.equal(calls.at(-1).method,'POST');
+  assert.equal(calls.at(-1).format,'csv');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
 });
 
@@ -688,6 +686,35 @@ test('an administrator can replace an unverified invitation without approving th
   await submit();
   assert.ok(calls.some(call=>call.method==='DELETE' && call.workspace==='mobile'));
   assert.equal(find('tbody tr'),null);
+});
+
+test('CSV export reports an expired session in the dialog without downloading',async t=>{
+  const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='statistics')return {error:'Sign in to access the testing workspace.',httpStatus:401};
+  });
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');await action('download-csv');
+  assert.match(find('#export-status').textContent,/Sign in to access/);
+  assert.equal(click.mock.callCount(),0);
+  assert.equal(calls.at(-1).method,'GET');
+  await action('export-sign-in');
+  assert.match(find('dialog h2').textContent,/Administrator sign in/);
+});
+
+test('one AI CSV request is in flight and a quota denial remains visible',async t=>{
+  const report=deferred();
+  const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='statistics')return report.promise;
+  });
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');find('#export-ai').checked=true;
+  await action('download-csv');await action('download-csv');
+  assert.deepEqual(calls.filter(c=>c.route==='statistics').map(c=>c.method),['POST']);
+  assert.match(find('#export-status').textContent,/Preparing/);
+  report.resolve({error:'This project has used today’s AI allowance. Try again tomorrow.',httpStatus:429});await settle();
+  assert.match(find('#export-status').textContent,/AI allowance/);
+  assert.equal(click.mock.callCount(),0);
+  assert.equal(find('[data-action=download-csv]').disabled,false);
 });
 
 test('overview offers Excel to project admins and handles a failed download without saving a file',async t=>{
@@ -2399,7 +2426,7 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
       return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
     }
   });
-  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.href;});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});
   await action('nav-reviews');
   assert.equal(find('main h1').textContent,'Évaluations de projet par l’IA');
   assert.equal(find('[data-action="new-review"]').textContent.trim(),'Générer une évaluation');
@@ -2416,8 +2443,8 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
   assert.equal(find('main').querySelectorAll('.review-card').length,3);
   await action('export-stats');await action('download-csv');
   assert.ok(downloaded);
-  assert.equal(new URL(downloaded).pathname,'/api/v2/sample/statistics');
-  assert.equal(new URL(downloaded).searchParams.get('language'),'fr');
+  assert.equal(calls.at(-1).route,'sample/statistics');
+  assert.equal(calls.at(-1).format,'csv');
   assert.ok(!calls.some(c=>['project-reviews','statistics','login'].includes(c.route)));
 });
 

@@ -1,3 +1,4 @@
+import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
@@ -99,6 +100,7 @@ const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
 const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
+let exportingStatistics=false;
 let pendingFixSummary=[], dueAlertPending=false, healthReminder=null, sessionExpires=null, healthReport=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
@@ -2033,45 +2035,58 @@ if(a==='export-stats' && canExport()){
     <div class="export-options">${formats.map(([format,label,note])=>`<button type="button" data-action="download-${format}"
       aria-labelledby="export-${format}-label" aria-describedby="export-${format}-note">
       <strong id="export-${format}-label">${label}</strong><span id="export-${format}-note">${note}</span>${ic('download',18)}</button>`).join('')}</div>
-    <p role="status" id="export-status"></p></div>`,'export-modal');return;
+    <p role="status" id="export-status"></p><button type="button" class="outline" data-action="export-sign-in" hidden>Sign in</button></div>`,'export-modal');return;
+}
+if(a==='export-sign-in'){
+  clearAccount();render();return auth('admin');
 }
 if((a==='download-csv'||a==='download-xlsx') && canExport()){
   const feedback=document.getElementById('export-status');
-  const format=a.slice('download-'.length);
+  if(!feedback || exportingStatistics)return;
+  const format=a.slice('download-'.length), csv=format==='csv';
+  const revision=modalRevision, epoch=accountEpoch;
+  const dialog=feedback.closest('dialog');
+  const current=()=>revision===modalRevision && epoch===accountEpoch && dialog.open;
+  const buttons=dialog.querySelectorAll('.export-options button');
+  const signIn=dialog.querySelector('[data-action="export-sign-in"]');
+  exportingStatistics=true;
+  for(const button of buttons)button.disabled=true;
+  signIn.hidden=true;
   feedback.textContent=t('Preparing your report…');
   try {
     const endpoint=publicSample()?'sample/statistics?language='+encodeURIComponent(locale())+'&attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
     const path=endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':'');
     const ai=Boolean(document.getElementById('export-ai')?.checked);
-    if(format==='csv'){
-      // Let the browser consume the streamed response directly, including for AI POST exports.
-      // A separate tab displays any server error without replacing the tracker or its draft:
-      // the response's Content-Disposition makes a successful export a download.
-      if(ai){
-        // Each AI export spends the AI allowance, so a repeated click does not send another.
-        const button=document.querySelector('[data-action="download-csv"]');
-        if(button){button.disabled=true;setTimeout(()=>{button.disabled=false;},10000);}
-        const form=document.createElement('form');
-        form.method='POST';form.action=workspaceUrl('/api/v2/'+path);form.target='_blank';
-        document.body.append(form);form.submit();form.remove();
-      }else{
-        const link=document.createElement('a');
-        link.href=workspaceUrl('/api/v2/'+path);link.target='_blank';link.rel='noopener';
-        document.body.append(link);link.click();link.remove();
-      }
-      feedback.textContent=t('Download started.');
-      return;
+    // CSV offers sign-in in the export dialog rather than replacing it on 401.
+    const response=await requestApi(path,{method:ai?'POST':'GET',isCurrent:()=>!csv && current()});
+    const expected=csv?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (!current() || !response.headers.get('Content-Type')?.startsWith(expected)){
+      await response.body?.cancel();
+      throw Error('The report is unavailable. Please try again shortly.');
     }
-    const response=await requestApi(path,{method:ai?'POST':'GET'});
-    const expected=format==='csv'?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    if (!response.headers.get('Content-Type')?.startsWith(expected)) throw Error('The report is unavailable. Please try again shortly.');
-    const link=document.createElement('a');
-    link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || workspaceCode+'-statistics.'+format;
-    link.href=URL.createObjectURL(await response.blob());
-    document.body.append(link);link.click();link.remove();
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-    feedback.textContent=t('Download started.');
-  } catch(error) { feedback.textContent=t(error.message); }
+    const file=csv ? await exportFile(response) : {blob:await response.blob()};
+    if(!current()){await file.cleanup?.();return;}
+    let href;
+    try{
+      const link=document.createElement('a');
+      link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || workspaceCode+'-statistics.'+format;
+      href=URL.createObjectURL(file.blob);link.href=href;
+      document.body.append(link);
+      try{link.click();}finally{link.remove();}
+      feedback.textContent=t('Download started.');
+    } finally{
+      if(href)setTimeout(()=>{URL.revokeObjectURL(href);void file.cleanup?.();},1000);
+      else await file.cleanup?.();
+    }
+  } catch(error) {
+    if(current()){
+      feedback.textContent=t(error.message);
+      signIn.hidden=!(csv && error.status===401 && me);
+    }
+  } finally {
+    exportingStatistics=false;
+    for(const button of buttons)button.disabled=false;
+  }
   return;
 }
 if(a==='add-member'){
