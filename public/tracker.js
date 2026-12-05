@@ -908,10 +908,19 @@ async function resumeAfterLapse(){
   if(!sessionLapsed)return;
   sessionLapsed=false;
   const previous=me?.id;
-  try{await refresh();}catch{clearAccount();}
-  if(me?.id===previous)return;
+  // Ask who the browser is signed in as before changing anything on the page.
+  let current;
+  try{current=(await api('session')).user?.id;}catch{current=undefined;}
+  if(current!==undefined && current===previous)return;
+  // Another account, or none: start from a clean slate as a sign-in does, so nothing cached for the
+  // previous account (its roster, projects or page) is shown to the next one.
+  clearAccount();render();
+  let fixes;
+  try{fixes=await refresh(true);}catch{/* The sign-in form below lets the person retry. */}
+  if(!me){auth(workspaceDeleteAt?'admin':'login');return;}
   render();
-  if(!me)auth(workspaceDeleteAt?'admin':'login');
+  if(workspaceDeleteAt)return;
+  try{await navigate('overview',null,true);}finally{startLoginReminders(fixes);}
 }
 function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
 function syncExportControls(feedback, preparing, preserveResult=false){
@@ -1055,6 +1064,9 @@ function configureProjectType(form) {
     form.elements.customType.disabled=Boolean(preset.value);
   });
 }
+// Each work-area form gets its listeners once. A save then shows the saved list through the same
+// controller, so the per-type drafts its listeners keep stay consistent.
+const workAreaControllers=new WeakMap();
 function configureWorkAreas(form,initialAreas) {
   configureProjectType(form);
   const {typePreset,workAreas}=form.elements;
@@ -1084,6 +1096,10 @@ function configureWorkAreas(form,initialAreas) {
   form.addEventListener('formdata',event=>{
     const lines=workAreas.value.split('\n').map(line=>keysByLabel.get(line.trim())??line);
     event.formData.set('workAreas',lines.join('\n'));
+  });
+  workAreaControllers.set(form,saved=>{
+    drafts.clear();selected=typePreset.value;
+    display(saved.filter(area=>area!=='General'));
   });
 }
 function currentDialog(dialog=document.getElementById('modal')){
@@ -2455,7 +2471,7 @@ try{
    forgetIssueChoices();
    // Project settings stays open, so edits in its other sections are kept. The form takes the saved
    // list and revision, so it can be saved again.
-   if(form.isConnected){form.dataset.revision=String(saved.revision);configureWorkAreas(form,saved.workAreas);}
+   if(form.isConnected){form.dataset.revision=String(saved.revision);workAreaControllers.get(form)?.(saved.workAreas);}
    toast('Work areas saved');
  }else if(mode==='project-lifecycle'){
    const {project,status}=form.dataset;

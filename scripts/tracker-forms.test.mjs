@@ -1633,8 +1633,12 @@ test('admins can switch project templates and save a custom work area for the is
   const saved=find('[data-form="work-areas"]');
   assert.ok(saved?.closest('dialog').open);
   assert.equal(saved.dataset.revision,'3');assert.equal(saved.elements.workAreas.value,'Exhibits\nVisitor access');
+  // Switching project type and back after a save restores the saved list, not another type's areas.
+  change(saved.elements.typePreset,'Construction');assert.match(saved.elements.workAreas.value,/Structural work/);
+  change(saved.elements.typePreset,'');assert.equal(saved.elements.workAreas.value,'Exhibits\nVisitor access');
   await submit(saved);
   assert.equal(JSON.parse(calls.at(-1).body).revision,3);
+  assert.deepEqual(JSON.parse(calls.at(-1).body).workAreas,['Exhibits','Visitor access']);
   await action('new');
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
 });
@@ -3180,6 +3184,28 @@ test('closing an issue with Escape or its close button asks before discarding a 
   discard=true;
   await action('dismiss');
   assert.equal(prompts.length,3);assert.equal(find('#modal').open,false);
+});
+
+test('after a lapsed submission, another account signed in from the new tab never sees the previous account\'s data',async t=>{
+  const admin={...tester,role:'admin'}, reporter={...tester,id:42,name:'Other reporter',role:'reporter'};
+  let account=admin;
+  const ui=await app(t,'/projects/mobile/admin',admin,(route,method)=>{
+    if(route==='session')return {user:account,workspace:{name:'Mobile',code:'mobile'}};
+    if(route==='users' && method==='GET')return [{id:9,name:'Private member',email:'private-member@example.invalid',role:'reporter',assignment_roles:[]}];
+    if(route==='users' && method==='POST')return {error:'Sign in to access the testing workspace.',httpStatus:401};
+  });
+  const {action,find,submit}=ui;
+  assert.match(find('main').textContent,/private-member@example\.invalid/);
+  await action('add-member');
+  for(const [name,value] of Object.entries({name:'New person',email:'new@example.invalid',password:'test-only-password'}))
+    if(find('dialog [name='+name+']'))find('dialog [name='+name+']').value=value;
+  await submit();
+  assert.match(find('dialog .form-error').textContent,/session has expired/);
+  // The person signs in as a reporter in the new tab, then closes the original dialog.
+  account=reporter;
+  await action('dismiss');
+  assert.match(find('.profile').textContent,/Other reporter/);
+  assert.doesNotMatch(document.body.textContent,/private-member@example\.invalid/);
 });
 
 test('a session that lapses while submitting keeps the form and its draft, and offers sign-in in a new tab',async t=>{
