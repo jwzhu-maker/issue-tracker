@@ -52,7 +52,9 @@ async function analyze(key, evidence) {
   return Object.fromEntries(fields.map(k => [k, result[k].trim()]));
 }
 
-export async function generateReview({sql, db, workspace, user, key, context, language, now, limit, aiBudget, fail}) {
+// guard is a SQL condition, with its bound values, that must still hold when the review is written:
+// the requester's credential is current and the project is not archived.
+export async function generateReview({sql, db, workspace, user, key, context, language, now, limit, aiBudget, fail, guard}) {
   const day = new Date(now).toISOString().slice(0,10);
   const existing = () => dailyReview(sql, workspace, day, Date.now());
   const cached = await existing();
@@ -83,8 +85,8 @@ export async function generateReview({sql, db, workspace, user, key, context, la
   // The existing unique (workspace, fingerprint) index reserves one UTC day across Workers.
   await sql('DELETE FROM project_reviews WHERE workspace=? AND report IS NULL AND created<=?', workspace, now-claimLifetime).run();
   const claim = await sql(`INSERT INTO project_reviews(workspace,fingerprint,created,author,context,snapshot)
-    VALUES(?,?,?,?,?,?) ON CONFLICT(workspace,fingerprint) DO NOTHING RETURNING id`,
-    workspace, day, now, user.name, context, JSON.stringify(snapshot)).first();
+    SELECT ?,?,?,?,?,? WHERE ${guard.sql} ON CONFLICT(workspace,fingerprint) DO NOTHING RETURNING id`,
+    workspace, day, now, user.name, context, JSON.stringify(snapshot), ...guard.args).first();
   if (!claim) {
     const concurrent = await existing();
     if (concurrent.review) return {review: concurrent.review, reused: true};
@@ -102,8 +104,8 @@ export async function generateReview({sql, db, workspace, user, key, context, la
     } catch {
       fail(503, 'AI analysis is unavailable. Please try again later.');
     }
-    const row = await sql(`UPDATE project_reviews SET report=? WHERE id=? AND workspace=? RETURNING ${reviewColumns}`,
-      JSON.stringify(report), claim.id, workspace).first();
+    const row = await sql(`UPDATE project_reviews SET report=? WHERE id=? AND workspace=? AND ${guard.sql} RETURNING ${reviewColumns}`,
+      JSON.stringify(report), claim.id, workspace, ...guard.args).first();
     if (!row) fail(409, 'The review expired. Please generate it again.');
     return {review: unpack(row), reused: false};
   } catch (error) {

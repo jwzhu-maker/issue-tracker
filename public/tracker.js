@@ -1,3 +1,4 @@
+import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
@@ -32,7 +33,7 @@ function setWorkspaceCode(code){
   if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
   history.replaceState(state,'',url);
 }
-let workspaceMissing = false, workspaceDeleteAt=null, requireReporterVerification, reporterPasswordSetup=false;
+let workspaceMissing = false, workspaceDeleteAt=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
@@ -99,6 +100,7 @@ const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
 const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
+let exportingStatistics=false;
 let pendingFixSummary=[], dueAlertPending=false, healthReminder=null, sessionExpires=null, healthReport=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, modalRevision=0;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
@@ -522,6 +524,7 @@ async function refresh(includeFixSummary=false){
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
+  requestEmailVerification=session.requestEmailVerification===true;
   const code=session.workspace?.code??workspaceCode;
   if(session.user && (session.user.workspace || 'uat') !== code) throw Error('Workspace mismatch.');
   if(session.workspace?.isDefaultWorkspace)defaultWorkspaceCode=code;
@@ -897,6 +900,11 @@ function apiView(){
 
 let destination=null,detail=null,busy=false;
 function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
+function syncExportControls(feedback, preparing, preserveResult=false){
+  if(!feedback)return;
+  for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
+  if(!preserveResult)feedback.textContent=preparing?t('Preparing your report…'):'';
+}
 function toast(msg){const el=document.querySelector('.toast');el.textContent=t(msg);el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),3200);}
 const inp=(label,name,type='text',attrs='')=>{
   const input=`<input name="${name}" type="${type}" required ${attrs}>`;
@@ -941,7 +949,7 @@ function showCreatedApiToken(token){
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')}${creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
     ${action('create-workspace','Create workspace','primary','plus')}</div>
@@ -2037,41 +2045,59 @@ if(a==='export-stats' && canExport()){
     <div class="export-options">${formats.map(([format,label,note])=>`<button type="button" data-action="download-${format}"
       aria-labelledby="export-${format}-label" aria-describedby="export-${format}-note">
       <strong id="export-${format}-label">${label}</strong><span id="export-${format}-note">${note}</span>${ic('download',18)}</button>`).join('')}</div>
-    <p role="status" id="export-status"></p></div>`,'export-modal');return;
+    <p role="status" id="export-status"></p><button type="button" class="outline" data-action="export-sign-in" hidden>Sign in</button></div>`,'export-modal');
+  syncExportControls(document.getElementById('export-status'),exportingStatistics);
+  return;
+}
+if(a==='export-sign-in'){
+  clearAccount();render();return auth('admin');
 }
 if((a==='download-csv'||a==='download-xlsx') && canExport()){
   const feedback=document.getElementById('export-status');
-  const format=a.slice('download-'.length);
-  feedback.textContent=t('Preparing your report…');
+  if(!feedback || exportingStatistics)return;
+  const format=a.slice('download-'.length), csv=format==='csv';
+  const revision=modalRevision, epoch=accountEpoch, project=workspaceCode;
+  const dialog=feedback.closest('dialog');
+  const current=()=>revision===modalRevision && epoch===accountEpoch && project===workspaceCode && dialog.open && feedback.isConnected;
+  const signIn=dialog.querySelector('[data-action="export-sign-in"]');
+  exportingStatistics=true;
+  signIn.hidden=true;
+  syncExportControls(feedback,true);
   try {
     const endpoint=publicSample()?'sample/statistics?language='+encodeURIComponent(locale())+'&attempts='+encodeURIComponent(JSON.stringify(demoAttempts))+'&':'statistics?';
     const path=endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':'');
     const ai=Boolean(document.getElementById('export-ai')?.checked);
-    if(format==='csv'){
-      // Let the browser consume the streamed response directly, including for AI POST exports.
-      // A separate tab displays any server error without replacing the tracker or its draft.
-      if(ai){
-        const form=document.createElement('form');
-        form.method='POST';form.action=workspaceUrl('/api/v2/'+path);form.target='_blank';
-        document.body.append(form);form.submit();form.remove();
-      }else{
-        const link=document.createElement('a');
-        link.href=workspaceUrl('/api/v2/'+path);link.target='_blank';link.rel='noopener';link.download='';
-        document.body.append(link);link.click();link.remove();
-      }
-      feedback.textContent=t('Download started.');
-      return;
+    // CSV offers sign-in in the export dialog rather than replacing it on 401.
+    const response=await requestApi(path,{method:ai?'POST':'GET',isCurrent:()=>!csv && current()});
+    const expected=csv?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (!current() || !response.headers.get('Content-Type')?.startsWith(expected)){
+      await response.body?.cancel();
+      throw Error('The report is unavailable. Please try again shortly.');
     }
-    const response=await requestApi(path,{method:ai?'POST':'GET'});
-    const expected=format==='csv'?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    if (!response.headers.get('Content-Type')?.startsWith(expected)) throw Error('The report is unavailable. Please try again shortly.');
-    const link=document.createElement('a');
-    link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || workspaceCode+'-statistics.'+format;
-    link.href=URL.createObjectURL(await response.blob());
-    document.body.append(link);link.click();link.remove();
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-    feedback.textContent=t('Download started.');
-  } catch(error) { feedback.textContent=t(error.message); }
+    const file=csv ? await exportFile(response) : {blob:await response.blob()};
+    if(!current()){await file.cleanup?.();return;}
+    let href;
+    try{
+      const link=document.createElement('a');
+      link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || workspaceCode+'-statistics.'+format;
+      href=URL.createObjectURL(file.blob);link.href=href;
+      document.body.append(link);
+      try{link.click();}finally{link.remove();}
+      feedback.textContent=t('Download started.');
+    } finally{
+      if(href)setTimeout(()=>{URL.revokeObjectURL(href);void file.cleanup?.();},1000);
+      else await file.cleanup?.();
+    }
+  } catch(error) {
+    if(current()){
+      feedback.textContent=t(error.message);
+      signIn.hidden=!(csv && error.status===401 && me);
+    }
+  } finally {
+    exportingStatistics=false;
+    const visible=document.getElementById('export-status');
+    syncExportControls(visible,false,visible===feedback);
+  }
   return;
 }
 if(a==='add-member'){
@@ -2141,14 +2167,18 @@ root.addEventListener('click',async e=>{
   if(!btn||busy)return;
   const fromMenu=menuOpen?.contains(btn);
   if(fromMenu)setMobileMenu(false);
-  busy=true;
+  // Downloads have their own in-flight lock. Let Close, Escape, and
+  // navigation remain available while a report is being prepared.
+  const locksUi=!['download-csv','download-xlsx'].includes(btn.dataset.action);
+  if(locksUi)busy=true;
   try{
     await click(btn.dataset.action,btn);
     if(fromMenu && document.activeElement===document.body)root.querySelector('[data-action="menu"]')?.focus();
-  }catch(error){toast(error.message);}finally{busy=false;}
+  }catch(error){toast(error.message);}finally{if(locksUi)busy=false;}
 });
 root.addEventListener('cancel',event=>{
-  if(event.target.matches('dialog'))recordDialogDismissal();
+  // Escape dismisses a dialog the same way its close button does, including any pending destination.
+  if(event.target.matches('dialog')){recordDialogDismissal();destination=null;}
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -2237,13 +2267,21 @@ root.addEventListener('change',e=>{
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 const request=navigationRequest;
 try{
- if(mode==='verify-reporter'){
-   const invitation=new URLSearchParams(location.hash.slice(1)).get('verify-reporter');
+ if(mode==='verify-request'){
+   if(verificationLink?.kind!=='verify-request')throw Error('This verification link is invalid or expired. Request access again.');
+   await send('register/verify',{request:verificationLink.token,password:b.password});
+   verificationLink=null;
+   window.history.replaceState(null,'',location.pathname+location.search);
+   auth();
+   document.querySelector('.form-intro').textContent=t('Email verified. Your workspace administrator must approve access before you can sign in.');
+ }else if(mode==='verify-reporter'){
+   const invitation=verificationLink?.kind==='verify-reporter'?verificationLink.token:null;
    if(reporterPasswordSetup) await send('reporter-verification/set-password',{invitation,password:b.password});
    else {
      if(invitation?.startsWith('v2.')) throw Error('Password setup is temporarily unavailable. Reload this link and try again shortly.');
      await send('reporter-verification',{invitation});
    }
+   verificationLink=null;
    window.history.replaceState(null,'',location.pathname+location.search);
    auth();
    document.querySelector('.form-intro').textContent=t(reporterPasswordSetup?'Email verified. Sign in with your new password.':'Email verified. Sign in with the password you received.');
@@ -2271,7 +2309,9 @@ try{
    const workspace=await send('workspace-signup/verify',b);
    location.assign(workspaceUrl('/admin',workspace.code));
  }else if(mode==='register'){
-   await send('register',b);auth('login');document.querySelector('.form-intro').textContent=t('Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.');
+   const request=await send('register',b);auth('login');document.querySelector('.form-intro').textContent=t(request.verifyEmail
+     ?'Request received. Open the verification link we emailed you within 24 hours. Your workspace administrator then reviews your request. If this name or email is already registered here, no new request is created, so ask your administrator.'
+     :'Request received. Your workspace administrator must approve access before you can sign in. If this name or email is already registered here, no new request is created, so ask your administrator.');
  }else if(mode==='recover'){
    await send('admin/recover',b);
    auth('admin');document.querySelector('.form-intro').textContent=t('Password reset. Sign in with the new password.');
@@ -2585,21 +2625,48 @@ try{
     el.append(' ',reload);
   }
 }finally{busy=false;if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;maybeShowLoginAlert();}});
+// A verification link carries a single-use secret in its fragment. Read it once and take it out of the
+// address bar, so navigation does not copy it into later history entries. The form submits the kept value.
+let verificationLink=null;
+const currentRoute=()=>projectRoute?'/'+projectRoute[2]:location.pathname;
+function readVerificationLink(){
+  const params=new URLSearchParams(location.hash.slice(1));
+  const kind=['verify-request','verify-reporter'].find(name=>params.has(name));
+  return kind?{kind,token:params.get(kind)}:null;
+}
+function showVerificationLink(link){
+  if(link.kind==='verify-reporter' && !reporterPasswordSetup && link.token.startsWith('v2.')){
+    // Keep the link in the address bar so a reload can redeem it once the backend is ready.
+    modal('Verify email',`<p>${esc(t('Password setup is temporarily unavailable. Reload this link and try again shortly.'))}</p>`);
+    return;
+  }
+  verificationLink=link;
+  window.history.replaceState(null,'',location.pathname+location.search);
+  const password=inp('New password','password','password',newPasswordAttrs())+`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`;
+  if(link.kind==='verify-request'){
+    // Confirm only on a click, so a mail scanner that opens the link cannot confirm the request.
+    modal('Verify email',`<form data-form="verify-request"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to request access to this project.</p>${password}${err}<button class="primary">Verify email</button></form>`);
+  }else{
+    modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${reporterPasswordSetup?password:''}${err}<button class="primary">Verify email</button></form>`);
+  }
+}
+// A link pasted into a tab that already shows the sign-in page changes only the fragment.
+window.addEventListener('hashchange',()=>{
+  const link=currentRoute()==='/login'?readVerificationLink():null;
+  if(link)showVerificationLink(link);
+});
 async function boot(){let fixes;try{fixes=await refresh(true);}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
 render();
 if(workspaceMissing || sessionError || workspaceDeleteAt)return;
 try{
+  const route=currentRoute();
+  // A verification link takes precedence over a view saved in this history entry.
+  const link=route==='/login'?readVerificationLink():null;
+  if(link){showVerificationLink(link);return;}
   const view=savedTrackerView();
   if(view){await restoreTrackerView(view);return;}
-  const route=projectRoute?'/'+projectRoute[2]:location.pathname;const linked=new URLSearchParams(location.search).get('issue');
-  if(route==='/login' && new URLSearchParams(location.hash.slice(1)).has('verify-reporter')){
-    const invitation=new URLSearchParams(location.hash.slice(1)).get('verify-reporter');
-    if(!reporterPasswordSetup && invitation.startsWith('v2.')){
-      modal('Verify email',`<p>${esc(t('Password setup is temporarily unavailable. Reload this link and try again shortly.'))}</p>`);
-      return;
-    }
-    modal('Verify email',`<form data-form="verify-reporter"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to sign in to this project.</p>${reporterPasswordSetup?inp('New password','password','password',newPasswordAttrs())+`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:''}${err}<button class="primary">Verify email</button></form>`);
-  }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
+  const linked=new URLSearchParams(location.search).get('issue');
+  if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
   }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
