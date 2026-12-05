@@ -1,3 +1,4 @@
+import {trackerAiOptions} from './ai-model.mjs';
 const day = 86400000;
 const utcDate = time => new Date(time).toISOString().slice(0, 10);
 
@@ -57,7 +58,7 @@ export async function aiProjectComments(apiKey, metrics, counts) {
       method: 'POST', signal: AbortSignal.timeout(15000),
       headers: {Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json'},
       body: JSON.stringify({
-        model: 'gpt-4.1-mini', store: false, max_completion_tokens: 200,
+        ...trackerAiOptions, max_completion_tokens: 200,
         messages: [
           {role: 'system', content: 'Write a short project review in plain English using only the supplied aggregate issue statistics. Describe progress and the most important remaining risk or next action. Respect the supplied deadline assessment and its scope. Do not speculate about causes or untracked work.'},
           {role: 'user', content: JSON.stringify({metrics, counts})},
