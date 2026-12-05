@@ -15,7 +15,7 @@ const worker = {
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const { pathname } = new URL(request.url);
-    if (pathname.startsWith("/api/")) return api(request, env);
+    if (pathname.startsWith("/api/")) return api(request, env, ctx);
     // The production tracker is a static document. All state changes go through the API.
     // Static asset requests are handled by the Workers Assets binding before this entry.
     if (import.meta.env.PROD) {

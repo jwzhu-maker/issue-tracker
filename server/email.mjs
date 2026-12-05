@@ -1,6 +1,14 @@
-// Resolves to 'sent', 'rejected' when the provider permanently refuses this message
-// (for example an undeliverable recipient address), or 'failed' when a retry may succeed.
+import {hiddenCharactersGlobal} from './hidden-characters.mjs';
+
+// Project and member names reach subjects and bodies. Drop control, invisible and direction-changing
+// characters, so a name cannot break a header or make a message read differently from what it says.
+export const emailSubject = text => String(text).replace(hiddenCharactersGlobal, '');
+export const emailText = text => String(text).replace(hiddenCharactersGlobal, character => character === '\n' ? character : '');
+
+// Resolves to 'sent', 'rejected' when the provider refuses this recipient (HTTP 422, for example an
+// undeliverable address), or 'failed' for every other failure, including configuration errors.
 export async function deliverTrackerEmail(env, message, idempotencyKey) {
+  message = {...message, subject: emailSubject(message.subject), text: emailText(message.text)};
   const headers = {Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'};
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   const body = JSON.stringify({from:env.WORKSPACE_EMAIL_FROM,...message});

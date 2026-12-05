@@ -38,13 +38,13 @@ const bundle=await build({
     import {sendDeadlineReminders} from './project-deadlines.mjs';
     import {sendReporterFixEmails} from './reporter-fixes.mjs';
     const jobs={'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
-    export default {async fetch(req,env){
+    export default {async fetch(req,env,ctx){
       ${coverageDir?"if(req.url==='http://coverage.invalid/')return Response.json(globalThis.__coverage__);":''}
       if(new URL(req.url).pathname==='/api/test-maintenance'){
         await (jobs[req.headers.get('x-test-job')]??maintainProjects)(env,Number(req.headers.get('x-test-time')));
         return new Response('ok');
       }
-      return api(req,env);
+      return api(req,env,ctx);
     }};
   `},
   plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',
@@ -122,6 +122,34 @@ async function invitedReporterLogin(credentials,workspace,expected) {
   }
   return body;
 }
+// The disposable D1 database, set once the migrations have run.
+let runtimeDatabase;
+// A self-service request in a project that verifies email is confirmed through the emailed link.
+async function requestAccess(param,account,workspace='issue-tracker') {
+  const db=runtimeDatabase;
+  const before=outbox.length;
+  assert.deepEqual(await json('POST','register'+param,account,null,202),{pending:true,verifyEmail:true});
+  // The Worker mails the link after answering.
+  const sentAfter=()=>outbox.slice(before).findLast(item=>item.subject==='Confirm your reporter access request' && item.to.includes(account.email.toLowerCase()));
+  for(let wait=0;!sentAfter() && wait<200;wait++)await new Promise(resolve=>setTimeout(resolve,10));
+  const mail=sentAfter();
+  assert.deepEqual(mail.to,[account.email.toLowerCase()]);
+  assert.ok(!mail.text.includes(account.password));
+  const link=new URL(mail.text.match(/https?:\/\/[^\s]+/)[0]);
+  assert.equal(link.pathname,'/projects/'+workspace+'/login');
+  const request=new URLSearchParams(link.hash.slice(1)).get('verify-request');
+  assert.match(request,/^v1\.\d+\.[a-f0-9]{64}$/);
+  // The password typed when requesting is not kept: the mailbox owner chooses it from the link.
+  const stored=await db.prepare('SELECT password,pending FROM users WHERE email=? AND pending=3').bind(account.email.toLowerCase()).first();
+  assert.deepEqual(stored,{password:'',pending:3});
+  // Until the mailbox is confirmed, the request cannot sign in or be confirmed through an invitation route.
+  await json('POST','login'+param,{identity:account.email,password:account.password},null,401);
+  await json('POST','reporter-verification/set-password'+param,{invitation:'v2.'+request.slice(3),password:account.password},null,400);
+  await json('POST','register/verify'+param,{request:request.slice(0,-1)+(request.endsWith('0')?'1':'0'),password:account.password},null,400);
+  await json('POST','register/verify'+param,{request},null,400);
+  assert.deepEqual(await json('POST','register/verify'+param,{request,password:account.password}),{ok:true});
+  await json('POST','register/verify'+param,{request,password:account.password},null,400);
+}
 function reporterInvitation(email,workspace='issue-tracker',chosenPassword=password) {
   const mail=outbox.findLast(item=>item.subject==='Verify your reporter email' && item.to.includes(email));
   assert.deepEqual(mail.to,[email]);
@@ -198,6 +226,9 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   const publicCode='mobile-team', projectName='Mobile testing';
   await rename('uat',{name:'Wrong project',code:'wrong-project'},mobileAdmin,403);
   await rename(project,{name:projectName,code:'bad--code'},mobileAdmin,400);
+  // A right-to-left override would make the name read differently in the directory and in email.
+  const hiddenName=await json('PATCH','workspaces/'+project+'/settings',{...identitySettings,name:'Mobile \u202Egnitset'},mobileAdmin,400);
+  assert.equal(hiddenName.error,'Use a project name without hidden characters.');
   await rename(project,{name:projectName,code:' Mobile-Team '},mobileAdmin);
   const session=await json('GET','session?workspace='+publicCode,undefined,mobileAdmin);
   assert.equal(session.user.workspace,publicCode);
@@ -320,6 +351,19 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const verify={code:signup.code,adminName:'First admin',password};
   await json('POST','workspace-signup',{...signup,code:'uat'},null,409);
   await json('POST','workspace-signup',{...signup,email:'fail@example.invalid'},null,503);
+  assert.equal((await json('POST','workspace-signup',{...signup,name:'Free\u2066 team'},null,400)).error,'Use a workspace name without hidden characters.');
+  // Each address, each client and the whole site have a daily allowance of verification emails.
+  const signupBucket=key=>createHash('sha256').update(key).digest('hex');
+  for(const [key,total,message] of [['workspace-signup-email-day:limit-check@example.invalid',5,/several verification emails today/],
+    ['workspace-signup-site',500,/sign-up is busy/],['workspace-signup-day:198.51.100.90',30,/sign-up is busy/]]){
+    await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)').bind(signupBucket(key),total,Date.now()+86400000).run();
+    const before=outbox.length;
+    const limited=await call('workspace-signup',{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':'198.51.100.90'},
+      body:JSON.stringify({...signup,email:'Limit-Check+tag@Example.invalid'})});
+    assert.equal(limited.status,429);assert.match((await limited.json()).error,message);
+    assert.equal(outbox.length,before);
+    await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(signupBucket(key)).run();
+  }
   assert.equal(await db.prepare('SELECT count(*) AS n FROM workspace_verifications').first('n'),0);
   const requestProof=async()=>{
     assert.deepEqual(await json('POST','workspace-signup',signup,null,202),{sent:true});
@@ -382,6 +426,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
 }
 try {
   const db=await runtime.getD1Database('DB');
+  runtimeDatabase=db;
   const migrations=(await readdir('drizzle')).filter(name=>name.endsWith('.sql')).sort();
   const {entries}=JSON.parse(await readFile('drizzle/meta/_journal.json','utf8'));
   assert.deepEqual(entries.map(({tag})=>tag+'.sql'),migrations);
@@ -494,7 +539,18 @@ try {
   const oldLoginResponse=await call('login?workspace=migration-check',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.217'},
     body:JSON.stringify({identity:'earlier@example.invalid',password:oldPassword,api:true})});
   assert.equal(oldLoginResponse.status,200);
+  // A hash from before v2 trimmed the password. Signing in with a password that has no surrounding
+  // spaces replaces it with v3, whose salt derives from the old one.
+  const v3Of=(secret,salt)=>{let bits=Buffer.from(secret);for(let round=0;round<6;round++)bits=pbkdf2Sync(bits,salt+':'+round,100000,32,'sha256');return bits.toString('hex');};
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=-7').first(),{password:v3Of(oldPassword,'v3:old'),salt:'v3:old'});
   const oldLogin=await oldLoginResponse.json();
+  // A v2 hash is replaced by the stronger v3 form at the next successful sign-in.
+  await db.prepare("UPDATE users SET password=?,salt='v2:upgrade' WHERE id=-7").bind(pbkdf2Sync(oldPassword,'v2:upgrade',100000,32,'sha256').toString('hex')).run();
+  const v2Login=()=>call('login?workspace=migration-check',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.218'},
+    body:JSON.stringify({identity:'earlier@example.invalid',password:oldPassword,api:true})});
+  assert.equal((await v2Login()).status,200);
+  assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=-7').first(),{password:v3Of(oldPassword,'v3:upgrade'),salt:'v3:upgrade'});
+  assert.equal((await v2Login()).status,200);
   await json('POST','account/password',{currentPassword:oldPassword,password:'newshort'},oldLogin.access_token,400);
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE user_id=-7'),db.prepare('DELETE FROM api_tokens WHERE user_id=-7'),
@@ -536,7 +592,7 @@ try {
   assert.deepEqual(legacy.history.map(e=>[e.status,e.version,e.actor_id,e.created]),[['Open',1,7,1]]);
   assert.equal(await db.prepare('SELECT status FROM events WHERE issue_id=17').first('status'),'New');
   const account={name:'QA reporter',email:'qa@example.invalid',password};
-  assert.equal((await json('POST','register',account,null,202)).pending,true);
+  await requestAccess('',account);
   await json('POST','login',{identity:account.email,password,api:true},null,403);
   await json('GET','admin/storage',undefined,null,401);
   await json('POST','admin/setup',{...account,setupKey:'incorrect'},null,403);
@@ -670,6 +726,12 @@ try {
   const attempts=encodeURIComponent(JSON.stringify([[1,Date.now()]]));
   const sampleFile=await call('v2/sample/statistics?format=csv&includeReviews=1&attempts='+attempts);
   assert.equal(sampleFile.status,200);
+  // Anyone can request a sample workbook, so each client address has an allowance.
+  const sampleBucket=createHash('sha256').update('sample-statistics:198.51.100.77').digest('hex');
+  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)').bind(sampleBucket,30,Date.now()+600000).run();
+  const sampleLimited=await call('v2/sample/statistics?format=xlsx',{headers:{'cf-connecting-ip':'198.51.100.77'}});
+  assert.equal(sampleLimited.status,429);assert.ok(Number(sampleLimited.headers.get('Retry-After'))>0);
+  assert.equal((await call('v2/sample/statistics?format=csv',{headers:{'cf-connecting-ip':'198.51.100.78'}})).status,200);
   const sampleCsv=await sampleFile.text();
   assert.match(sampleCsv,/Account access rollout/);
   assert.match(sampleCsv,/Sample visitor/);
@@ -892,7 +954,7 @@ try {
   assert.equal((await json('GET','admin/storage',undefined,subAdmin)).imageBytes,0);
   assert.equal((await json('GET','statistics',undefined,subAdmin)).total,0);
   await json('POST','login'+param,{identity:account.email,password},null,401);
-  await json('POST','register'+param,account,null,202);
+  await requestAccess(param,account,project);
   const mobileUsers=await json('GET','users',undefined,subAdmin);
   assert.equal(mobileUsers.length,2);
   const ownerMembers='workspaces/'+project+'/members';
@@ -1090,7 +1152,7 @@ try {
   await json('PATCH',triagePath+'?workspace=web',triage,mobileToken,403);
   await json('PATCH',triagePath,{...triage,assignee_id:reporter.id},subAdmin,400);
   const pending={name:'Review pending',email:'pending@example.invalid',password};
-  await json('POST','register'+param,pending,null,202);
+  await requestAccess(param,pending,project);
   const applicant=(await json('GET','users',undefined,subAdmin)).find(u=>u.email===pending.email);
   await json('PATCH',triagePath,{...triage,assignee_id:applicant.id},subAdmin,400);
   await json('PATCH','users/'+mobileReporter.id,{blocked:true},subAdmin);
@@ -1204,13 +1266,18 @@ try {
   assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('Retry-After'))>0);
   assert.equal((await json('GET',path,undefined,admin)).version,11);
   // Failed guesses lock an account for the client that made them, not for everyone.
-  const signInFrom=(address,identity=account.name)=>call('login'+param,{method:'POST',
-    headers:{'Content-Type':'application/json','cf-connecting-ip':address},
+  const signInFrom=(address,identity=account.name,cookie)=>call('login'+param,{method:'POST',
+    headers:{'Content-Type':'application/json','cf-connecting-ip':address,...(cookie?{cookie,'sec-fetch-site':'same-origin'}:{})},
     body:JSON.stringify({identity,password:replacementPassword})});
-  await seedLimit('auth-account:user:'+mobileReporter.id+':198.51.100.7',20);
+  // Limits count the name or email as typed, so a full bucket says nothing about which account,
+  // if any, it names: the same person's email has its own allowance.
+  const identityKey=identity=>'identity:'+project+':'+identity.toLowerCase();
+  await seedLimit('auth-account:'+identityKey(account.name)+':198.51.100.7',20);
   assert.equal((await signInFrom('198.51.100.7')).status,429);
-  assert.equal((await signInFrom('198.51.100.7',account.email)).status,429);
-  assert.equal((await signInFrom('203.0.113.9')).status,200);
+  assert.equal((await signInFrom('198.51.100.7',account.email)).status,200);
+  const remembered=await signInFrom('203.0.113.9');
+  assert.equal(remembered.status,200);
+  const knownBrowser=remembered.headers.getSetCookie().find(value=>value.startsWith('it_device=')).split(';')[0];
   // One host holds a whole IPv6 /64. Its addresses share one client allowance, so it cannot
   // reach the account-wide ceiling and lock the account for everyone else.
   const guessFrom=address=>call('login'+param,{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':address},
@@ -1218,10 +1285,18 @@ try {
   for(let host=1;host<=21;host++)assert.equal((await guessFrom('2001:db8:5:7::'+host.toString(16))).status,host<=20?401:429);
   assert.equal((await signInFrom('::ffff:198.51.100.7')).status,429);
   assert.equal((await signInFrom('2001:db8:5:8::1')).status,200);
-  // Exhausting the shared failure counter cannot lock out a correct password from another client.
-  await seedLimit('auth-account-all:user:'+mobileReporter.id,100);
-  assert.equal((await guessFrom('203.0.113.11')).status,429);
-  assert.equal((await signInFrom('203.0.113.9')).status,200);
+  // Once failures from every client exhaust the shared ceiling, a correct password from an unknown
+  // browser is answered exactly like a wrong guess. A browser that signed in before still gets in.
+  await seedLimit('auth-account-all:'+identityKey(account.name),100);
+  const wrong=await guessFrom('203.0.113.11'), unknownBrowser=await signInFrom('203.0.113.12');
+  assert.equal(wrong.status,429);assert.equal(unknownBrowser.status,429);
+  assert.deepEqual(await unknownBrowser.json(),await wrong.json());
+  assert.equal(unknownBrowser.headers.get('Retry-After'),wrong.headers.get('Retry-After'));
+  assert.equal((await signInFrom('203.0.113.9',account.name,'it_device='+'0'.repeat(64))).status,429);
+  assert.equal((await signInFrom('203.0.113.13',account.name,knownBrowser)).status,200);
+  // The owner's sign-in leaves the shared count in place for the rest of its window.
+  assert.equal((await signInFrom('203.0.113.14')).status,429);
+  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(bucketKey('auth-account-all:'+identityKey(account.name))).run();
   // A project starts with the administrator provisioned by the site owner.
   const webParam='?workspace=web', webDirectory='workspaces/web/admins';
   const firstWeb=(await json('GET','session',undefined,webAdmin)).user;
@@ -1686,7 +1761,7 @@ try {
   await json('DELETE','users/'+applicant.id,undefined,subAdmin);
   await json('DELETE','users/'+applicant.id,undefined,subAdmin,404);
   assert.ok(!(await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email));
-  await json('POST','register'+param,pending,null,202);
+  await requestAccess(param,pending,project);
   assert.ok((await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email&&u.pending));
   // Requests nobody answers expire after 30 days and release their name and email.
   const staleCreated=Date.now()-31*86400000;

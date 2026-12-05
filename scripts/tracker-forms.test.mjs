@@ -655,21 +655,19 @@ test('administrator creates and blocks a reporter and exports the project totals
   await submit();assert.equal(find('tbody tr td:first-child').textContent,'QA');assert.equal(find('tbody tr td:nth-child(5)').textContent,'Active');
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Blocked/);
   await action('block-25');await submit();assert.match(find('tbody').textContent,/Active/);
-  let downloadUrl;
-  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloadUrl=this.href;});
+  let filename;
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
   await action('export-stats');
   assert.match(find('dialog').textContent,/Mobile <QA>/);
   await action('download-csv');
-  assert.equal(new URL(downloadUrl).pathname,'/api/v2/statistics');
-  assert.equal(new URL(downloadUrl).searchParams.get('format'),'csv');
-  assert.ok(!calls.some(c=>c.route==='statistics'));
-  let posted;
-  t.mock.method(window.HTMLFormElement.prototype,'submit',function(){posted={method:this.method,action:this.action,target:this.target};});
+  assert.equal(filename,'mobile-statistics-2026-11-18.csv');
+  assert.equal(calls.at(-1).route,'statistics');
+  assert.equal(calls.at(-1).format,'csv');
+  assert.equal(calls.at(-1).method,'GET');
   find('#export-ai').checked=true;
   await action('download-csv');
-  assert.equal(posted.method,'post');
-  assert.equal(new URL(posted.action).searchParams.get('format'),'csv');
-  assert.equal(posted.target,'_blank');
+  assert.equal(calls.at(-1).method,'POST');
+  assert.equal(calls.at(-1).format,'csv');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
 });
 
@@ -688,6 +686,60 @@ test('an administrator can replace an unverified invitation without approving th
   await submit();
   assert.ok(calls.some(call=>call.method==='DELETE' && call.workspace==='mobile'));
   assert.equal(find('tbody tr'),null);
+});
+
+test('CSV export reports an expired session in the dialog without downloading',async t=>{
+  const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='statistics')return {error:'Sign in to access the testing workspace.',httpStatus:401};
+  });
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');await action('download-csv');
+  assert.match(find('#export-status').textContent,/Sign in to access/);
+  assert.equal(click.mock.callCount(),0);
+  assert.equal(calls.at(-1).method,'GET');
+  await action('export-sign-in');
+  assert.match(find('dialog h2').textContent,/Administrator sign in/);
+});
+
+test('one AI CSV request is in flight and a quota denial remains visible',async t=>{
+  const report=deferred();
+  const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
+    if(route==='statistics')return report.promise;
+  });
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');find('#export-ai').checked=true;
+  await action('download-csv');await action('download-csv');
+  assert.deepEqual(calls.filter(c=>c.route==='statistics').map(c=>c.method),['POST']);
+  assert.match(find('#export-status').textContent,/Preparing/);
+  report.resolve({error:'This project has used today’s AI allowance. Try again tomorrow.',httpStatus:429});await settle();
+  assert.match(find('#export-status').textContent,/AI allowance/);
+  assert.equal(click.mock.callCount(),0);
+  assert.equal(find('[data-action=download-csv]').disabled,false);
+});
+
+test('reopening the export dialog shows the pending request and restores controls after it settles',async t=>{
+  const report=deferred();
+  const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='statistics')return method==='POST'?report.promise:new Response('CSV',{headers:{'Content-Type':'text/csv'}});
+  });
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');find('#export-ai').checked=true;
+  await action('download-csv');
+  await action('dismiss');assert.equal(find('dialog').open,false);
+  await action('export-stats');
+  assert.match(find('#export-status').textContent,/Preparing/);
+  assert.equal(find('[data-action=download-csv]').disabled,true);
+  assert.equal(find('[data-action=download-xlsx]').disabled,true);
+  await action('download-csv');
+  assert.deepEqual(calls.filter(c=>c.route==='statistics').map(c=>c.method),['POST']);
+  report.resolve({error:'AI unavailable',httpStatus:429});await settle();
+  assert.equal(find('#export-status').textContent,'');
+  assert.equal(find('[data-action=download-csv]').disabled,false);
+  assert.equal(find('[data-action=download-xlsx]').disabled,false);
+  assert.equal(click.mock.callCount(),0);
+  await action('download-csv');
+  assert.deepEqual(calls.filter(c=>c.route==='statistics').map(c=>c.method),['POST','GET']);
+  assert.equal(click.mock.callCount(),1);
 });
 
 test('overview offers Excel to project admins and handles a failed download without saving a file',async t=>{
@@ -1509,6 +1561,35 @@ test('a reporter confirms their email before the sign-in form appears',async t=>
   assert.match(find('.form-intro').textContent,/Email verified/);
 });
 
+test('an access requester confirms their mailbox with a click, then waits for approval',async t=>{
+  const link='v1.41.'+'a'.repeat(64);
+  const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-request='+link,null,
+    route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true}:route==='register/verify'?{ok:true}:undefined);
+  assert.equal(find('dialog form').dataset.form,'verify-request');
+  // The secret leaves the address bar at once, so later navigation cannot copy it into history.
+  assert.equal(window.location.hash,'');
+  // Opening the link alone sends nothing, so a mail scanner cannot confirm the request.
+  assert.ok(calls.every(call=>call.method==='GET'));
+  find('[name=password]').value='mailbox-owner-choice';
+  await submit();
+  const verify=calls.find(call=>call.route==='register/verify');
+  assert.equal(verify.workspace,'mobile');
+  assert.deepEqual(JSON.parse(verify.body),{request:link,password:'mailbox-owner-choice'});
+  assert.equal(window.location.hash,'');
+  assert.equal(find('dialog form').dataset.form,'login');
+  assert.match(find('.form-intro').textContent,/Email verified.*approve/);
+});
+
+test('a verification link pasted into an open sign-in page is offered without a reload, ahead of any saved view',async t=>{
+  const link='v1.41.'+'b'.repeat(64);
+  const {find,window}=await app(t,'/projects/mobile/login',null,
+    route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true}:undefined);
+  window.location.hash='verify-request='+link;
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  assert.equal(find('dialog form')?.dataset.form,'verify-request');
+  assert.equal(window.location.hash,'');
+});
+
 test('new frontend handles outstanding legacy links when the previous backend is still live',async t=>{
   const {find,calls,submit,window}=await app(t,'/projects/mobile/login#verify-reporter=8.proof',null,
     route=>route==='reporter-verification'?{ok:true}:undefined);
@@ -1638,6 +1719,18 @@ test('reporters request access in the named workspace without entering it',async
   assert.equal(find('form').dataset.form,'login');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
   assert.ok(!calls.some(c=>c.route==='issues'));
+});
+
+test('a request in a project that verifies email asks for no password and tells the requester to open the emailed link',async t=>{
+  const {action,find,submit,calls}=await app(t,'/login?workspace=mobile',null,route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'},requestEmailVerification:true}
+    :route==='register'?{pending:true,verifyEmail:true}:undefined);
+  await action('register');
+  assert.equal(find('[name=password]'),null);
+  for(const [name,value] of Object.entries({name:'Dev',email:'a@b.test'}))find('[name='+name+']').value=value;
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(call=>call.route==='register').body),{name:'Dev',email:'a@b.test'});
+  assert.match(find('.form-intro').textContent,/verification link we emailed you within 24 hours/);
+  assert.match(find('.form-intro').textContent,/already registered/);
 });
 
 test('report submission includes multiple files, shows Open even with an older Worker and returns directly to the issue list',async t=>{
@@ -2358,7 +2451,7 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
       return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
     }
   });
-  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.href;});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});
   await action('nav-reviews');
   assert.equal(find('main h1').textContent,'Évaluations de projet par l’IA');
   assert.equal(find('[data-action="new-review"]').textContent.trim(),'Générer une évaluation');
@@ -2375,8 +2468,8 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
   assert.equal(find('main').querySelectorAll('.review-card').length,3);
   await action('export-stats');await action('download-csv');
   assert.ok(downloaded);
-  assert.equal(new URL(downloaded).pathname,'/api/v2/sample/statistics');
-  assert.equal(new URL(downloaded).searchParams.get('language'),'fr');
+  assert.equal(calls.at(-1).route,'sample/statistics');
+  assert.equal(calls.at(-1).format,'csv');
   assert.ok(!calls.some(c=>['project-reviews','statistics','login'].includes(c.route)));
 });
 
