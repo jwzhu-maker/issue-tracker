@@ -47,6 +47,23 @@ async function matchingStep(secret,code){
   return null;
 }
 
+// A code is accepted for the current 30-second step or one step either side, so a device whose
+// clock runs a little fast or slow still works. Each step may be used once. last_step is the
+// newest step used; recent_steps marks which of the two steps before it were used too (bit 0 for
+// last_step-1, bit 1 for last_step-2). Remembering those lets a code from a fast clock (step+1)
+// leave the genuine current code (step) usable, while neither can be replayed. Returns the new
+// state, or null when the step was already used or is too old.
+export function acceptStep(last,recent,step){
+  if(step>last){
+    const shift=step-last;
+    return {last:step,recent:shift>2?0:((recent<<shift)|(1<<(shift-1)))&3};
+  }
+  const offset=last-step;
+  if(offset===0||offset>2)return null;
+  const bit=1<<(offset-1);
+  return recent&bit?null:{last,recent:recent|bit};
+}
+
 // Authenticator apps often show "123 456", and recovery codes are easier to read in groups.
 const factorText=code=>typeof code==='string'?code.replace(/[\s-]/g,''):code;
 
@@ -72,7 +89,12 @@ export async function factorClaim({env,fail,sql,digest},id,enrollment,code){
   catch{fail(503,unavailable);}
   const step=await matchingStep(secret,normalized);
   if(step===null)fail(403,invalidCode);
-  return sql('UPDATE admin_mfa SET last_step=? WHERE user_id=? AND secret=? AND last_step<?',step,id,enrollment,step);
+  const used=await sql('SELECT last_step AS last,recent_steps AS recent FROM admin_mfa WHERE user_id=? AND secret=?',id,enrollment).first();
+  const next=used && acceptStep(used.last,used.recent,step);
+  if(!next)fail(403,invalidCode);
+  // Compare the state read above, so two sign-ins racing with one code cannot both claim it.
+  return sql('UPDATE admin_mfa SET last_step=?,recent_steps=? WHERE user_id=? AND secret=? AND last_step=? AND recent_steps=?',
+    next.last,next.recent,id,enrollment,used.last,used.recent);
 }
 
 export async function manageMfa({env,fail,sql,digest,db,user,key,body,action,limit,verifyPassword}){
