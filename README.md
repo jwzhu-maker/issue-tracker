@@ -141,3 +141,11 @@ For a new ready commit, check out that exact revision from the connected private
 When packaging a standalone Worker build, run `npm run build` and `bash scripts/package-sites.sh` from the release checkout. The script checks the built D1 migration directory and journal against the source, then writes the archive under `outputs/`. After publishing a schema change, verify the expected columns in the hosted D1 binding.
 
 The Sites environment variable TRUSTED_FRONTEND_ORIGIN identifies the exact Vercel production origin that can submit browser mutations. A newly assigned domain requires updating that value and publishing Sites. The admin storage summary estimates project database row bytes and sums the recorded sizes of that project’s attachments. Shared D1 page and index overhead cannot be attributed to an individual project. Forecasts use the proposed January 2027 Sites rates and the administrator's traffic and available-credit assumptions. Vercel usage is billed separately.
+
+## License
+
+Copyright (C) 2026 JW Zhu. Issue tracker is free software under the [GNU Affero General Public License version 3](LICENSE) (`AGPL-3.0-only`), with additional attribution terms in [NOTICE.md](NOTICE.md).
+
+You may use, modify and share it at no charge. If you share a modified version, or run one as a service for other people, you must make its complete source code available under the same license, keep the attribution "Based on Issue tracker by JW Zhu — https://github.com/jwzhu-maker/issue-tracker", and mark your changes. Using it under any other terms, such as in a closed-source product or service, requires the copyright holder's written permission. See [NOTICE.md](NOTICE.md).
+
+If you improve it, please send the change back as a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
