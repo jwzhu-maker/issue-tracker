@@ -1,0 +1,201 @@
+// Load generator for the issue tracker: creates realistic dummy issues, moves a share of them
+// through the workflow, and records the latency of every request plus periodic read probes.
+// Every issue it creates is permanent (Delete only closes an issue), so point it at a dedicated
+// workspace created for load testing, never at a workspace with real data.
+//
+// Example (one API token per account; each account may make 120 issue writes per 10 minutes):
+//   BASE=https://your-site.example WORKSPACE=load-test TOKENS=token1,token2 \
+//     RUN_ID=mac1 COUNT=2500 node scripts/load-test.mjs
+//
+// Env:
+//   BASE        site origin (required)
+//   WORKSPACE   workspace code (default: load-test)
+//   COUNT       issues to create in total (default: 5000)
+//   TOKENS      optional comma-separated API tokens (one worker per token). When unset, one worker
+//               runs with no Authorization header (a proxy injects it).
+//   RUN_ID      idempotency prefix; re-running with the same RUN_ID resumes without duplicates
+//   OUT         output directory for metrics and resumable state (default: ./load-test-output)
+//   PER_WINDOW  writes per token per 10 minutes (server limit is 120; default 115)
+//   UPDATE_RATIO share of created issues that also get workflow transitions (default 0.08)
+import {mkdirSync, appendFileSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
+import {join} from 'node:path';
+
+const BASE = (process.env.BASE || '').replace(/\/$/, '');
+if (!BASE) { console.error('Set BASE to the site origin, for example BASE=https://your-site.example'); process.exit(2); }
+const WS = process.env.WORKSPACE || 'load-test';
+const COUNT = Number(process.env.COUNT || 5000);
+const TOKENS = (process.env.TOKENS || '').split(',').map(s => s.trim()).filter(Boolean);
+const RUN_ID = process.env.RUN_ID || 'lt1';
+const OUT = process.env.OUT || './load-test-output';
+const PER_WINDOW = Number(process.env.PER_WINDOW || 115);
+const UPDATE_RATIO = Number(process.env.UPDATE_RATIO || 0.08);
+const PROBE_EVERY = Number(process.env.PROBE_EVERY || 500);
+const WINDOW = 600_000;
+mkdirSync(OUT, {recursive: true});
+const reqLog = join(OUT, 'requests.jsonl'), probeLog = join(OUT, 'probes.jsonl'), stateFile = join(OUT, 'state.json');
+
+// ---------- deterministic pseudo-random content ----------
+let seed = 20261206;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+const pick = a => a[Math.floor(rnd() * a.length)];
+const weighted = pairs => { let r = rnd() * pairs.reduce((s, [, w]) => s + w, 0); for (const [v, w] of pairs) if ((r -= w) <= 0) return v; return pairs.at(-1)[0]; };
+
+const SCREENS = {
+  Web: ['checkout page', 'login form', 'dashboard', 'settings page', 'search results', 'profile editor', 'invoice list', 'onboarding wizard'],
+  iOS: ['home tab', 'push notification sheet', 'camera upload', 'Face ID prompt', 'offline banner', 'share extension', 'widget'],
+  Android: ['bottom navigation', 'deep link handler', 'file picker', 'back gesture', 'notification channel', 'split-screen layout'],
+  Public: ['landing page', 'pricing table', 'signup form', 'blog index', 'contact form', 'cookie banner'],
+  'Staff access': ['roster view', 'shift calendar', 'leave request form', 'timesheet export', 'staff directory'],
+  'Admin access': ['user management table', 'role editor', 'audit log', 'bulk import dialog', 'billing settings'],
+  Backend: ['orders API', 'webhook dispatcher', 'auth token refresh', 'report generator job', 'email queue worker', 'rate limiter'],
+  Database: ['orders table migration', 'nightly backup', 'reporting view', 'index on created_at', 'connection pool'],
+  'Cache/Redis': ['session cache', 'feature-flag cache', 'leaderboard sorted set', 'cache invalidation on update'],
+  'Load Balancer': ['health check', 'TLS termination', 'sticky sessions', 'blue/green switch', 'HTTP/2 upstream'],
+  General: ['release notes', 'error messages', 'date formatting', 'accessibility labels', 'translations'],
+};
+const PROBLEMS = [
+  ['crashes when', 'the app terminates immediately'], ['shows a blank screen after', 'nothing renders and the console logs an error'],
+  ['returns HTTP 500 for', 'the request fails with an internal server error'], ['is very slow after', 'it takes more than 10 seconds to respond'],
+  ['loses unsaved input when', 'the form resets and typed data is gone'], ['displays the wrong total after', 'the amount is off by the last line item'],
+  ['ignores the selected language after', 'labels stay in English'], ['overlaps the header on', 'text is cut off and buttons cannot be tapped'],
+  ['times out during', 'the spinner never stops'], ['duplicates records when', 'two identical entries are saved'],
+  ['rejects a valid value during', 'a validation error appears for correct input'], ['leaks memory during', 'memory grows steadily until the tab is reloaded'],
+];
+const TRIGGERS = ['the user rotates the device', 'a second tab is open', 'the network drops briefly', 'a coupon code is applied', 'the session expires',
+  'a file larger than 10 MB is uploaded', 'dark mode is enabled', 'the browser zoom is 150%', 'the list has more than 1,000 rows', 'a name contains emoji',
+  'two admins edit at the same time', 'the time zone is UTC+13', 'the cache is cold', 'the user signs in with SSO', 'a deploy is in progress'];
+const ENVS = ['Chrome 131 on macOS 15', 'Safari 18 on iOS 18.2', 'Firefox 133 on Windows 11', 'Edge 131 on Windows 10', 'Android 15 on Pixel 9',
+  'iPadOS 18 on iPad Air', 'Staging cluster eu-west-1', 'UAT build 2026.12.1', 'Production replica (read-only)'];
+const TAGS = ['', '', '', '[Regression] ', '[Intermittent] ', '[Customer reported] ', '[Accessibility] ', '[Perf] '];
+const UNICODE = ['', '', '', '', ' — 中文用户名', ' (José Müller)', ' 🚀', ' — Ünïcödé'];
+
+function makeIssue(n) {
+  const area = weighted([['Web', 18], ['Backend', 14], ['iOS', 10], ['Android', 10], ['Database', 8], ['Admin access', 8], ['Public', 7],
+    ['Staff access', 6], ['Cache/Redis', 5], ['Load Balancer', 4], ['General', 10]]);
+  const screen = pick(SCREENS[area]);
+  const [problem, actual] = pick(PROBLEMS);
+  const trigger = pick(TRIGGERS);
+  const title = `${pick(TAGS)}${screen[0].toUpperCase() + screen.slice(1)} ${problem} ${trigger}${pick(UNICODE)}`.slice(0, 160);
+  const steps = Array.from({length: 2 + Math.floor(rnd() * 4)}, (_, k) => `${k + 1}. ${pick(['Open', 'Navigate to', 'Refresh', 'Go back to', 'Submit'])} the ${pick(SCREENS[area])}.`);
+  const long = rnd() < 0.1 ? '\n\nLogs:\n' + Array.from({length: 20 + Math.floor(rnd() * 60)}, (_, k) => `2026-12-06T0${k % 10}:${String(k % 60).padStart(2, '0')}:00Z WARN request id=${(n * 7919 + k).toString(36)} latency=${Math.floor(rnd() * 9000)}ms`).join('\n') : '';
+  const description = `Load-test dummy issue #${n} (run ${RUN_ID}).\n\nSteps to reproduce:\n${steps.join('\n')}\n${steps.length + 1}. Repeat while ${trigger}.\n\nExpected: the ${screen} works normally.\nActual: ${actual}.\n\nEnvironment: ${pick(ENVS)}\nFrequency: ${pick(['Always', 'About 1 in 3 attempts', 'Rarely', 'Only on first load'])}${long}`;
+  const priority = weighted([['High', 20], ['Medium', 55], ['Low', 25]]);
+  const body = {title, description, priority, area};
+  if (rnd() < 0.25) {
+    const d = new Date(Date.UTC(2026, 11, 6) + Math.floor((rnd() * 70 - 20)) * 86400000);
+    body.due_date = d.toISOString().slice(0, 10);
+    if (rnd() < 0.4) body.due_time = `${String(9 + Math.floor(rnd() * 9)).padStart(2, '0')}:${pick(['00', '15', '30', '45'])}`;
+  }
+  return body;
+}
+
+// ---------- HTTP with metrics ----------
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function call(op, method, path, {token, body, headers = {}} = {}) {
+  const url = BASE + path + (path.includes('?') ? '&' : '?') + 'workspace=' + WS;
+  const h = {...headers};
+  if (token) h.Authorization = 'Bearer ' + token;
+  if (body !== undefined) h['Content-Type'] = 'application/json';
+  for (let attempt = 1; ; attempt++) {
+    const t0 = performance.now();
+    let res, text = '', err = null;
+    try {
+      res = await fetch(url, {method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000)});
+      text = await res.text();
+    } catch (e) { err = e.name + ': ' + e.message; }
+    const ms = Math.round(performance.now() - t0);
+    appendFileSync(reqLog, JSON.stringify({t: Date.now(), op, method, status: res?.status ?? 0, ms, bytes: text.length, attempt, err}) + '\n');
+    if (res && res.status === 429) {
+      const wait = Number(res.headers.get('retry-after') || 30) * 1000 + 1000;
+      console.log(`[${new Date().toISOString()}] 429 on ${op}; waiting ${wait / 1000}s`);
+      await sleep(wait); continue;
+    }
+    if ((!res || res.status >= 500) && attempt < 6) { await sleep(2000 * attempt); continue; }
+    let data = null; try { data = JSON.parse(text); } catch {}
+    return {status: res?.status ?? 0, data, ms, bytes: text.length, err};
+  }
+}
+
+// ---------- state (resumable) ----------
+const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {next: 1, created: [], probesAt: [], failures: 0};
+const save = () => writeFileSync(stateFile, JSON.stringify(state));
+
+// Per-token pacing: evenly spaced writes, PER_WINDOW per 10 minutes.
+const gap = WINDOW / PER_WINDOW;
+function makeWorker(token) { let nextAt = 0; return {token, async slot() { const w = nextAt - Date.now(); if (w > 0) await sleep(w); nextAt = Date.now() + gap; }}; }
+const workers = (TOKENS.length ? TOKENS : [null]).map(makeWorker);
+
+let adminId = null;
+async function transition(w, issue) {
+  // Open -> In progress -> Fixed -> (Closed | reopened Open) ; each step is one write.
+  const plan = weighted([[['In progress'], 35], [['In progress', 'Fixed'], 30], [['In progress', 'Fixed', 'Closed'], 25], [['Closed'], 10]]);
+  let version = issue.version || 1;
+  for (const status of plan) {
+    await w.slot();
+    const body = {status, version};
+    if (status === 'Fixed') body.comment = pick(['Fixed null check in handler.', 'Added index and retried query.', 'Patched layout overflow.', 'Invalidated stale cache key.', 'Increased upstream timeout.']);
+    const r = await call('patch:' + status, 'PATCH', `/api/issues/${issue.id}`, {token: w.token, body});
+    if (r.status === 409) { const g = await call('get:issue', 'GET', `/api/issues/${issue.id}`, {token: w.token}); version = g.data?.version ?? version; continue; }
+    if (r.status !== 200) { state.failures++; console.log('patch failed', r.status, JSON.stringify(r.data)); return; }
+    version++;
+  }
+  issue.version = version;
+}
+
+async function probe(label) {
+  const today = new Date().toISOString().slice(0, 10);
+  const results = {};
+  const run = async (name, path) => { const r = await call('probe:' + name, 'GET', path); results[name] = {status: r.status, ms: r.ms, bytes: r.bytes}; };
+  await run('session', '/api/session');
+  await run('dashboard', `/api/dashboard?today=${today}`);
+  await run('search_newest_p1', '/api/issue-search?order=newest');
+  await run('search_priority_order', '/api/issue-search?order=priority');
+  await run('search_status_open', '/api/issue-search?status=Open');
+  await run('search_high_backend', '/api/issue-search?priority=High&area=Backend');
+  await run('search_text_common', '/api/issue-search?q=checkout');
+  await run('search_text_rare', '/api/issue-search?q=' + encodeURIComponent('中文用户名'));
+  await run('search_text_nomatch', '/api/issue-search?q=zzqxv-no-such-text');
+  await run('issue_areas', '/api/issue-areas');
+  await run('project_health', '/api/project-health');
+  await run('list_all_api_issues', '/api/issues');
+  if (state.created.length) await run('issue_detail', `/api/issues/${state.created[Math.floor(state.created.length / 2)].id}`);
+  // Deep paging: follow 'next' cursors for up to 20 pages (1,000 issues) to time cursor pagination.
+  let after = null, pages = 0, t0 = performance.now();
+  do { const r = await call('probe:search_page', 'GET', '/api/issue-search?order=newest' + (after ? '&after=' + encodeURIComponent(after) : '')); after = r.data?.next ?? null; pages++; } while (after && pages < 20);
+  results.paging_20_pages = {pages, ms: Math.round(performance.now() - t0)};
+  const row = {t: Date.now(), label, issues: state.created.length, results};
+  appendFileSync(probeLog, JSON.stringify(row) + '\n');
+  console.log(`[${new Date().toISOString()}] probe @${label}:`, Object.entries(results).map(([k, v]) => `${k}=${v.ms}ms`).join(' '));
+}
+
+async function main() {
+  const s = await call('session', 'GET', '/api/session', {token: workers[0].token});
+  if (s.data?.user?.workspace !== WS) throw new Error('Not signed in to workspace ' + WS + ': ' + JSON.stringify(s.data).slice(0, 300));
+  adminId = s.data.user.id;
+  console.log(`Signed in as ${s.data.user.name} (${s.data.user.role}) in ${WS}; creating ${COUNT - state.next + 1} issues with ${workers.length} worker(s), ${PER_WINDOW}/10min each.`);
+  if (!state.probesAt.includes(0)) { await probe('start'); state.probesAt.push(0); save(); }
+
+  let n = state.next;
+  const claim = () => (n <= COUNT ? n++ : null);
+  await Promise.all(workers.map(async w => {
+    for (let k; (k = claim()) !== null;) {
+      const body = makeIssue(k);
+      if (rnd() < 0.3) body.assignee_id = adminId;
+      await w.slot();
+      const r = await call('create', 'POST', '/api/issues', {token: w.token, body, headers: {'Idempotency-Key': `${RUN_ID}-${k}`}});
+      if (r.status === 201 || r.status === 200) {
+        const issue = {n: k, id: r.data.id, version: 1};
+        state.created.push(issue);
+        if (rnd() < UPDATE_RATIO) await transition(w, issue);
+      } else { state.failures++; console.log(`create #${k} failed`, r.status, r.err || JSON.stringify(r.data)); }
+      state.next = Math.max(state.next, k + 1);
+      if (state.created.length % 50 === 0) { save(); console.log(`[${new Date().toISOString()}] created ${state.created.length}/${COUNT} (failures ${state.failures})`); }
+      const mark = Math.floor(state.created.length / PROBE_EVERY) * PROBE_EVERY;
+      if (mark > 0 && !state.probesAt.includes(mark)) { state.probesAt.push(mark); save(); await probe(String(mark)); }
+    }
+  }));
+  save();
+  await probe('end');
+  console.log(`Done: ${state.created.length} created, ${state.failures} failures.`);
+}
+main().catch(e => { save(); console.error(e); process.exit(1); });
