@@ -1,6 +1,6 @@
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
-import {canonicalStatus, issueStatus, publicNumber, statuses, summaryProjection} from './issue-reads.mjs';
+import {canonicalStatus, issueJoins, issueStatus, publicNumber, statuses, summaryProjection} from './issue-reads.mjs';
 
 const pageSize=50, day=86400000;
 const positiveId=n=>Number.isSafeInteger(n)&&n>0;
@@ -122,11 +122,15 @@ export async function searchIssuePage(db,sql,user,params,fail){
   const fields=order==='updated'?['i.updated',publicNumber]:['i.created',publicNumber];
   if(order==='priority')fields.unshift(priorityRank);
   const after=cursor(params.get('after'),v=>v.length===fields.length&&v.every(Number.isSafeInteger)&&positiveId(v.at(-1)),fail);
+  // The first page also counts every match, so issue navigation can show a position in the whole result.
+  const count=after?null:sql('SELECT count(*) AS n '+issueJoins+' WHERE '+where.join(' AND '),...args);
   if(after)where.push('('+fields.join(',')+')<('+after.map(bind).join(',')+')');
   const statements=[sql(summaryProjection+' WHERE '+where.join(' AND ')+' ORDER BY '+fields.map(f=>f+' DESC').join(',')+
     ' LIMIT '+(pageSize+1),...args)];
+  if(count)statements.push(count);
   if(params.get('areas')==='1')statements.push(areaQuery(sql,user,mine));
-  const [rows,areas]=await db.batch(statements);
+  const [rows,...rest]=await db.batch(statements);
+  const total=count?rest.shift().results[0].n:undefined, areas=rest[0];
   const orderValues=i=>order==='priority'?[({High:3,Medium:2})[i.priority]??1,i.created,i.id]:[order==='updated'?i.updated:i.created,i.id];
-  return {...issuePage(rows.results,orderValues),...(areas?areaPage(areas.results):{})};
+  return {...issuePage(rows.results,orderValues),...(total===undefined?{}:{total}),...(areas?areaPage(areas.results):{})};
 }

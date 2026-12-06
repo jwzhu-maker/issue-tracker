@@ -44,3 +44,6 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
+
+# Metrics and state written by scripts/load-test.mjs
+load-test-output/
