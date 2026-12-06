@@ -648,7 +648,7 @@ test('administrator creates and blocks a reporter and exports the project totals
     if(route==='users' && method==='POST'){members.push({id:25,name:JSON.parse(body).name,email:'qa@example.invalid',role:'reporter',blocked:false});return {ok:true};}
     if(route==='users')return members;
     if(route==='users/25'){members[0].blocked=JSON.parse(body).blocked;return {ok:true};}
-    if(route==='statistics')return new Response('Issue count\r\n2', {headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="mobile-statistics-2026-11-18.csv"'}});
+    if(route==='statistics')return new Response('Issue count\r\n2', {headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="mobile-statistics-2026-11-18.zip"'}});
   });
   await action('nav-users');await action('add-member');
   for(const [key,value] of Object.entries({name:'QA',email:'qa@example.invalid',password:'tester-password'}))find('[name='+key+']').value=value;
@@ -660,7 +660,7 @@ test('administrator creates and blocks a reporter and exports the project totals
   await action('export-stats');
   assert.match(find('dialog').textContent,/Mobile <QA>/);
   await action('download-csv');
-  assert.equal(filename,'mobile-statistics-2026-11-18.csv');
+  assert.equal(filename,'mobile-statistics-2026-11-18.zip');
   assert.equal(calls.at(-1).route,'statistics');
   assert.equal(calls.at(-1).format,'csv');
   assert.equal(calls.at(-1).method,'GET');
@@ -720,7 +720,7 @@ test('one AI CSV request is in flight and a quota denial remains visible',async 
 test('reopening the export dialog shows the pending request and restores controls after it settles',async t=>{
   const report=deferred();
   const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
-    if(route==='statistics')return method==='POST'?report.promise:new Response('CSV',{headers:{'Content-Type':'text/csv'}});
+    if(route==='statistics')return method==='POST'?report.promise:new Response('ZIP',{headers:{'Content-Type':'application/zip'}});
   });
   const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
   await action('export-stats');find('#export-ai').checked=true;
@@ -2448,7 +2448,7 @@ test('signed-out sample visitors can read, try, reopen and export reviews withou
   const {action,find,submit,window,calls}=await app(t,'/',null,(route,method,body,url)=>{
     if(route==='sample/statistics'){
       assert.equal(url.searchParams.get('language'),'fr');
-      return new Response('sample export',{headers:{'Content-Type':'text/csv'}});
+      return new Response('sample export',{headers:{'Content-Type':'application/zip'}});
     }
   });
   t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){downloaded=this.download;});

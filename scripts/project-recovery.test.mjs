@@ -9,6 +9,11 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {restoreProject} from './restore-project.mjs';
 import {readTar} from './verify-project-lifecycle.mjs';
 import {attachmentPaths} from '../server/project-export.mjs';
+import {unzipSync,strFromU8} from 'fflate';
+// The CSV download is a ZIP of CSV tables. Map each file name to its text without the BOM.
+const csvZip=async response=>Object.fromEntries(Object.entries(unzipSync(new Uint8Array(await response.arrayBuffer())))
+  .map(([name,bytes])=>[name,strFromU8(bytes).replace(/^\uFEFF/,'')]));
+
 import {statisticsDownload} from '../server/statistics-export.mjs';
 
 function legacyArchive(entries){
@@ -173,12 +178,12 @@ test('large statistics retain every CSV record and bound workbook generation',as
   const make=format=>statisticsDownload(format,project,date,counts,['Low'],{records:{issues:issues(),reviews:[]}});
   const csv=await make('csv');
   assert.equal(csv.status,200);
-  assert.equal((await csv.text()).split('\r\n').filter(row=>/^\d+,"Issue \d+"/.test(row)).length,2100);
+  assert.equal((await csvZip(csv))['issues.csv'].trimEnd().split('\r\n').length,2101);
   const workbook=await make('xlsx');
   assert.equal(workbook.status,413);assert.match((await workbook.json()).error,/Choose CSV/);
 });
 
-test('statistics CSV lists each value once in titled sections with issue descriptions',async()=>{
+test('statistics CSV download is a ZIP of single-table CSV files listing each value once',async()=>{
   const project={code:'web',name:'Web'},date=new Date('2026-12-06T02:58:29.943Z');
   const counts={Open:{High:1,Low:2},Fixed:{High:0,Low:1}};
   const metrics={'Outstanding issues':3,'Deadline assessment':'At risk.'};
@@ -187,15 +192,19 @@ test('statistics CSV lists each value once in titled sections with issue descrip
     report:{health:'Fair',progress:'Steady',recommendations:'Fix login'}};
   async function* reviews(){yield review;}
   const response=await statisticsDownload('csv',project,date,counts,['High','Low'],{metrics,records:{issues:issues(),reviews:reviews()}});
-  assert.equal(await response.text(),[
-    '"Project statistics"','"Project","Web"','"Project code","web"','"Snapshot (UTC)","2026-12-06T02:58:29.943Z"','',
-    '"Issue counts"','"Status","High","Low","Total issues"','"Open",1,2,3','"Fixed",0,1,1','"All issues",1,3,4','',
-    '"Project outlook"','"Measure","Value"','"Outstanding issues",3','"Deadline assessment","At risk."','',
-    '"Issues"','"Issue number","Title","Status","Priority","Module","Description"',
-    '"001","Login fails","Open","High","Backend","Steps:\n1. Sign in"','',
-    '"AI project reviews"','"Reviewed (UTC)","Requested by","Project context","Issues at review","Project health","Progress","Recommended actions"',
-    '"2026-12-05T00:00:00.000Z","Ann","UAT",4,"Fair","Steady","Fix login"',
-  ].join('\r\n')+'\r\n');
+  assert.equal(response.headers.get('Content-Type'),'application/zip');
+  assert.match(response.headers.get('Content-Disposition'),/filename="web-statistics-2026-12-06\.zip"/);
+  const lines=text=>text.split('\r\n').slice(0,-1);
+  const files=await csvZip(response);
+  assert.deepEqual(Object.fromEntries(Object.entries(files).map(([name,text])=>[name,lines(text)])),{
+    'statistics.csv':['"Status","High","Low","Total issues"','"Open",1,2,3','"Fixed",0,1,1','"All issues",1,3,4'],
+    'outlook.csv':['"Measure","Value"','"Project","Web"','"Project code","web"','"Snapshot (UTC)","2026-12-06T02:58:29.943Z"',
+      '"Outstanding issues",3','"Deadline assessment","At risk."'],
+    'issues.csv':['"Issue number","Title","Status","Priority","Module","Description"',
+      '"001","Login fails","Open","High","Backend","Steps:\n1. Sign in"'],
+    'reviews.csv':['"Reviewed (UTC)","Requested by","Project context","Issues at review","Project health","Progress","Recommended actions"',
+      '"2026-12-05T00:00:00.000Z","Ann","UAT",4,"Fair","Steady","Fix login"'],
+  });
 });
 
 test('project archive attachments keep safe original filenames and mark duplicates with their ID',()=>{

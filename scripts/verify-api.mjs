@@ -11,6 +11,14 @@ import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { unzipSync, strFromU8 } from 'fflate';
 import { build } from 'esbuild';
 import { api } from '../server/api.mjs';
+// The CSV download is a ZIP of CSV tables. Map each file name to its text without the BOM.
+const csvZip=async response=>{
+  assert.equal(response.headers.get('Content-Type'),'application/zip');
+  return Object.fromEntries(Object.entries(unzipSync(new Uint8Array(await response.arrayBuffer())))
+    .map(([name,bytes])=>[name,strFromU8(bytes).replace(/^\uFEFF/,'')]));
+};
+const csvText=async response=>Object.values(await csvZip(response)).join('\n');
+const csvLines=text=>text.trimEnd().split('\r\n');
 
 const setupKey = randomBytes(32).toString('hex');
 const proxyKey = randomBytes(32).toString('hex');
@@ -719,12 +727,13 @@ try {
     const file=await call(route,{method:'POST',headers:{Authorization:'Bearer '+admin}});
     assert.equal(file.status,200);
     if(format==='csv') {
-      const csv=await file.text();
-      assert.ok(csv.includes('"Issue number"') && csv.includes('"Existing UAT ticket"'));
-      assert.ok(csv.includes('"AI project reviews"') && csv.includes('"Retail checkout UAT"'));
-      assert.ok(csv.includes(`"'=Review urgent issues first"`));
-      assert.match(csv,/Deadline assessment/);
-      assert.ok(csv.includes(outlookFixture));
+      const csv=await csvZip(file);
+      assert.deepEqual(Object.keys(csv),['statistics.csv','outlook.csv','issues.csv','reviews.csv']);
+      assert.ok(csv['issues.csv'].startsWith('"Issue number"') && csv['issues.csv'].includes('"Existing UAT ticket"'));
+      assert.ok(csv['reviews.csv'].includes('"Retail checkout UAT"'));
+      assert.ok(csv['reviews.csv'].includes(`"'=Review urgent issues first"`));
+      assert.match(csv['outlook.csv'],/Deadline assessment/);
+      assert.ok(csv['outlook.csv'].includes(outlookFixture));
     } else {
       const archive=unzipSync(new Uint8Array(await file.arrayBuffer()));
       assert.match(strFromU8(archive['xl/workbook.xml']),/AI project reviews/);
@@ -742,7 +751,7 @@ try {
   const verifyExport=async (method,expected)=>{
     const file=await call('v2/statistics?format=csv',{method,headers:{Authorization:'Bearer '+admin}});
     assert.equal(file.status,200);
-    const csv=await file.text();
+    const csv=(await csvZip(file))['outlook.csv'];
     assert.match(csv,/Deadline assessment/);
     assert.match(csv,expected);
   };
@@ -772,7 +781,7 @@ try {
   const sampleLimited=await call('v2/sample/statistics?format=xlsx',{headers:{'cf-connecting-ip':'198.51.100.77'}});
   assert.equal(sampleLimited.status,429);assert.ok(Number(sampleLimited.headers.get('Retry-After'))>0);
   assert.equal((await call('v2/sample/statistics?format=csv',{headers:{'cf-connecting-ip':'198.51.100.78'}})).status,200);
-  const sampleCsv=await sampleFile.text();
+  const sampleCsv=await csvText(sampleFile);
   assert.match(sampleCsv,/Account access rollout/);
   assert.match(sampleCsv,/Sample visitor/);
   assert.doesNotMatch(sampleCsv,/Existing UAT ticket|Retail checkout UAT|QA reporter/);
@@ -781,7 +790,7 @@ try {
   assert.match(strFromU8(demoArchive['xl/workbook.xml']),/AI project reviews/);
   assert.match(Object.values(demoArchive).map(bytes=>strFromU8(bytes)).join(''),/报表功能发布/);
   const localizedCsv=await call('v2/sample/statistics?format=csv&includeReviews=1&language=zh-CN&attempts='+attempts);
-  assert.match(await localizedCsv.text(),/示例访客/);
+  assert.match(await csvText(localizedCsv),/示例访客/);
   assert.equal(reviewInputs.length,3);
   const totals=await json('GET','statistics',undefined,admin);
   assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
@@ -791,22 +800,22 @@ try {
     await json('GET', endpoint, undefined, token, 403);
     const download = await call(endpoint, {headers:{Authorization:'Bearer '+admin}});
     assert.equal(download.status, 200);
-    assert.match(download.headers.get('Content-Disposition'), new RegExp('issue-tracker-statistics-.+\\.' + format));
+    assert.match(download.headers.get('Content-Disposition'), new RegExp('issue-tracker-statistics-.+\\.' + (format==='csv'?'zip':format)));
     assert.match(download.headers.get('Cache-Control'), /no-store/);
-    const bytes = new Uint8Array(await download.arrayBuffer());
     if (format === 'xlsx') {
+      const bytes = new Uint8Array(await download.arrayBuffer());
       assert.deepEqual([...bytes.slice(0,4)], [80,75,3,4]);
     } else {
-      assert.deepEqual([...bytes.slice(0,3)], [239,187,191]);
-      const lines = new TextDecoder().decode(bytes).trimEnd().split('\r\n');
-      const row = label => lines.find(line => line.startsWith('"'+label+'",'));
-      assert.equal(lines.filter(line => line.includes('"Average issues resolved per day"')).length, 1);
-      assert.equal(row('Project start (UTC)'),'"Project start (UTC)","1970-01-01"'); // Legacy UAT start
-      assert.equal(row('Issues raised'),'"Issues raised",2');
-      assert.equal(Number(row('All issues').split(',').at(-1)), 2);
-      assert.ok(Number(row('Open').split(',').at(-1)) > 0);
-      assert.ok(!lines.some(line => line.includes('"New"')));
-      assert.ok(!lines.includes('"Issues"'), 'Issue list needs the details option');
+      const files = await csvZip(download);
+      assert.deepEqual(Object.keys(files), ['statistics.csv','outlook.csv'], 'Issue list needs the details option');
+      const counts = csvLines(files['statistics.csv']), outlook = csvLines(files['outlook.csv']);
+      const row = (lines,label) => lines.find(line => line.startsWith('"'+label+'",'));
+      assert.equal(outlook.filter(line => line.includes('"Average issues resolved per day"')).length, 1);
+      assert.equal(row(outlook,'Project start (UTC)'),'"Project start (UTC)","1970-01-01"'); // Legacy UAT start
+      assert.equal(row(outlook,'Issues raised'),'"Issues raised",2');
+      assert.equal(Number(row(counts,'All issues').split(',').at(-1)), 2);
+      assert.ok(Number(row(counts,'Open').split(',').at(-1)) > 0);
+      assert.ok(!counts.some(line => line.includes('"New"')));
     }
   }
   await json('GET', 'v2/statistics?format=pdf', undefined, admin, 400);
@@ -896,8 +905,8 @@ try {
   assert.equal(resolved.version,10);
   const report=await call('statistics?format=csv',{method:'POST',headers:{Authorization:'Bearer '+admin}});
   assert.equal(report.status,200);
-  // Outlook measures are label and value rows in the CSV's Project outlook section.
-  const reportRows=(await report.text()).split('\r\n');
+  // Outlook measures are label and value rows in outlook.csv.
+  const reportRows=csvLines((await csvZip(report))['outlook.csv']);
   const measure=label=>reportRows.find(line=>line.startsWith('"'+label+'",')).slice(label.length+3);
   assert.deepEqual(['Resolution events','Average issues resolved per day','Currently fixed','Currently closed',
     'Fixed or closed','Outstanding issues'].map(label=>Number(measure(label))),
@@ -1020,12 +1029,13 @@ try {
   assert.deepEqual(await json('GET',reviewRoute,undefined,subAdmin),{items:[],nextBefore:null});
   await json('POST',reviewRoute,requestReview,subAdmin,400);
   const scopedExport=await call('v2/statistics?includeReviews=1&format=csv',{headers:{Authorization:'Bearer '+subAdmin}});
-  assert.doesNotMatch(await scopedExport.text(),/Retail checkout UAT|Existing UAT ticket/);
+  assert.doesNotMatch(await csvText(scopedExport),/Retail checkout UAT|Existing UAT ticket/);
   const projectCsv=await call('v2/statistics?format=csv', {headers:{Authorization:'Bearer '+subAdmin}});
-  const projectRows=(await projectCsv.text()).split('\r\n');
-  assert.ok(projectRows.includes('"Project","Mobile App"') && projectRows.includes('"Project code","'+project+'"'));
-  for (const status of ['Open','In progress','Fixed','Closed','All issues']) assert.ok(projectRows.includes('"'+status+'",0,0,0,0'));
-  assert.equal(projectRows.filter(row=>row.includes('Mobile App')).length,1);
+  const projectFiles=await csvZip(projectCsv);
+  const projectOutlook=csvLines(projectFiles['outlook.csv']), projectCounts=csvLines(projectFiles['statistics.csv']);
+  assert.ok(projectOutlook.includes('"Project","Mobile App"') && projectOutlook.includes('"Project code","'+project+'"'));
+  for (const status of ['Open','In progress','Fixed','Closed','All issues']) assert.ok(projectCounts.includes('"'+status+'",0,0,0,0'));
+  assert.ok(!projectFiles['statistics.csv'].includes('Mobile App'));
   const mobileReporter=mobileUsers.find(u=>u.email===account.email);
   await json('PATCH','users/'+mobileReporter.id,{approve:true},admin,404);
   await json('PATCH','users/'+reporter.id,{blocked:true},subAdmin,404);
@@ -1089,7 +1099,7 @@ try {
   assert.ok(initialAreas.workAreas.includes('Inspections'));
   const constructionReport=await call('v2/statistics?format=csv',{headers:{Authorization:'Bearer '+webAdmin}});
   assert.equal(constructionReport.status,200);
-  assert.match(await constructionReport.text(),/Largest outstanding module groups: Electrical \(1\)/);
+  assert.match(await csvText(constructionReport),/Largest outstanding module groups: Electrical \(1\)/);
   const areaChange={projectType:'Tunnel construction',workAreas:['Boring','boring','Track laying'],revision:initialAreas.revision};
   const transient=(await json('POST','v2/login?workspace=web',{identity:otherOwner.email,password,admin:true,api:true})).access_token;
   const guardedDB={prepare(query){
@@ -1142,7 +1152,7 @@ try {
   for (const format of ['csv','xlsx']) {
     const file=await call('v2/statistics?format='+format,{headers:{Authorization:'Bearer '+webAdmin}});
     assert.equal(file.status,200,'Export works with 100 custom areas and General');
-    const contents=format==='csv' ? await file.text()
+    const contents=format==='csv' ? await csvText(file)
       : strFromU8(unzipSync(new Uint8Array(await file.arrayBuffer()))['xl/sharedStrings.xml']);
     assert.ok(contents.includes('Largest outstanding module groups: '+largestArea+' (1), Other (1).'));
   }
