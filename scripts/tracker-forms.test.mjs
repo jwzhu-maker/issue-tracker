@@ -54,7 +54,7 @@ async function app(t,path,user,onRequest=()=>undefined) {
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
-    calls.push({route,method,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
+    calls.push({route,method,search:url.search,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
     const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
     const value=await onRequest(route,method,options.body,url) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
@@ -1629,6 +1629,16 @@ test('admins can switch project templates and save a custom work area for the is
   change(fields.typePreset,'');fields.customType.value='Museum opening';fields.workAreas.value='Exhibits\nVisitor access';
   await submit();
   assert.deepEqual(JSON.parse(calls.at(-1).body),{projectType:'Museum opening',workAreas:['Exhibits','Visitor access'],revision:2});
+  // Project settings stays open with the saved list and revision, so its other sections keep their edits.
+  const saved=find('[data-form="work-areas"]');
+  assert.ok(saved?.closest('dialog').open);
+  assert.equal(saved.dataset.revision,'3');assert.equal(saved.elements.workAreas.value,'Exhibits\nVisitor access');
+  // Switching project type and back after a save restores the saved list, not another type's areas.
+  change(saved.elements.typePreset,'Construction');assert.match(saved.elements.workAreas.value,/Structural work/);
+  change(saved.elements.typePreset,'');assert.equal(saved.elements.workAreas.value,'Exhibits\nVisitor access');
+  await submit(saved);
+  assert.equal(JSON.parse(calls.at(-1).body).revision,3);
+  assert.deepEqual(JSON.parse(calls.at(-1).body).workAreas,['Exhibits','Visitor access']);
   await action('new');
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
 });
@@ -2783,6 +2793,10 @@ test('a project administrator can export, confirm archiving and explicitly react
   await action('dismiss');
   await action('activate-project:mobile');await submit();
   assert.ok(find('[data-action="workspace-settings"]'));
+  // Reactivation restores what a sign-in shows: the session is read with its fix summary and the
+  // sign-in reminders start again.
+  const reactivated=calls.findIndex(c=>c.method==='PATCH' && JSON.parse(c.body).status==='Active');
+  assert.ok(calls.slice(reactivated).some(c=>c.route==='session' && c.search.includes('includeFixSummary=1')));
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
 });
 
@@ -3141,6 +3155,100 @@ test('issue dialog follows the displayed list and respects its ends and form con
   await key('Escape',find('dialog select'));
   assert.equal(find('dialog').open,false);
   assert.ok(find('#results [data-action="issue-2"]'));
+});
+
+test('closing an issue with Escape or its close button asks before discarding a draft',async t=>{
+  const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id,status:'Open'}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  const {action,find,window,change}=ui;
+  const prompts=[];let discard=false;
+  window.confirm=message=>{prompts.push(message);return discard;};
+  await action('nav-issues');
+  // An untouched issue closes at once.
+  await action('issue-2');
+  find('[name=comment]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(prompts.length,0);assert.equal(find('#modal').open,false);
+  await action('issue-2');
+  change(find('[name=status]'),'Fixed');find('[name=comment]').value='Keep this fix note';
+  find('[name=comment]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(prompts.length,1);assert.match(prompts[0],/Discard unsaved changes and close this issue/);
+  assert.equal(find('#modal').open,true);assert.equal(find('[name=comment]').value,'Keep this fix note');
+  await action('dismiss');
+  assert.equal(prompts.length,2);assert.equal(find('#modal').open,true);
+  discard=true;
+  await action('dismiss');
+  assert.equal(prompts.length,3);assert.equal(find('#modal').open,false);
+});
+
+test('after a lapsed submission, another account signed in from the new tab never sees the previous account\'s data',async t=>{
+  const admin={...tester,role:'admin'}, reporter={...tester,id:42,name:'Other reporter',role:'reporter'};
+  let account=admin;
+  const ui=await app(t,'/projects/mobile/admin',admin,(route,method)=>{
+    if(route==='session')return {user:account,workspace:{name:'Mobile',code:'mobile'}};
+    if(route==='users' && method==='GET')return [{id:9,name:'Private member',email:'private-member@example.invalid',role:'reporter',assignment_roles:[]}];
+    if(route==='users' && method==='POST')return {error:'Sign in to access the testing workspace.',httpStatus:401};
+  });
+  const {action,find,submit}=ui;
+  assert.match(find('main').textContent,/private-member@example\.invalid/);
+  await action('add-member');
+  for(const [name,value] of Object.entries({name:'New person',email:'new@example.invalid',password:'test-only-password'}))
+    if(find('dialog [name='+name+']'))find('dialog [name='+name+']').value=value;
+  await submit();
+  assert.match(find('dialog .form-error').textContent,/session has expired/);
+  // The person signs in as a reporter in the new tab, then closes the original dialog.
+  account=reporter;
+  await action('dismiss');
+  assert.match(find('.profile').textContent,/Other reporter/);
+  assert.doesNotMatch(document.body.textContent,/private-member@example\.invalid/);
+});
+
+test('a retry that succeeds after signing in again elsewhere settles the page on the browser\'s account',async t=>{
+  const other={...tester,id:42,name:'Other reporter'};
+  let account=tester, expired=true;
+  const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {user:account,workspace:{name:'Mobile',code:'mobile'}};
+    if(route==='issues' && method==='POST')return expired?{error:'Sign in to access the testing workspace.',httpStatus:401}:{...ticket,id:5,title:'Checkout fails'};
+  });
+  const {action,find,submit}=ui;
+  await action('new');
+  find('[name=title]').value='Checkout fails';find('[name=description]').value='Steps';
+  await submit();
+  assert.match(find('dialog .form-error').textContent,/session has expired/);
+  // Another account signs in from the new tab, and the same form is submitted again.
+  account=other;expired=false;
+  await submit();await settle();
+  assert.match(find('.profile').textContent,/Other reporter/);
+  assert.doesNotMatch(find('.profile').textContent,new RegExp(tester.name));
+});
+
+test('a session that lapses while submitting keeps the form and its draft, and offers sign-in in a new tab',async t=>{
+  let signedIn=true;
+  const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {user:signedIn?tester:null,workspace:{name:'Mobile',code:'mobile'}};
+    if(route==='issues' && method==='POST')return {error:'Sign in to access the testing workspace.',httpStatus:401};
+  });
+  const {action,find,submit,calls}=ui;
+  await action('new');
+  find('[name=title]').value='Checkout fails';find('[name=description]').value='Long reproduction notes';
+  signedIn=false;
+  await submit();
+  const form=find('dialog form');
+  assert.equal(form.dataset.form,'new');assert.equal(find('#modal').open,true);
+  assert.equal(form.elements.title.value,'Checkout fails');assert.equal(form.elements.description.value,'Long reproduction notes');
+  assert.match(form.querySelector('.form-error').textContent,/session has expired.*new tab/);
+  const link=form.querySelector('.form-error a');
+  assert.equal(link.target,'_blank');assert.equal(new URL(link.href,'https://tracker.test').pathname,'/projects/mobile/login');
+  // Closing the form brings the page in line with the browser's account, which is now signed out.
+  const sessionReads=calls.filter(c=>c.route==='session').length;
+  await action('dismiss');
+  assert.ok(calls.filter(c=>c.route==='session').length>sessionReads);
+  assert.equal(find('dialog form')?.dataset.form,'login');
 });
 
 for(const [scenario,draft] of [

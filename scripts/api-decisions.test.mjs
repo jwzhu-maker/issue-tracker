@@ -4,6 +4,8 @@ import {createHash, pbkdf2Sync} from 'node:crypto';
 import {unzipSync,strFromU8} from 'fflate';
 import {api} from '../server/api.mjs';
 import {emailSubject, emailText} from '../server/email.mjs';
+import {acceptStep} from '../server/admin-mfa.mjs';
+import {configuredLimit} from '../server/api.mjs';
 // The CSV download is a ZIP of CSV tables. Map each file name to its text without the BOM.
 const csvZip=async response=>Object.fromEntries(Object.entries(unzipSync(new Uint8Array(await response.arrayBuffer())))
   .map(([name,bytes])=>[name,strFromU8(bytes).replace(/^\uFEFF/,'')]));
@@ -393,16 +395,19 @@ test('when a project requires verified email, a self-service request must confir
   assert.equal(id,'41');assert.equal(proofHash,digest('reporter-request-v1:'+proof));
   assert.ok(calls.some(c=>c.query?.startsWith('INSERT INTO attempts')&&c.args[0]===digest('reporter-request-mailbox:qa@example.invalid')));
   // In the Worker the email is sent after the answer, so a new request answers as fast as a duplicate.
-  // An undelivered request is removed, so the name and email are free to try again.
-  const deferred=[];
-  t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
-  const later=handler({read:reader,env:mail,ctx:{waitUntil:promise=>deferred.push(promise)}});
-  const quick=await later.request('register?workspace=mobile',{method:'POST',authenticated:false,body});
-  assert.equal(quick.status,202);assert.equal(deferred.length,1);
-  assert.ok(!later.calls.some(c=>c.query?.startsWith('DELETE FROM users')));
-  await Promise.all(deferred);
-  const released=later.calls.find(c=>c.query?.startsWith('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?'));
-  assert.deepEqual(released.args.slice(0,2),[41,3]);
+  // A message the provider refuses releases the request, so the name and email are free to try
+  // again. One that may still have been sent (a timeout, 429 or 5xx) keeps it, so its link works.
+  for(const [status,released] of [[422,true],[503,false]]){
+    const deferred=[];
+    t.mock.method(globalThis,'fetch',async()=>new Response(null,{status}));
+    const later=handler({read:reader,env:mail,ctx:{waitUntil:promise=>deferred.push(promise)}});
+    const quick=await later.request('register?workspace=mobile',{method:'POST',authenticated:false,body});
+    assert.equal(quick.status,202);assert.equal(deferred.length,1);
+    await Promise.all(deferred);
+    const removal=later.calls.find(c=>c.query?.startsWith('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?'));
+    assert.equal(Boolean(removal),released);
+    if(removal)assert.deepEqual(removal.args.slice(0,2),[41,3]);
+  }
   // An existing name or email gets the same answer and no email.
   duplicate=true;
   const repeated=await handler({read:reader,env:mail}).request('register?workspace=mobile',{method:'POST',authenticated:false,body});
@@ -821,4 +826,63 @@ test('verification routes keep their own archived-project message',async()=>{
   const {request}=handler({read:q=>q.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',delete_at:Date.now()+1000}:{total:1}});
   const response=await request('register/verify?workspace=mobile',{method:'POST',authenticated:false,body:{request:'v1.1.'+'a'.repeat(64),password}});
   assert.equal(response.status,403);assert.deepEqual(await response.json(),{error:'This project is archived.'});
+});
+
+test('an authenticator code from a fast clock leaves the genuine current code usable, and no step is reused',()=>{
+  // The previous sign-in used step 90. A device running ahead offers step 101, then another offers 100.
+  let state={last:90,recent:0};
+  const take=step=>{const next=acceptStep(state.last,state.recent,step);if(next)state=next;return Boolean(next);};
+  assert.equal(take(101),true);assert.deepEqual(state,{last:101,recent:0});
+  assert.equal(take(100),true);assert.deepEqual(state,{last:101,recent:1});
+  for(const replay of [100,101])assert.equal(take(replay),false);
+  assert.equal(take(99),true);assert.equal(take(99),false);
+  assert.equal(take(98),false,'steps more than two behind the newest are refused');
+  assert.equal(take(102),true);assert.deepEqual(state,{last:102,recent:3});
+  assert.equal(take(100),false);
+  // A long gap forgets the earlier steps, which are outside every code's window anyway.
+  assert.deepEqual(acceptStep(102,3,10000),{last:10000,recent:0});
+});
+
+test('a numeric Worker setting keeps 0 as a real limit and falls back only when unset or invalid',()=>{
+  for(const [value,expected] of [[undefined,2000],['',2000],['  ',2000],['0',0],[0,0],['150',150],['-1',2000],['1.5',2000],['many',2000]])
+    assert.equal(configuredLimit(value,2000),expected,String(value));
+});
+
+test('AI_DAILY_REQUESTS=0 turns AI off before any allowance is spent, and statistics exports still complete',async t=>{
+  const provider=t.mock.method(globalThis,'fetch',async()=>Response.json({}));
+  const {request,calls}=handler({env:{OPENAI_API_KEY:'fixture',AI_DAILY_REQUESTS:'0'}});
+  const analysis=await request('issues/analyze?workspace=mobile',{method:'POST',body:{title:'Save fails',description:'Details'}});
+  assert.equal(analysis.status,503);assert.deepEqual(await analysis.json(),{error:'AI features are turned off for this site.'});
+  assert.ok(!calls.some(c=>c.query?.startsWith('INSERT INTO attempts')&&c.args[0]===digest('issue-analyze:'+user.id)));
+  assert.equal(provider.mock.callCount(),0);
+});
+
+test('maintenance takes notices and archiving first, up to 12 a tick, and always keeps slots for deletions',async()=>{
+  const {maintainProjects}=await import('../server/project-lifecycle.mjs');
+  for(const [noticeCount,deletionLimit] of [[0,16],[3,13],[12,4]]){
+    const selects=[], processed=[];
+    const notice=id=>({id,workspace:'p'+id,delete_at:null,warned_at:1,activity_at:1,check_at:1,name:'P',code:'p'+id});
+    const deletion=id=>({id,workspace:'d'+id,delete_at:1,warned_at:1,activity_at:1,check_at:1,name:'D',code:'d'+id});
+    const statement=(query,args=[])=>({query,args,
+      bind:(...bound)=>statement(query,bound),
+      all:async()=>{
+        if(query.includes('FROM workspace_lifecycle l JOIN workspaces w')){
+          selects.push(args);
+          const [,purging,limit]=args;
+          return {results:purging?Array.from({length:limit},(_,i)=>deletion(100+i)):Array.from({length:noticeCount},(_,i)=>notice(i+1))};
+        }
+        if(query.startsWith('DELETE FROM files'))processed.push(args[0]);
+        return {results:[]};
+      },
+      run:async()=>{if(query.startsWith('UPDATE workspace_lifecycle SET delete_at=?1'))processed.push(args[1]);return {meta:{changes:1}};},
+      first:async()=>null,
+    });
+    const env={DB:{prepare:query=>statement(query),batch:async commands=>commands.map(()=>({meta:{changes:1}}))},
+      BUCKET:{list:async()=>({objects:[],truncated:false}),delete:async()=>{}}};
+    await maintainProjects(env,1000);
+    assert.deepEqual(selects.map(([,purging,limit])=>[purging,limit]),[[0,12],[1,deletionLimit]]);
+    // Notices are processed before deletions.
+    assert.deepEqual(processed.slice(0,noticeCount),Array.from({length:noticeCount},(_,i)=>i+1));
+    assert.equal(processed.length,noticeCount+deletionLimit);
+  }
 });

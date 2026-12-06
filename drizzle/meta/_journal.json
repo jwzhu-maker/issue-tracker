@@ -204,6 +204,13 @@
       "when": 1795622400028,
       "tag": "0028_admin_mfa",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1795622400029,
+      "tag": "0029_admin_mfa_recent_steps",
+      "breakpoints": true
     }
   ]
 }

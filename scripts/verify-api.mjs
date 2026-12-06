@@ -372,7 +372,14 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const signup={code:'free-team',name:'Free team',email:'creator@example.invalid',projectType:'Store opening'};
   const verify={code:signup.code,adminName:'First admin',password};
   await json('POST','workspace-signup',{...signup,code:'uat'},null,409);
-  await json('POST','workspace-signup',{...signup,email:'fail@example.invalid'},null,503);
+  // A provider that does not answer may still deliver the code, so the code is kept until it expires.
+  // A refusal removes it. The idempotency key lets the retry after a timeout send at most one email.
+  const unanswered=await json('POST','workspace-signup',{...signup,email:'fail@example.invalid'},null,503);
+  assert.match(unanswered.error,/may not have been sent.*within 15 minutes/);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM workspace_verifications WHERE email='fail@example.invalid'").first('n'),1);
+  await db.prepare('DELETE FROM workspace_verifications').run();
+  const refusedSignup=await json('POST','workspace-signup',{...signup,email:'rejected-signup@example.invalid'},null,503);
+  assert.equal(refusedSignup.error,'Verification email is unavailable. Please try again later.');
   assert.equal((await json('POST','workspace-signup',{...signup,name:'Free\u2066 team'},null,400)).error,'Use a workspace name without hidden characters.');
   // Each address, each client and the whole site have a daily allowance of verification emails.
   const signupBucket=key=>createHash('sha256').update(key).digest('hex');
@@ -459,7 +466,7 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -534,9 +541,18 @@ try {
         db.prepare("UPDATE workspace_lifecycle SET warned_at=1,check_at=2 WHERE workspace='migration-check'"),
       ]);
     }
+    if(name==='0029_admin_mfa_recent_steps.sql'){
+      // An enrollment from before 0029 may already have used the two steps below last_step.
+      await db.batch([
+        db.prepare("INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(-29,'migration-check','Earlier admin','earlier-admin@example.invalid','unused','unused','admin',1)"),
+        db.prepare("INSERT INTO admin_mfa(user_id,secret,last_step) VALUES(-29,'migration-check',100)"),
+      ]);
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
+  assert.deepEqual(await db.prepare('SELECT last_step,recent_steps FROM admin_mfa WHERE user_id=-29').first(),{last_step:100,recent_steps:3});
+  await db.prepare('DELETE FROM users WHERE id=-29').run();
   assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
     {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
   assert.equal(await db.prepare("SELECT reporter_digest_hour FROM workspace_limits WHERE workspace='migration-check'").first('reporter_digest_hour'),-1);
@@ -961,9 +977,15 @@ try {
   for(const address of visitors) assert.equal(await db.prepare('SELECT total FROM attempts WHERE bucket=?')
     .bind(signInBucket(address)).first('total'),1);
   assert.equal(await db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(signInBucket(proxyAddress)).first(),null);
-  const failed={name:'Mail failure',email:'fail@example.invalid',password};
-  await json('POST','users',failed,admin,503);
-  assert.equal(await db.prepare('SELECT id FROM users WHERE email=?').bind(failed.email).first(),null);
+  // A provider that does not answer may still have sent the invitation, so it is kept and the
+  // administrator is told. One the provider refuses is removed.
+  const uncertain={name:'Mail failure',email:'fail@example.invalid',password};
+  const kept=await json('POST','users',uncertain,admin,201);
+  assert.equal(kept.deliveryUncertain,true);assert.equal(kept.pending,true);
+  await json('DELETE','users/'+kept.id+'/invitation',undefined,admin);
+  const refused={name:'Mail refused',email:'rejected-invite@example.invalid',password};
+  await json('POST','users',refused,admin,503);
+  assert.equal(await db.prepare('SELECT id FROM users WHERE email IN (?,?)').bind(uncertain.email,refused.email).first(),null);
   const old={name:'Expired invite',email:'expired@example.invalid',password};
   const expired=await json('POST','users',old,admin,201);
   const stale=reporterInvitation(old.email);
@@ -1486,6 +1508,18 @@ try {
   await json('PATCH','users/'+uatOwner.id,{password:'forbidden-'+password},delegated,404);
   await json('POST',promotePath(created.id),{},delegated,403);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},delegated,403);
+  // A delegated administrator's export keeps the roster, including the site owner's name for issue
+  // history, but not the email of the site owner, whose account they cannot manage.
+  const exportedMembers=async token=>{
+    const response=await call('workspaces/uat/export',{headers:{Authorization:'Bearer '+token}});
+    assert.equal(response.status,200);
+    return [...readTar(Buffer.from(await response.arrayBuffer()))].filter(([path])=>path.startsWith('members/')).flatMap(([,body])=>JSON.parse(body));
+  };
+  const delegatedCopy=await exportedMembers(delegated);
+  const ownerRow=delegatedCopy.find(member=>member.id===uatOwner.id);
+  assert.equal(ownerRow.email,'');assert.equal(ownerRow.name,uatOwner.name);
+  assert.ok(delegatedCopy.filter(member=>member.id!==uatOwner.id && member.workspace==='uat').every(member=>member.email.includes('@')));
+  assert.equal((await exportedMembers(admin)).find(member=>member.id===uatOwner.id).email,uatOwner.email);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},admin,409);
   const uatFinalSlot=await Promise.all([created.id,7].map(id=>post(promotePath(id),{},admin)));
   assert.deepEqual(uatFinalSlot.map(r=>r.status).sort(),[200,409]);
