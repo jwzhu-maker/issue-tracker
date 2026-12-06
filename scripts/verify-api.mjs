@@ -124,7 +124,16 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   },
   bindings: {TRUSTED_PROXY_SECRET:proxyKey,ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
-const call = (path,options) => runtime.dispatchFetch('http://localhost/api/'+path,options);
+// Miniflare's dispatchFetch() wraps the stream of a Response it then drops, and undici cancels that
+// stream once the dropped Response is garbage-collected. A body left unread across another request
+// can therefore fail later with "Body is unusable". Reading each body at once keeps it.
+const settled = async response => {
+  if(response.status<200) return response;
+  const body=[204,205,304].includes(response.status) ? null : await response.arrayBuffer();
+  return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
+};
+const dispatch = (...args) => runtime.dispatchFetch(...args).then(settled);
+const call = (path,options) => dispatch('http://localhost/api/'+path,options);
 // Independent scenarios model different clients. Rate-limit tests set their own explicit addresses.
 let scenarioAddress;
 async function json(method,path,body,token,expected=200) {
@@ -899,7 +908,7 @@ try {
   }
   const uploadEvidence=async (...args)=>{
     const request=evidenceRequest(...args);
-    return runtime.dispatchFetch(request.url,{method:request.method,headers:Object.fromEntries(request.headers),body:await request.arrayBuffer()});
+    return dispatch(request.url,{method:request.method,headers:Object.fromEntries(request.headers),body:await request.arrayBuffer()});
   };
   assert.equal((await uploadEvidence('Open',6)).status,400);
   assert.equal((await uploadEvidence('Closed',5)).status,409);
