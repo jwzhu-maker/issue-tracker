@@ -20,7 +20,7 @@
 //   PER_WINDOW  writes per token per 10 minutes (server limit is 120; default 115)
 //   UPDATE_RATIO share of issues assigned to one of this run's accounts that the assignee moves to
 //               In progress and Fixed, and the reporter then closes or reopens (default 0.25)
-import {mkdirSync, appendFileSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
+import {mkdirSync, appendFileSync, writeFileSync, readFileSync, existsSync, renameSync} from 'node:fs';
 import {join} from 'node:path';
 
 const BASE = (process.env.BASE || '').replace(/\/$/, '');
@@ -128,7 +128,8 @@ if (JSON.stringify(state.run) !== JSON.stringify(run)) {
   console.error(`${stateFile} belongs to ${JSON.stringify(state.run)}. Use another OUT directory for a different site, workspace or RUN_ID.`);
   process.exit(2);
 }
-const save = () => writeFileSync(stateFile, JSON.stringify(state));
+// Write a sibling file and rename it over the checkpoint, so an interrupted write keeps the last good one.
+const save = () => { writeFileSync(stateFile + '.tmp', JSON.stringify(state)); renameSync(stateFile + '.tmp', stateFile); };
 
 // Per-token pacing: evenly spaced writes, PER_WINDOW per 10 minutes.
 const gap = WINDOW / PER_WINDOW;
@@ -163,6 +164,8 @@ async function patchStatus(w, task, status, comment) {
     if (r.status === 409) {
       const g = await call('get:issue', 'GET', `/api/issues/${task.id}`, {token: w.token});
       task.version = g.data?.version ?? task.version;
+      // A retry after a lost response finds its own change already applied.
+      if (g.data?.status === status) return true;
       continue;
     }
     state.failures++;
