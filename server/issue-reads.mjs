@@ -12,7 +12,7 @@ const issueFields = {
   version:'i.version', reporter:'u.name', assignee_id:'i.assignee_id', assignee:'a.name',
   due_date:'i.due_date', due_time:'i.due_time',
 };
-const issueJoins = `FROM issues i JOIN users u ON u.id=i.reporter_id
+export const issueJoins = `FROM issues i JOIN users u ON u.id=i.reporter_id
     AND (u.workspace=i.workspace OR (i.workspace='uat' AND u.workspace=':feedback'))
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 const columns=fields=>fields.map(([name,expr])=>expr+' AS '+name).join(',');
