@@ -1308,7 +1308,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const {results}=await sql('SELECT id,name,assignment_roles '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all();
     return json(results.map(withAssignmentRoles));
   }
-  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|promote))?)?$/);
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
   if(memberRoute){
@@ -1364,6 +1364,20 @@ Sign in with ${reporter.email} after verification.`},
     const result=await sql(`DELETE FROM users WHERE id=? AND workspace=? AND pending IN (?,?) AND ${currentCredential}
       AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,awaitingEmail,awaitingRequestEmail,...actorArgs,memberWorkspace).run();
     if(!result.meta.changes) fail(404,'Pending invitation not found.');
+    return json({ok:true});
+  }
+  if(memberAction==='approve-invitation' && method==='POST'){
+    // An administrator can activate an invitation without the mailbox owner opening the link, for
+    // example to prepare test accounts. The invitee has no password yet, so the administrator sets
+    // one here. Clearing the proof retires the emailed link.
+    const b=await readJSON(req);
+    const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(memberWorkspace));
+    const salt=passwordSalt(), hash=await passwordHash(password,salt);
+    const r=await sql(`UPDATE users SET password=?,salt=?,pending=0,verification_hash=NULL
+      WHERE id=? AND workspace=? AND role='reporter' AND pending IN (?,?) AND blocked=0 AND ${currentCredential}
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
+      hash,salt,memberId,memberWorkspace,awaitingEmail,awaitingRequestEmail,...actorArgs,memberWorkspace).run();
+    if(!r.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
   }
   if(memberAction==='promote' && method==='POST'){
