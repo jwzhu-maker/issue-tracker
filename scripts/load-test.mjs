@@ -5,7 +5,9 @@
 //
 // Example (one API token per account; each account may make 120 issue writes per 10 minutes):
 //   BASE=https://your-site.example WORKSPACE=load-test TOKENS=token1,token2 \
-//     RUN_ID=mac1 COUNT=2500 node scripts/load-test.mjs
+//     RUN_ID=mac1 COUNT=2000 node scripts/load-test.mjs
+// With several tokens, issues are assigned across the workspace's members, assignees move their
+// issues to In progress and Fixed with their own token, and reporters then close or reopen them.
 //
 // Env:
 //   BASE        site origin (required)
@@ -16,7 +18,8 @@
 //   RUN_ID      idempotency prefix; re-running with the same RUN_ID resumes without duplicates
 //   OUT         output directory for metrics and resumable state (default: ./load-test-output)
 //   PER_WINDOW  writes per token per 10 minutes (server limit is 120; default 115)
-//   UPDATE_RATIO share of created issues that also get workflow transitions (default 0.08)
+//   UPDATE_RATIO share of issues assigned to one of this run's accounts that the assignee moves to
+//               In progress and Fixed, and the reporter then closes or reopens (default 0.25)
 import {mkdirSync, appendFileSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -28,7 +31,7 @@ const TOKENS = (process.env.TOKENS || '').split(',').map(s => s.trim()).filter(B
 const RUN_ID = process.env.RUN_ID || 'lt1';
 const OUT = process.env.OUT || './load-test-output';
 const PER_WINDOW = Number(process.env.PER_WINDOW || 115);
-const UPDATE_RATIO = Number(process.env.UPDATE_RATIO || 0.08);
+const UPDATE_RATIO = Number(process.env.UPDATE_RATIO || 0.25);
 const PROBE_EVERY = Number(process.env.PROBE_EVERY || 500);
 const WINDOW = 600_000;
 mkdirSync(OUT, {recursive: true});
@@ -122,24 +125,91 @@ const save = () => writeFileSync(stateFile, JSON.stringify(state));
 
 // Per-token pacing: evenly spaced writes, PER_WINDOW per 10 minutes.
 const gap = WINDOW / PER_WINDOW;
-function makeWorker(token) { let nextAt = 0; return {token, async slot() { const w = nextAt - Date.now(); if (w > 0) await sleep(w); nextAt = Date.now() + gap; }}; }
+function makeWorker(token) {
+  let nextAt = 0;
+  return {token, user: null, queue: [], async slot() { const w = nextAt - Date.now(); if (w > 0) await sleep(w); nextAt = Date.now() + gap; }};
+}
 const workers = (TOKENS.length ? TOKENS : [null]).map(makeWorker);
 
-let adminId = null;
-async function transition(w, issue) {
-  // Open -> In progress -> Fixed -> (Closed | reopened Open) ; each step is one write.
-  const plan = weighted([[['In progress'], 35], [['In progress', 'Fixed'], 30], [['In progress', 'Fixed', 'Closed'], 25], [['Closed'], 10]]);
-  let version = issue.version || 1;
-  for (const status of plan) {
+// Issues are assigned across every eligible member. When the assignee is one of this run's
+// accounts, that account moves the issue to In progress and then Fixed with a comment, and the
+// reporter's account then closes it, or reopens it as a failed retest. Queued workflow steps live
+// in memory: a restart keeps every created issue but drops the steps still waiting.
+const FIX_COMMENTS = ['Fixed null check in handler.', 'Added index and retried query.', 'Patched layout overflow.',
+  'Invalidated stale cache key.', 'Increased upstream timeout.', 'Rolled back the faulty migration.', 'Debounced duplicate submit.'];
+const byUser = new Map();
+let assignees = [], pendingTasks = 0, lastLogged = -1;
+state.workflow ??= {assigned: {}, unassigned: 0, inProgress: 0, fixed: 0, closed: 0, reopened: 0, crossUser: 0};
+
+async function refreshAssignees(w) {
+  const r = await call('assignees', 'GET', '/api/assignees', {token: w.token});
+  if (Array.isArray(r.data)) assignees = r.data.map(({id, name}) => ({id, name}));
+}
+
+async function patchStatus(w, task, status, comment) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     await w.slot();
-    const body = {status, version};
-    if (status === 'Fixed') body.comment = pick(['Fixed null check in handler.', 'Added index and retried query.', 'Patched layout overflow.', 'Invalidated stale cache key.', 'Increased upstream timeout.']);
-    const r = await call('patch:' + status, 'PATCH', `/api/issues/${issue.id}`, {token: w.token, body});
-    if (r.status === 409) { const g = await call('get:issue', 'GET', `/api/issues/${issue.id}`, {token: w.token}); version = g.data?.version ?? version; continue; }
-    if (r.status !== 200) { state.failures++; console.log('patch failed', r.status, JSON.stringify(r.data)); return; }
-    version++;
+    const body = {status, version: task.version};
+    if (comment) body.comment = comment;
+    const r = await call('patch:' + status, 'PATCH', `/api/issues/${task.id}`, {token: w.token, body});
+    if (r.status === 200) { task.version = r.data?.version ?? task.version + 1; return true; }
+    if (r.status === 409) {
+      const g = await call('get:issue', 'GET', `/api/issues/${task.id}`, {token: w.token});
+      task.version = g.data?.version ?? task.version;
+      continue;
+    }
+    state.failures++;
+    console.log(`#${task.id} -> ${status} by ${w.user.name} failed`, r.status, JSON.stringify(r.data));
+    return false;
   }
-  issue.version = version;
+  return false;
+}
+
+function enqueue(w, task) { pendingTasks++; w.queue.push(task); }
+
+async function runTask(w, task) {
+  if (task.type === 'fix') {
+    if (!await patchStatus(w, task, 'In progress')) return;
+    state.workflow.inProgress++;
+    if (rnd() < 0.2) return; // Some work stays in progress.
+    if (!await patchStatus(w, task, 'Fixed', pick(FIX_COMMENTS))) return;
+    state.workflow.fixed++;
+    if (task.reporterId !== w.user.id) state.workflow.crossUser++;
+    const reporter = byUser.get(task.reporterId);
+    if (reporter) enqueue(reporter, {...task, type: 'verify'});
+  } else if (rnd() < 0.1) {
+    if (await patchStatus(w, task, 'Open')) state.workflow.reopened++;
+  } else if (await patchStatus(w, task, 'Closed')) state.workflow.closed++;
+}
+
+async function createOne(w, k) {
+  // Content depends only on the issue number, so a resumed run resends the same body under
+  // the same idempotency key and the server returns the original issue instead of a conflict.
+  seed = (Math.imul(k, 2654435761) ^ 20261206) & 0x7fffffff;
+  const body = makeIssue(k);
+  if (assignees.length && rnd() < 0.75) {
+    // Prefer someone other than the reporter so fixes cross accounts.
+    const others = assignees.filter(a => a.id !== w.user.id);
+    body.assignee_id = (others.length && rnd() < 0.8 ? pick(others) : pick(assignees)).id;
+  }
+  const workflow = rnd() < UPDATE_RATIO;
+  await w.slot();
+  const r = await call('create', 'POST', '/api/issues', {token: w.token, body, headers: {'Idempotency-Key': `${RUN_ID}-${k}`}});
+  if ((r.status === 201 || r.status === 200) && state.created.some(i => i.n === k)) {
+    // Already recorded: a replayed submission after a restart.
+  } else if (r.status === 201 || r.status === 200) {
+    const issue = {n: k, id: r.data.id, version: r.data.version ?? 1, reporter: w.user.id, assignee: body.assignee_id ?? null};
+    state.created.push(issue);
+    const name = assignees.find(a => a.id === issue.assignee)?.name;
+    if (name) state.workflow.assigned[name] = (state.workflow.assigned[name] || 0) + 1; else state.workflow.unassigned++;
+    const fixer = byUser.get(issue.assignee);
+    if (workflow && fixer) enqueue(fixer, {type: 'fix', id: issue.id, version: issue.version, reporterId: w.user.id});
+  } else if (r.status === 409) {
+    // Created by an earlier run whose content generator differed; the issue exists already.
+    console.log(`create #${k}: already submitted by an earlier run`);
+  } else { state.failures++; console.log(`create #${k} failed`, r.status, r.err || JSON.stringify(r.data)); }
+  state.next = Math.max(state.next, k + 1);
+  save();
 }
 
 async function probe(label) {
@@ -169,43 +239,39 @@ async function probe(label) {
 }
 
 async function main() {
-  const s = await call('session', 'GET', '/api/session', {token: workers[0].token});
-  if (s.data?.user?.workspace !== WS) throw new Error('Not signed in to workspace ' + WS + ': ' + JSON.stringify(s.data).slice(0, 300));
-  adminId = s.data.user.id;
-  console.log(`Signed in as ${s.data.user.name} (${s.data.user.role}) in ${WS}; creating ${COUNT - state.next + 1} issues with ${workers.length} worker(s), ${PER_WINDOW}/10min each.`);
+  for (const w of workers) {
+    const s = await call('session', 'GET', '/api/session', {token: w.token});
+    if (s.data?.user?.workspace !== WS) throw new Error('Not signed in to workspace ' + WS + ': ' + JSON.stringify(s.data).slice(0, 300));
+    if (byUser.has(s.data.user.id)) throw new Error(`Two tokens belong to ${s.data.user.name}; use one token per account.`);
+    w.user = s.data.user;
+    byUser.set(w.user.id, w);
+  }
+  await refreshAssignees(workers[0]);
+  console.log(`Accounts: ${workers.map(w => `${w.user.name} (${w.user.role})`).join(', ')} in ${WS}. Assignees: ${assignees.map(a => a.name).join(', ')}.`);
+  console.log(`Creating issues ${state.next}..${COUNT}, ${PER_WINDOW} writes per 10 minutes per account.`);
   if (!state.probesAt.includes(0)) { await probe('start'); state.probesAt.push(0); save(); }
 
   // Workers may finish out of order, so resend the last few numbers; idempotency keys make that safe.
   let n = Math.max(1, state.next - workers.length);
   const claim = () => (n <= COUNT ? n++ : null);
   await Promise.all(workers.map(async w => {
-    for (let k; (k = claim()) !== null;) {
-      // Content depends only on the issue number, so a resumed run resends the same body under
-      // the same idempotency key and the server returns the original issue instead of a conflict.
-      seed = (Math.imul(k, 2654435761) ^ 20261206) & 0x7fffffff;
-      const body = makeIssue(k);
-      if (rnd() < 0.3) body.assignee_id = adminId;
-      await w.slot();
-      const r = await call('create', 'POST', '/api/issues', {token: w.token, body, headers: {'Idempotency-Key': `${RUN_ID}-${k}`}});
-      if ((r.status === 201 || r.status === 200) && state.created.some(i => i.n === k)) {
-        // Already recorded: a replayed submission after a restart.
-      } else if (r.status === 201 || r.status === 200) {
-        const issue = {n: k, id: r.data.id, version: r.data.version ?? 1};
-        state.created.push(issue);
-        if (rnd() < UPDATE_RATIO) await transition(w, issue);
-      } else if (r.status === 409) {
-        // Created by an earlier run whose content generator differed; the issue exists already.
-        console.log(`create #${k}: already submitted by an earlier run`);
-      } else { state.failures++; console.log(`create #${k} failed`, r.status, r.err || JSON.stringify(r.data)); }
-      state.next = Math.max(state.next, k + 1);
-      save();
-      if (state.created.length % 50 === 0) { console.log(`[${new Date().toISOString()}] created ${state.created.length}/${COUNT} (failures ${state.failures})`); }
-      const mark = Math.floor(state.created.length / PROBE_EVERY) * PROBE_EVERY;
+    for (;;) {
+      if (w.queue.length) { await runTask(w, w.queue.shift()); pendingTasks--; save(); continue; }
+      const k = claim();
+      if (k === null) { if (pendingTasks === 0) break; await sleep(1000); continue; }
+      await createOne(w, k);
+      const created = state.created.length;
+      if (created % 250 === 0) await refreshAssignees(w);
+      if (created % 50 === 0 && created !== lastLogged) {
+        lastLogged = created;
+        console.log(`[${new Date().toISOString()}] created ${created}/${COUNT} (failures ${state.failures}) workflow ${JSON.stringify(state.workflow)}`);
+      }
+      const mark = Math.floor(created / PROBE_EVERY) * PROBE_EVERY;
       if (mark > 0 && !state.probesAt.includes(mark)) { state.probesAt.push(mark); save(); await probe(String(mark)); }
     }
   }));
   save();
   await probe('end');
-  console.log(`Done: ${state.created.length} created, ${state.failures} failures.`);
+  console.log(`Done: ${state.created.length} created, ${state.failures} failures. Workflow: ${JSON.stringify(state.workflow)}`);
 }
 main().catch(e => { save(); console.error(e); process.exit(1); });
