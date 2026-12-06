@@ -175,21 +175,31 @@ async function main() {
   console.log(`Signed in as ${s.data.user.name} (${s.data.user.role}) in ${WS}; creating ${COUNT - state.next + 1} issues with ${workers.length} worker(s), ${PER_WINDOW}/10min each.`);
   if (!state.probesAt.includes(0)) { await probe('start'); state.probesAt.push(0); save(); }
 
-  let n = state.next;
+  // Workers may finish out of order, so resend the last few numbers; idempotency keys make that safe.
+  let n = Math.max(1, state.next - workers.length);
   const claim = () => (n <= COUNT ? n++ : null);
   await Promise.all(workers.map(async w => {
     for (let k; (k = claim()) !== null;) {
+      // Content depends only on the issue number, so a resumed run resends the same body under
+      // the same idempotency key and the server returns the original issue instead of a conflict.
+      seed = (Math.imul(k, 2654435761) ^ 20261206) & 0x7fffffff;
       const body = makeIssue(k);
       if (rnd() < 0.3) body.assignee_id = adminId;
       await w.slot();
       const r = await call('create', 'POST', '/api/issues', {token: w.token, body, headers: {'Idempotency-Key': `${RUN_ID}-${k}`}});
-      if (r.status === 201 || r.status === 200) {
-        const issue = {n: k, id: r.data.id, version: 1};
+      if ((r.status === 201 || r.status === 200) && state.created.some(i => i.n === k)) {
+        // Already recorded: a replayed submission after a restart.
+      } else if (r.status === 201 || r.status === 200) {
+        const issue = {n: k, id: r.data.id, version: r.data.version ?? 1};
         state.created.push(issue);
         if (rnd() < UPDATE_RATIO) await transition(w, issue);
+      } else if (r.status === 409) {
+        // Created by an earlier run whose content generator differed; the issue exists already.
+        console.log(`create #${k}: already submitted by an earlier run`);
       } else { state.failures++; console.log(`create #${k} failed`, r.status, r.err || JSON.stringify(r.data)); }
       state.next = Math.max(state.next, k + 1);
-      if (state.created.length % 50 === 0) { save(); console.log(`[${new Date().toISOString()}] created ${state.created.length}/${COUNT} (failures ${state.failures})`); }
+      save();
+      if (state.created.length % 50 === 0) { console.log(`[${new Date().toISOString()}] created ${state.created.length}/${COUNT} (failures ${state.failures})`); }
       const mark = Math.floor(state.created.length / PROBE_EVERY) * PROBE_EVERY;
       if (mark > 0 && !state.probesAt.includes(mark)) { state.probesAt.push(mark); save(); await probe(String(mark)); }
     }
