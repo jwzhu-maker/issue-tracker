@@ -1521,13 +1521,14 @@ function issueSummary(i){
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
 // holds the total number of matches and the cursor for the next page.
 let issueSequence=[], issueSequenceSource=null;
-// A page read that was still running when the issue opened appends rows to its source list.
-// Those rows continue the sequence as long as it is still the start of that list.
+// Rows that reach the source list after the issue opened (a page read that was still running,
+// the next page, or a refresh after an edit) continue the sequence. The captured order is kept,
+// so the open issue keeps its place even when an edit took it out of the filtered results.
 function syncIssueSequence(){
   const source=issueSequenceSource;
-  if(!source||source!==workspaceLoad?.list||source.items.length<=issueSequence.length)return issueSequence;
-  const ids=source.items.map(i=>i.id);
-  if(issueSequence.every((id,k)=>ids[k]===id))issueSequence=ids;
+  if(!source||source!==workspaceLoad?.list)return issueSequence;
+  const seen=new Set(issueSequence), added=source.items.map(i=>i.id).filter(id=>!seen.has(id));
+  if(added.length)issueSequence=[...issueSequence,...added];
   return issueSequence;
 }
 function issueNavigation(id){
@@ -1569,7 +1570,7 @@ async function moveIssue(direction){
     button.disabled=true;
     await loadMoreIssues(source);
     if(!root.querySelector(`#modal[open] .issue-navigation[data-current="${current}"]`))return;
-    sequence=source.items.map(i=>i.id);index=sequence.indexOf(current);
+    sequence=syncIssueSequence();index=sequence.indexOf(current);
     if(index<0||index===sequence.length-1){button.disabled=!source.next;return;}
   }
   openIssue(sequence[index+(direction==='previous-issue'?-1:1)],sequence,true,source);
