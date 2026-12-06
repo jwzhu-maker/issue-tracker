@@ -779,8 +779,8 @@ function results(){
     const rows=list?.items??[];
     const loading=!list||list.loading;
     const notice=loading?'<p role="status" class="help" tabindex="-1" data-more-pending>Loading…</p>':list.refused?
-      '<p role="status" class="help">'+esc(t(list.refused.message))+'</p>'+(list.refused.retry?action('more-issues','Retry','text-btn'):''):list.failed?
-      '<p role="status" class="help">Could not load all issues.</p>'+action('more-issues','Retry','text-btn'):
+      '<p role="status" class="help">'+esc(t(list.refused.message))+(list.refused.retry?' '+action('more-issues','Retry','text-btn'):'')+'</p>':list.failed?
+      '<p role="status" class="help">Could not load all issues. '+action('more-issues','Retry','text-btn')+'</p>':
       list.next?action('more-issues','Show more issues','outline'):'';
     return (rows.length||(!loading&&!list.failed)?table(rows):'')+notice;
   }
@@ -884,7 +884,7 @@ function apiTokenManager(){
     `<section class="panel token-manager signed-out-token"><div><h2>Create an API access token</h2><p>Sign in with an approved workspace account to create and manage named tokens.</p></div>${action('login','Sign in','primary','arrow')}</section>`;
 }
 async function archivedTokens(){
-  modal('Your API access tokens','<p role="status">Loading…</p>');
+  modal('Your API access tokens','<div class="details"><p role="status">Loading…</p></div>');
   const isCurrent=currentDialog();
   try{
     const tokens=await api('tokens',{isCurrent});
@@ -892,7 +892,7 @@ async function archivedTokens(){
     apiTokens=tokens;
     modal('Your API access tokens',tokenList(),'',true);
   }catch(error){
-    if(isCurrent())modal('Your API access tokens',`<p class="error" role="alert">${esc(error.message)}</p>${action('archived-tokens','Retry','outline')}`,'',true);
+    if(isCurrent())modal('Your API access tokens',`<div class="details"><p class="error" role="alert">${esc(error.message)}</p>${action('archived-tokens','Retry','outline')}</div>`,'',true);
   }
 }
 function apiView(){
