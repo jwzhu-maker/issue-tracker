@@ -1,6 +1,7 @@
 import {readReviews} from './project-reviews.mjs';
 import {issueStatus, publicNumber} from './issue-reads.mjs';
 import writeExcelFile from 'write-excel-file/universal';
+import {Zip,ZipDeflate} from 'fflate';
 import {getCellAddress, getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings} from 'write-excel-file/utility';
 
 const dataHeaders = ['Project code', 'Project name', 'Snapshot (UTC)', 'Status', 'Priority', 'Issue count'];
@@ -121,64 +122,77 @@ export function statisticsRecords(sql, workspace, lastIssue, lastReview) {
 const issueRow=i=>[i.number,i.title,i.status,i.priority,i.area,i.description??''];
 const reviewRow=r=>[new Date(r.created),r.author,r.context,r.snapshot.total,r.report.health,r.report.progress,r.report.recommendations];
 
-// CSV mirrors the workbook as titled sections separated by blank rows, so each value
-// appears once: project details, a status-by-priority table, the outlook as label and
-// value pairs, then the optional issue and review lists.
-async function* csvRows(project,snapshot,counts,priorities,metrics,records) {
-  yield ['Project statistics'];
-  yield ['Project',project.name];
-  yield ['Project code',project.code];
-  yield ['Snapshot (UTC)',snapshot];
-  yield [];
+// The CSV download is a ZIP with one table per file, so each file has a single header row
+// and can be filtered or imported directly. Every value appears once across the files.
+function* countRows(counts,priorities){
   const {statuses,totals,total}=countTable(counts,priorities);
-  yield ['Issue counts'];
   yield ['Status',...priorities,'Total issues'];
   for(const {status,values,subtotal} of statuses)yield [status,...values,subtotal];
   yield ['All issues',...totals,total];
-  if(Object.keys(metrics).length){
-    yield [];
-    yield ['Project outlook'];
-    yield ['Measure','Value'];
-    for(const entry of Object.entries(metrics))yield entry;
-  }
-  if(!records)return;
-  yield [];
-  yield ['Issues'];
-  yield issueHeaders;
-  for await(const issue of records.issues)yield issueRow(issue);
-  yield [];
-  yield ['AI project reviews'];
-  yield reviewHeaders;
-  for await(const review of records.reviews)yield reviewRow(review);
+}
+function* outlookRows(project,snapshot,metrics){
+  yield ['Measure','Value'];
+  yield ['Project',project.name];
+  yield ['Project code',project.code];
+  yield ['Snapshot (UTC)',snapshot];
+  yield* Object.entries(metrics);
+}
+async function* recordRows(headers,records,convert){
+  yield headers;
+  for await(const record of records)yield convert(record);
+}
+function csvFiles(project,snapshot,counts,priorities,metrics,records){
+  const files=[['statistics.csv',countRows(counts,priorities)],['outlook.csv',outlookRows(project,snapshot,metrics)]];
+  if(records)files.push(['issues.csv',recordRows(issueHeaders,records.issues,issueRow)],
+    ['reviews.csv',recordRows(reviewHeaders,records.reviews,reviewRow)]);
+  return files;
 }
 
-function csvStream(rows){
+function zipStream(files,time){
   const encoder=new TextEncoder();
+  let controller, emitted=false, closed=false, failure=null, index=-1, entry=null;
+  const zip=new Zip((error,chunk,final)=>{
+    if(error){failure=error;return;}
+    if(chunk.length){controller.enqueue(chunk);emitted=true;}
+    if(final)closed=true;
+  });
+  // Feed up to about 32 KiB of CSV text into the current file, starting or ending files as needed.
+  async function step(){
+    if(!entry){
+      if(++index>=files.length){zip.end();return;}
+      entry=new ZipDeflate(files[index][0],{level:6,mtime:time});
+      zip.add(entry);
+      entry.push(encoder.encode('\uFEFF'));
+    }
+    let text='';
+    while(text.length<32768){
+      const {done,value}=await files[index][1].next();
+      if(done){entry.push(encoder.encode(text),true);entry=null;return;}
+      text+=value.map(csvCell).join(',')+'\r\n';
+    }
+    entry.push(encoder.encode(text));
+  }
   return new ReadableStream({
-    start(controller){controller.enqueue(encoder.encode('\uFEFF'));},
-    async pull(controller){
-      // Amortize stream overhead and keep each output chunk independent of project size.
-      let text='';
-      for(let i=0;i<64;i++){
-        const {done,value}=await rows.next();
-        if(done){
-          if(text)controller.enqueue(encoder.encode(text));
-          controller.close();return;
-        }
-        text+=value.map(csvCell).join(',')+'\r\n';
-        if(text.length>=32768)break;
-      }
-      controller.enqueue(encoder.encode(text));
+    start(c){controller=c;},
+    async pull(){
+      // Deflate buffers small inputs. Keep feeding until output appears, so a read never waits on an idle pull.
+      emitted=false;
+      while(!emitted && !closed && !failure)await step();
+      if(failure)controller.error(failure);
+      else if(closed)controller.close();
     },
-    async cancel(){await rows.return();}
+    async cancel(){
+      zip.terminate();
+      await Promise.all(files.slice(Math.max(index,0)).map(([,rows])=>rows.return?.()));
+    },
   });
 }
 
 export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records}={}) {
   let body, type;
   if(format==='csv'){
-    type='text/csv;charset=utf-8';
-    body=csvStream(csvRows(project,snapshot,counts,priorities,metrics,records));
+    type='application/zip';
+    body=zipStream(csvFiles(project,snapshot,counts,priorities,metrics,records),snapshot);
   }else{
     // The workbook library materializes XML and a ZIP. Bound both the number of cells
     // and their text before calling it. CSV uses the same source without these limits.
@@ -205,7 +219,7 @@ export async function statisticsDownload(format, project, snapshot, counts, prio
   }
   return new Response(body, {headers: {
     'Content-Type':type,
-    'Content-Disposition': `attachment; filename="${project.code}-statistics-${snapshot.toISOString().slice(0, 10)}.${format}"`,
+    'Content-Disposition': `attachment; filename="${project.code}-statistics-${snapshot.toISOString().slice(0, 10)}.${format==='csv'?'zip':format}"`,
     'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
   }});
 }

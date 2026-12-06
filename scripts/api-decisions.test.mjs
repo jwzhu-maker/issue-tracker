@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash, pbkdf2Sync} from 'node:crypto';
+import {unzipSync,strFromU8} from 'fflate';
 import {api} from '../server/api.mjs';
 import {emailSubject, emailText} from '../server/email.mjs';
+// The CSV download is a ZIP of CSV tables. Map each file name to its text without the BOM.
+const csvZip=async response=>Object.fromEntries(Object.entries(unzipSync(new Uint8Array(await response.arrayBuffer())))
+  .map(([name,bytes])=>[name,strFromU8(bytes).replace(/^\uFEFF/,'')]));
 
 const token = 'a'.repeat(64);
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -496,10 +500,12 @@ test('CSV quotes multiline project names and keeps formula-like names literal in
   ])});
   const response=await request('statistics?format=csv');
   assert.equal(response.status,200);
-  const csv=await response.text();
-  assert.ok(csv.includes(`"Project","'=QA, ""東京""\r\nTeam"\r\n"Project code","mobile"\r\n`));
-  assert.ok(csv.includes('"Status","High","Medium","Low","Total issues"\r\n"Open",5,0,0,5\r\n'));
-  assert.ok(csv.includes('"Closed",0,0,0,0\r\n"All issues",5,0,0,5\r\n'));
+  assert.equal(response.headers.get('Content-Type'),'application/zip');
+  const files=await csvZip(response);
+  assert.deepEqual(Object.keys(files),['statistics.csv','outlook.csv']);
+  assert.ok(files['outlook.csv'].includes(`"Project","'=QA, ""東京""\r\nTeam"\r\n"Project code","mobile"\r\n`));
+  assert.ok(files['statistics.csv'].startsWith('"Status","High","Medium","Low","Total issues"\r\n"Open",5,0,0,5\r\n'));
+  assert.ok(files['statistics.csv'].endsWith('"Closed",0,0,0,0\r\n"All issues",5,0,0,5\r\n'));
 });
 
 test('issue listing checks the status filter before querying and binds the logged-in workspace',async()=>{
@@ -709,7 +715,7 @@ test('statistics skip rows with a status or priority this version does not defin
   assert.deepEqual(await (await request('statistics')).json(),
     {total:1,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0},by_priority:{High:0,Medium:0,Low:1}});
   const csv=await request('statistics?format=csv');
-  assert.equal(csv.status,200);assert.ok((await csv.text()).includes('"Open",0,0,1,1\r\n'));
+  assert.equal(csv.status,200);assert.ok((await csvZip(csv))['statistics.csv'].includes('"Open",0,0,1,1\r\n'));
 });
 
 test('a comment sent with an unchanged status is refused instead of dropped',async()=>{
