@@ -6,7 +6,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
 import {threeMonthsAfter} from '../server/project-lifecycle.mjs';
-import {projectArchiveFields} from '../server/project-export.mjs';
+import {attachmentEntry,projectArchiveFields} from '../server/project-export.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 const tables={members:'users',aliases:'workspace_codes',workAreas:'workspace_work_areas',
@@ -55,7 +55,7 @@ async function legacyWorkspace(file,offset,total,publicCode){
 }
 
 async function makeWorkspace(db,project){
-  if(![1,2].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
   // The empty migrated bindings contain a placeholder UAT project and its alias.
@@ -64,7 +64,7 @@ async function makeWorkspace(db,project){
     db.prepare('INSERT INTO workspaces(code,current_code,name,created) VALUES(?,?,?,?)')
       .bind(project.workspace,project.code,project.name,project.created),
     db.prepare('UPDATE workspaces SET current_code=? WHERE code=?').bind(project.code,project.workspace),
-    project.formatVersion===2
+    project.formatVersion>=2
       ?db.prepare('DELETE FROM workspace_lifecycle WHERE workspace=?').bind(project.workspace)
       :db.prepare('UPDATE workspace_lifecycle SET delete_at=?,check_at=COALESCE(?,check_at) WHERE workspace=?')
         .bind(project.deleteAt??null,project.deleteAt??null,project.workspace),
@@ -116,7 +116,7 @@ async function finishRestore(db,project,counters,attachments,attachmentBytes,sha
     ]);
   }
   const summary={workspace:project.code,formatVersion:project.formatVersion,records:counters,attachments,attachmentBytes,
-    sha256,sourceDigestVerified:project.formatVersion===2};
+    sha256,sourceDigestVerified:project.formatVersion>=2};
   if(project.formatVersion===1){
     summary.legacyLimitations='Version 1 has no producer checksum or transactional snapshot. Historical aliases, language preferences, lifecycle activity and delivery records were not exported.';
   }
@@ -148,7 +148,7 @@ async function readArchive(file,db,bucket){
     if(pad.some(byte=>byte))throw Error('Invalid TAR padding');
     if(name==='integrity.json'){
       const integrity=JSON.parse(data);
-      if(project?.formatVersion!==2 || integrity.length!==offset || integrity.sha256!==digest.digest('hex'))
+      if(!(project?.formatVersion>=2) || integrity.length!==offset || integrity.sha256!==digest.digest('hex'))
         throw Error('Archive integrity check failed');
       const tail=offset+block+length+padLength;
       if(total!==tail+2*block || (await readAt(file,tail,2*block)).some(byte=>byte))throw Error('Invalid archive terminator');
@@ -164,21 +164,23 @@ async function readArchive(file,db,bucket){
       }
       await makeWorkspace(db,project);
     }else if(name.startsWith('attachments/')){
-      const id=name.slice('attachments/'.length);
+      // Versions 1 and 2 name attachments by ID alone. Version 3 adds the extension its file record implies.
+      const id=name.slice('attachments/'.length).split('.')[0];
       if(!attachmentId.test(id))throw Error('Invalid attachment identifier');
-      const size=await db.prepare('SELECT size FROM files WHERE id=?').bind(id).first('size');
-      if(size!==length)throw Error('Attachment manifest mismatch');
-      const expected=createHash('sha256').update(data).digest('hex');
+      const record=await db.prepare('SELECT name,type,size FROM files WHERE id=?').bind(id).first();
+      const expected=project.formatVersion>=3&&record?attachmentEntry({...record,id}):'attachments/'+id;
+      if(record?.size!==length || name!==expected)throw Error('Attachment manifest mismatch');
+      const checksum=createHash('sha256').update(data).digest('hex');
       await bucket.put(id,data);
       const saved=await bucket.get(id);
       if(!saved || saved.size!==length)throw Error('Restored R2 object is missing or truncated');
       const actual=createHash('sha256');
       for await(const chunk of saved.body)actual.update(chunk);
-      if(actual.digest('hex')!==expected)throw Error('Restored R2 object checksum mismatch');
+      if(actual.digest('hex')!==checksum)throw Error('Restored R2 object checksum mismatch');
       await db.prepare('INSERT INTO recovery_verified_files VALUES(?)').bind(id).run();
       attachments++;attachmentBytes+=length;
     }else{
-      const match=/^([A-Za-z]+)\/([1-9]\d*)\.json$/.exec(name);
+      const match=(project.formatVersion>=3?/^([A-Za-z]+)\/\1-([1-9]\d*)\.json$/:/^([A-Za-z]+)\/([1-9]\d*)\.json$/).exec(name);
       if(!match || !Object.hasOwn(tables,match[1]))throw Error('Unknown archive entry');
       const section=match[1],page=Number(match[2]);
       if(project.formatVersion===1 && !['members','settings','workAreas','reviews','issues','events','files'].includes(section))
