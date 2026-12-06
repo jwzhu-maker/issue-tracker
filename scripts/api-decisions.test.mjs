@@ -497,9 +497,9 @@ test('CSV quotes multiline project names and keeps formula-like names literal in
   const response=await request('statistics?format=csv');
   assert.equal(response.status,200);
   const csv=await response.text();
-  assert.ok(csv.includes(`"mobile","'=QA, ""東京""\r\nTeam",`));
-  assert.ok(csv.includes('"Open","High",5,'));
-  assert.ok(csv.includes('"Closed","Low",0,'));
+  assert.ok(csv.includes(`"Project","'=QA, ""東京""\r\nTeam"\r\n"Project code","mobile"\r\n`));
+  assert.ok(csv.includes('"Status","High","Medium","Low","Total issues"\r\n"Open",5,0,0,5\r\n'));
+  assert.ok(csv.includes('"Closed",0,0,0,0\r\n"All issues",5,0,0,5\r\n'));
 });
 
 test('issue listing checks the status filter before querying and binds the logged-in workspace',async()=>{
@@ -709,7 +709,7 @@ test('statistics skip rows with a status or priority this version does not defin
   assert.deepEqual(await (await request('statistics')).json(),
     {total:1,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0},by_priority:{High:0,Medium:0,Low:1}});
   const csv=await request('statistics?format=csv');
-  assert.equal(csv.status,200);assert.ok((await csv.text()).includes('"Open","Low",1,'));
+  assert.equal(csv.status,200);assert.ok((await csv.text()).includes('"Open",0,0,1,1\r\n'));
 });
 
 test('a comment sent with an unchanged status is refused instead of dropped',async()=>{

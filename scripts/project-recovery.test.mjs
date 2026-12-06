@@ -154,7 +154,27 @@ test('large statistics retain every CSV record and bound workbook generation',as
   const make=format=>statisticsDownload(format,project,date,counts,['Low'],{records:{issues:issues(),reviews:[]}});
   const csv=await make('csv');
   assert.equal(csv.status,200);
-  assert.equal((await csv.text()).split('\r\n').filter(row=>row.startsWith('"Issue",')).length,2100);
+  assert.equal((await csv.text()).split('\r\n').filter(row=>/^\d+,"Issue \d+"/.test(row)).length,2100);
   const workbook=await make('xlsx');
   assert.equal(workbook.status,413);assert.match((await workbook.json()).error,/Choose CSV/);
+});
+
+test('statistics CSV lists each value once in titled sections with issue descriptions',async()=>{
+  const project={code:'web',name:'Web'},date=new Date('2026-12-06T02:58:29.943Z');
+  const counts={Open:{High:1,Low:2},Fixed:{High:0,Low:1}};
+  const metrics={'Outstanding issues':3,'Deadline assessment':'At risk.'};
+  async function* issues(){yield {number:'001',title:'Login fails',status:'Open',priority:'High',area:'Backend',description:'Steps:\n1. Sign in'};}
+  const review={created:Date.parse('2026-12-05T00:00:00Z'),author:'Ann',context:'UAT',snapshot:{total:4},
+    report:{health:'Fair',progress:'Steady',recommendations:'Fix login'}};
+  async function* reviews(){yield review;}
+  const response=await statisticsDownload('csv',project,date,counts,['High','Low'],{metrics,records:{issues:issues(),reviews:reviews()}});
+  assert.equal(await response.text(),[
+    '"Project statistics"','"Project","Web"','"Project code","web"','"Snapshot (UTC)","2026-12-06T02:58:29.943Z"','',
+    '"Issue counts"','"Status","High","Low","Total issues"','"Open",1,2,3','"Fixed",0,1,1','"All issues",1,3,4','',
+    '"Project outlook"','"Measure","Value"','"Outstanding issues",3','"Deadline assessment","At risk."','',
+    '"Issues"','"Issue number","Title","Status","Priority","Module","Description"',
+    '"001","Login fails","Open","High","Backend","Steps:\n1. Sign in"','',
+    '"AI project reviews"','"Reviewed (UTC)","Requested by","Project context","Issues at review","Project health","Progress","Recommended actions"',
+    '"2026-12-05T00:00:00.000Z","Ann","UAT",4,"Fair","Steady","Fix login"',
+  ].join('\r\n')+'\r\n');
 });

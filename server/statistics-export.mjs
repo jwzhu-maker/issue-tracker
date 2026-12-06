@@ -30,8 +30,18 @@ function workbookFeatures(rowCount) {
   }}}];
 }
 
+// One row per status with its priority counts, plus a total row. Both formats share it.
+function countTable(counts, priorities) {
+  const statuses = Object.entries(counts).map(([status, group]) => {
+    const values = priorities.map(priority => group[priority]);
+    return {status, values, subtotal: values.reduce((sum, value) => sum + value, 0)};
+  });
+  const totals = priorities.map((_, index) => statuses.reduce((sum, row) => sum + row.values[index], 0));
+  return {statuses, totals, total: totals.reduce((sum, value) => sum + value, 0)};
+}
+
 function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, details) {
-  const total = rows.reduce((sum, row) => sum + row[5], 0);
+  const {statuses, totals, total} = countTable(counts, priorities);
   const data = [
     [{value: 'Project statistics', columnSpan: 6, height: 32, fontSize: 18, fontWeight: 'bold', textColor: '#4F377A'}],
     ['Project', {value: project.name, columnSpan: 5, wrap: true, height: 30}],
@@ -41,13 +51,10 @@ function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, det
     [],
     ['Status', ...priorities, 'Total issues', 'Share of all issues'].map(header),
   ];
-  for (const [status, group] of Object.entries(counts)) {
-    const values = priorities.map(priority => group[priority]);
-    const subtotal = values.reduce((sum, value) => sum + value, 0);
+  for (const {status, values, subtotal} of statuses) {
     data.push([status, ...[...values, subtotal].map(value => ({value, format: integer})),
       {value: total ? subtotal / total : 0, format: '0.0%'}]);
   }
-  const totals = priorities.map(priority => Object.values(counts).reduce((sum, group) => sum + group[priority], 0));
   data.push(['All issues', ...totals, total, total ? 1 : 0].map((value, index) => ({
     value, fontWeight: 'bold', backgroundColor: '#EDE7F4', format: index === 5 ? '0.0%' : undefined,
   })));
@@ -65,8 +72,9 @@ function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, det
       data: [dataHeaders.map(header), ...rows.map(([code, name, time, status, priority, count]) =>
         [code, name, {value: time, format: excelTime}, status, priority, {value: count, format: integer}])]},
     ...(details ? [
-      {sheet:'Issues', stickyRowsCount:1, columns:widths(15,58,18,14,25),
-        data:[issueHeaders.map(header), ...details.issues]},
+      {sheet:'Issues', stickyRowsCount:1, columns:widths(15,58,18,14,25,80),
+        data:[issueHeaders.map(header), ...details.issues.map(row => row.map(value =>
+          ({value, wrap: true, alignVertical: 'top'})))]},
       {sheet:'AI project reviews', stickyRowsCount:1, columns:widths(24,22,42,16,65,65,65),
         data:[reviewHeaders.map(header), ...details.reviews.map(([time,...values]) => [
           {value:time,format:excelTime},...values.map(value=>({value,wrap:true,alignVertical:'top'})),
@@ -84,14 +92,14 @@ function csvCell(value) {
   return '"' + text.replaceAll('"', '""') + '"';
 }
 
-const issueHeaders = ['Issue number','Title','Status','Priority','Module'];
+const issueHeaders = ['Issue number','Title','Status','Priority','Module','Description'];
 const reviewHeaders = ['Reviewed (UTC)','Requested by','Project context','Issues at review','Project health','Progress','Recommended actions'];
 
 export function statisticsRecords(sql, workspace, lastIssue, lastReview) {
   async function* issues() {
     let after=0;
     while(after<lastIssue){
-      const {results}=await sql(`SELECT i.id AS cursor,${publicNumber} AS number,i.title,${issueStatus} AS status,i.priority,i.area
+      const {results}=await sql(`SELECT i.id AS cursor,${publicNumber} AS number,i.title,${issueStatus} AS status,i.priority,i.area,i.description
         FROM issues i WHERE i.workspace=? AND i.id>? AND i.id<=? ORDER BY i.id LIMIT 100`,workspace,after,lastIssue).all();
       if(!results.length)return;
       yield* results;
@@ -110,25 +118,38 @@ export function statisticsRecords(sql, workspace, lastIssue, lastReview) {
   return {issues:issues(),reviews:reviews()};
 }
 
-const issueRow=i=>[i.number,i.title,i.status,i.priority,i.area];
+const issueRow=i=>[i.number,i.title,i.status,i.priority,i.area,i.description??''];
 const reviewRow=r=>[new Date(r.created),r.author,r.context,r.snapshot.total,r.report.health,r.report.progress,r.report.recommendations];
 
-async function* csvRows(project,snapshot,counts,records,metrics) {
-  const metricValues=Object.values(metrics);
-  if(!records){
-    yield [...dataHeaders,...Object.keys(metrics)];
-    for(const row of counts)yield [...row,...metricValues];
-    return;
+// CSV mirrors the workbook as titled sections separated by blank rows, so each value
+// appears once: project details, a status-by-priority table, the outlook as label and
+// value pairs, then the optional issue and review lists.
+async function* csvRows(project,snapshot,counts,priorities,metrics,records) {
+  yield ['Project statistics'];
+  yield ['Project',project.name];
+  yield ['Project code',project.code];
+  yield ['Snapshot (UTC)',snapshot];
+  yield [];
+  const {statuses,totals,total}=countTable(counts,priorities);
+  yield ['Issue counts'];
+  yield ['Status',...priorities,'Total issues'];
+  for(const {status,values,subtotal} of statuses)yield [status,...values,subtotal];
+  yield ['All issues',...totals,total];
+  if(Object.keys(metrics).length){
+    yield [];
+    yield ['Project outlook'];
+    yield ['Measure','Value'];
+    for(const entry of Object.entries(metrics))yield entry;
   }
-  const emptyMetrics=metricValues.map(()=>'');
-  const base=[project.code,project.name,snapshot];
-  yield ['Record type',...dataHeaders,'Issue number','Title','Module',...reviewHeaders,...Object.keys(metrics)];
-  for(const row of counts)yield ['Issue count',...row,...Array(10).fill(''),...metricValues];
-  for await(const issue of records.issues){
-    const [id,title,status,priority,area]=issueRow(issue);
-    yield ['Issue',...base,status,priority,'',id,title,area,...Array(7).fill(''),...emptyMetrics];
-  }
-  for await(const review of records.reviews)yield ['AI project review',...base,...Array(6).fill(''),...reviewRow(review),...emptyMetrics];
+  if(!records)return;
+  yield [];
+  yield ['Issues'];
+  yield issueHeaders;
+  for await(const issue of records.issues)yield issueRow(issue);
+  yield [];
+  yield ['AI project reviews'];
+  yield reviewHeaders;
+  for await(const review of records.reviews)yield reviewRow(review);
 }
 
 function csvStream(rows){
@@ -154,12 +175,10 @@ function csvStream(rows){
 }
 
 export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records}={}) {
-  const rows = Object.entries(counts).flatMap(([status, group]) => priorities.map(priority =>
-    [project.code, project.name, snapshot, status, priority, group[priority]]));
   let body, type;
   if(format==='csv'){
     type='text/csv;charset=utf-8';
-    body=csvStream(csvRows(project,snapshot,rows,records,metrics));
+    body=csvStream(csvRows(project,snapshot,counts,priorities,metrics,records));
   }else{
     // The workbook library materializes XML and a ZIP. Bound both the number of cells
     // and their text before calling it. CSV uses the same source without these limits.
@@ -179,6 +198,8 @@ export async function statisticsDownload(format, project, snapshot, counts, prio
         }
       }
     }
+    const rows = Object.entries(counts).flatMap(([status, group]) => priorities.map(priority =>
+      [project.code, project.name, snapshot, status, priority, group[priority]]));
     body=await excelWorkbook(project,snapshot,counts,rows,priorities,metrics,details);
     type=body.type;
   }
