@@ -863,7 +863,7 @@ function usersView(){
     <td role="cell" data-label="${esc(t('Assignment roles'))}" data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
     <td role="cell" data-label="${esc(t('Access'))}">${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td>
     <td role="cell" class="member-actions">
-    ${u.awaitingVerification?action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
+    ${u.awaitingVerification?(u.blocked?'':action('approve-invitation-'+u.id,'Approve without email','outline')+' ')+action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
@@ -1947,6 +1947,18 @@ if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reset password</button></div></form>`);
   return;
 }
+if(a.startsWith('approve-invitation-')){
+  const id=Number(a.slice('approve-invitation-'.length));
+  const u=members.find(u=>u.id===id && u.awaitingVerification && !u.blocked);
+  if(!u) throw Error('Pending invitation not found.');
+  modal('Approve without email',`<form data-form="approve-invitation" data-id="${id}">
+    <p>${tf('Activate {name} ({email}) without waiting for email verification.',{name:'<b data-no-i18n>'+esc(u.name)+'</b>',email:esc(u.email)})}</p>
+    ${inp('New password','password','password',newPasswordAttrs(rosterPolicy()))}
+    <p class="password-help">${passwordHelp(rosterPolicy())}</p>
+    <p class="help">Share this password with the reporter. The verification link in their email stops working.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Approve without email</button></div></form>`);
+  return;
+}
 if(a.startsWith('cancel-invitation-')){
   const id=Number(a.slice('cancel-invitation-'.length));
   const u=members.find(u=>u.id===id && u.awaitingVerification);
@@ -2617,6 +2629,10 @@ try{
  else if(mode==='delete-issue'){
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
    await applyIssueChange(updated);render();void refreshVisibleHealth();openIssue(id);toast('Issue deleted and closed');
+ }
+ else if(mode==='approve-invitation'){
+   await send(rosterPath('/'+form.dataset.id+'/approve-invitation'),{password:b.password});
+   forgetIssueChoices();await refreshRoster(request);toast('Invitation approved');
  }
  else if(mode==='cancel-invitation'){
    await api(rosterPath('/'+form.dataset.id+'/invitation'),{method:'DELETE'});

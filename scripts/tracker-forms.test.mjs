@@ -688,6 +688,27 @@ test('an administrator can replace an unverified invitation without approving th
   assert.equal(find('tbody tr'),null);
 });
 
+test('an administrator can approve an invitation without the invitee opening the email',async t=>{
+  const invited={id:25,name:'New reporter',role:'reporter',email:'qa@example.invalid',pending:2,awaitingVerification:true};
+  const blocked={...invited,id:26,email:'blocked@example.invalid',blocked:1};
+  let people=[invited,blocked];
+  const {action,submit,change,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/25/approve-invitation' && method==='POST'){people=[{...invited,pending:0,awaitingVerification:false},blocked];return {ok:true};}
+  });
+  await action('nav-users');
+  assert.equal(find('[data-action=approve-invitation-26]'),null);
+  await action('approve-invitation-25');
+  assert.match(find('dialog').textContent,/qa@example.invalid/);
+  change(find('dialog [name=password]'),'Chosen-by-admin1');
+  await submit();
+  const call=calls.find(call=>call.route==='users/25/approve-invitation');
+  assert.equal(call.method,'POST');assert.equal(call.workspace,'mobile');
+  assert.deepEqual(JSON.parse(call.body),{password:'Chosen-by-admin1'});
+  assert.equal(find('[data-action=approve-invitation-25]'),null);
+  assert.match(find('.toast').textContent,/Invitation approved/);
+});
+
 test('CSV export reports an expired session in the dialog without downloading',async t=>{
   const {action,find,calls,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
     if(route==='statistics')return {error:'Sign in to access the testing workspace.',httpStatus:401};
