@@ -1,16 +1,35 @@
 const encoder=new TextEncoder();
 const padding=new Uint8Array(1024);
 
-// ustar stores the project metadata in JSON pages and attachment bytes under their IDs.
-function header(path,size,time){
+// ustar stores the project metadata in JSON pages and attachments under their original filenames.
+function header(path,size,time,type='0'){
   const bytes=new Uint8Array(512);
   const write=(offset,text)=>bytes.set(encoder.encode(text),offset);
   const octal=(offset,width,value)=>write(offset,value.toString(8).padStart(width-1,'0')+'\0');
   write(0,path);octal(100,8,0o644);octal(108,8,0);octal(116,8,0);
   octal(124,12,size);octal(136,12,Math.floor(time/1000));
-  write(148,'        ');write(156,'0');write(257,'ustar\0');write(263,'00');
+  write(148,'        ');write(156,type);write(257,'ustar\0');write(263,'00');
   write(148,bytes.reduce((sum,b)=>sum+b,0).toString(8).padStart(6,'0')+'\0 ');
   return bytes;
+}
+
+// A PAX record is "<length> path=<UTF-8 name>\n", where the length counts its own digits.
+function paxPath(path){
+  const body=' path='+path+'\n', size=encoder.encode(body).length;
+  let length=size+String(size).length;
+  if(String(length).length!==String(size).length)length=size+String(length).length;
+  return encoder.encode(length+body);
+}
+
+// Names that are not short printable ASCII travel in a PAX extended header, which
+// archive tools read as UTF-8. Tools without PAX support see the ASCII fallback name.
+function* fileHeader(path,fallback,size,time){
+  if(/^[\x20-\x7e]{1,100}$/.test(path)){yield header(path,size,time);return;}
+  const record=paxPath(path);
+  yield header('PaxHeader/'+fallback.slice(fallback.indexOf('/')+1),record.length,time,'x');
+  yield record;
+  if(record.length%512)yield padding.subarray(0,512-record.length%512);
+  yield header(fallback,size,time);
 }
 
 function* jsonEntry(path,value,now){
@@ -37,6 +56,70 @@ const sources=[
   ['deadlineEmails','deadline_emails r JOIN users u ON u.id=r.user_id','user_id deadline days retry_at','u.workspace='+projectScope],
   ['lifecycle','workspace_lifecycle r','id workspace activity_at check_at warned_at delete_at','r.workspace='+projectScope],
 ];
+// Attachments keep their original filenames so they open in ordinary programs once extracted.
+// Each name is made safe for Windows, macOS and Linux and given the extension of its
+// signature-checked upload type. Older records of other types keep their own extension.
+const typeExtensions={'image/png':['png'],'image/jpeg':['jpg','jpeg'],'image/webp':['webp'],
+  'video/mp4':['mp4','m4v'],'video/webm':['webm']};
+const reservedName=/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const maxStemBytes=120; // Leaves room for an ID suffix and extension within common 255-byte name limits.
+
+function fitBytes(text,limit){
+  let out='',bytes=0;
+  for(const char of text){
+    bytes+=encoder.encode(char).length;
+    if(bytes>limit)break;
+    out+=char;
+  }
+  return out;
+}
+
+function safeName({name,type}){
+  const text=String(name??'').toWellFormed().normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g,'_').replace(/^[\s.]+|[\s.]+$/g,'');
+  const dot=text.lastIndexOf('.');
+  let stem=text,extension='';
+  if(dot>0 && /^[\p{L}\p{N}]{1,10}$/u.test(text.slice(dot+1))){stem=text.slice(0,dot);extension=text.slice(dot+1);}
+  const allowed=typeExtensions[type];
+  if(allowed && !allowed.includes(extension.toLowerCase())){
+    if(extension)stem+='.'+extension;
+    extension=allowed[0];
+  }
+  stem=fitBytes(stem,maxStemBytes).replace(/[\s.]+$/,'');
+  if(!stem)stem='attachment';
+  if(reservedName.test(stem.split('.')[0]))stem='_'+stem;
+  return {stem,extension};
+}
+
+// Map each file ID to its archive path. Names that collide, ignoring case as Windows and
+// macOS do, all take the first 8 characters of their ID, so no copy looks like the original.
+export function attachmentPaths(files){
+  const names=files.map(file=>({id:String(file.id),...safeName(file)}));
+  const join=(stem,extension)=>extension?stem+'.'+extension:stem;
+  const key=(stem,extension)=>join(stem,extension).toLowerCase();
+  const counts=new Map();
+  for(const {stem,extension} of names)counts.set(key(stem,extension),(counts.get(key(stem,extension))??0)+1);
+  const used=new Set(names.filter(n=>counts.get(key(n.stem,n.extension))===1).map(n=>key(n.stem,n.extension)));
+  const paths=new Map();
+  for(const {id,stem:original,extension} of names){
+    let stem=original;
+    if(counts.get(key(original,extension))>1){
+      stem=original+'-'+id.slice(0,8);
+      if(used.has(key(stem,extension)))stem=original+'-'+id;
+      while(used.has(key(stem,extension)))stem+='_';
+      used.add(key(stem,extension));
+    }
+    paths.set(id,'attachments/'+join(stem,extension));
+  }
+  return paths;
+}
+export const attachmentFallback=(id,path)=>{
+  const extension=/\.([a-z0-9]{1,10})$/i.exec(path)?.[1];
+  return 'attachments/'+id+(extension?'.'+extension.toLowerCase():'');
+};
+// Version 3 names record pages after their section (issues/issues-1.json), stores attachments under
+// their original filenames and records each one's archive path in its file record.
+const projectArchiveVersion=3;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 
@@ -82,8 +165,23 @@ async function* archive(env,id,metadata,now){
     if(!result.meta.changes)throw Error('Export expired during download');
     renewed=time;
   }
+  // Collisions span the whole project, so name every attachment before streaming any.
+  async function attachmentNames(){
+    const files=[];
+    for(let cursor=0;;){
+      await keepAlive();
+      const {results}=await db.prepare(`SELECT sequence,json_extract(payload,'$.id') AS id,
+        json_extract(payload,'$.name') AS name,json_extract(payload,'$.type') AS type FROM project_export_rows
+        WHERE run_id=? AND section='files' AND sequence>? ORDER BY sequence LIMIT 500`).bind(id,cursor).all();
+      if(!results.length)return attachmentPaths(files);
+      files.push(...results);
+      cursor=results.at(-1).sequence;
+    }
+  }
+  let paths;
   async function* contents(){
-    yield* jsonEntry('project.json',{...metadata,exportedAt:now,formatVersion:2},now);
+    paths=await attachmentNames();
+    yield* jsonEntry('project.json',{...metadata,exportedAt:now,formatVersion:projectArchiveVersion},now);
     for(const [section] of sources){
       let cursor=0,page=0;
       while(true){
@@ -100,14 +198,15 @@ async function* archive(env,id,metadata,now){
           ORDER BY sequence`).bind(id,section,cursor).all();
         if(!results.length)break;
         cursor=results.at(-1).sequence;
-        const rows=results.map(r=>JSON.parse(r.payload));
-        yield* jsonEntry(section+'/'+ ++page+'.json',rows,now);
+        let rows=results.map(r=>JSON.parse(r.payload));
+        if(section==='files')rows=rows.map(file=>({...file,path:paths.get(file.id)}));
+        yield* jsonEntry(section+'/'+section+'-'+ ++page+'.json',rows,now);
         if(section==='files'){
           for(const file of rows){
             await keepAlive();
             const object=await env.BUCKET.get(file.id);
             if(!object || object.size!==file.size)throw Error('Attachment unavailable during export');
-            yield header('attachments/'+encodeURIComponent(file.id),file.size,now);
+            yield* fileHeader(file.path,attachmentFallback(file.id,file.path),file.size,now);
             let size=0;
             for await(const bytes of object.body){
               await keepAlive();
