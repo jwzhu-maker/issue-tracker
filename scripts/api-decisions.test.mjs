@@ -73,6 +73,7 @@ test('anonymous sessions return public workspace metadata and password policy; b
   assert.deepEqual(await (await request('session?workspace=mobile',{authenticated:false})).json(),{
     user:null,workspace:{code:'mobile',name:'Mobile QA',videoMiB:20},reporterPasswordSetup:true,requestEmailVerification:true,
     passwordPolicy:{minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false},
+    build:{commit:null,builtAt:null},
   });
   assert.equal((await request('session?workspace=bad%20code')).status,400);
   assert.equal(calls.length,2);
