@@ -140,7 +140,11 @@ async function snapshot(db,project,id,now,credential){
       WHERE w.code=${projectScope}`).bind(id),
   ];
   for(const [section,from,fields,where] of sources){
-    const columns=fields.split(' ').map(name=>`'${name}',r.${name}`).join(',');
+    // The site owner is the built-in workspace's role 'admin' account. Its email is left blank when
+    // someone other than the site owner exports that workspace.
+    const value=name=>section==='members' && name==='email' && credential.withholdOwnerEmail
+      ? `CASE WHEN r.workspace='uat' AND r.role='admin' THEN '' ELSE r.email END` : 'r.'+name;
+    const columns=fields.split(' ').map(name=>`'${name}',${value(name)}`).join(',');
     statements.push(db.prepare(`INSERT INTO project_export_rows(run_id,section,sequence,payload,object_key)
       SELECT ?1,?2,r.rowid,json_object(${columns}),${section==='files'?'r.id':'NULL'}
       FROM ${from} WHERE ${where}`).bind(id,section));
