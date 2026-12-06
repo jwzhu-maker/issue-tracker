@@ -208,6 +208,36 @@ test('issue navigation continues into rows a running page read appends after the
   assert.equal(searches.length,2);
 });
 
+test('issue navigation asks about a draft typed while Next reads the next page',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const nextPage=deferred();
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:100},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return url.searchParams.has('after')?nextPage.promise:{items:page(100,50),next:'[1,51]',total:100};
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
+  });
+  const prompts=[];let discard=false;
+  window.confirm=message=>{prompts.push(message);return discard;};
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-51"]').click();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  find('[data-action="next-issue"]').click();await settle();
+  assert.equal(prompts.length,0);
+  find('#modal [name=comment]').value='Typed while the page loads';
+  nextPage.resolve({items:page(50,50),next:null});await settle();await settle();
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0],/Discard unsaved changes/);
+  assert.equal(nav().dataset.current,'51');
+  assert.equal(find('#modal [name=comment]').value,'Typed while the page loads');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+  discard=true;
+  find('[data-action="next-issue"]').click();await settle();await settle();
+  assert.equal(prompts.length,2);
+  assert.equal(nav().dataset.current,'50');
+});
+
 test('issue navigation keeps its place when an edit removes the open issue from the results',async t=>{
   const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
   const searches=[];
