@@ -234,11 +234,14 @@ test('statistics workbook aligns every cell to the top and dates to the left',as
   const files=unzipSync(new Uint8Array(await response.arrayBuffer()));
   const styles=[...strFromU8(files['xl/styles.xml']).match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)[1]
     .matchAll(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)].map(match=>match[0]);
-  for(const sheet of [1,2,3,4]){
+  assert.deepEqual([...strFromU8(files['xl/workbook.xml']).matchAll(/<sheet [^>]*name="([^"]+)"/g)].map(m=>m[1]),
+    ['Summary','Issues','AI project reviews']);
+  assert.match(strFromU8(files['xl/worksheets/sheet2.xml']),/<autoFilter ref="A1:F2"\/>/);
+  for(const sheet of [1,2,3]){
     const xml=strFromU8(files[`xl/worksheets/sheet${sheet}.xml`]);
     assert.doesNotMatch(xml,/<c (?![^>]*s=)[^>]*>/,'every cell carries a style');
     for(const [,index] of xml.matchAll(/<c [^>]*s="(\d+)"/g))assert.match(styles[index],/vertical="top"/);
   }
-  const reviewTime=strFromU8(files['xl/worksheets/sheet4.xml']).match(/<c r="A2" s="(\d+)"/)[1];
+  const reviewTime=strFromU8(files['xl/worksheets/sheet3.xml']).match(/<c r="A2" s="(\d+)"/)[1];
   assert.match(styles[reviewTime],/horizontal="left" vertical="top"/);
 });

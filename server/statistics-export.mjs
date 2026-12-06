@@ -4,22 +4,22 @@ import writeExcelFile from 'write-excel-file/universal';
 import {Zip,ZipDeflate} from 'fflate';
 import {getCellAddress, getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings} from 'write-excel-file/utility';
 
-const dataHeaders = ['Project code', 'Project name', 'Snapshot (UTC)', 'Status', 'Priority', 'Issue count'];
 const header = value => ({value, fontWeight: 'bold', textColor: '#FFFFFF', backgroundColor: '#4F377A', height: 24});
 const integer = '#,##0';
 const excelTime = 'yyyy-mm-dd hh:mm:ss';
 const widths = (...values) => values.map(width => ({width}));
 
 // Use the writer's extension API to keep these elements in Excel's required XML order.
-function workbookFeatures(rowCount) {
+// The Issues sheet gets filter buttons on its header row.
+function workbookFeatures(issueCount) {
   const sheetFile = 'xl/worksheets/sheet{id}.xml';
   const stylesFile = 'xl/styles.xml';
   const insertStyle = (xml, markup) => insertElementMarkupAccordingToOrderOfSiblings(
     xml, markup, getOrderOfSiblings(stylesFile, 'styleSheet'), 'styleSheet');
   return [{files: {transform: {
     [sheetFile]: {transform(xml, sheet) {
-      if (sheet.sheet !== 'Issue counts') return xml;
-      const last = getCellAddress(rowCount, dataHeaders.length - 1);
+      if (sheet.sheet !== 'Issues') return xml;
+      const last = getCellAddress(issueCount, issueHeaders.length - 1);
       return insertElementMarkupAccordingToOrderOfSiblings(xml, `<autoFilter ref="A1:${last}"/>`,
         getOrderOfSiblings(sheetFile, 'worksheet'), 'worksheet');
     }},
@@ -51,7 +51,7 @@ function topAligned(sheet) {
   }))};
 }
 
-function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, details) {
+function excelWorkbook(project, snapshot, counts, priorities, metrics, details) {
   const {statuses, totals, total} = countTable(counts, priorities);
   const data = [
     [{value: 'Project statistics', columnSpan: 6, height: 32, fontSize: 18, fontWeight: 'bold', textColor: '#4F377A'}],
@@ -79,9 +79,6 @@ function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, det
   }
   return writeExcelFile([
     {sheet: 'Summary', data, showGridLines: false, columns: widths(23, 16, 16, 16, 16, 21)},
-    {sheet: 'Issue counts', stickyRowsCount: 1, columns: widths(24, 36, 24, 18, 15, 16),
-      data: [dataHeaders.map(header), ...rows.map(([code, name, time, status, priority, count]) =>
-        [code, name, {value: time, format: excelTime}, status, priority, {value: count, format: integer}])]},
     ...(details ? [
       {sheet:'Issues', stickyRowsCount:1, columns:widths(15,58,18,14,25,80),
         data:[issueHeaders.map(header), ...details.issues.map(row => row.map(value =>
@@ -91,7 +88,7 @@ function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, det
           {value:time,format:excelTime},...values.map(value=>({value,wrap:true,alignVertical:'top'})),
         ])]},
     ] : []),
-  ].map(topAligned), {features: workbookFeatures(rows.length)}).toBlob();
+  ].map(topAligned), {features: workbookFeatures(details?.issues.length ?? 0)}).toBlob();
 }
 
 function csvCell(value) {
@@ -222,9 +219,7 @@ export async function statisticsDownload(format, project, snapshot, counts, prio
         }
       }
     }
-    const rows = Object.entries(counts).flatMap(([status, group]) => priorities.map(priority =>
-      [project.code, project.name, snapshot, status, priority, group[priority]]));
-    body=await excelWorkbook(project,snapshot,counts,rows,priorities,metrics,details);
+    body=await excelWorkbook(project,snapshot,counts,priorities,metrics,details);
     type=body.type;
   }
   return new Response(body, {headers: {
