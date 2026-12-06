@@ -41,6 +41,16 @@ function countTable(counts, priorities) {
   return {statuses, totals, total: totals.reduce((sum, value) => sum + value, 0)};
 }
 
+// Excel aligns cells to the bottom by default, which separates a label from the first line of a
+// wrapped value beside it. Align every cell to the top, and dates to the left like the text around them.
+function topAligned(sheet) {
+  return {...sheet, data: sheet.data.map(row => row.map(cell => {
+    if (cell === null || cell === undefined) return cell;
+    const style = typeof cell === 'object' && !(cell instanceof Date) ? cell : {value: cell};
+    return {alignVertical: 'top', ...(style.value instanceof Date ? {align: 'left'} : {}), ...style};
+  }))};
+}
+
 function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, details) {
   const {statuses, totals, total} = countTable(counts, priorities);
   const data = [
@@ -81,7 +91,7 @@ function excelWorkbook(project, snapshot, counts, rows, priorities, metrics, det
           {value:time,format:excelTime},...values.map(value=>({value,wrap:true,alignVertical:'top'})),
         ])]},
     ] : []),
-  ], {features: workbookFeatures(rows.length)}).toBlob();
+  ].map(topAligned), {features: workbookFeatures(rows.length)}).toBlob();
 }
 
 function csvCell(value) {

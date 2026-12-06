@@ -224,3 +224,21 @@ test('project archive attachments keep safe original filenames and mark duplicat
     'attachments/_CON.txt','attachments/attachment.mp4']);
   assert.equal(paths[8],'attachments/'+'界'.repeat(40)+'.png');
 });
+
+test('statistics workbook aligns every cell to the top and dates to the left',async()=>{
+  async function* issues(){yield {number:'001',title:'Login fails',status:'Open',priority:'High',area:'Backend',description:'Line 1\nLine 2'};}
+  async function* reviews(){yield {created:Date.parse('2026-12-05T00:00:00Z'),author:'Ann',context:'UAT',snapshot:{total:1},
+    report:{health:'Fair',progress:'Steady',recommendations:'Fix login'}};}
+  const response=await statisticsDownload('xlsx',{code:'web',name:'Web'},new Date('2026-12-06T00:00:00Z'),{Open:{High:1}},['High'],
+    {metrics:{'Counting method':'A long explanation. '.repeat(10),'Issues raised':1},records:{issues:issues(),reviews:reviews()}});
+  const files=unzipSync(new Uint8Array(await response.arrayBuffer()));
+  const styles=[...strFromU8(files['xl/styles.xml']).match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)[1]
+    .matchAll(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)].map(match=>match[0]);
+  for(const sheet of [1,2,3,4]){
+    const xml=strFromU8(files[`xl/worksheets/sheet${sheet}.xml`]);
+    assert.doesNotMatch(xml,/<c (?![^>]*s=)[^>]*>/,'every cell carries a style');
+    for(const [,index] of xml.matchAll(/<c [^>]*s="(\d+)"/g))assert.match(styles[index],/vertical="top"/);
+  }
+  const reviewTime=strFromU8(files['xl/worksheets/sheet4.xml']).match(/<c r="A2" s="(\d+)"/)[1];
+  assert.match(styles[reviewTime],/horizontal="left" vertical="top"/);
+});
