@@ -298,10 +298,14 @@ test('scrolling near Show more issues loads the next page without a click',async
   find('[data-action="nav-issues"]').click();await settle();
   const watcher=observers.findLast(o=>o.target);
   assert.equal(watcher.target.dataset.action,'more-issues');
+  const firstRow=find('#results tbody tr');
   watcher.callback([{isIntersecting:true,target:watcher.target}]);
   await settle();
   assert.equal(searches.at(-1).get('after'),'[1,2]');
   assert.match(find('#results').textContent,/Newer[\s\S]*Older/);
+  // The next page is appended: the rows already on screen are kept rather than rebuilt.
+  assert.equal(find('#results tbody tr'),firstRow);
+  assert.equal(find('#results tbody').rows.length,2);
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 

@@ -673,7 +673,10 @@ const step=504/(range-1),slots=a.map((reported,i)=>{const day=date(start+i*86400
 return `<g class="chart-slot"><line class="chart-guide" x1="${x(i)}" x2="${x(i)}" y1="15" y2="125"/><circle class="chart-focus reported" cx="${x(i)}" cy="${y(reported)}" r="4"/><circle class="chart-focus resolved" cx="${x(i)}" cy="${y(b[i])}" r="4"/><rect class="chart-hover" x="${left}" y="10" width="${right-left}" height="120" tabindex="0" role="img" aria-label="${esc(tf('{date}: {reported} reported, {resolved} resolved',{date:day,reported,resolved:b[i]}))}" data-date="${day}" data-reported="${reported}" data-resolved="${b[i]}"/></g>`;}).join('');
 return `<div class="chart-wrap"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M28 ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/><text x="13" y="${y(max*i/4)+4}" text-anchor="end">${max*i/4}</text>`).join('')}<path d="${line(a)} L532 125H28Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/><text x="${x(i)}" y="149" text-anchor="middle">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</text>`:'').join('')}${slots}</svg><div class="graph-tooltip" role="status" hidden></div></div>`;}
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
-function table(rows){return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority||workAreaFilter||assignment?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
+// The row strings of the latest table() call, so updateResults() can tell when rows were only added.
+let lastTableRows=null;
+const issueRow=i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
+function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority||workAreaFilter||assignment?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
   for(const issue of issues){
@@ -838,9 +841,31 @@ function updateResults(){
   const element=document.getElementById('results');
   const focused=element.contains(document.activeElement)?document.activeElement:null;
   const shown=element.querySelectorAll('tbody tr').length;
-  element.innerHTML=results();translateTree(element);
+  lastTableRows=null;
+  const html=results(), rows=lastTableRows;
+  if(!appendResults(element,html,rows)){element.innerHTML=html;translateTree(element);}
+  element.renderedRows=rows;
   keepFocus(element,focused,element.querySelectorAll('tbody tr')[shown]);
   watchMoreIssues();
+}
+// Reading another page only adds rows at the end. Rebuilding the whole table each time grows
+// with the list (about 0.5 ms a row), so when the rows on screen are unchanged the new ones are
+// appended and only the controls below the table are replaced.
+function appendResults(element,html,rows){
+  const previous=element.renderedRows, scroll=element.firstElementChild, tbody=scroll?.querySelector('tbody');
+  if(!previous||!rows||!tbody||!scroll.matches('.table-scroll')||!html.startsWith('<div class="table-scroll">')||
+    rows.length<previous.length||tbody.rows.length!==previous.length||previous.some((row,k)=>row!==rows[k]))return false;
+  const end='</tbody></table></div>', tail=html.slice(html.indexOf(end)+end.length);
+  const added=rows.slice(previous.length).join('');
+  if(added){
+    const first=tbody.rows.length;
+    tbody.insertAdjacentHTML('beforeend',added);
+    for(const row of [...tbody.rows].slice(first))translateTree(row);
+  }
+  while(scroll.nextSibling)scroll.nextSibling.remove();
+  scroll.insertAdjacentHTML('afterend',tail);
+  for(let node=scroll.nextElementSibling;node;node=node.nextElementSibling)translateTree(node);
+  return true;
 }
 // A rebuilt "Show more" region must not drop keyboard focus to the page. Focus moves to
 // the first row that was added, or else stays on the same control or the loading notice.
