@@ -15,8 +15,10 @@
 //   COUNT       issues to create in total (default: 5000)
 //   TOKENS      optional comma-separated API tokens (one worker per token). When unset, one worker
 //               runs with no Authorization header (a proxy injects it).
-//   RUN_ID      idempotency prefix; re-running with the same RUN_ID resumes without duplicates
-//   OUT         output directory for metrics and resumable state (default: ./load-test-output)
+//   RUN_ID      idempotency prefix; re-running with the same RUN_ID and OUT resumes without duplicates
+//   OUT         output directory for metrics and resumable state (default: ./load-test-output).
+//               A new run needs a new RUN_ID and a new OUT: the script refuses state saved by another
+//               run or by an earlier version of the script.
 //   PER_WINDOW  writes per token per 10 minutes (server limit is 120; default 115)
 //   UPDATE_RATIO share of issues assigned to one of this run's accounts that the assignee moves to
 //               In progress and Fixed, and the reporter then closes or reopens (default 0.25)
@@ -123,7 +125,12 @@ async function call(op, method, path, {token, body, headers = {}} = {}) {
 // ---------- state (resumable) ----------
 const run = {base: BASE, workspace: WS, runId: RUN_ID};
 const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {run, created: [], probesAt: [], failures: 0};
-state.run ??= run; // State files from before runs were recorded belong to the run that resumes them.
+// Earlier versions of this script saved no run record and numbered issues differently, so
+// resuming their state would mistake new issues for replays and skip their workflow steps.
+if (!state.run) {
+  console.error(`${stateFile} was written by an earlier version of this script and cannot be resumed. Use a new OUT directory and a new RUN_ID.`);
+  process.exit(2);
+}
 if (JSON.stringify(state.run) !== JSON.stringify(run)) {
   console.error(`${stateFile} belongs to ${JSON.stringify(state.run)}. Use another OUT directory for a different site, workspace or RUN_ID.`);
   process.exit(2);
@@ -207,8 +214,13 @@ async function createOne(w, k) {
   const workflow = rnd() < UPDATE_RATIO;
   await w.slot();
   const r = await call('create', 'POST', '/api/issues', {token: w.token, body, headers: {'Idempotency-Key': `${RUN_ID}-${k}`}});
-  if ((r.status === 201 || r.status === 200) && state.created.some(i => i.n === k)) {
-    // Already recorded: a replayed submission after a restart.
+  const recorded = state.created.find(i => i.n === k);
+  if ((r.status === 201 || r.status === 200) && recorded) {
+    // A replay after a restart returns the issue already recorded. Any other issue means the
+    // saved state describes different submissions, and its workflow steps would be skipped.
+    if (r.data?.id !== recorded.id) {
+      throw new Error(`Issue #${k} was recorded as ${recorded.id} in ${stateFile}, but the server created ${r.data?.id}. The saved state does not match this run: use a new OUT directory and a new RUN_ID.`);
+    }
   } else if (r.status === 201 || r.status === 200) {
     const issue = {n: k, id: r.data.id, version: r.data.version ?? 1, reporter: w.user.id, assignee: body.assignee_id ?? null};
     state.created.push(issue);
@@ -269,9 +281,7 @@ async function main() {
   if (JSON.stringify(state.accounts) !== JSON.stringify(accounts)) {
     throw new Error(`This run was started with account IDs ${state.accounts.join(', ')}; pass their tokens in that order or use another OUT directory.`);
   }
-  // State files from before per-account progress resume a single account at their saved number.
-  state.nextBySlot ??= workers.length === 1 && state.next ? [state.next] : [];
-  delete state.next;
+  state.nextBySlot ??= [];
   workers.forEach((w, index) => { w.index = index; w.stride = workers.length; w.next = state.nextBySlot[index] ?? index + 1; });
   await refreshAssignees(workers[0]);
   console.log(`Accounts: ${workers.map(w => `${w.user.name} (${w.user.role})`).join(', ')} in ${WS}. Assignees: ${assignees.map(a => a.name).join(', ')}.`);
