@@ -297,6 +297,17 @@ button[data-analyze]:disabled {
 .due-panel { margin-bottom: 18px; }
 .due-panel .panel-head { padding-bottom: 14px; }
 .due-panel [data-due-notice] > .help, .due-panel [data-due-feedback]:not(:empty) { padding: 0 20px 14px; }
+.due-panel [data-due-notice] > .outline { margin: 0 20px 16px; }
+/* Loading and retry notices placed straight in a panel share the 20px inset of its heading and table rows. */
+#results > .help, .recent > .help, [data-workspace-activity] > .help { margin: 0; padding: 0 20px 16px; }
+#results > .table-scroll + .help, #results > .empty + .help { padding-top: 14px; }
+[data-workspace-activity] > .help { padding-block: 15px 0; }
+#results > .outline { margin: 4px 20px 16px; }
+@media (max-width: 930px) {
+  /* Panel headings narrow to a 14px inset here; keep the notices under them in line. */
+  .recent > .help, [data-workspace-activity] > .help, .due-panel [data-due-notice] > .help, .due-panel [data-due-feedback]:not(:empty) { padding-inline: 14px; }
+  .due-panel [data-due-notice] > .outline { margin-inline: 14px; }
+}
 #due-issues-title { scroll-margin-top: 1rem; }
 .due-list { list-style: none; margin: 0; padding: 0; }
 .due-row { padding: 14px 20px; border-top: 1px solid var(--line); }
