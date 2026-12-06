@@ -737,7 +737,9 @@ try {
     } else {
       const archive=unzipSync(new Uint8Array(await file.arrayBuffer()));
       assert.match(strFromU8(archive['xl/workbook.xml']),/AI project reviews/);
-      assert.ok(archive['xl/worksheets/sheet4.xml']);
+      assert.ok(archive['xl/worksheets/sheet3.xml'] && !archive['xl/worksheets/sheet4.xml']);
+      assert.doesNotMatch(strFromU8(archive['xl/workbook.xml']),/Issue counts/);
+      assert.match(strFromU8(archive['xl/worksheets/sheet2.xml']),/<autoFilter ref="A1:F\d+"\/>/);
       const strings=strFromU8(archive['xl/sharedStrings.xml']);
       assert.match(strings,/Deadline assessment/);
       assert.ok(strings.includes(outlookFixture));
