@@ -5,8 +5,11 @@ import {hiddenCharactersGlobal} from './hidden-characters.mjs';
 export const emailSubject = text => String(text).replace(hiddenCharactersGlobal, '');
 export const emailText = text => String(text).replace(hiddenCharactersGlobal, character => character === '\n' ? character : '');
 
-// Resolves to 'sent', 'rejected' when the provider refuses this recipient (HTTP 422, for example an
-// undeliverable address), or 'failed' for every other failure, including configuration errors.
+// Resolves to 'sent'; 'rejected' when the provider refuses this recipient (HTTP 422, for example an
+// undeliverable address); 'failed' when it refuses the request for another reason, such as a
+// configuration error; or 'unknown' when no answer arrived or the provider was overloaded (a timeout,
+// a network error, HTTP 429 or 5xx), so the message may still have been sent. A caller that keeps a
+// code or link for an 'unknown' outcome lets a message that does arrive still work.
 export async function deliverTrackerEmail(env, message, idempotencyKey) {
   message = {...message, subject: emailSubject(message.subject), text: emailText(message.text)};
   const headers = {Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'};
@@ -22,7 +25,7 @@ export async function deliverTrackerEmail(env, message, idempotencyKey) {
       if (response.status < 500 && response.status !== 429) return 'failed';
     } catch { /* The provider may have accepted the request before the connection failed. */ }
   }
-  return 'failed';
+  return 'unknown';
 }
 
 export async function sendTrackerEmail(env, message, idempotencyKey) {
