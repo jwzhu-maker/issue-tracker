@@ -172,6 +172,8 @@ async function patchStatus(w, task, status, comment) {
     console.log(`#${task.id} -> ${status} by ${w.user.name} failed`, r.status, JSON.stringify(r.data));
     return false;
   }
+  state.failures++;
+  console.log(`#${task.id} -> ${status} by ${w.user.name} failed: the issue kept changing during 3 attempts`);
   return false;
 }
 

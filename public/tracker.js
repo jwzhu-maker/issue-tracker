@@ -347,17 +347,18 @@ function dueSummary(issue,today,onHome) {
     <div class="due-meta"><span>${issue.due_date===today?'Due today':'Overdue'}</span>
     <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>`;
 }
-function dueRow(issue,today,onHome) {
-  return `<li class="due-row" data-due-id="${issue.id}" data-version="${issue.version}"><div>${dueSummary(issue,today,onHome)}</div>
+function dueRow(issue,today,onHome,hidden=false) {
+  return `<li class="due-row" data-due-id="${issue.id}" data-version="${issue.version}"${hidden?' hidden':''}><div>${dueSummary(issue,today,onHome)}</div>
     ${onHome?'<details data-due-editor><summary>Update status</summary></details>':''}</li>`;
 }
 function dueList(rows,today,onHome) {
-  return `<ul class="due-list" data-day="${today}">${rows.map(issue=>dueRow(issue,today,onHome)).join('')}</ul>`;
+  return `<ul class="due-list" data-day="${today}">${rows.map((issue,index)=>dueRow(issue,today,onHome,onHome&&dueHidden(index))).join('')}</ul>`;
 }
 // The overview lists a few due issues; Show more opens the rest in a scrolling area of limited height.
+// Collapsed rows are hidden rather than removed, so their open editors and chosen files survive.
 const duePreview=5;
 let dueExpanded=false;
-const shownDue=rows=>dueExpanded?rows:rows.slice(0,duePreview);
+const dueHidden=index=>!dueExpanded&&index>=duePreview;
 function dueListNotice(count) {
   if(workspaceLoad&&workspaceLoad.issues!=='ready')return loadNotice('issues');
   const due=workspaceLoad?.overview?.due;
@@ -372,11 +373,11 @@ function dueListNotice(count) {
 function dueSection() {
   const today=localDateValue(Date.now()), rows=dueIssues(today);
   return `<div class="panel-head"><h2 tabindex="-1" id="due-issues-title">Due issues</h2></div>
-    <div data-due-feedback role="status"></div><div class="due-scroll${dueExpanded?' expanded':''}">${dueList(shownDue(rows),today,true)}</div>
+    <div data-due-feedback role="status"></div><div class="due-scroll${dueExpanded?' expanded':''}">${dueList(rows,today,true)}</div>
     <div data-due-notice>${dueListNotice(rows.length)}</div>`;
 }
 function refreshDueSection(section) {
-  const list=section.querySelector('.due-list'), today=localDateValue(Date.now()), all=dueIssues(today), rows=shownDue(all);
+  const list=section.querySelector('.due-list'), today=localDateValue(Date.now()), rows=dueIssues(today);
   section.querySelector('.due-scroll')?.classList.toggle('expanded',dueExpanded);
   const notice=section.querySelector('[data-due-notice]');
   const focused=notice.contains(document.activeElement)?document.activeElement:null, before=new Set(list.children);
@@ -387,8 +388,8 @@ function refreshDueSection(section) {
   for(const [index,issue] of rows.entries()){
     const row=existing.get(issue.id), next=list.children[index];
     if(!row){
-      if(next)next.insertAdjacentHTML('beforebegin',dueRow(issue,today,true));
-      else list.insertAdjacentHTML('beforeend',dueRow(issue,today,true));
+      if(next)next.insertAdjacentHTML('beforebegin',dueRow(issue,today,true,dueHidden(index)));
+      else list.insertAdjacentHTML('beforeend',dueRow(issue,today,true,dueHidden(index)));
       translateTree(list.children[index]);
       continue;
     }
@@ -398,11 +399,12 @@ function refreshDueSection(section) {
       translateTree(row.firstElementChild);
     }
     if(row!==next)list.insertBefore(row,next??null);
+    row.hidden=dueHidden(index);
   }
   list.dataset.day=today;
-  notice.innerHTML=dueListNotice(all.length);
+  notice.innerHTML=dueListNotice(rows.length);
   translateTree(notice);
-  keepFocus(notice,focused,[...list.children].find(row=>!before.has(row)));
+  keepFocus(notice,focused,[...list.children].find(row=>!before.has(row)&&!row.hidden));
 }
 root.addEventListener('toggle',event=>{
   const editor=event.target;
@@ -791,6 +793,8 @@ async function refreshIssueSearch(load){
     fresh.next=shown.next;
   }
   load.list=fresh;
+  // An issue opened from this list keeps reading further pages from its replacement.
+  if(issueSequenceSource===shown)issueSequenceSource=fresh;
   if(root.querySelector('#results'))updateResults();
 }
 function results(){
