@@ -4,7 +4,7 @@ import {cancelPendingUploads,legacyAttachmentInventory,reclaimPendingUploads,upl
 import {deadlineNotice} from './project-deadlines.mjs';
 import {recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
 import {projectExport} from './project-export.mjs';
-import {sendTrackerEmail} from './email.mjs';
+import {deliverTrackerEmail, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
@@ -93,6 +93,13 @@ const settingColumns = {
   requireNumber:['password_require_number',0], requireSymbol:['password_require_symbol',0],
 };
 const sqlSettingValue=value=>typeof value==='boolean'?Number(value):value;
+// A numeric Worker setting: unset or blank uses the fallback, 0 is a real limit (the feature is off),
+// and anything that is not a whole number of at least 0 also uses the fallback.
+export function configuredLimit(value,fallback){
+  if(value===undefined||value===null||String(value).trim()==='')return fallback;
+  const number=Number(value);
+  return Number.isSafeInteger(number)&&number>=0?number:fallback;
+}
 const MAX_API_TOKENS = 20, MAX_API_TOKEN_DAYS = 365, maxWorkspaceCodes = 10;
 // Limits on outgoing mail count a mailbox once, whatever its letter case or +tag.
 const mailbox = email => String(email).toLowerCase().replace(/\+[^@]*@/,'@');
@@ -365,9 +372,12 @@ async function handle(req,env,ctx) {
   }
   // OpenAI requests spend the site's key. Besides each person's allowance, every project and the
   // whole site have daily budgets, so creating more accounts cannot multiply the spend.
+  // AI_DAILY_REQUESTS=0 turns AI features off; unset or blank keeps the default of 2000.
+  const aiSiteLimit=configuredLimit(env.AI_DAILY_REQUESTS,2000);
   async function aiBudget(project) {
+    if(!aiSiteLimit)fail(503,'AI features are turned off for this site.');
     await limit('ai-project:'+project,200,DAY,1,'This project has used today’s AI allowance. Try again tomorrow.');
-    await limit('ai-site',Number(env.AI_DAILY_REQUESTS)||2000,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
+    await limit('ai-site',aiSiteLimit,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
   }
   const ip = await clientAddress(req, env);
   if (p==='/api/sample/statistics' && method==='GET') {
@@ -565,14 +575,16 @@ async function handle(req,env,ctx) {
     const link=new URL('/projects/'+code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
     link.hash='verify-request=v1.'+requester.id+'.'+proof;
     const deliver=async()=>{
-      const delivered=await sendTrackerEmail(env,{to:[requester.email],subject:'Confirm your reporter access request',
+      const outcome=await deliverTrackerEmail(env,{to:[requester.email],subject:'Confirm your reporter access request',
         text:`Someone asked for reporter access to the “${code}” project with this email address. Open this single-use link within 24 hours to confirm it and choose your password:
 ${link.href}
 
 The project administrator reviews the request after you confirm. If you did not ask for access, ignore this email and the request expires.`},
         'reporter-request/'+proofHash);
-      // An undelivered request releases its name and email at once, so the person can ask again.
-      if(!delivered) await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',requester.id,awaitingRequestEmail,proofHash).run();
+      // A refused message releases the name and email at once, so the person can ask again. One that
+      // may have been sent keeps its request, which expires with its link if the email never arrives.
+      if(outcome==='rejected'||outcome==='failed')
+        await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',requester.id,awaitingRequestEmail,proofHash).run();
     };
     // Mail after answering: a response that waited for delivery would take longer than the answer for
     // an existing name or email, and reveal who is registered.
@@ -672,16 +684,20 @@ The project administrator reviews the request after you confirm. If you did not 
     const busy='Workspace sign-up is busy. Try again tomorrow.';
     await limit('workspace-signup-email-day:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
     await limit('workspace-signup-day:'+ip,30,DAY,1,busy);
-    await limit('workspace-signup-site',Number(env.WORKSPACE_SIGNUP_DAILY_LIMIT)||500,DAY,1,busy);
+    await limit('workspace-signup-site',configuredLimit(env.WORKSPACE_SIGNUP_DAILY_LIMIT,500),DAY,1,busy);
     const proof=random().slice(0,16).toUpperCase(), tokenHash=await digest(proof);
     await db.batch([
       sql('DELETE FROM workspace_verifications WHERE expires<=?',now),
       sql('DELETE FROM attempts WHERE expires<=?',now),
       sql('INSERT INTO workspace_verifications(token_hash,workspace,name,email,expires,project_type) VALUES(?,?,?,?,?,?)',tokenHash,code,name,email,now+15*60000,projectType)
     ]);
-    const delivered=await sendTrackerEmail(env,{to:[email],subject:'Verify your issue tracker workspace',
-      text:`Your verification code for the “${code}” workspace is ${proof}. It expires in 15 minutes. Enter it in the tracker to choose your administrator name and password. If you did not request this workspace, you can ignore this email.`});
-    if (!delivered) {
+    // The idempotency key lets a retry after a timeout reach the provider without a second email.
+    const outcome=await deliverTrackerEmail(env,{to:[email],subject:'Verify your issue tracker workspace',
+      text:`Your verification code for the “${code}” workspace is ${proof}. It expires in 15 minutes. Enter it in the tracker to choose your administrator name and password. If you did not request this workspace, you can ignore this email.`},
+      'workspace-signup/'+tokenHash);
+    // A message that may have been sent keeps its code, so it works if it arrives.
+    if (outcome==='unknown') fail(503,'The verification email may not have been sent. If it arrives within 15 minutes, its code works. Otherwise, request a new code.');
+    if (outcome!=='sent') {
       await sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash).run();
       fail(503,'Verification email is unavailable. Please try again later.');
     }
@@ -867,8 +883,10 @@ The project administrator reviews the request after you confirm. If you did not 
     if(section==='attachments'&&!isSiteOwner(user)) fail(403,'Site owner access required.');
     if(!workspace) fail(404,'Workspace not found.');
     if(workspace.delete_at && workspace.delete_at<=now)fail(410,'This project has reached its deletion date.');
+    // A delegated administrator of the built-in workspace exports its members, but not the email of
+    // the site owner, whose account they cannot manage.
     if(section==='export' && !fileId && method==='GET')return projectExport(env,workspace,now,
-      {table:credentialTable,key,userId:user.id,browserOnly:!authorization});
+      {table:credentialTable,key,userId:user.id,browserOnly:!authorization,withholdOwnerEmail:!isSiteOwner(user)});
     if(section==='lifecycle' && !fileId && method==='PATCH'){
       if(project===defaultWorkspace)fail(403,'The site-owner workspace is protected.');
       const {status}=await readJSON(req);
@@ -1261,8 +1279,12 @@ The project administrator reviews the request after you confirm. If you did not 
       const metrics=projectOutlook(project,now,counts,history.results[0].n,modules.results);
       let analysis=method==='POST' ? 'No issues to analyze.' : 'Not requested.';
       if (method==='POST' && metrics['Issues raised']) {
-        if(env.OPENAI_API_KEY) {await limit('statistics-ai:'+user.id,20,600000);await aiBudget(scope);}
-        analysis=await aiProjectComments(env.OPENAI_API_KEY,metrics,counts);
+        // With AI turned off the export still completes, without the AI paragraph.
+        if(env.OPENAI_API_KEY && !aiSiteLimit) analysis='Unavailable. AI analysis is turned off for this site.';
+        else {
+          if(env.OPENAI_API_KEY) {await limit('statistics-ai:'+user.id,20,600000);await aiBudget(scope);}
+          analysis=await aiProjectComments(env.OPENAI_API_KEY,metrics,counts);
+        }
       }
       metrics['AI analysis']=analysis;
       let details;
@@ -1322,13 +1344,16 @@ The project administrator reviews the request after you confirm. If you did not 
       const reporter=await createUser(b,'reporter',memberWorkspace,awaitingEmail,proofHash,true);
       // The previous Worker rejects this versioned token without changing the account.
       link.hash='verify-reporter=v2.'+reporter.id+'.'+proof;
-      const delivered=await sendTrackerEmail(env,{to:[reporter.email],subject:'Verify your reporter email',
+      const outcome=await deliverTrackerEmail(env,{to:[reporter.email],subject:'Verify your reporter email',
         text:`Your administrator invited you to the “${memberCode}” project. Open this single-use link within 24 hours to choose your password and verify your email:
 ${link.href}
 
 Sign in with ${reporter.email} after verification.`},
         'reporter-invite/'+proofHash);
-      if(!delivered) {
+      // An invitation that may have been sent is kept, so its link works if the email arrives. The
+      // administrator is told, and can cancel it and invite again if it does not.
+      if(outcome==='unknown')return json({...publicUser(reporter,memberCode),deliveryUncertain:true},201);
+      if(outcome!=='sent') {
         await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',reporter.id,awaitingEmail,proofHash).run();
         fail(503,'Verification email is unavailable. Please try again later.');
       }
@@ -1511,6 +1536,7 @@ Sign in with ${reporter.email} after verification.`},
     const draft=await readJSON(req,80000);
     const title=field(draft.title,'title',160), description=field(draft.description,'description',12000);
     if(!env.OPENAI_API_KEY) fail(503,'AI analysis is unavailable. Please try again later.');
+    if(!aiSiteLimit) fail(503,'AI features are turned off for this site.');
     await limit('issue-analyze:'+user.id,20,600000);
     await aiBudget(scope);
     const {workAreas}=await workAreaSettings(scope);

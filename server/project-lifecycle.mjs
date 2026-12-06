@@ -70,7 +70,7 @@ async function processProject(env,row,now){
       const outcome=await deliverTrackerEmail(env,{to:[admin.email],subject:'Your project will be archived in two weeks',
         text:`No member has used “${row.name}” (${row.code}) recently. This project will be archived in two weeks unless a member signs in or uses the project through the API. After archiving, only project administrators can sign in. Reactivate the project within three months to retain its issues and files.`},
         'archive-notice/'+row.id+'/'+row.activity_at+'/'+admin.id);
-      if(outcome==='failed')throw Error('Project archive notice delivery failed');
+      if(outcome==='failed'||outcome==='unknown')throw Error('Project archive notice delivery failed');
       if(outcome==='sent')delivered++;
       else console.error('Project archive notice was refused for administrator',row.id,admin.id);
     }
@@ -91,10 +91,15 @@ export async function maintainProjects(env,now=Date.now()){
   catch(error){ console.error('Attachment cleanup will retry',error.message); }
   try { await reconcileLateUploads(env,now); }
   catch(error){ console.error('Attachment inventory will retry',error.message); }
-  const {results}=await env.DB.prepare(`SELECT l.*,w.name,coalesce(w.current_code,w.code) AS code
+  // A deletion can take many ticks (large file sets, or files an export still holds) and keeps its
+  // project due until it finishes. Notices and archiving are taken first, up to 12 a tick, and the
+  // rest of the 16 slots, at least 4, go to deletions, so neither kind can hold up the other.
+  const due=(purging,limit)=>env.DB.prepare(`SELECT l.*,w.name,coalesce(w.current_code,w.code) AS code
     FROM workspace_lifecycle l JOIN workspaces w ON w.code=l.workspace
-    WHERE l.check_at<=? ORDER BY l.check_at,l.id LIMIT 16`).bind(now).all();
-  for(const row of results){
+    WHERE l.check_at<=?1 AND (l.delete_at IS NOT NULL AND l.delete_at<=?1)=?2 ORDER BY l.check_at,l.id LIMIT ?3`).bind(now,purging,limit).all();
+  const {results:notices}=await due(0,12);
+  const {results:deletions}=await due(1,16-notices.length);
+  for(const row of [...notices,...deletions]){
     try {await processProject(env,row,now);}
     catch(error){
       console.error('Project maintenance will retry',row.id,error.message);

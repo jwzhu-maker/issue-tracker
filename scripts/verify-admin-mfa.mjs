@@ -69,12 +69,17 @@ export async function verifyAdminMfa({db,call,json,owner,password,encryptionKey}
     assert.equal((await missing.json()).secondFactorRequired,true);
   }
   assert.equal((await login(code)).status,403);
-  const freshCode=authenticatorCode(setupKey,currentStep()+1);
+  const freshStep=currentStep()+1, freshCode=authenticatorCode(setupKey,freshStep);
   // Authenticator apps group digits. Either spelling is the same single-use code.
   const grouped=separator=>freshCode.slice(0,3)+separator+freshCode.slice(3);
   const attempts=await Promise.all([login(grouped(' '),{api:true}),login(grouped('-'),{api:true})]);
   assert.deepEqual(attempts.map(r=>r.status).sort(),[200,403]);
   const postEnrollment=(await attempts.find(r=>r.ok).json()).access_token;
+  // The code from one step ahead is the newest used. The enrollment step, just before it, stays
+  // marked as used, so its code still cannot be replayed (checked above), while an unused step
+  // within the window could still be accepted once.
+  const used=await db.prepare('SELECT last_step,recent_steps FROM admin_mfa').first();
+  assert.equal(used.last_step,freshStep);assert.notEqual(used.recent_steps,0);
   await json('POST','account/mfa/remove'+query,{factor:recoveryCodes[0],currentPassword:password},postEnrollment,403);
   const recoveredCookie=await cookieFor(recoveryCodes[0]);
   assert.equal((await login(recoveryCodes[0])).status,403);
