@@ -208,6 +208,43 @@ test('issue navigation continues into rows a running page read appends after the
   assert.equal(searches.length,2);
 });
 
+test('issue navigation keeps its place when an edit removes the open issue from the results',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[];
+  let version=1;
+  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      const after=url.searchParams.get('after');
+      if(after==='[1,70]')return {items:page(69,10),next:null};
+      // After the edit, issue 71 no longer matches: the first page ends at issue 70.
+      return searches.length===1?{items:page(120,50),next:'[1,71]',total:120}:{items:[...page(120,49),...page(70,1)],next:'[1,70]',total:119};
+    }
+    if(route==='issues/71/comments'){
+      version++;
+      return {...ticket,id:71,title:'Issue 71',version,historyEntry:{actor:'Dev',kind:'comment',comment:JSON.parse(body).comment,status:'Open',version,created:1}};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,version:id===71?version:1,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-71"]').click();await settle();
+  await action('comment');find('[name=comment]').value='Checked';await submit();
+  await settle();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(nav().dataset.current,'70');
+  assert.equal(searches.length,2);
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,70]');
+  assert.equal(nav().dataset.current,'69');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+});
+
 test('issue navigation keeps reading pages after an edit refreshes the list',async t=>{
   const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
   const searches=[];
