@@ -1521,8 +1521,17 @@ function issueSummary(i){
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
 // holds the total number of matches and the cursor for the next page.
 let issueSequence=[], issueSequenceSource=null;
+// A page read that was still running when the issue opened appends rows to its source list.
+// Those rows continue the sequence as long as it is still the start of that list.
+function syncIssueSequence(){
+  const source=issueSequenceSource;
+  if(!source||source!==workspaceLoad?.list||source.items.length<=issueSequence.length)return issueSequence;
+  const ids=source.items.map(i=>i.id);
+  if(issueSequence.every((id,k)=>ids[k]===id))issueSequence=ids;
+  return issueSequence;
+}
 function issueNavigation(id){
-  const index=issueSequence.indexOf(id);
+  const index=syncIssueSequence().indexOf(id);
   if(index<0)return '';
   const source=issueSequenceSource, total=Math.max(issueSequence.length,source?.total??0);
   const last=index===issueSequence.length-1&&!source?.next;
@@ -1553,7 +1562,7 @@ async function moveIssue(direction){
   if(!button||button.disabled)return;
   if(issueDraftChanged(nav.parentElement)&&!window.confirm(t('Discard unsaved changes and open another issue?')))return;
   const current=Number(nav.dataset.current), source=issueSequenceSource;
-  let sequence=issueSequence, index=sequence.indexOf(current);
+  let sequence=syncIssueSequence(), index=sequence.indexOf(current);
   if(direction==='next-issue'&&index===sequence.length-1){
     // Read the next page of the list, then continue from the same issue.
     if(!source?.next||source!==workspaceLoad?.list)return;
