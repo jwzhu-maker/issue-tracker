@@ -3,10 +3,14 @@ import {maintainProjects,threeMonthsAfter} from '../server/project-lifecycle.mjs
 
 export function readTar(buffer){
   const files=new Map();
+  let paxName=null;
   for(let offset=0;buffer[offset];){
     const name=buffer.toString('utf8',offset,offset+100).split('\0')[0];
     const size=parseInt(buffer.toString('ascii',offset+124,offset+136),8);
-    files.set(name,buffer.subarray(offset+512,offset+512+size));
+    const data=buffer.subarray(offset+512,offset+512+size);
+    // A PAX extended header (type x) carries the UTF-8 name of the entry that follows it.
+    if(buffer[offset+156]===120)paxName=/ path=([^\n]+)\n/.exec(data.toString('utf8'))[1];
+    else{files.set(paxName??name,data);paxName=null;}
     offset+=512+Math.ceil(size/512)*512;
   }
   return files;
@@ -133,10 +137,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
       assert.equal(content,JSON.stringify(JSON.parse(content),null,2)+'\n',path);
     }
   }
-  assert.equal(files.get('attachments/'+file).toString(),bytes);
-  assert.equal(JSON.parse(files.get('issues/1.json'))[0].title,'Backup ticket');
-  assert.equal(JSON.parse(files.get('members/1.json')).length,3);
-  assert.doesNotMatch(files.get('members/1.json').toString(),/password|verification_hash|salt/);
+  assert.equal(files.get('attachments/notes.txt').toString(),bytes);
+  assert.equal(JSON.parse(files.get('issues/issues-1.json'))[0].title,'Backup ticket');
+  assert.equal(JSON.parse(files.get('members/members-1.json')).length,3);
+  assert.doesNotMatch(files.get('members/members-1.json').toString(),/password|verification_hash|salt/);
   await mode('Active',archivedAdmin);
   assert.equal((await row()).delete_at,null);
   await login(member);

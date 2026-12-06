@@ -2073,7 +2073,7 @@ if(a==='more-reviews' && nextReview){
 if(a==='export-stats' && canExport()){
   const formats=[
     ['xlsx','Download Excel','Formatted workbook with separate worksheets.'],
-    ['csv','Download CSV','Spreadsheet data in a single table.'],
+    ['csv','Download CSV','A ZIP archive with one CSV file per table.'],
   ];
   modal('Export statistics',`<div class="export-body">
     <div class="export-intro"><h3 data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</h3>
@@ -2110,7 +2110,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
     const ai=Boolean(document.getElementById('export-ai')?.checked);
     // CSV offers sign-in in the export dialog rather than replacing it on 401.
     const response=await requestApi(path,{method:ai?'POST':'GET',isCurrent:()=>!csv && current()});
-    const expected=csv?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const expected=csv?'application/zip':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     if (!current() || !response.headers.get('Content-Type')?.startsWith(expected)){
       await response.body?.cancel();
       throw Error('The report is unavailable. Please try again shortly.');
@@ -2120,7 +2120,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
     let href;
     try{
       const link=document.createElement('a');
-      link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || workspaceCode+'-statistics.'+format;
+      link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || workspaceCode+'-statistics.'+(csv?'zip':format);
       href=URL.createObjectURL(file.blob);link.href=href;
       document.body.append(link);
       try{link.click();}finally{link.remove();}

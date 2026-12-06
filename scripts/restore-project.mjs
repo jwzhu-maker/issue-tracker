@@ -6,7 +6,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
 import {threeMonthsAfter} from '../server/project-lifecycle.mjs';
-import {projectArchiveFields} from '../server/project-export.mjs';
+import {attachmentFallback,projectArchiveFields} from '../server/project-export.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 const tables={members:'users',aliases:'workspace_codes',workAreas:'workspace_work_areas',
@@ -32,11 +32,12 @@ function parseHeader(header){
   const size=header.toString('ascii',124,136).replace(/[ \0]+$/,'');
   const checksum=parseInt(header.toString('ascii',148,156),8);
   const sum=header.reduce((total,b,index)=>total+(index>=148&&index<156?32:b),0);
-  if(sum!==checksum || header.toString('ascii',257,262)!=='ustar' || header[156]!==48 || !/^[0-7]+$/.test(size))
+  // Type 0 is a regular file. Type x is a PAX extended header naming the next file.
+  if(sum!==checksum || header.toString('ascii',257,262)!=='ustar' || ![48,120].includes(header[156]) || !/^[0-7]+$/.test(size))
     throw Error('Invalid project TAR header');
   const length=parseInt(size,8);
   if(length>maxEntryBytes)throw Error('Archive entry exceeds the supported size');
-  return {name,length};
+  return {name,length,pax:header[156]===120};
 }
 
 // Version 1 stored the permanent workspace key only inside project-owned rows.
@@ -54,8 +55,15 @@ async function legacyWorkspace(file,offset,total,publicCode){
   return publicCode;
 }
 
+// Accept exactly one record, "<length> path=<name>\n", as the exporter writes it.
+function paxPath(data){
+  const text=data.toString('utf8'), match=/^([1-9]\d*) path=([^\n]+)\n$/.exec(text);
+  if(!match || Number(match[1])!==data.length || !text.isWellFormed())throw Error('Invalid PAX header');
+  return match[2];
+}
+
 async function makeWorkspace(db,project){
-  if(![1,2].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
   // The empty migrated bindings contain a placeholder UAT project and its alias.
@@ -64,7 +72,7 @@ async function makeWorkspace(db,project){
     db.prepare('INSERT INTO workspaces(code,current_code,name,created) VALUES(?,?,?,?)')
       .bind(project.workspace,project.code,project.name,project.created),
     db.prepare('UPDATE workspaces SET current_code=? WHERE code=?').bind(project.code,project.workspace),
-    project.formatVersion===2
+    project.formatVersion>=2
       ?db.prepare('DELETE FROM workspace_lifecycle WHERE workspace=?').bind(project.workspace)
       :db.prepare('UPDATE workspace_lifecycle SET delete_at=?,check_at=COALESCE(?,check_at) WHERE workspace=?')
         .bind(project.deleteAt??null,project.deleteAt??null,project.workspace),
@@ -116,7 +124,7 @@ async function finishRestore(db,project,counters,attachments,attachmentBytes,sha
     ]);
   }
   const summary={workspace:project.code,formatVersion:project.formatVersion,records:counters,attachments,attachmentBytes,
-    sha256,sourceDigestVerified:project.formatVersion===2};
+    sha256,sourceDigestVerified:project.formatVersion>=2};
   if(project.formatVersion===1){
     summary.legacyLimitations='Version 1 has no producer checksum or transactional snapshot. Historical aliases, language preferences, lifecycle activity and delivery records were not exported.';
   }
@@ -132,8 +140,9 @@ async function finishRestore(db,project,counters,attachments,attachmentBytes,sha
 }
 
 async function readArchive(file,db,bucket){
-  let offset=0,project=null,attachments=0,attachmentBytes=0;
-  const counters={},pages={},digest=createHash('sha256');
+  let offset=0,project=null,attachments=0,attachmentBytes=0,paxName=null;
+  // Version 3 file records name each attachment's path. Paths are unique ignoring case.
+  const counters={},pages={},digest=createHash('sha256'),attachmentIds=new Map(),attachmentKeys=new Set();
   const total=(await file.stat()).size;
   while(offset<total){
     const header=await readAt(file,offset,block);
@@ -141,21 +150,27 @@ async function readArchive(file,db,bucket){
       if(total!==offset+2*block || (await readAt(file,offset+block,block)).some(byte=>byte))throw Error('Invalid archive terminator');
       return finishRestore(db,project,counters,attachments,attachmentBytes,digest.digest('hex'));
     }
-    const {name,length}=parseHeader(header);
+    const {name:headerName,length,pax}=parseHeader(header);
     const data=await readAt(file,offset+block,length);
     const padLength=(block-length%block)%block;
     const pad=await readAt(file,offset+block+length,padLength);
     if(pad.some(byte=>byte))throw Error('Invalid TAR padding');
-    if(name==='integrity.json'){
+    if(headerName==='integrity.json'){
       const integrity=JSON.parse(data);
-      if(project?.formatVersion!==2 || integrity.length!==offset || integrity.sha256!==digest.digest('hex'))
+      if(!(project?.formatVersion>=2) || paxName!==null || integrity.length!==offset || integrity.sha256!==digest.digest('hex'))
         throw Error('Archive integrity check failed');
       const tail=offset+block+length+padLength;
       if(total!==tail+2*block || (await readAt(file,tail,2*block)).some(byte=>byte))throw Error('Invalid archive terminator');
       return finishRestore(db,project,counters,attachments,attachmentBytes,integrity.sha256);
     }
     digest.update(header).update(data).update(pad);
-    if(!project){
+    const name=paxName??headerName, fallback=paxName===null?null:headerName;
+    paxName=null;
+    if(pax){
+      if(!(project?.formatVersion>=3) || fallback!==null)throw Error('Unexpected PAX header');
+      paxName=paxPath(data);
+      if(!paxName.startsWith('attachments/'))throw Error('Unexpected PAX header');
+    }else if(!project){
       if(name!=='project.json')throw Error('Missing project metadata');
       project=JSON.parse(data);
       if(project.formatVersion===1){
@@ -164,29 +179,39 @@ async function readArchive(file,db,bucket){
       }
       await makeWorkspace(db,project);
     }else if(name.startsWith('attachments/')){
-      const id=name.slice('attachments/'.length);
-      if(!attachmentId.test(id))throw Error('Invalid attachment identifier');
+      // Versions 1 and 2 name attachments by ID. Version 3 uses the path in the file's record.
+      const id=project.formatVersion>=3?attachmentIds.get(name):name.slice('attachments/'.length);
+      if(!attachmentId.test(id??''))throw Error('Invalid attachment identifier');
+      attachmentIds.delete(name);
+      if(fallback!==null && fallback!==attachmentFallback(id,name))throw Error('Attachment manifest mismatch');
       const size=await db.prepare('SELECT size FROM files WHERE id=?').bind(id).first('size');
       if(size!==length)throw Error('Attachment manifest mismatch');
-      const expected=createHash('sha256').update(data).digest('hex');
+      const checksum=createHash('sha256').update(data).digest('hex');
       await bucket.put(id,data);
       const saved=await bucket.get(id);
       if(!saved || saved.size!==length)throw Error('Restored R2 object is missing or truncated');
       const actual=createHash('sha256');
       for await(const chunk of saved.body)actual.update(chunk);
-      if(actual.digest('hex')!==expected)throw Error('Restored R2 object checksum mismatch');
+      if(actual.digest('hex')!==checksum)throw Error('Restored R2 object checksum mismatch');
       await db.prepare('INSERT INTO recovery_verified_files VALUES(?)').bind(id).run();
       attachments++;attachmentBytes+=length;
     }else{
-      const match=/^([A-Za-z]+)\/([1-9]\d*)\.json$/.exec(name);
+      const match=(project.formatVersion>=3?/^([A-Za-z]+)\/\1-([1-9]\d*)\.json$/:/^([A-Za-z]+)\/([1-9]\d*)\.json$/).exec(name);
       if(!match || !Object.hasOwn(tables,match[1]))throw Error('Unknown archive entry');
       const section=match[1],page=Number(match[2]);
       if(project.formatVersion===1 && !['members','settings','workAreas','reviews','issues','events','files'].includes(section))
         throw Error('Unexpected version 1 record section');
       if(page!==(pages[section]??0)+1)throw Error('Unexpected archive page sequence');
       pages[section]=page;
-      const rows=JSON.parse(data);
+      let rows=JSON.parse(data);
       if(!Array.isArray(rows)||!rows.length||rows.length>50)throw Error('Invalid archive record page');
+      if(section==='files' && project.formatVersion>=3)rows=rows.map(({path,...row})=>{
+        const key=typeof path==='string' && path.toLowerCase();
+        if(!/^attachments\/[^/]+$/.test(path) || /^attachments\/\.\.?$/.test(path) || attachmentKeys.has(key))
+          throw Error('Invalid attachment path');
+        attachmentKeys.add(key);attachmentIds.set(path,row.id);
+        return row;
+      });
       await db.batch(rows.map(row=>recordStatement(db,section,row,project)));
       counters[section]=(counters[section]??0)+rows.length;
     }
