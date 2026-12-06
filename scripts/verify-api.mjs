@@ -1005,6 +1005,20 @@ try {
   await json('POST','reporter-verification',{...legacyInvitation,password:'new-'+password});
   await invitedReporterLogin({identity:old.email,password},'uat',401);
   await invitedReporterLogin({identity:old.email,password:'new-'+password},'uat',200);
+  // An administrator can activate an invitation directly, setting the password the invitee signs in with.
+  const direct={name:'Approved directly',email:'direct@example.invalid'};
+  const approvable=await json('POST','users',direct,admin,201);
+  const directLink=reporterInvitation(direct.email);
+  const approvePath='users/'+approvable.id+'/approve-invitation';
+  await invitedReporterLogin({identity:direct.email,password},'uat',401);
+  await json('POST',approvePath,{password},token,403);
+  await json('POST',approvePath,{password:'short'},admin,400);
+  await json('POST',approvePath,{password},admin);
+  assert.equal((await json('GET','users',undefined,admin)).find(user=>user.id===approvable.id).awaitingVerification,false);
+  // Only an outstanding invitation can be approved, never an active member.
+  await json('POST',approvePath,{password},admin,404);
+  await json('POST','reporter-verification/set-password',{...directLink,password:'other-'+password},null,400);
+  await invitedReporterLogin({identity:direct.email,password},'uat',200);
   const project='mobile-app', param='?workspace='+project;
   const otherOwner={name:'Mobile admin',email:owner.email,password};
   await json('POST','workspaces',{code:project,name:'Mobile App',admin:otherOwner},admin,201);
