@@ -1586,7 +1586,9 @@ async function moveIssue(direction){
   const nav=root.querySelector('#modal[open] .issue-navigation');
   const button=nav?.querySelector(`[data-action="${direction}"]`);
   if(!button||button.disabled)return;
-  if(issueDraftChanged(nav.parentElement)&&!window.confirm(t('Discard unsaved changes and open another issue?')))return;
+  const discard=t('Discard unsaved changes and open another issue?');
+  const confirmed=issueDraftChanged(nav.parentElement);
+  if(confirmed&&!window.confirm(discard))return;
   const current=Number(nav.dataset.current), source=issueSequenceSource;
   let sequence=syncIssueSequence(), index=sequence.indexOf(current);
   if(direction==='next-issue'&&index===sequence.length-1){
@@ -1597,6 +1599,8 @@ async function moveIssue(direction){
     if(!root.querySelector(`#modal[open] .issue-navigation[data-current="${current}"]`))return;
     sequence=syncIssueSequence();index=sequence.indexOf(current);
     if(index<0||index===sequence.length-1){button.disabled=!source.next;return;}
+    // The form stayed editable while the page loaded, so ask again about a draft started meanwhile.
+    if(!confirmed&&issueDraftChanged(root.querySelector('#modal[open]'))&&!window.confirm(discard)){button.disabled=false;return;}
   }
   openIssue(sequence[index+(direction==='previous-issue'?-1:1)],sequence,true,source);
   const dialog=root.querySelector('#modal');
