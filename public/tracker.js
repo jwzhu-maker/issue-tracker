@@ -1595,14 +1595,21 @@ function closeIssueDialog(dialog){
   if(issueDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this issue?')))return;
   dismissDialog(dialog);
 }
-// Forms whose typed text or chosen files are lost when their dialog closes.
+// Forms whose typed text, chosen options or files are lost when their dialog closes.
+const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"]';
 function formDraftChanged(container){
-  const form=container?.querySelector('form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"]');
+  const form=container?.querySelector(draftForms);
   if(!form)return false;
   return Boolean(form.querySelector('.attachment-list li'))||
     [...form.querySelectorAll('textarea,input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio])')]
-      .some(field=>!field.disabled&&field.value!==field.defaultValue);
+      .some(field=>!field.disabled&&field.value!==field.defaultValue)||
+    // Lists are filled and preselected by code after the form opens, so each one counts from the value it held when first focused.
+    [...form.querySelectorAll('select[data-initial-value]')].some(field=>!field.disabled&&field.value!==field.dataset.initialValue);
 }
+root.addEventListener('focusin',event=>{
+  const field=event.target;
+  if(field.matches('select')&&!field.hasAttribute('data-initial-value')&&field.closest(draftForms))field.dataset.initialValue=field.value;
+});
 // Escape, the close button and Cancel ask first when one of those forms holds a draft.
 function closeFormDialog(dialog){
   if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;

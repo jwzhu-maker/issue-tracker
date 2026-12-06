@@ -3468,6 +3468,30 @@ test('closing a report or feedback form asks before discarding typed text or cho
   assert.equal(prompts.length,6);assert.equal(find('#modal').open,true);
 });
 
+test('closing Edit issue asks before discarding a changed work area, priority or assignee',async t=>{
+  const {action,find,window,change}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='assignees')return [{id:9,name:'Alex'}];
+    if(route==='issues/1')return {...ticket,reporter_id:8,assignee_id:9,files:[],history:[]};
+  });
+  const prompts=[];
+  window.confirm=message=>{prompts.push(message);return false;};
+  const focus=field=>field.dispatchEvent(new window.FocusEvent('focusin',{bubbles:true}));
+  await action('triage');
+  // The form preselects the issue's area and assignee; looking at a list without changing it is not a draft.
+  assert.equal(find('[name=assignee_id]').value,'9');
+  focus(find('[name=assignee_id]'));focus(find('[name=priority]'));focus(find('[name=area]'));
+  find('#modal').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
+  assert.equal(prompts.length,0);
+  change(find('[name=priority]'),'Low');
+  await action('dismiss');
+  assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
+  assert.equal(find('#modal').open,true);assert.equal(find('[name=priority]').value,'Low');
+  // Choosing the original value again leaves nothing to lose.
+  change(find('[name=priority]'),'High');
+  await action('dismiss');
+  assert.equal(prompts.length,1);assert.equal(find('#modal').open,false);
+});
+
 test('an empty filtered issue list offers to clear the search and filters',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id,priority:'Low'}));
   const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{if(route==='issues')return rows;});
