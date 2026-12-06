@@ -112,6 +112,233 @@ test('the overview gets totals, recent issues and due pages without requesting t
   assert.deepEqual(calls.map(c=>c.route).filter(r=>['issues','issue-search','issue-due','dashboard'].includes(r)),['dashboard','issue-due']);
 });
 
+test('long due lists show five issues, expand into a scrolling area and collapse again',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due=Array.from({length:7},(_,k)=>({...ticket,id:k+1,title:'Due '+(k+1),due_date:today}));
+  const {action,find,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:7},recent:[],reported:[],due:{items:due,next:null}};
+  });
+  const ids=selector=>[...find(selector).querySelectorAll('[data-due-id]')].filter(row=>!row.hidden).map(row=>Number(row.dataset.dueId));
+  // The sign-in reminder lists the first five and points to the rest.
+  assert.deepEqual(ids('dialog'),[1,2,3,4,5]);
+  assert.match(find('dialog .due-modal-more').textContent,/2 more due issues are listed under Due issues/);
+  await action('go-to-due-issues');
+  assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5]);
+  assert.equal(find('.due-scroll').classList.contains('expanded'),false);
+  assert.equal(find('[data-action="due-show-less"]'),null);
+  await action('more-due-shown');
+  assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5,6,7]);
+  assert.equal(find('.due-scroll').classList.contains('expanded'),true);
+  assert.equal(find('[data-action="more-due-shown"]'),null);
+  // A draft on a row past the first five survives collapsing and expanding again.
+  const editor=find('[data-due-id="7"] [data-due-editor]');
+  editor.open=true;editor.dispatchEvent(new document.defaultView.Event('toggle'));
+  editor.querySelector('textarea[name="comment"]').value='Draft kept';
+  await action('due-show-less');
+  assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5]);
+  assert.equal(find('.due-scroll').classList.contains('expanded'),false);
+  assert.equal(document.activeElement,find('#due-issues-title'));
+  await action('more-due-shown');
+  assert.equal(find('[data-due-id="7"] textarea[name="comment"]').value,'Draft kept');
+});
+
+test('the due reminder says more due issues wait when the server has another page',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due=Array.from({length:3},(_,k)=>({...ticket,id:k+1,title:'Due '+(k+1),due_date:today}));
+  const {find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:3},recent:[],reported:[],due:{items:due,next:JSON.stringify([today,'',3])}};
+  });
+  assert.equal(find('dialog').querySelectorAll('[data-due-id]').length,3);
+  assert.match(find('dialog .due-modal-more').textContent,/More due issues are listed under Due issues/);
+});
+
+test('issue navigation counts every match and reads the next page past the loaded rows',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?{items:page(70,50),next:'[1,21]'}:{items:page(120,50),next:'[1,71]',total:120};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-71"]').click();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'50 / 120');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+  assert.equal(searches.length,1);
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,71]');
+  assert.equal(nav().dataset.current,'70');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'51 / 120');
+  nav().querySelector('[data-action="previous-issue"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
+  await settle();
+  assert.equal(nav().dataset.current,'71');
+});
+
+test('issue navigation continues into rows a running page read appends after the issue opens',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[], lastPage=deferred();
+  const {find}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:100},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?lastPage.promise:{items:page(100,50),next:'[1,51]',total:100};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('[data-action="more-issues"]').click();await settle();
+  find('#results [data-action="issue-51"]').click();await settle();
+  lastPage.resolve({items:page(50,50),next:null});await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(nav().dataset.current,'50');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'51 / 100');
+  assert.equal(searches.length,2);
+});
+
+test('issue navigation asks about a draft typed while Next reads the next page',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const nextPage=deferred();
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:100},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return url.searchParams.has('after')?nextPage.promise:{items:page(100,50),next:'[1,51]',total:100};
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
+  });
+  const prompts=[];let discard=false;
+  window.confirm=message=>{prompts.push(message);return discard;};
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-51"]').click();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  find('[data-action="next-issue"]').click();await settle();
+  assert.equal(prompts.length,0);
+  find('#modal [name=comment]').value='Typed while the page loads';
+  nextPage.resolve({items:page(50,50),next:null});await settle();await settle();
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0],/Discard unsaved changes/);
+  assert.equal(nav().dataset.current,'51');
+  assert.equal(find('#modal [name=comment]').value,'Typed while the page loads');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+  discard=true;
+  find('[data-action="next-issue"]').click();await settle();await settle();
+  assert.equal(prompts.length,2);
+  assert.equal(nav().dataset.current,'50');
+});
+
+test('issue navigation keeps its place when an edit removes the open issue from the results',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[];
+  let version=1;
+  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      const after=url.searchParams.get('after');
+      if(after==='[1,70]')return {items:page(69,10),next:null};
+      // After the edit, issue 71 no longer matches: the first page ends at issue 70.
+      return searches.length===1?{items:page(120,50),next:'[1,71]',total:120}:{items:[...page(120,49),...page(70,1)],next:'[1,70]',total:119};
+    }
+    if(route==='issues/71/comments'){
+      version++;
+      return {...ticket,id:71,title:'Issue 71',version,historyEntry:{actor:'Dev',kind:'comment',comment:JSON.parse(body).comment,status:'Open',version,created:1}};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,version:id===71?version:1,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-71"]').click();await settle();
+  await action('comment');find('[name=comment]').value='Checked';await submit();
+  await settle();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(nav().dataset.current,'70');
+  assert.equal(searches.length,2);
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,70]');
+  assert.equal(nav().dataset.current,'69');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+});
+
+test('issue navigation keeps reading pages after an edit refreshes the list',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[];
+  let version=1;
+  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?{items:page(70,50),next:'[1,21]'}:{items:page(120,50),next:'[1,71]',total:120};
+    }
+    if(route==='issues/71/comments'){
+      version++;
+      return {...ticket,id:71,title:'Issue 71',version,historyEntry:{actor:'Dev',kind:'comment',comment:JSON.parse(body).comment,status:'Open',version,created:1}};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,version:id===71?version:1,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-71"]').click();await settle();
+  await action('comment');find('[name=comment]').value='Checked';await submit();
+  await settle();await settle();
+  // The edit read the first page again and replaced the list the issue was opened from.
+  assert.equal(searches.length,2);
+  const nav=()=>find('#modal .issue-navigation');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'50 / 120');
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,71]');
+  assert.equal(nav().dataset.current,'70');
+});
+
+test('scrolling near Show more issues loads the next page without a click',async t=>{
+  const observers=[];
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?{items:[{...ticket,id:1,title:'Older'}],next:null}:{items:[{...ticket,id:2,title:'Newer'}],next:'[1,2]',total:2};
+    }
+  });
+  globalThis.IntersectionObserver=window.IntersectionObserver=class {
+    constructor(callback){this.callback=callback;observers.push(this);}
+    observe(target){this.target=target;}
+    disconnect(){this.target=null;}
+  };
+  t.after(()=>{delete globalThis.IntersectionObserver;});
+  find('[data-action="nav-issues"]').click();await settle();
+  const watcher=observers.findLast(o=>o.target);
+  assert.equal(watcher.target.dataset.action,'more-issues');
+  const firstRow=find('#results tbody tr');
+  watcher.callback([{isIntersecting:true,target:watcher.target}]);
+  await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,2]');
+  assert.match(find('#results').textContent,/Newer[\s\S]*Older/);
+  // The next page is appended: the rows already on screen are kept rather than rebuilt.
+  assert.equal(find('#results tbody tr'),firstRow);
+  assert.equal(find('#results tbody').rows.length,2);
+  assert.equal(find('#results [data-action="more-issues"]'),null);
+});
+
 test('issue searches page on demand and discard responses from a previous filter',async t=>{
   const previous=deferred(),requests=[];
   const {action,find,change,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
@@ -686,6 +913,27 @@ test('an administrator can replace an unverified invitation without approving th
   await submit();
   assert.ok(calls.some(call=>call.method==='DELETE' && call.workspace==='mobile'));
   assert.equal(find('tbody tr'),null);
+});
+
+test('an administrator can approve an invitation without the invitee opening the email',async t=>{
+  const invited={id:25,name:'New reporter',role:'reporter',email:'qa@example.invalid',pending:2,awaitingVerification:true};
+  const blocked={...invited,id:26,email:'blocked@example.invalid',blocked:1};
+  let people=[invited,blocked];
+  const {action,submit,change,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/25/approve-invitation' && method==='POST'){people=[{...invited,pending:0,awaitingVerification:false},blocked];return {ok:true};}
+  });
+  await action('nav-users');
+  assert.equal(find('[data-action=approve-invitation-26]'),null);
+  await action('approve-invitation-25');
+  assert.match(find('dialog').textContent,/qa@example.invalid/);
+  change(find('dialog [name=password]'),'Chosen-by-admin1');
+  await submit();
+  const call=calls.find(call=>call.route==='users/25/approve-invitation');
+  assert.equal(call.method,'POST');assert.equal(call.workspace,'mobile');
+  assert.deepEqual(JSON.parse(call.body),{password:'Chosen-by-admin1'});
+  assert.equal(find('[data-action=approve-invitation-25]'),null);
+  assert.match(find('.toast').textContent,/Invitation approved/);
 });
 
 test('CSV export reports an expired session in the dialog without downloading',async t=>{

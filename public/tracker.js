@@ -281,7 +281,7 @@ async function moreDueIssues(){
     if(!isCurrent())return;
     const seen=new Set(due.items.map(i=>i.id));
     due.items.push(...next.items.filter(i=>!seen.has(i.id)));
-    due.next=next.next;due.expanded=true;
+    due.next=next.next;due.expanded=true;dueExpanded=true;
   }catch{if(isCurrent())due.failed=true;}
   if(isCurrent()){
     due.loading=false;
@@ -347,28 +347,38 @@ function dueSummary(issue,today,onHome) {
     <div class="due-meta"><span>${issue.due_date===today?'Due today':'Overdue'}</span>
     <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>`;
 }
-function dueRow(issue,today,onHome) {
-  return `<li class="due-row" data-due-id="${issue.id}" data-version="${issue.version}"><div>${dueSummary(issue,today,onHome)}</div>
+function dueRow(issue,today,onHome,hidden=false) {
+  return `<li class="due-row" data-due-id="${issue.id}" data-version="${issue.version}"${hidden?' hidden':''}><div>${dueSummary(issue,today,onHome)}</div>
     ${onHome?'<details data-due-editor><summary>Update status</summary></details>':''}</li>`;
 }
 function dueList(rows,today,onHome) {
-  return `<ul class="due-list" data-day="${today}">${rows.map(issue=>dueRow(issue,today,onHome)).join('')}</ul>`;
+  return `<ul class="due-list" data-day="${today}">${rows.map((issue,index)=>dueRow(issue,today,onHome,onHome&&dueHidden(index))).join('')}</ul>`;
 }
+// The overview lists a few due issues; Show more opens the rest in a scrolling area of limited height.
+// Collapsed rows are hidden rather than removed, so their open editors and chosen files survive.
+const duePreview=5;
+let dueExpanded=false;
+const dueHidden=index=>!dueExpanded&&index>=duePreview;
 function dueListNotice(count) {
   if(workspaceLoad&&workspaceLoad.issues!=='ready')return loadNotice('issues');
   const due=workspaceLoad?.overview?.due;
   if(due?.loading)return '<p class="help" role="status" tabindex="-1" data-more-pending>Loading…</p>';
-  if(due?.next)return (due.failed?'<p class="help" role="status">Could not load all issues.</p>':'')+action('more-due',due.failed?'Retry':'Show more issues','outline');
+  const controls=[];
+  if(!dueExpanded&&count>duePreview)controls.push(action('more-due-shown','Show more issues','outline'));
+  else if(due?.next)controls.push((due.failed?'<p class="help" role="status">Could not load all issues.</p>':'')+action('more-due',due.failed?'Retry':'Show more issues','outline'));
+  if(dueExpanded&&count>duePreview)controls.push(action('due-show-less','Show less','outline'));
+  if(controls.length)return `<div class="due-controls">${controls.join('')}</div>`;
   return count?'':'<p class="help">No issues due today or overdue.</p>';
 }
 function dueSection() {
   const today=localDateValue(Date.now()), rows=dueIssues(today);
   return `<div class="panel-head"><h2 tabindex="-1" id="due-issues-title">Due issues</h2></div>
-    <div data-due-feedback role="status"></div>${dueList(rows,today,true)}
+    <div data-due-feedback role="status"></div><div class="due-scroll${dueExpanded?' expanded':''}">${dueList(rows,today,true)}</div>
     <div data-due-notice>${dueListNotice(rows.length)}</div>`;
 }
 function refreshDueSection(section) {
   const list=section.querySelector('.due-list'), today=localDateValue(Date.now()), rows=dueIssues(today);
+  section.querySelector('.due-scroll')?.classList.toggle('expanded',dueExpanded);
   const notice=section.querySelector('[data-due-notice]');
   const focused=notice.contains(document.activeElement)?document.activeElement:null, before=new Set(list.children);
   const existing=new Map([...list.children].map(row=>[Number(row.dataset.dueId),row]));
@@ -378,8 +388,8 @@ function refreshDueSection(section) {
   for(const [index,issue] of rows.entries()){
     const row=existing.get(issue.id), next=list.children[index];
     if(!row){
-      if(next)next.insertAdjacentHTML('beforebegin',dueRow(issue,today,true));
-      else list.insertAdjacentHTML('beforeend',dueRow(issue,today,true));
+      if(next)next.insertAdjacentHTML('beforebegin',dueRow(issue,today,true,dueHidden(index)));
+      else list.insertAdjacentHTML('beforeend',dueRow(issue,today,true,dueHidden(index)));
       translateTree(list.children[index]);
       continue;
     }
@@ -389,11 +399,12 @@ function refreshDueSection(section) {
       translateTree(row.firstElementChild);
     }
     if(row!==next)list.insertBefore(row,next??null);
+    row.hidden=dueHidden(index);
   }
   list.dataset.day=today;
   notice.innerHTML=dueListNotice(rows.length);
   translateTree(notice);
-  keepFocus(notice,focused,[...list.children].find(row=>!before.has(row)));
+  keepFocus(notice,focused,[...list.children].find(row=>!before.has(row)&&!row.hidden));
 }
 root.addEventListener('toggle',event=>{
   const editor=event.target;
@@ -407,7 +418,10 @@ root.addEventListener('toggle',event=>{
 },true);
 function showDueReminder(rows) {
   dueAlertPending=false;
-  modal('Issues due today',`${dueList(rows,localDateValue(Date.now()),false)}
+  const extra=rows.length-duePreview, more=Boolean(workspaceLoad?.paged&&workspaceLoad.overview?.due.next);
+  const rest=more?t('More due issues are listed under Due issues.'):extra>0?tf('{count} more due issues are listed under Due issues.',{count:extra}):'';
+  modal('Issues due today',`${dueList(rows.slice(0,duePreview),localDateValue(Date.now()),false)}
+    ${rest?`<p class="help due-modal-more" data-no-i18n>${esc(rest)}</p>`:''}
     <div class="due-modal-actions">${action('go-to-due-issues','Go to Due issues','primary')}</div>`,'due-modal');
 }
 function dueUpdateResult(result,id) {
@@ -597,7 +611,7 @@ const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
 root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
 ${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
-translateTree(root);document.title=t('Issue tracker');}
+translateTree(root);document.title=t('Issue tracker');watchMoreIssues();}
 function openReview(review, message) {
   reviews=[review,...reviews.filter(r=>r.id!==review.id)].sort((a,b)=>b.id-a.id);
   expandedReview=review.id;
@@ -665,7 +679,10 @@ const yLabels=[0,1,2,3,4].map(i=>`<span class="chart-y" style="top:${at(y(max*i/
 const xLabels=a.map((v,i)=>i%Math.ceil(range/7)===0?`<span class="chart-x" style="left:${at(x(i),550)}">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</span>`:'').join('');
 return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M${plotLeft} ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/>`).join('')}<path d="${line(a)} L532 125H${plotLeft}Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/>`:'').join('')}${slots}</svg><div class="chart-labels" aria-hidden="true" data-no-i18n>${yLabels}${xLabels}</div></div><div class="graph-tooltip" role="status" hidden></div></div>`;}
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
-function table(rows){return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||filter||priority||workAreaFilter||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
+// The row strings of the latest table() call, so updateResults() can tell when rows were only added.
+let lastTableRows=null;
+const issueRow=i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
+function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||filter||priority||workAreaFilter||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
   for(const issue of issues){
@@ -711,6 +728,12 @@ function startIssueSearch(delay=0){
   if(delay)list.timer=setTimeout(()=>readSearchPage(load,list),delay);
   else void readSearchPage(load,list);
 }
+// One read of the next page at a time, shared by the button, scrolling and issue navigation.
+function loadMoreIssues(list){
+  if(!workspaceLoad||workspaceLoad.list!==list)return Promise.resolve();
+  if(!list.loading)list.pending=readSearchPage(workspaceLoad,list).finally(()=>{list.pending=null;});
+  return list.pending??Promise.resolve();
+}
 async function readSearchPage(load,list){
   const isCurrent=()=>workspaceLoad===load && load.list===list && page===list.view;
   if(!isCurrent())return;
@@ -725,6 +748,7 @@ async function readSearchPage(load,list){
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
     list.next=result.next;
+    if(Number.isSafeInteger(result.total))list.total=result.total;
     rememberAreas(load,list.view,result);
   }catch(error){
     if(isCurrent()){
@@ -751,7 +775,7 @@ async function refreshIssueSearch(load){
   if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
   const refresh=load.refresh=(load.refresh??0)+1;
   const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view;
-  const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view};
+  const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total};
   try{
     for(let read=0;read<20;read++){
       const params=new URLSearchParams(shown.params);
@@ -762,6 +786,7 @@ async function refreshIssueSearch(load){
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
       fresh.next=result.next;
+      if(Number.isSafeInteger(result.total))fresh.total=result.total;
       rememberAreas(load,shown.view,result);
       if(!fresh.next || fresh.items.length>=shown.items.length)break;
     }
@@ -777,6 +802,8 @@ async function refreshIssueSearch(load){
     fresh.next=shown.next;
   }
   load.list=fresh;
+  // An issue opened from this list keeps reading further pages from its replacement.
+  if(issueSequenceSource===shown)issueSequenceSource=fresh;
   if(root.querySelector('#results'))updateResults();
 }
 function results(){
@@ -787,7 +814,7 @@ function results(){
     const notice=loading?'<p role="status" class="help" tabindex="-1" data-more-pending>Loading…</p>':list.refused?
       '<p role="status" class="help">'+esc(t(list.refused.message))+(list.refused.retry?' '+action('more-issues','Retry','text-btn'):'')+'</p>':list.failed?
       '<p role="status" class="help">Could not load all issues. '+action('more-issues','Retry','text-btn')+'</p>':
-      list.next?action('more-issues','Show more issues','outline'):'';
+      list.next?autoMoreIssues():'';
     return (rows.length||(!loading&&!list.failed)?table(rows):'')+notice;
   }
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
@@ -800,14 +827,51 @@ function results(){
   rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
     (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
   const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
-  return (incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?action('more-issues','Show more issues','outline'): '');
+  return (incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
+}
+// The button still works by click or keyboard; scrolling near it also loads the next issues.
+const autoMoreIssues=()=>action('more-issues','Show more issues','outline').replace('<button ','<button data-auto-more ');
+let moreIssuesObserver=null;
+function watchMoreIssues(){
+  moreIssuesObserver?.disconnect();
+  const button=root.querySelector('#results [data-auto-more]');
+  if(!button||typeof IntersectionObserver!=='function')return;
+  moreIssuesObserver=new IntersectionObserver(entries=>{
+    if(!entries.some(entry=>entry.isIntersecting))return;
+    moreIssuesObserver.disconnect();
+    if(button.isConnected)button.click();
+  },{rootMargin:'0px 0px 300px 0px'});
+  moreIssuesObserver.observe(button);
 }
 function updateResults(){
   const element=document.getElementById('results');
   const focused=element.contains(document.activeElement)?document.activeElement:null;
   const shown=element.querySelectorAll('tbody tr').length;
-  element.innerHTML=results();translateTree(element);
+  lastTableRows=null;
+  const html=results(), rows=lastTableRows;
+  if(!appendResults(element,html,rows)){element.innerHTML=html;translateTree(element);}
+  element.renderedRows=rows;
   keepFocus(element,focused,element.querySelectorAll('tbody tr')[shown]);
+  watchMoreIssues();
+}
+// Reading another page only adds rows at the end. Rebuilding the whole table each time grows
+// with the list (about 0.5 ms a row), so when the rows on screen are unchanged the new ones are
+// appended and only the controls below the table are replaced.
+function appendResults(element,html,rows){
+  const previous=element.renderedRows, scroll=element.firstElementChild, tbody=scroll?.querySelector('tbody');
+  if(!previous||!rows||!tbody||!scroll.matches('.table-scroll')||!html.startsWith('<div class="table-scroll">')||
+    rows.length<previous.length||tbody.rows.length!==previous.length||previous.some((row,k)=>row!==rows[k]))return false;
+  const end='</tbody></table></div>', tail=html.slice(html.indexOf(end)+end.length);
+  const added=rows.slice(previous.length).join('');
+  if(added){
+    const first=tbody.rows.length;
+    tbody.insertAdjacentHTML('beforeend',added);
+    for(const row of [...tbody.rows].slice(first))translateTree(row);
+  }
+  while(scroll.nextSibling)scroll.nextSibling.remove();
+  scroll.insertAdjacentHTML('afterend',tail);
+  for(let node=scroll.nextElementSibling;node;node=node.nextElementSibling)translateTree(node);
+  return true;
 }
 // A rebuilt "Show more" region must not drop keyboard focus to the page. Focus moves to
 // the first row that was added, or else stays on the same control or the loading notice.
@@ -869,7 +933,7 @@ function usersView(){
     <td role="cell" data-label="${esc(t('Assignment roles'))}" data-member-roles="${u.id}" data-no-i18n>${esc((u.assignment_roles||[]).map(displayAssignmentRole).join(', ')||'—')}</td>
     <td role="cell" data-label="${esc(t('Access'))}">${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td>
     <td role="cell" class="member-actions">
-    ${u.awaitingVerification?action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
+    ${u.awaitingVerification?(u.blocked?'':action('approve-invitation-'+u.id,'Approve without email','outline')+' ')+action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
@@ -1492,18 +1556,32 @@ function issueSummary(i){
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
     </div>`;
 }
-let issueSequence=[];
+// Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
+// holds the total number of matches and the cursor for the next page.
+let issueSequence=[], issueSequenceSource=null;
+// Rows that reach the source list after the issue opened (a page read that was still running,
+// the next page, or a refresh after an edit) continue the sequence. The captured order is kept,
+// so the open issue keeps its place even when an edit took it out of the filtered results.
+function syncIssueSequence(){
+  const source=issueSequenceSource;
+  if(!source||source!==workspaceLoad?.list)return issueSequence;
+  const seen=new Set(issueSequence), added=source.items.map(i=>i.id).filter(id=>!seen.has(id));
+  if(added.length)issueSequence=[...issueSequence,...added];
+  return issueSequence;
+}
 function issueNavigation(id){
-  const index=issueSequence.indexOf(id);
+  const index=syncIssueSequence().indexOf(id);
   if(index<0)return '';
+  const source=issueSequenceSource, total=Math.max(issueSequence.length,source?.total??0);
+  const last=index===issueSequence.length-1&&!source?.next;
   const control=(step,label,shortcut,keys,disabled)=>`<div class="issue-nav-control">
     <button type="button" class="outline" data-action="${step}" aria-keyshortcuts="${keys}" ${disabled?'disabled':''}>${label}</button>
     <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
   </div>`;
   return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
     ${control('previous-issue','&lt; '+esc(t('Previous')),'← / ↑','ArrowLeft ArrowUp',index===0)}
-    <span aria-live="polite">${index+1} / ${issueSequence.length}</span>
-    ${control('next-issue',esc(t('Next'))+' &gt;','→ / ↓','ArrowRight ArrowDown',index===issueSequence.length-1)}
+    <span aria-live="polite">${index+1} / ${total}</span>
+    ${control('next-issue',esc(t('Next'))+' &gt;','→ / ↓','ArrowRight ArrowDown',last)}
   </nav>`;
 }
 // Notes and files can still be staged even after changing the status back.
@@ -1530,19 +1608,33 @@ function closeFormDialog(dialog){
   if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   dismissDialog(dialog);
 }
-function moveIssue(direction){
+async function moveIssue(direction){
   const nav=root.querySelector('#modal[open] .issue-navigation');
   const button=nav?.querySelector(`[data-action="${direction}"]`);
   if(!button||button.disabled)return;
-  if(issueDraftChanged(nav.parentElement)&&!window.confirm(t('Discard unsaved changes and open another issue?')))return;
-  const index=issueSequence.indexOf(Number(nav.dataset.current));
-  openIssue(issueSequence[index+(direction==='previous-issue'?-1:1)],issueSequence,true);
+  const discard=t('Discard unsaved changes and open another issue?');
+  const confirmed=issueDraftChanged(nav.parentElement);
+  if(confirmed&&!window.confirm(discard))return;
+  const current=Number(nav.dataset.current), source=issueSequenceSource;
+  let sequence=syncIssueSequence(), index=sequence.indexOf(current);
+  if(direction==='next-issue'&&index===sequence.length-1){
+    // Read the next page of the list, then continue from the same issue.
+    if(!source?.next||source!==workspaceLoad?.list)return;
+    button.disabled=true;
+    await loadMoreIssues(source);
+    if(!root.querySelector(`#modal[open] .issue-navigation[data-current="${current}"]`))return;
+    sequence=syncIssueSequence();index=sequence.indexOf(current);
+    if(index<0||index===sequence.length-1){button.disabled=!source.next;return;}
+    // The form stayed editable while the page loaded, so ask again about a draft started meanwhile.
+    if(!confirmed&&issueDraftChanged(root.querySelector('#modal[open]'))&&!window.confirm(discard)){button.disabled=false;return;}
+  }
+  openIssue(sequence[index+(direction==='previous-issue'?-1:1)],sequence,true,source);
   const dialog=root.querySelector('#modal');
   dialog.scrollTop=0;
   (dialog.querySelector(`[data-action="${direction}"]:enabled`)||dialog.querySelector('.issue-navigation button:enabled'))?.focus();
 }
-function openIssue(id,sequence=[],keepOpen=false){
-  issueSequence=sequence;
+function openIssue(id,sequence=[],keepOpen=false,source=null){
+  issueSequence=sequence;issueSequenceSource=source;
   const summary=findIssue(id);
   if(!me){
     if(!summary)throw Error('Issue unavailable.');
@@ -1876,8 +1968,15 @@ if(a.startsWith('filter-'))return navigate('issues',null,false,states[Number(a.s
 if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved')return navigate('issues',null,false,'Resolved');
 if(a==='more-due'){void moreDueIssues();return;}
+if(a==='more-due-shown'||a==='due-show-less'){
+  dueExpanded=a==='more-due-shown';
+  const section=root.querySelector('[data-due-issues]');
+  if(section)refreshDueSection(section);
+  if(!dueExpanded)section?.querySelector('#due-issues-title')?.focus();
+  return;
+}
 if(a==='more-issues'){
-  if(workspaceLoad?.paged){if(workspaceLoad.list&&!workspaceLoad.list.loading)void readSearchPage(workspaceLoad,workspaceLoad.list);}
+  if(workspaceLoad?.paged){if(workspaceLoad.list)void loadMoreIssues(workspaceLoad.list);}
   else{visibleRows+=50;updateResults();}
   return;
 }
@@ -1886,7 +1985,8 @@ if(a.startsWith('issue-')){
   const list=trigger.closest('.issue-table,.due-list');
   const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];
-  return openIssue(Number(a.slice(6)),sequence);
+  const source=list&&workspaceLoad?.paged&&list.closest('#results')?workspaceLoad.list:trigger.closest('#modal')?issueSequenceSource:null;
+  return openIssue(Number(a.slice(6)),sequence,false,source);
 }
 if(menuDialogs.has(a)){
   if(openMenuDialog(a) && trigger?.closest('.sidebar')){
@@ -1971,6 +2071,18 @@ if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
     <p class="password-help">${passwordHelp(rosterPolicy())}</p>
     <p class="help">Resetting the password signs this account out of all browsers and API clients.</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Reset password</button></div></form>`);
+  return;
+}
+if(a.startsWith('approve-invitation-')){
+  const id=Number(a.slice('approve-invitation-'.length));
+  const u=members.find(u=>u.id===id && u.awaitingVerification && !u.blocked);
+  if(!u) throw Error('Pending invitation not found.');
+  modal('Approve without email',`<form data-form="approve-invitation" data-id="${id}">
+    <p>${tf('Activate {name} ({email}) without waiting for email verification.',{name:'<b data-no-i18n>'+esc(u.name)+'</b>',email:esc(u.email)})}</p>
+    ${inp('New password','password','password',newPasswordAttrs(rosterPolicy()))}
+    <p class="password-help">${passwordHelp(rosterPolicy())}</p>
+    <p class="help">Share this password with the reporter. The verification link in their email stops working.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Approve without email</button></div></form>`);
   return;
 }
 if(a.startsWith('cancel-invitation-')){
@@ -2656,6 +2768,10 @@ try{
  else if(mode==='delete-issue'){
    const id=detail.id,updated=await send('issues/'+id+'/delete',{version:detail.version});
    await applyIssueChange(updated);render();void refreshVisibleHealth();openIssue(id);toast('Issue deleted and closed');
+ }
+ else if(mode==='approve-invitation'){
+   await send(rosterPath('/'+form.dataset.id+'/approve-invitation'),{password:b.password});
+   forgetIssueChoices();await refreshRoster(request);toast('Invitation approved');
  }
  else if(mode==='cancel-invitation'){
    await api(rosterPath('/'+form.dataset.id+'/invitation'),{method:'DELETE'});

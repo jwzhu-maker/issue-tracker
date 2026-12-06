@@ -124,7 +124,16 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   },
   bindings: {TRUSTED_PROXY_SECRET:proxyKey,ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
-const call = (path,options) => runtime.dispatchFetch('http://localhost/api/'+path,options);
+// Miniflare's dispatchFetch() wraps the stream of a Response it then drops, and undici cancels that
+// stream once the dropped Response is garbage-collected. A body left unread across another request
+// can therefore fail later with "Body is unusable". Reading each body at once keeps it.
+const settled = async response => {
+  if(response.status<200) return response;
+  const body=[204,205,304].includes(response.status) ? null : await response.arrayBuffer();
+  return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
+};
+const dispatch = (...args) => runtime.dispatchFetch(...args).then(settled);
+const call = (path,options) => dispatch('http://localhost/api/'+path,options);
 // Independent scenarios model different clients. Rate-limit tests set their own explicit addresses.
 let scenarioAddress;
 async function json(method,path,body,token,expected=200) {
@@ -899,7 +908,7 @@ try {
   }
   const uploadEvidence=async (...args)=>{
     const request=evidenceRequest(...args);
-    return runtime.dispatchFetch(request.url,{method:request.method,headers:Object.fromEntries(request.headers),body:await request.arrayBuffer()});
+    return dispatch(request.url,{method:request.method,headers:Object.fromEntries(request.headers),body:await request.arrayBuffer()});
   };
   assert.equal((await uploadEvidence('Open',6)).status,400);
   assert.equal((await uploadEvidence('Closed',5)).status,409);
@@ -1005,6 +1014,20 @@ try {
   await json('POST','reporter-verification',{...legacyInvitation,password:'new-'+password});
   await invitedReporterLogin({identity:old.email,password},'uat',401);
   await invitedReporterLogin({identity:old.email,password:'new-'+password},'uat',200);
+  // An administrator can activate an invitation directly, setting the password the invitee signs in with.
+  const direct={name:'Approved directly',email:'direct@example.invalid'};
+  const approvable=await json('POST','users',direct,admin,201);
+  const directLink=reporterInvitation(direct.email);
+  const approvePath='users/'+approvable.id+'/approve-invitation';
+  await invitedReporterLogin({identity:direct.email,password},'uat',401);
+  await json('POST',approvePath,{password},token,403);
+  await json('POST',approvePath,{password:'short'},admin,400);
+  await json('POST',approvePath,{password},admin);
+  assert.equal((await json('GET','users',undefined,admin)).find(user=>user.id===approvable.id).awaitingVerification,false);
+  // Only an outstanding invitation can be approved, never an active member.
+  await json('POST',approvePath,{password},admin,404);
+  await json('POST','reporter-verification/set-password',{...directLink,password:'other-'+password},null,400);
+  await invitedReporterLogin({identity:direct.email,password},'uat',200);
   const project='mobile-app', param='?workspace='+project;
   const otherOwner={name:'Mobile admin',email:owner.email,password};
   await json('POST','workspaces',{code:project,name:'Mobile App',admin:otherOwner},admin,201);
@@ -1715,9 +1738,12 @@ try {
   assert.equal(browseAreas.areas.length,11);assert.equal(browseAreas.nextArea,null);
   const browseNext=await bulkRead(browseFiltered+'&after='+encodeURIComponent(browseFirst.next));
   assert.equal(browseNext.items[0].id,1104);assert.ok(!Object.hasOwn(browseNext,'areas'));
+  // Only the first page counts every match; later pages keep the cost of a page read.
+  assert.ok(Number.isSafeInteger(browseFirst.total)&&browseFirst.total>browseFirst.items.length);
+  assert.ok(!Object.hasOwn(browseNext,'total'));
   for(const params of [{q:'ÅNGSTRÖM [*?]'},{q:'bulk-037'},{area:'Work 37'},{q:'custom label',areaAlias:'Work 37'}]){
     const matches=await bulkRead('issue-search?'+new URLSearchParams(params));
-    assert.deepEqual(matches.items.map(i=>i.id),[37]);assert.equal(matches.next,null);
+    assert.deepEqual(matches.items.map(i=>i.id),[37]);assert.equal(matches.next,null);assert.equal(matches.total,1);
     assert.ok(!Object.hasOwn(matches.items[0],'description'));
   }
   await bulkRead('issue-search?workspace=uat',403);await bulkRead('issue-search?after=42',400);
@@ -1737,7 +1763,9 @@ try {
   const searchBucket=createHash('sha256').update('issue-search:'+bulk.user.id).digest('hex');
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
-  assert.equal((await bulkRead('issue-search?status=Open')).items.length,50);
+  const openPage=await bulkRead('issue-search?status=Open');
+  assert.equal(openPage.items.length,50);
+  assert.equal(openPage.total,(await bulkRead(overviewPath)).counts.Open);
   await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(searchBucket).run();
   await db.prepare("UPDATE issues SET priority='High' WHERE workspace='bulk' AND number<=51").run();
   const ranked=await bulkRead('issue-search?order=priority');
