@@ -1989,6 +1989,9 @@ if(a==='more-issues'){
 }
 if(a==='previous-issue'||a==='next-issue')return moveIssue(a);
 if(a.startsWith('issue-')){
+  // Back from Add comment or Edit issue returns to the issue, so it asks first like closing does.
+  const dialog=trigger.closest('#modal');
+  if(dialog&&formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   const list=trigger.closest('.issue-table,.due-list');
   const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];

@@ -3492,6 +3492,33 @@ test('closing Edit issue asks before discarding a changed work area, priority or
   assert.equal(prompts.length,1);assert.equal(find('#modal').open,false);
 });
 
+test('Back from Add comment or Edit issue asks before discarding a draft',async t=>{
+  const {action,find,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='assignees')return [];
+    if(route==='issues/1')return {...ticket,reporter_id:8,files:[],history:[]};
+  });
+  const back=async()=>{find('#modal [data-action="issue-1"]').click();await settle();};
+  const prompts=[];let discard=false;
+  window.confirm=message=>{prompts.push(message);return discard;};
+  // An empty comment form goes straight back to the issue.
+  await action('comment');
+  await back();
+  assert.equal(prompts.length,0);assert.equal(find('form[data-form="comment"]'),null);
+  await action('comment');
+  find('[name=comment]').value='Half-written note';
+  await back();
+  assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
+  assert.equal(find('[name=comment]').value,'Half-written note');
+  discard=true;
+  await back();
+  assert.equal(prompts.length,2);assert.equal(find('form[data-form="comment"]'),null);assert.ok(find('form[data-form="update"]'));
+  discard=false;
+  await action('triage');
+  find('[name=due_date]').value='2030-01-31';
+  await back();
+  assert.equal(prompts.length,3);assert.equal(find('[name=due_date]').value,'2030-01-31');
+});
+
 test('an empty filtered issue list offers to clear the search and filters',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id,priority:'Low'}));
   const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{if(route==='issues')return rows;});
