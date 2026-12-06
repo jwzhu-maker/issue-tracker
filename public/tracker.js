@@ -595,7 +595,7 @@ function render(){
     : `<strong aria-current="page">${name}</strong>`;
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Testing workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav>${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav>${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
 ${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div></aside><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');}
 function openReview(review, message) {
@@ -659,9 +659,13 @@ const digits=String(max).length,plotLeft=digits<3?28:Math.ceil(digits*6.5)+17,pl
 function line(arr){return arr.map((v,i)=>{if(!i)return 'M'+x(i)+','+y(v);const mid=(x(i)+x(i-1))/2;return 'C'+mid+','+y(arr[i-1])+' '+mid+','+y(v)+' '+x(i)+','+y(v);}).join(' ');}
 const step=plotWidth/(range-1),slots=a.map((reported,i)=>{const day=date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'}),left=i?x(i)-step/2:plotLeft-13,right=i===range-1?545:x(i)+step/2;
 return `<g class="chart-slot"><line class="chart-guide" x1="${x(i)}" x2="${x(i)}" y1="15" y2="125"/><circle class="chart-focus reported" cx="${x(i)}" cy="${y(reported)}" r="4"/><circle class="chart-focus resolved" cx="${x(i)}" cy="${y(b[i])}" r="4"/><rect class="chart-hover" x="${left}" y="10" width="${right-left}" height="120" tabindex="0" role="img" aria-label="${esc(tf('{date}: {reported} reported, {resolved} resolved',{date:day,reported,resolved:b[i]}))}" data-date="${day}" data-reported="${reported}" data-resolved="${b[i]}"/></g>`;}).join('');
-return `<div class="chart-wrap"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M${plotLeft} ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/><text x="${plotLeft-15}" y="${y(max*i/4)+4}" text-anchor="end">${max*i/4}</text>`).join('')}<path d="${line(a)} L532 125H${plotLeft}Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/><text x="${x(i)}" y="149" text-anchor="middle">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</text>`:'').join('')}${slots}</svg><div class="graph-tooltip" role="status" hidden></div></div>`;}
+// The plot stretches to fill its box, so the axis labels are HTML placed over it: SVG text would be squeezed on narrow screens.
+const at=(value,size)=>(value/size*100).toFixed(2)+'%';
+const yLabels=[0,1,2,3,4].map(i=>`<span class="chart-y" style="top:${at(y(max*i/4),155)};right:calc(100% - ${at(plotLeft-15,550)})">${max*i/4}</span>`).join('');
+const xLabels=a.map((v,i)=>i%Math.ceil(range/7)===0?`<span class="chart-x" style="left:${at(x(i),550)}">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</span>`:'').join('');
+return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M${plotLeft} ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/>`).join('')}<path d="${line(a)} L532 125H${plotLeft}Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/>`:'').join('')}${slots}</svg><div class="chart-labels" aria-hidden="true" data-no-i18n>${yLabels}${xLabels}</div></div><div class="graph-tooltip" role="status" hidden></div></div>`;}
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
-function table(rows){return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3><p>${q||filter||priority||workAreaFilter||assignment?'Adjust the search or filters.':'Reported issues will appear here.'}</p></div>`;}
+function table(rows){return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${rows.map(i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||filter||priority||workAreaFilter||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
   for(const issue of issues){
@@ -899,7 +903,11 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{"status":"Fixed","version":1,"comment":"Restored the missing checkout button handler."}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><p>An administrator with two-step verification also sends factor with a current authenticator or recovery code.</p></details></section></div>`;
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
+  "status": "Fixed",
+  "version": 1,
+  "comment": "Restored the missing checkout button handler."
+}</pre><details><summary>Compatibility: 24-hour sign-in tokens</summary><p>${esc(tf('Use an approved reporter account for {workspace}. The token is valid only in this workspace. Send its name or email and password to receive a bearer token valid for 24 hours.',{workspace:displayWorkspaceName()}))}</p><code>POST ${esc(workspaceUrl('/api/v2/login'))}</code><pre>{"identity":"YOUR_NAME","password":"YOUR_PASSWORD","api":true}</pre><p>An administrator with two-step verification also sends factor with a current authenticator or recovery code.</p></details></section></div>`;
 }
 
 
@@ -959,7 +967,10 @@ function syncTokenExpiryForm(form){
 }
 function createApiTokenForm(){
   const tomorrow=localDateValue(Date.now()+86400000), maximum=localDateValue(Date.now()+365*86400000);
-  modal('Create an API access token',`<form data-form="api-token"><p class="form-intro">Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.</p>
+  // The server keeps at most 20 active tokens an account; say so before the form is filled in.
+  const active=apiTokens.filter(token=>token.expires>Date.now()).length;
+  const limit=active>=20?`<p class="error" role="status">${esc(tf('You already have {count} active API access tokens, the most you can keep. Revoke one before creating another.',{count:active}))}</p>`:'';
+  modal('Create an API access token',`<form data-form="api-token"><p class="form-intro">Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.</p>${limit}
     ${inp('Token name','name','text','maxlength="80" placeholder="Example: Release assistant" autocomplete="off"')}
     <label>Expiration method<select name="expiryMode" id="token-expiry-mode"><option value="period">Validity period</option><option value="date">Expiry date</option></select></label>
     <label class="token-expiry-option" data-token-validity aria-disabled="false">Validity period <span class="token-disabled-note">Unavailable</span><select name="validity_days">${[1,7,30,90,180,365].map(value=>`<option value="${value}" ${value===30?'selected':''}>${esc(tf(value===1?'{count} day':'{count} days',{count:value}))}</option>`).join('')}</select></label>
@@ -1207,7 +1218,7 @@ function confirmCleanup(id) {
   modal('Remove attachment?',`<form data-form="remove-file" data-id="${esc(id)}" data-project="${esc(cleanup.project)}">
     <p>Permanently delete <b data-no-i18n>${esc(file.name)}</b> (${size(file.size)}) from ${esc(cleanup.project.toUpperCase())}-${String(file.number).padStart(3,'0')}?</p>
     <p class="help">The issue and its activity history will remain available.</p>
-    ${err}<div class="modal-actions">${action('files-page-back','Cancel','outline')}<button class="primary">Delete attachment</button></div></form>`);
+    ${err}<div class="modal-actions">${action('files-page-back','Cancel','outline')}<button class="primary danger">Delete attachment</button></div></form>`);
 }
 let managingProject, projectAdministrators=[], managingPasswordPolicy={...defaultPasswordPolicy};
 async function showProjectAdmins(code) {
@@ -1477,7 +1488,7 @@ function issueSummary(i){
       <div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div>
       <div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div>
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
-      ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc([i.due_date,i.due_time].filter(Boolean).join(' '))}</span></div>`:''}
+      ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
     </div>`;
 }
@@ -1504,6 +1515,19 @@ function issueDraftChanged(container){
 // Closing an issue with Escape or its close button asks first when the update form holds a draft.
 function closeIssueDialog(dialog){
   if(issueDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this issue?')))return;
+  dismissDialog(dialog);
+}
+// Forms whose typed text or chosen files are lost when their dialog closes.
+function formDraftChanged(container){
+  const form=container?.querySelector('form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"]');
+  if(!form)return false;
+  return Boolean(form.querySelector('.attachment-list li'))||
+    [...form.querySelectorAll('textarea,input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio])')]
+      .some(field=>!field.disabled&&field.value!==field.defaultValue);
+}
+// Escape, the close button and Cancel ask first when one of those forms holds a draft.
+function closeFormDialog(dialog){
+  if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   dismissDialog(dialog);
 }
 function moveIssue(direction){
@@ -1911,7 +1935,7 @@ if(a.startsWith('revoke-token-')&&me){
   const token=apiTokens.find(item=>item.id===Number(a.slice('revoke-token-'.length)));
   if(!token)throw Error('Refresh API access and choose a token.');
   const name='<b data-no-i18n>'+esc(token.name)+'</b>';
-  modal(token.expires<=Date.now()?'Remove API access token?':'Revoke API access token?',`<form data-form="revoke-api-token" data-id="${token.id}"><p>${tf('{name} will stop working immediately. This cannot be undone.',{name})}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${token.expires<=Date.now()?'Remove token':'Revoke token'}</button></div></form>`);return;
+  modal(token.expires<=Date.now()?'Remove API access token?':'Revoke API access token?',`<form data-form="revoke-api-token" data-id="${token.id}"><p>${tf('{name} will stop working immediately. This cannot be undone.',{name})}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">${token.expires<=Date.now()?'Remove token':'Revoke token'}</button></div></form>`);return;
 }
 if(a==='free-signup')return freeWorkspaceForm(false,document.querySelector('dialog [name=code]')?.value);
 if(a==='enter-verification')return freeWorkspaceForm(true,document.querySelector('dialog [name=code]').value);
@@ -1963,11 +1987,11 @@ if(a.startsWith('reject-')){
   return;
 }
 if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
-if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
+if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary${u.blocked?'':' danger'}">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
 if(a==='dismiss'){
   const dialog=document.getElementById('modal');
-  return dialog.matches('.issue-detail-modal')?closeIssueDialog(dialog):dismissDialog(dialog);
+  return dialog.matches('.issue-detail-modal')?closeIssueDialog(dialog):closeFormDialog(dialog);
 }
 if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');return;}
 if(a==='new')return newIssue();
@@ -2004,7 +2028,7 @@ if(a==='share-issue' && detail && me){
 if(a==='delete-issue' && detail && canDelete(detail)){
   const title='<b data-no-i18n>'+esc(detail.title)+'</b>', actor='<b data-no-i18n>'+esc(me.name)+'</b>';
   modal(esc(tf('Delete {issue}',{issue:code(detail.id)})),`<form data-form="delete-issue"><p>${tf('Delete {title}? It is closed with an automatic comment saying it does not need a fix because it was deleted by {actor}. Its history and attachments are kept, and the activity history records who deleted it.',{title,actor})}</p>
-    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Delete issue</button></div></form>`);return;
+    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary danger">Delete issue</button></div></form>`);return;
 }
 if(a==='comment' && detail && me){
   modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
@@ -2038,6 +2062,13 @@ if(a==='triage' && detail && me && !detail.awaitingVersion){
   return;
 }
 if(a==='retry')return boot();
+if(a==='clear-filters'){
+  q='';filter='';priority='';workAreaFilter='';assignment='';visibleRows=50;
+  for(const control of root.querySelectorAll('#query,#status-filter,#priority-filter,#work-area-filter,#assignment-filter'))control.value='';
+  startIssueSearch();
+  root.querySelector('#query')?.focus();
+  return;
+}
 if(a==='new-review' && publicSample()){
   loadSampleReviews();
   if(demoAttempts.length) {openReview(reviews[0],'Opened the saved daily review.');return;}
@@ -2248,6 +2279,12 @@ root.addEventListener('keydown', event => {
       event.preventDefault();
       event.stopPropagation();
       closeIssueDialog(dialog);
+      return;
+    }
+    if(dialog&&formDraftChanged(dialog)){
+      event.preventDefault();
+      event.stopPropagation();
+      closeFormDialog(dialog);
       return;
     }
   }

@@ -3186,6 +3186,52 @@ test('closing an issue with Escape or its close button asks before discarding a 
   assert.equal(prompts.length,3);assert.equal(find('#modal').open,false);
 });
 
+test('closing a report or feedback form asks before discarding typed text or chosen files',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester);
+  const {action,find,window,drag}=ui;
+  const prompts=[];let discard=false;
+  window.confirm=message=>{prompts.push(message);return discard;};
+  const escape=()=>find('#modal').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  // An untouched form closes at once.
+  await action('new');
+  await action('dismiss');
+  assert.equal(prompts.length,0);assert.equal(find('#modal').open,false);
+  await action('new');
+  find('[name=title]').value='Checkout fails';
+  escape();await settle();
+  assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
+  assert.equal(find('#modal').open,true);assert.equal(find('[name=title]').value,'Checkout fails');
+  await action('dismiss');
+  assert.equal(prompts.length,2);assert.equal(find('#modal').open,true);
+  discard=true;
+  await action('dismiss');
+  assert.equal(prompts.length,3);assert.equal(find('#modal').open,false);
+  // A chosen file is a draft too.
+  discard=false;
+  await action('new');
+  drag(find('.attachment-drop'),'drop',[new window.File(['proof'],'evidence.txt')]);
+  await action('dismiss');
+  assert.equal(prompts.length,4);assert.equal(find('#modal').open,true);
+  discard=true;await action('dismiss');
+  await action('feedback');
+  find('dialog textarea').value='Tab skips the menu.';
+  discard=false;
+  escape();await settle();
+  assert.equal(prompts.length,6);assert.equal(find('#modal').open,true);
+});
+
+test('an empty filtered issue list offers to clear the search and filters',async t=>{
+  const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id,priority:'Low'}));
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{if(route==='issues')return rows;});
+  await action('nav-issues');
+  assert.equal(find('[data-action="clear-filters"]'),null);
+  change(find('#priority-filter'),'High');
+  assert.match(find('#results').textContent,/No issues found/);
+  await action('clear-filters');
+  assert.equal(find('#priority-filter').value,'');assert.equal(find('#query').value,'');
+  assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
+});
+
 test('after a lapsed submission, another account signed in from the new tab never sees the previous account\'s data',async t=>{
   const admin={...tester,role:'admin'}, reporter={...tester,id:42,name:'Other reporter',role:'reporter'};
   let account=admin;
@@ -3245,8 +3291,12 @@ test('a session that lapses while submitting keeps the form and its draft, and o
   const link=form.querySelector('.form-error a');
   assert.equal(link.target,'_blank');assert.equal(new URL(link.href,'https://tracker.test').pathname,'/projects/mobile/login');
   // Closing the form brings the page in line with the browser's account, which is now signed out.
+  // The form still holds the draft, so closing it asks first.
+  const prompts=[];
+  ui.window.confirm=message=>{prompts.push(message);return true;};
   const sessionReads=calls.filter(c=>c.route==='session').length;
   await action('dismiss');
+  assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
   assert.ok(calls.filter(c=>c.route==='session').length>sessionReads);
   assert.equal(find('dialog form')?.dataset.form,'login');
 });
