@@ -721,7 +721,7 @@ try {
     if(format==='csv') {
       const csv=await file.text();
       assert.ok(csv.includes('"Issue number"') && csv.includes('"Existing UAT ticket"'));
-      assert.ok(csv.includes('"AI project review"') && csv.includes('"Retail checkout UAT"'));
+      assert.ok(csv.includes('"AI project reviews"') && csv.includes('"Retail checkout UAT"'));
       assert.ok(csv.includes(`"'=Review urgent issues first"`));
       assert.match(csv,/Deadline assessment/);
       assert.ok(csv.includes(outlookFixture));
@@ -799,13 +799,14 @@ try {
     } else {
       assert.deepEqual([...bytes.slice(0,3)], [239,187,191]);
       const lines = new TextDecoder().decode(bytes).trimEnd().split('\r\n');
-      assert.equal(lines.length, 13);
-      assert.ok(lines[0].includes('"Average issues resolved per day"'));
-      assert.equal(lines[1].split(',')[6],'"1970-01-01"'); // Legacy UAT start
-      assert.equal(Number(lines[1].split(',')[8]),2);
-      assert.equal(lines.slice(1).reduce((sum,line) => sum + Number(line.split(',')[5]), 0), 2);
-      assert.ok(lines.filter(line => line.includes('"Open"')).some(line => Number(line.split(',')[5])>0));
+      const row = label => lines.find(line => line.startsWith('"'+label+'",'));
+      assert.equal(lines.filter(line => line.includes('"Average issues resolved per day"')).length, 1);
+      assert.equal(row('Project start (UTC)'),'"Project start (UTC)","1970-01-01"'); // Legacy UAT start
+      assert.equal(row('Issues raised'),'"Issues raised",2');
+      assert.equal(Number(row('All issues').split(',').at(-1)), 2);
+      assert.ok(Number(row('Open').split(',').at(-1)) > 0);
       assert.ok(!lines.some(line => line.includes('"New"')));
+      assert.ok(!lines.includes('"Issues"'), 'Issue list needs the details option');
     }
   }
   await json('GET', 'v2/statistics?format=pdf', undefined, admin, 400);
@@ -895,10 +896,13 @@ try {
   assert.equal(resolved.version,10);
   const report=await call('statistics?format=csv',{method:'POST',headers:{Authorization:'Bearer '+admin}});
   assert.equal(report.status,200);
-  const [,firstGroup]=(await report.text()).split('\r\n');
-  assert.deepEqual(firstGroup.split(',').slice(10,16).map(Number),
-    [3,3 / Number(firstGroup.split(',')[7]),0,1,1,1]);
-  assert.ok(firstGroup.includes(outlookFixture));
+  // Outlook measures are label and value rows in the CSV's Project outlook section.
+  const reportRows=(await report.text()).split('\r\n');
+  const measure=label=>reportRows.find(line=>line.startsWith('"'+label+'",')).slice(label.length+3);
+  assert.deepEqual(['Resolution events','Average issues resolved per day','Currently fixed','Currently closed',
+    'Fixed or closed','Outstanding issues'].map(label=>Number(measure(label))),
+  [3,3 / Number(measure('Calendar days (inclusive)')),0,1,1,1]);
+  assert.ok(measure('AI analysis').includes(outlookFixture));
   assert.equal(resolved.history[0].kind,'evidence');
   assert.deepEqual(resolved.files.map(f=>f.event_version),[1,1,1,1,8,8,8,9,9,9,10,10,10]);
   const document=resolved.files.find(f=>f.name==='notes.txt');
@@ -1018,9 +1022,10 @@ try {
   const scopedExport=await call('v2/statistics?includeReviews=1&format=csv',{headers:{Authorization:'Bearer '+subAdmin}});
   assert.doesNotMatch(await scopedExport.text(),/Retail checkout UAT|Existing UAT ticket/);
   const projectCsv=await call('v2/statistics?format=csv', {headers:{Authorization:'Bearer '+subAdmin}});
-  const emptyCounts=(await projectCsv.text()).trimEnd().split('\r\n').slice(1);
-  assert.equal(emptyCounts.length,12);
-  assert.ok(emptyCounts.every(row => row.startsWith('"'+project+'","Mobile App",') && row.split(',')[5]==='0'));
+  const projectRows=(await projectCsv.text()).split('\r\n');
+  assert.ok(projectRows.includes('"Project","Mobile App"') && projectRows.includes('"Project code","'+project+'"'));
+  for (const status of ['Open','In progress','Fixed','Closed','All issues']) assert.ok(projectRows.includes('"'+status+'",0,0,0,0'));
+  assert.equal(projectRows.filter(row=>row.includes('Mobile App')).length,1);
   const mobileReporter=mobileUsers.find(u=>u.email===account.email);
   await json('PATCH','users/'+mobileReporter.id,{approve:true},admin,404);
   await json('PATCH','users/'+reporter.id,{blocked:true},subAdmin,404);
