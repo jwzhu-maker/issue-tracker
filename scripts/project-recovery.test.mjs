@@ -8,22 +8,26 @@ import {build} from 'esbuild';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {restoreProject} from './restore-project.mjs';
 import {readTar} from './verify-project-lifecycle.mjs';
-import {attachmentEntry} from '../server/project-export.mjs';
+import {attachmentPaths} from '../server/project-export.mjs';
 import {statisticsDownload} from '../server/statistics-export.mjs';
 
 function legacyArchive(entries){
   // Recreate the fields and TAR footer emitted before the snapshot/integrity migration.
+  // Version 1 named pages by number alone and attachments by ID alone, with no paths in file records.
+  const ids=new Map([...entries].filter(([name])=>name.startsWith('files/'))
+    .flatMap(([,data])=>JSON.parse(data).map(file=>[file.path,file.id])));
   const chunks=[];
   for(const [current,original] of entries){
     if(!/^(project\.json|(?:members|issues|events|files|attachments)\/)/.test(current))continue;
-    // Version 1 named pages by number alone and attachments by ID alone.
-    const name=current.replace(/^(\w+)\/\1-(\d+)\.json$/,'$1/$2.json').replace(/^(attachments\/[^.]+)\..*$/,'$1');
+    const name=current.startsWith('attachments/')?'attachments/'+ids.get(current)
+      :current.replace(/^(\w+)\/\1-(\d+)\.json$/,'$1/$2.json');
     let data=original;
     if(name.endsWith('.json')){
       const value=JSON.parse(original);
       if(name==='project.json'){delete value.workspace;value.formatVersion=1;value.deleteAt=1;}
       if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;}
       if(name.startsWith('issues/'))for(const row of value)delete row.request_hash;
+      if(name.startsWith('files/'))for(const row of value)delete row.path;
       data=Buffer.from(JSON.stringify(value));
     }
     const header=Buffer.alloc(512);
@@ -60,7 +64,11 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   }
   const key='00000000-0000-4000-8000-000000000001';
   const bytes=Uint8Array.from([0,255,4,88,0]);
+  // A second name differing only in case and a non-ASCII name exercise suffixes and PAX headers.
+  const extra=[['11111111-0000-4000-8000-000000000002','BYTES.BIN','application/octet-stream',Uint8Array.from([7])],
+    ['22222222-0000-4000-8000-000000000003','登录错误','image/png',Uint8Array.from([8,9])]];
   await bucket.put(key,bytes);
+  for(const [id,,,data] of extra)await bucket.put(id,data);
   await db.batch([
     db.prepare("INSERT INTO workspaces(code,name,created) VALUES ('fixture','Fixture',1)"),
     db.prepare("UPDATE workspaces SET current_code='recovery-demo' WHERE code='fixture'"),
@@ -68,12 +76,19 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('source-session',1,?,'api')").bind(Date.now()+60000),
     db.prepare(issueInsert(1)),db.prepare(eventInsert(1)),
     db.prepare("INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,'bytes.bin','application/octet-stream',?)").bind(key,bytes.length),
+    ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
   ]);
   const response=await source.dispatchFetch('http://local.test/');
   assert.equal(response.status,200);
   const payload=Buffer.from(await response.arrayBuffer());
   const entries=readTar(payload),records=name=>JSON.parse(entries.get(name+'/'+name+'-1.json'));
-  assert.deepEqual(entries.get('attachments/'+key+'.bin'),Buffer.from(bytes));
+  assert.deepEqual(entries.get('attachments/bytes-00000000.bin'),Buffer.from(bytes));
+  assert.deepEqual(entries.get('attachments/BYTES-11111111.BIN'),Buffer.from([7]));
+  assert.deepEqual(entries.get('attachments/登录错误.png'),Buffer.from([8,9]));
+  assert.deepEqual(records('files').map(file=>file.path),
+    ['attachments/bytes-00000000.bin','attachments/BYTES-11111111.BIN','attachments/登录错误.png']);
+  // Archive tools without PAX support still see an ASCII name with the extension.
+  assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('issues').map(r=>r.id),[1]);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
@@ -84,7 +99,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   await writeFile(archive,payload);
   const result=await restoreProject(archive,dest);
   assert.equal(result.workspace,'recovery-demo');
-  assert.equal(result.attachments,1);assert.equal(result.attachmentBytes,bytes.length);
+  assert.equal(result.attachments,3);assert.equal(result.attachmentBytes,bytes.length+3);
   const bundle=await build({stdin:{contents:"import {api} from './server/api.mjs'; export default {fetch:api}",resolveDir:process.cwd()},
     bundle:true,write:false,platform:'browser',format:'esm',target:'es2022'});
   const setupKey=randomBytes(32).toString('hex'),password=randomBytes(32).toString('hex');
@@ -116,8 +131,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       const detail=await issue.json();
       assert.equal(detail.title,'Issue 1');
       assert.equal(detail.history.length,1);
-      assert.equal(detail.files[0].id,key);
-      const download=await call('files/'+detail.files[0].id,'GET',undefined,headers);
+      assert.ok(detail.files.some(file=>file.id===key));
+      const download=await call('files/'+key,'GET',undefined,headers);
       assert.equal(download.status,200);
       assert.deepEqual(new Uint8Array(await download.arrayBuffer()),bytes);
     }finally{await restored.dispose();}
@@ -133,7 +148,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(legacy.recoveryGrace.deleteAt>Date.now());
   await verifyRecoveredApi(olderDestination,true);
   // A v1 export could lose the issue or the attachment after exporting its related rows.
-  for(const [missing,expected] of [['attachments/'+key+'.bin',/Incomplete D1 or R2 references/],['issues/issues-1.json',/FOREIGN KEY/i]]){
+  for(const [missing,expected] of [['attachments/bytes-00000000.bin',/Incomplete D1 or R2 references/],['issues/issues-1.json',/FOREIGN KEY/i]]){
     const partial=new Map(entries);
     partial.delete(missing);
     const failed=join(temp,'incomplete');
@@ -183,12 +198,20 @@ test('statistics CSV lists each value once in titled sections with issue descrip
   ].join('\r\n')+'\r\n');
 });
 
-test('project archive attachment entries carry a file extension users can open',()=>{
-  const id='00000000-0000-4000-8000-000000000002';
-  assert.equal(attachmentEntry({id,name:'Screen Shot',type:'image/png'}),'attachments/'+id+'.png');
-  assert.equal(attachmentEntry({id,name:'photo.JPEG',type:'image/jpeg'}),'attachments/'+id+'.jpg');
-  assert.equal(attachmentEntry({id,name:'clip.webm',type:'video/webm'}),'attachments/'+id+'.webm');
-  assert.equal(attachmentEntry({id,name:'Notes.TXT',type:'text/plain'}),'attachments/'+id+'.txt');
-  assert.equal(attachmentEntry({id,name:'../evil.p n g',type:'application/octet-stream'}),'attachments/'+id);
-  assert.equal(attachmentEntry({id,name:'no-extension',type:''}),'attachments/'+id);
+test('project archive attachments keep safe original filenames and mark duplicates with their ID',()=>{
+  const paths=[...attachmentPaths([
+    {id:'c2956206-25a3-4dd6-a7e0-8e8f937c48ae',name:'Screen Shot.png',type:'image/png'},
+    {id:'5c48e45c-b81b-4d37-ada2-873abb1c2121',name:'screen shot.PNG',type:'image/png'},
+    {id:'41acc741-d851-4c57-85d7-c7d4a7bdfe8f',name:'Login error',type:'image/png'},
+    {id:'c4b97c3c-bc56-465d-891b-84fec9298fdd',name:'photo.jpeg',type:'image/jpeg'},
+    {id:'d7b88828-a23f-4184-8a21-d9e218b4b4d7',name:'report.final',type:'image/webp'},
+    {id:'d11d07cd-5cab-4ce0-ba9c-ea12c98bfe9f',name:'../a/b:c?.txt',type:'text/plain'},
+    {id:'dcfad717-19bc-49b5-b182-c6d33252300c',name:'CON.txt',type:'text/plain'},
+    {id:'f6722cb0-effe-4cae-8b1a-cfca3e3e1e0d',name:' ... ',type:'video/mp4'},
+    {id:'fbe8c17b-02a2-40f0-8bb5-e98cc49507a4',name:'界'.repeat(180),type:'image/png'},
+  ]).values()];
+  assert.deepEqual(paths.slice(0,8),['attachments/Screen Shot-c2956206.png','attachments/screen shot-5c48e45c.PNG',
+    'attachments/Login error.png','attachments/photo.jpeg','attachments/report.final.webp','attachments/_a_b_c_.txt',
+    'attachments/_CON.txt','attachments/attachment.mp4']);
+  assert.equal(paths[8],'attachments/'+'界'.repeat(40)+'.png');
 });
