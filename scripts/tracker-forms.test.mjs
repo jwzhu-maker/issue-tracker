@@ -183,6 +183,31 @@ test('issue navigation counts every match and reads the next page past the loade
   assert.equal(nav().dataset.current,'71');
 });
 
+test('issue navigation continues into rows a running page read appends after the issue opens',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[], lastPage=deferred();
+  const {find}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:100},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?lastPage.promise:{items:page(100,50),next:'[1,51]',total:100};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('[data-action="more-issues"]').click();await settle();
+  find('#results [data-action="issue-51"]').click();await settle();
+  lastPage.resolve({items:page(50,50),next:null});await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(nav().dataset.current,'50');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'51 / 100');
+  assert.equal(searches.length,2);
+});
+
 test('issue navigation keeps reading pages after an edit refreshes the list',async t=>{
   const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
   const searches=[];
