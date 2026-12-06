@@ -112,6 +112,99 @@ test('the overview gets totals, recent issues and due pages without requesting t
   assert.deepEqual(calls.map(c=>c.route).filter(r=>['issues','issue-search','issue-due','dashboard'].includes(r)),['dashboard','issue-due']);
 });
 
+test('long due lists show five issues, expand into a scrolling area and collapse again',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due=Array.from({length:7},(_,k)=>({...ticket,id:k+1,title:'Due '+(k+1),due_date:today}));
+  const {action,find,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:7},recent:[],reported:[],due:{items:due,next:null}};
+  });
+  const ids=selector=>[...find(selector).querySelectorAll('[data-due-id]')].map(row=>Number(row.dataset.dueId));
+  // The sign-in reminder lists the first five and points to the rest.
+  assert.deepEqual(ids('dialog'),[1,2,3,4,5]);
+  assert.match(find('dialog .due-modal-more').textContent,/2 more due issues are listed under Due issues/);
+  await action('go-to-due-issues');
+  assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5]);
+  assert.equal(find('.due-scroll').classList.contains('expanded'),false);
+  assert.equal(find('[data-action="due-show-less"]'),null);
+  await action('more-due-shown');
+  assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5,6,7]);
+  assert.equal(find('.due-scroll').classList.contains('expanded'),true);
+  assert.equal(find('[data-action="more-due-shown"]'),null);
+  await action('due-show-less');
+  assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5]);
+  assert.equal(find('.due-scroll').classList.contains('expanded'),false);
+  assert.equal(document.activeElement,find('#due-issues-title'));
+});
+
+test('the due reminder says more due issues wait when the server has another page',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due=Array.from({length:3},(_,k)=>({...ticket,id:k+1,title:'Due '+(k+1),due_date:today}));
+  const {find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:3},recent:[],reported:[],due:{items:due,next:JSON.stringify([today,'',3])}};
+  });
+  assert.equal(find('dialog').querySelectorAll('[data-due-id]').length,3);
+  assert.match(find('dialog .due-modal-more').textContent,/More due issues are listed under Due issues/);
+});
+
+test('issue navigation counts every match and reads the next page past the loaded rows',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?{items:page(70,50),next:'[1,21]'}:{items:page(120,50),next:'[1,71]',total:120};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-71"]').click();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'50 / 120');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+  assert.equal(searches.length,1);
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,71]');
+  assert.equal(nav().dataset.current,'70');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'51 / 120');
+  nav().querySelector('[data-action="previous-issue"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
+  await settle();
+  assert.equal(nav().dataset.current,'71');
+});
+
+test('scrolling near Show more issues loads the next page without a click',async t=>{
+  const observers=[];
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?{items:[{...ticket,id:1,title:'Older'}],next:null}:{items:[{...ticket,id:2,title:'Newer'}],next:'[1,2]',total:2};
+    }
+  });
+  globalThis.IntersectionObserver=window.IntersectionObserver=class {
+    constructor(callback){this.callback=callback;observers.push(this);}
+    observe(target){this.target=target;}
+    disconnect(){this.target=null;}
+  };
+  t.after(()=>{delete globalThis.IntersectionObserver;});
+  find('[data-action="nav-issues"]').click();await settle();
+  const watcher=observers.findLast(o=>o.target);
+  assert.equal(watcher.target.dataset.action,'more-issues');
+  watcher.callback([{isIntersecting:true,target:watcher.target}]);
+  await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,2]');
+  assert.match(find('#results').textContent,/Newer[\s\S]*Older/);
+  assert.equal(find('#results [data-action="more-issues"]'),null);
+});
+
 test('issue searches page on demand and discard responses from a previous filter',async t=>{
   const previous=deferred(),requests=[];
   const {action,find,change,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{

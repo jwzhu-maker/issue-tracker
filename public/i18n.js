@@ -1317,19 +1317,19 @@ for(const [code,values] of Object.entries(memberAccessTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(memberAccessKeys.map((key,index)=>[key,values[index]])));
 }
 
-const dueIssueKeys=['Issues due today','Due issues','Go to Due issues','Due today','Overdue','No issues due today or overdue.','Unsent comment'];
+const dueIssueKeys=['Issues due today','Due issues','Go to Due issues','Due today','Overdue','No issues due today or overdue.','Unsent comment','Show less','{count} more due issues are listed under Due issues.','More due issues are listed under Due issues.'];
 const dueIssueTranslations={
-  'zh-CN':['今日到期的问题','到期问题','前往到期问题','今日到期','已逾期','没有今日到期或已逾期的问题。','未提交的评论'],
-  'zh-TW':['今日到期的問題','到期問題','前往到期問題','今日到期','已逾期','沒有今日到期或已逾期的問題。','未送出的留言'],
-  de:['Heute fällige Issues','Fällige Issues','Zu den fälligen Issues','Heute fällig','Überfällig','Keine heute fälligen oder überfälligen Issues.','Nicht gesendeter Kommentar'],
-  fr:['Problèmes à traiter aujourd’hui','Problèmes arrivés à échéance','Accéder aux problèmes arrivés à échéance','Échéance aujourd’hui','En retard','Aucun problème à échéance aujourd’hui ou en retard.','Commentaire non envoyé'],
-  es:['Incidencias que vencen hoy','Incidencias pendientes de plazo','Ir a las incidencias pendientes de plazo','Vence hoy','Vencida','No hay incidencias que venzan hoy o estén vencidas.','Comentario sin enviar'],
-  ms:['Isu yang perlu diselesaikan hari ini','Isu yang sudah sampai tarikh akhir','Pergi ke isu yang sudah sampai tarikh akhir','Tarikh akhir hari ini','Lewat','Tiada isu yang sampai tarikh akhir hari ini atau sudah lewat.','Komen yang belum dihantar'],
-  ja:['本日期限の課題','期限が来た課題','期限が来た課題に移動','本日期限','期限超過','本日期限または期限超過の課題はありません。','未送信のコメント'],
-  ko:['오늘 마감되는 이슈','마감일이 도래한 이슈','마감일이 도래한 이슈로 이동','오늘 마감','기한 초과','오늘 마감되거나 기한을 넘긴 이슈가 없습니다.','전송되지 않은 댓글'],
-  pt:['Problemas com prazo hoje','Problemas com prazo atingido','Ir para problemas com prazo atingido','Prazo hoje','Em atraso','Não há problemas com prazo hoje ou em atraso.','Comentário não enviado'],
-  ar:['المشكلات المستحقة اليوم','المشكلات المستحقة','الانتقال إلى المشكلات المستحقة','مستحقة اليوم','متأخرة','لا توجد مشكلات مستحقة اليوم أو متأخرة.','تعليق غير مرسل'],
-  hi:['आज देय समस्याएँ','देय समस्याएँ','देय समस्याओं पर जाएँ','आज देय','समय सीमा पार','आज देय या समय सीमा पार कर चुकी कोई समस्या नहीं है।','न भेजी गई टिप्पणी'],
+  'zh-CN':['今日到期的问题','到期问题','前往到期问题','今日到期','已逾期','没有今日到期或已逾期的问题。','未提交的评论','收起','另有 {count} 个到期问题，请在“到期问题”中查看。','更多到期问题请在“到期问题”中查看。'],
+  'zh-TW':['今日到期的問題','到期問題','前往到期問題','今日到期','已逾期','沒有今日到期或已逾期的問題。','未送出的留言','收合','另有 {count} 個到期問題，請在「到期問題」中查看。','更多到期問題請在「到期問題」中查看。'],
+  de:['Heute fällige Issues','Fällige Issues','Zu den fälligen Issues','Heute fällig','Überfällig','Keine heute fälligen oder überfälligen Issues.','Nicht gesendeter Kommentar','Weniger anzeigen','{count} weitere fällige Issues findest du unter „Fällige Issues“.','Weitere fällige Issues findest du unter „Fällige Issues“.'],
+  fr:['Problèmes à traiter aujourd’hui','Problèmes arrivés à échéance','Accéder aux problèmes arrivés à échéance','Échéance aujourd’hui','En retard','Aucun problème à échéance aujourd’hui ou en retard.','Commentaire non envoyé','Afficher moins','{count} autres problèmes arrivés à échéance figurent dans « Problèmes arrivés à échéance ».','D’autres problèmes arrivés à échéance figurent dans « Problèmes arrivés à échéance ».'],
+  es:['Incidencias que vencen hoy','Incidencias pendientes de plazo','Ir a las incidencias pendientes de plazo','Vence hoy','Vencida','No hay incidencias que venzan hoy o estén vencidas.','Comentario sin enviar','Mostrar menos','Hay {count} incidencias más en «Incidencias pendientes de plazo».','Hay más incidencias en «Incidencias pendientes de plazo».'],
+  ms:['Isu yang perlu diselesaikan hari ini','Isu yang sudah sampai tarikh akhir','Pergi ke isu yang sudah sampai tarikh akhir','Tarikh akhir hari ini','Lewat','Tiada isu yang sampai tarikh akhir hari ini atau sudah lewat.','Komen yang belum dihantar','Tunjukkan kurang','{count} lagi isu tersenarai di bawah Isu yang sudah sampai tarikh akhir.','Lebih banyak isu tersenarai di bawah Isu yang sudah sampai tarikh akhir.'],
+  ja:['本日期限の課題','期限が来た課題','期限が来た課題に移動','本日期限','期限超過','本日期限または期限超過の課題はありません。','未送信のコメント','表示を減らす','ほかに {count} 件の期限が来た課題が「期限が来た課題」にあります。','ほかの期限が来た課題は「期限が来た課題」にあります。'],
+  ko:['오늘 마감되는 이슈','마감일이 도래한 이슈','마감일이 도래한 이슈로 이동','오늘 마감','기한 초과','오늘 마감되거나 기한을 넘긴 이슈가 없습니다.','전송되지 않은 댓글','간단히 보기','마감일이 도래한 이슈 {count}개가 더 \'마감일이 도래한 이슈\'에 있습니다.','마감일이 도래한 이슈가 더 \'마감일이 도래한 이슈\'에 있습니다.'],
+  pt:['Problemas com prazo hoje','Problemas com prazo atingido','Ir para problemas com prazo atingido','Prazo hoje','Em atraso','Não há problemas com prazo hoje ou em atraso.','Comentário não enviado','Mostrar menos','Há mais {count} problemas em «Problemas com prazo atingido».','Há mais problemas em «Problemas com prazo atingido».'],
+  ar:['المشكلات المستحقة اليوم','المشكلات المستحقة','الانتقال إلى المشكلات المستحقة','مستحقة اليوم','متأخرة','لا توجد مشكلات مستحقة اليوم أو متأخرة.','تعليق غير مرسل','عرض أقل','توجد {count} مشكلات مستحقة أخرى في «المشكلات المستحقة».','توجد مشكلات مستحقة أخرى في «المشكلات المستحقة».'],
+  hi:['आज देय समस्याएँ','देय समस्याएँ','देय समस्याओं पर जाएँ','आज देय','समय सीमा पार','आज देय या समय सीमा पार कर चुकी कोई समस्या नहीं है।','न भेजी गई टिप्पणी','कम दिखाएँ','{count} और देय समस्याएँ ‘देय समस्याएँ’ में हैं।','और देय समस्याएँ ‘देय समस्याएँ’ में हैं।'],
 };
 for(const [code,values] of Object.entries(dueIssueTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(dueIssueKeys.map((key,index)=>[key,values[index]])));

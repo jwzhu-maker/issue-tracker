@@ -308,6 +308,11 @@ button[data-analyze]:disabled {
 .due-modal .due-list { overflow-y: auto; }
 .due-modal .due-row:first-child { border-top: 0; }
 .due-modal-actions { padding: 12px 20px; border-top: 1px solid var(--line); }
+.due-modal-more { margin: 0; padding: 10px 20px; border-top: 1px solid var(--line); }
+/* Expanded due issues scroll inside the panel instead of stretching the overview. */
+.due-scroll.expanded { max-height: min(60vh, 640px); overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); }
+.due-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px 14px; }
+.due-controls > .help { flex-basis: 100%; margin: 0; }
 .due-panel summary { cursor: pointer; color: var(--purple); font-size: 13px; font-weight: 600; padding-block: 8px; }
 .due-panel form { padding: 8px 0; }
 
