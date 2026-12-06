@@ -8,13 +8,16 @@ import {build} from 'esbuild';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {restoreProject} from './restore-project.mjs';
 import {readTar} from './verify-project-lifecycle.mjs';
+import {attachmentEntry} from '../server/project-export.mjs';
 import {statisticsDownload} from '../server/statistics-export.mjs';
 
 function legacyArchive(entries){
   // Recreate the fields and TAR footer emitted before the snapshot/integrity migration.
   const chunks=[];
-  for(const [name,original] of entries){
-    if(!/^(project\.json|(?:members|issues|events|files|attachments)\/)/.test(name))continue;
+  for(const [current,original] of entries){
+    if(!/^(project\.json|(?:members|issues|events|files|attachments)\/)/.test(current))continue;
+    // Version 1 named pages by number alone and attachments by ID alone.
+    const name=current.replace(/^(\w+)\/\1-(\d+)\.json$/,'$1/$2.json').replace(/^(attachments\/[^.]+)\..*$/,'$1');
     let data=original;
     if(name.endsWith('.json')){
       const value=JSON.parse(original);
@@ -69,7 +72,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   const response=await source.dispatchFetch('http://local.test/');
   assert.equal(response.status,200);
   const payload=Buffer.from(await response.arrayBuffer());
-  const entries=readTar(payload),records=name=>JSON.parse(entries.get(name+'/1.json'));
+  const entries=readTar(payload),records=name=>JSON.parse(entries.get(name+'/'+name+'-1.json'));
+  assert.deepEqual(entries.get('attachments/'+key+'.bin'),Buffer.from(bytes));
   assert.deepEqual(records('issues').map(r=>r.id),[1]);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
@@ -129,7 +133,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(legacy.recoveryGrace.deleteAt>Date.now());
   await verifyRecoveredApi(olderDestination,true);
   // A v1 export could lose the issue or the attachment after exporting its related rows.
-  for(const [missing,expected] of [['attachments/'+key,/Incomplete D1 or R2 references/],['issues/1.json',/FOREIGN KEY/i]]){
+  for(const [missing,expected] of [['attachments/'+key+'.bin',/Incomplete D1 or R2 references/],['issues/issues-1.json',/FOREIGN KEY/i]]){
     const partial=new Map(entries);
     partial.delete(missing);
     const failed=join(temp,'incomplete');
@@ -177,4 +181,14 @@ test('statistics CSV lists each value once in titled sections with issue descrip
     '"AI project reviews"','"Reviewed (UTC)","Requested by","Project context","Issues at review","Project health","Progress","Recommended actions"',
     '"2026-12-05T00:00:00.000Z","Ann","UAT",4,"Fair","Steady","Fix login"',
   ].join('\r\n')+'\r\n');
+});
+
+test('project archive attachment entries carry a file extension users can open',()=>{
+  const id='00000000-0000-4000-8000-000000000002';
+  assert.equal(attachmentEntry({id,name:'Screen Shot',type:'image/png'}),'attachments/'+id+'.png');
+  assert.equal(attachmentEntry({id,name:'photo.JPEG',type:'image/jpeg'}),'attachments/'+id+'.jpg');
+  assert.equal(attachmentEntry({id,name:'clip.webm',type:'video/webm'}),'attachments/'+id+'.webm');
+  assert.equal(attachmentEntry({id,name:'Notes.TXT',type:'text/plain'}),'attachments/'+id+'.txt');
+  assert.equal(attachmentEntry({id,name:'../evil.p n g',type:'application/octet-stream'}),'attachments/'+id);
+  assert.equal(attachmentEntry({id,name:'no-extension',type:''}),'attachments/'+id);
 });

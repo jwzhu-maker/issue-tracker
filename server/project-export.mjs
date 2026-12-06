@@ -37,6 +37,17 @@ const sources=[
   ['deadlineEmails','deadline_emails r JOIN users u ON u.id=r.user_id','user_id deadline days retry_at','u.workspace='+projectScope],
   ['lifecycle','workspace_lifecycle r','id workspace activity_at check_at warned_at delete_at','r.workspace='+projectScope],
 ];
+// Name each attachment entry with its file type so it opens in ordinary programs once extracted.
+// Uploads are signature-checked against these types. Older records fall back to a plain extension
+// from the original filename, or keep the bare ID.
+const typeExtensions={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/mp4':'mp4','video/webm':'webm'};
+export function attachmentEntry({id,name,type}){
+  const fallback=/\.([a-z0-9]{1,8})$/.exec(String(name).toLowerCase())?.[1];
+  const extension=Object.hasOwn(typeExtensions,type)?typeExtensions[type]:fallback;
+  return 'attachments/'+encodeURIComponent(id)+(extension?'.'+extension:'');
+}
+// Version 3 names record pages after their section (issues/issues-1.json) and adds attachment extensions.
+const projectArchiveVersion=3;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 
@@ -79,7 +90,7 @@ async function* archive(env,id,metadata,now){
     renewed=time;
   }
   async function* contents(){
-    yield* jsonEntry('project.json',{...metadata,exportedAt:now,formatVersion:2},now);
+    yield* jsonEntry('project.json',{...metadata,exportedAt:now,formatVersion:projectArchiveVersion},now);
     for(const [section] of sources){
       let cursor=0,page=0;
       while(true){
@@ -97,13 +108,13 @@ async function* archive(env,id,metadata,now){
         if(!results.length)break;
         cursor=results.at(-1).sequence;
         const rows=results.map(r=>JSON.parse(r.payload));
-        yield* jsonEntry(section+'/'+ ++page+'.json',rows,now);
+        yield* jsonEntry(section+'/'+section+'-'+ ++page+'.json',rows,now);
         if(section==='files'){
           for(const file of rows){
             await keepAlive();
             const object=await env.BUCKET.get(file.id);
             if(!object || object.size!==file.size)throw Error('Attachment unavailable during export');
-            yield header('attachments/'+encodeURIComponent(file.id),file.size,now);
+            yield header(attachmentEntry(file),file.size,now);
             let size=0;
             for await(const bytes of object.body){
               await keepAlive();
