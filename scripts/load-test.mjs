@@ -113,14 +113,21 @@ async function call(op, method, path, {token, body, headers = {}} = {}) {
       console.log(`[${new Date().toISOString()}] 429 on ${op}; waiting ${wait / 1000}s`);
       await sleep(wait); continue;
     }
-    if ((!res || res.status >= 500) && attempt < 6) { await sleep(2000 * attempt); continue; }
+    // A failure while reading the body is a transport failure even after the status arrived.
+    if ((err || res.status >= 500) && attempt < 6) { await sleep(2000 * attempt); continue; }
     let data = null; try { data = JSON.parse(text); } catch {}
-    return {status: res?.status ?? 0, data, ms, bytes: text.length, err};
+    return {status: err ? 0 : res.status, data, ms, bytes: text.length, err};
   }
 }
 
 // ---------- state (resumable) ----------
-const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {next: 1, created: [], probesAt: [], failures: 0};
+const run = {base: BASE, workspace: WS, runId: RUN_ID};
+const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {run, created: [], probesAt: [], failures: 0};
+state.run ??= run; // State files from before runs were recorded belong to the run that resumes them.
+if (JSON.stringify(state.run) !== JSON.stringify(run)) {
+  console.error(`${stateFile} belongs to ${JSON.stringify(state.run)}. Use another OUT directory for a different site, workspace or RUN_ID.`);
+  process.exit(2);
+}
 const save = () => writeFileSync(stateFile, JSON.stringify(state));
 
 // Per-token pacing: evenly spaced writes, PER_WINDOW per 10 minutes.
@@ -204,34 +211,38 @@ async function createOne(w, k) {
     if (name) state.workflow.assigned[name] = (state.workflow.assigned[name] || 0) + 1; else state.workflow.unassigned++;
     const fixer = byUser.get(issue.assignee);
     if (workflow && fixer) enqueue(fixer, {type: 'fix', id: issue.id, version: issue.version, reporterId: w.user.id});
-  } else if (r.status === 409) {
-    // Created by an earlier run whose content generator differed; the issue exists already.
+  } else if (r.status === 409 && /submission key was used/.test(r.data?.error)) {
+    // Created by an earlier version of this script whose content differed; the issue exists already.
     console.log(`create #${k}: already submitted by an earlier run`);
+  } else if (r.status === 409 && /issue limit/.test(r.data?.error)) {
+    throw new Error(`Stopped at issue #${k}: ${r.data.error}`);
   } else { state.failures++; console.log(`create #${k} failed`, r.status, r.err || JSON.stringify(r.data)); }
-  state.next = Math.max(state.next, k + 1);
+  w.next = k + w.stride;
+  state.nextBySlot[w.index] = w.next;
   save();
 }
 
 async function probe(label) {
   const today = new Date().toISOString().slice(0, 10);
   const results = {};
-  const run = async (name, path) => { const r = await call('probe:' + name, 'GET', path); results[name] = {status: r.status, ms: r.ms, bytes: r.bytes}; };
-  await run('session', '/api/session');
-  await run('dashboard', `/api/dashboard?today=${today}`);
-  await run('search_newest_p1', '/api/issue-search?order=newest');
-  await run('search_priority_order', '/api/issue-search?order=priority');
-  await run('search_status_open', '/api/issue-search?status=Open');
-  await run('search_high_backend', '/api/issue-search?priority=High&area=Backend');
-  await run('search_text_common', '/api/issue-search?q=checkout');
-  await run('search_text_rare', '/api/issue-search?q=' + encodeURIComponent('中文用户名'));
-  await run('search_text_nomatch', '/api/issue-search?q=zzqxv-no-such-text');
-  await run('issue_areas', '/api/issue-areas');
-  await run('project_health', '/api/project-health');
-  await run('list_all_api_issues', '/api/issues');
-  if (state.created.length) await run('issue_detail', `/api/issues/${state.created[Math.floor(state.created.length / 2)].id}`);
+  const token = workers[0].token;
+  const probeOne = async (name, path) => { const r = await call('probe:' + name, 'GET', path, {token}); results[name] = {status: r.status, ms: r.ms, bytes: r.bytes}; };
+  await probeOne('session', '/api/session');
+  await probeOne('dashboard', `/api/dashboard?today=${today}`);
+  await probeOne('search_newest_p1', '/api/issue-search?order=newest');
+  await probeOne('search_priority_order', '/api/issue-search?order=priority');
+  await probeOne('search_status_open', '/api/issue-search?status=Open');
+  await probeOne('search_high_backend', '/api/issue-search?priority=High&area=Backend');
+  await probeOne('search_text_common', '/api/issue-search?q=checkout');
+  await probeOne('search_text_rare', '/api/issue-search?q=' + encodeURIComponent('中文用户名'));
+  await probeOne('search_text_nomatch', '/api/issue-search?q=zzqxv-no-such-text');
+  await probeOne('issue_areas', '/api/issue-areas');
+  await probeOne('project_health', '/api/project-health');
+  await probeOne('list_all_api_issues', '/api/issues');
+  if (state.created.length) await probeOne('issue_detail', `/api/issues/${state.created[Math.floor(state.created.length / 2)].id}`);
   // Deep paging: follow 'next' cursors for up to 20 pages (1,000 issues) to time cursor pagination.
   let after = null, pages = 0, t0 = performance.now();
-  do { const r = await call('probe:search_page', 'GET', '/api/issue-search?order=newest' + (after ? '&after=' + encodeURIComponent(after) : '')); after = r.data?.next ?? null; pages++; } while (after && pages < 20);
+  do { const r = await call('probe:search_page', 'GET', '/api/issue-search?order=newest' + (after ? '&after=' + encodeURIComponent(after) : ''), {token}); after = r.data?.next ?? null; pages++; } while (after && pages < 20);
   results.paging_20_pages = {pages, ms: Math.round(performance.now() - t0)};
   const row = {t: Date.now(), label, issues: state.created.length, results};
   appendFileSync(probeLog, JSON.stringify(row) + '\n');
@@ -246,20 +257,33 @@ async function main() {
     w.user = s.data.user;
     byUser.set(w.user.id, w);
   }
+  // Issue k always belongs to the same account, so a resumed run resends it under the same
+  // reporter-scoped idempotency key. Resuming therefore needs the same accounts in the same order.
+  const accounts = workers.map(w => w.user.id);
+  state.accounts ??= accounts;
+  if (JSON.stringify(state.accounts) !== JSON.stringify(accounts)) {
+    throw new Error(`This run was started with account IDs ${state.accounts.join(', ')}; pass their tokens in that order or use another OUT directory.`);
+  }
+  // State files from before per-account progress resume a single account at their saved number.
+  state.nextBySlot ??= workers.length === 1 && state.next ? [state.next] : [];
+  delete state.next;
+  workers.forEach((w, index) => { w.index = index; w.stride = workers.length; w.next = state.nextBySlot[index] ?? index + 1; });
   await refreshAssignees(workers[0]);
   console.log(`Accounts: ${workers.map(w => `${w.user.name} (${w.user.role})`).join(', ')} in ${WS}. Assignees: ${assignees.map(a => a.name).join(', ')}.`);
-  console.log(`Creating issues ${state.next}..${COUNT}, ${PER_WINDOW} writes per 10 minutes per account.`);
+  console.log(`Creating issues up to #${COUNT}, ${PER_WINDOW} writes per 10 minutes per account.`);
   if (!state.probesAt.includes(0)) { await probe('start'); state.probesAt.push(0); save(); }
 
-  // Workers may finish out of order, so resend the last few numbers; idempotency keys make that safe.
-  let n = Math.max(1, state.next - workers.length);
-  const claim = () => (n <= COUNT ? n++ : null);
   await Promise.all(workers.map(async w => {
     for (;;) {
       if (w.queue.length) { await runTask(w, w.queue.shift()); pendingTasks--; save(); continue; }
-      const k = claim();
-      if (k === null) { if (pendingTasks === 0) break; await sleep(1000); continue; }
-      await createOne(w, k);
+      if (w.next > COUNT) {
+        // Another account may still queue a step for this one, so leave only when every account
+        // has finished creating and no workflow step is waiting or running.
+        if (pendingTasks === 0 && workers.every(x => x.next > COUNT)) break;
+        await sleep(1000);
+        continue;
+      }
+      await createOne(w, w.next);
       const created = state.created.length;
       if (created % 250 === 0) await refreshAssignees(w);
       if (created % 50 === 0 && created !== lastLogged) {
