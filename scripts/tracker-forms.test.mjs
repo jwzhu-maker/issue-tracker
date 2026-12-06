@@ -119,7 +119,7 @@ test('long due lists show five issues, expand into a scrolling area and collapse
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
     if(route==='dashboard')return {counts:{Open:7},recent:[],reported:[],due:{items:due,next:null}};
   });
-  const ids=selector=>[...find(selector).querySelectorAll('[data-due-id]')].map(row=>Number(row.dataset.dueId));
+  const ids=selector=>[...find(selector).querySelectorAll('[data-due-id]')].filter(row=>!row.hidden).map(row=>Number(row.dataset.dueId));
   // The sign-in reminder lists the first five and points to the rest.
   assert.deepEqual(ids('dialog'),[1,2,3,4,5]);
   assert.match(find('dialog .due-modal-more').textContent,/2 more due issues are listed under Due issues/);
@@ -131,10 +131,16 @@ test('long due lists show five issues, expand into a scrolling area and collapse
   assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5,6,7]);
   assert.equal(find('.due-scroll').classList.contains('expanded'),true);
   assert.equal(find('[data-action="more-due-shown"]'),null);
+  // A draft on a row past the first five survives collapsing and expanding again.
+  const editor=find('[data-due-id="7"] [data-due-editor]');
+  editor.open=true;editor.dispatchEvent(new document.defaultView.Event('toggle'));
+  editor.querySelector('textarea[name="comment"]').value='Draft kept';
   await action('due-show-less');
   assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5]);
   assert.equal(find('.due-scroll').classList.contains('expanded'),false);
   assert.equal(document.activeElement,find('#due-issues-title'));
+  await action('more-due-shown');
+  assert.equal(find('[data-due-id="7"] textarea[name="comment"]').value,'Draft kept');
 });
 
 test('the due reminder says more due issues wait when the server has another page',async t=>{
@@ -175,6 +181,38 @@ test('issue navigation counts every match and reads the next page past the loade
   nav().querySelector('[data-action="previous-issue"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
   await settle();
   assert.equal(nav().dataset.current,'71');
+});
+
+test('issue navigation keeps reading pages after an edit refreshes the list',async t=>{
+  const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
+  const searches=[];
+  let version=1;
+  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return url.searchParams.has('after')?{items:page(70,50),next:'[1,21]'}:{items:page(120,50),next:'[1,71]',total:120};
+    }
+    if(route==='issues/71/comments'){
+      version++;
+      return {...ticket,id:71,title:'Issue 71',version,historyEntry:{actor:'Dev',kind:'comment',comment:JSON.parse(body).comment,status:'Open',version,created:1}};
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,version:id===71?version:1,history:[],files:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-71"]').click();await settle();
+  await action('comment');find('[name=comment]').value='Checked';await submit();
+  await settle();await settle();
+  // The edit read the first page again and replaced the list the issue was opened from.
+  assert.equal(searches.length,2);
+  const nav=()=>find('#modal .issue-navigation');
+  assert.equal(nav().querySelector('[aria-live]').textContent,'50 / 120');
+  find('[data-action="next-issue"]').click();
+  await settle();await settle();
+  assert.equal(searches.at(-1).get('after'),'[1,71]');
+  assert.equal(nav().dataset.current,'70');
 });
 
 test('scrolling near Show more issues loads the next page without a click',async t=>{
