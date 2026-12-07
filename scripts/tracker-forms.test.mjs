@@ -3307,7 +3307,7 @@ test('Show more issues keeps keyboard focus on the results and the due list',asy
   assert.equal(document.activeElement,find('[data-action="issue-8"]'));
 });
 
-test('tapping a field outside the open mobile menu closes it and keeps focus in the field',async t=>{
+test('moving focus to a field outside the open mobile menu closes it and keeps focus in the field',async t=>{
   const {action,find,document}=await app(t,'/?workspace=mobile',tester);
   await action('nav-issues');
   const toggle=find('[data-action="menu"]'), query=find('#query');
@@ -3316,6 +3316,21 @@ test('tapping a field outside the open mobile menu closes it and keeps focus in 
   query.focus();query.click();await settle();
   assert.equal(toggle.getAttribute('aria-expanded'),'false');
   assert.equal(document.activeElement,query);
+});
+
+test('a tap outside the open mobile menu only closes the menu',async t=>{
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester);
+  find('dialog').open=false;
+  const toggle=find('[data-action="menu"]'), backdrop=find('.menu-backdrop');
+  assert.equal(backdrop.previousElementSibling,find('#workspace-navigation'));
+  await action('menu');
+  const page=find('main').innerHTML;
+  backdrop.dispatchEvent(new window.MouseEvent('click',{bubbles:true}));await settle();
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(find('#workspace-navigation').classList.contains('shown'),false);
+  assert.equal(document.activeElement,toggle);
+  assert.equal(find('main').innerHTML,page);
+  assert.equal(find('dialog').open,false);
 });
 
 test('a refused search explains why instead of offering a retry',async t=>{
