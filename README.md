@@ -134,11 +134,19 @@ The Sites publishing workflow builds and deploys the Worker, applies database mi
 
 Pushes to `jwzhu-maker/issue-tracker` on `main` trigger Vercel to run the unit, form and API integration tests, including workspace isolation and resolution uploads with disposable D1 and R2 storage before publishing the frontend. Requests under `/api` go to the existing Sites API. Both domains use the same tickets, database and attachments. Each domain has its own login cookie.
 
+### Build identifier
+
+Every build records the commit it came from and when it was built. Vercel reads `VERCEL_GIT_COMMIT_SHA`. The Sites build runs `git rev-parse HEAD` in its checkout. Set `BUILD_COMMIT` to a full SHA to override both. A build that has no full commit SHA reports none, rather than a guess.
+
+- `GET /api/version` (also `/api/v2/version`) returns `{commit, builtAt}` for the Worker serving the API. It needs no sign-in or database. The session response carries the same object as `build`.
+- The page writes its own commit into the `build-commit` and `build-time` meta tags.
+- The bottom of the sidebar shows the short SHA, such as `Build 753df42`. Hover over it for the full SHA and build times. Vercel publishes the frontend on every push, and Sites publishes the backend at the next hourly release. Until both have the same commit, the label shows `Web 1a2b3c4 · API 5d6e7f8` in amber. Ask testers to include this label in bug reports.
+
 ### Hourly backend release
 
 The Sites task checks the current GitHub `main` commit and the corresponding Vercel production deployment. Use the full commit SHA throughout. If that SHA is already live on Sites, finish without building. If Vercel is still building or its tests failed, retain the last successful backend and check again on the next run.
 
-For a new ready commit, check out that exact revision from the connected private GitHub repository in a clean directory. Open the linked Sites project using its source workflow and a fresh scoped source credential. Fast-forward its checkout to the verified GitHub commit. If the histories diverge, report the conflict. Preserve the existing project ID, audience, D1 and R2 bindings and hosted environment. Run the locked install, API and estimate tests, and the Sites production build. Recheck the GitHub head before publication. Save and publish the matching archive using the native Sites tools, wait for a successful deployment, then smoke-test the anonymous session endpoint on the Sites and Vercel URLs. If a matching version or deployment already exists, resume it. Keep credentials out of the repository and run reports.
+For a new ready commit, check out that exact revision from the connected private GitHub repository in a clean directory. Open the linked Sites project using its source workflow and a fresh scoped source credential. Fast-forward its checkout to the verified GitHub commit. If the histories diverge, report the conflict. Preserve the existing project ID, audience, D1 and R2 bindings and hosted environment. Run the locked install, API and estimate tests, and the Sites production build. Recheck the GitHub head before publication. Save and publish the matching archive using the native Sites tools, wait for a successful deployment, then run `node scripts/check-deployed-version.mjs SITES_URL FULL_SHA` and the same for the Vercel URL. Each exits 0 only when that domain's `/api/version` reports the published commit. Then smoke-test the anonymous session endpoint on both URLs. If a matching version or deployment already exists, resume it. Keep credentials out of the repository and run reports.
 
 When packaging a standalone Worker build, run `npm run build` and `bash scripts/package-sites.sh` from the release checkout. The script checks the built D1 migration directory and journal against the source, then writes the archive under `outputs/`. After publishing a schema change, verify the expected columns in the hosted D1 binding.
 
