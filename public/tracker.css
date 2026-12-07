@@ -550,7 +550,7 @@ select:dir(rtl):not([multiple]):is(:not([size]), [size="1"]) { background-positi
 .form-links { margin-inline: -5px; }
 .password-rules > .help:last-child { margin-bottom: 0; }
 /* Without a floor, the wrapping issue column collapses to one word per line before the table scrolls. */
-.issue-table td:first-child { min-width: 15rem; }
+@media (min-width: 761px) { .issue-table td:first-child { min-width: 15rem; } }
 .page-heading .actions > button, .page-heading > button { white-space: nowrap; }
 .toolbar select { height: 35px; }
 .workspace-links a { white-space: nowrap; }
@@ -574,7 +574,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .empty > [data-action="clear-filters"] { margin-top: 14px; color: #2b2536; }
 @media (max-width: 760px) {
   /* The top bar already offers Report issue next to this heading. */
-  .page-heading > [data-action="new"] { display: none; }
+  .page-heading > [data-action="new"], .recent .panel-head [data-action="new"] { display: none; }
 }
 /* Confirm buttons for actions that delete, revoke or block. */
 .primary.danger { background: #a63c3c; }
@@ -587,3 +587,32 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .chart-y { transform: translateY(-50%); }
 .chart-x { top: 93.5%; transform: translate(-50%, -50%); }
 .project-settings-modal > .details > h3 + p { margin: 0 0 12px; font-size: 14px; color: var(--muted); }
+/* Phone layout fixes. */
+@media (max-width: 760px) {
+  /* Keep the brand, Sign in and View all on one line each in the top bar and panel heads. */
+  .mobilebrand, .sign-btn, .recent .panel-head .text-btn { white-space: nowrap; }
+  /* Bigger touch targets for the menu toggle, top-bar buttons and dialog close buttons. */
+  .mobilemenu, .dialog-head .iconbtn { min-width: 40px; min-height: 40px; }
+  .mobile-report, .topright .sign-btn { min-height: 36px; }
+  /* Let the Recent issues buttons drop under the heading instead of squeezing it. */
+  .recent .panel-head { flex-wrap: wrap; row-gap: 10px; }
+  .recent .panel-head .title-row h2 { white-space: nowrap; }
+  .free-signup-btn { font-size: 14px; }
+  /* Line the issue filters up two to a row instead of in ragged widths. */
+  .toolbar select { flex: 1 1 calc(50% - 5px); min-width: 0; }
+  .toolbar #work-area-filter { max-width: none; }
+  /* A long issue title took five lines at 23px, pushing its details below the fold. */
+  .details h3 { font-size: 20px; }
+  /* The top bar already shows the brand above the open menu, and the page behind the menu dims. */
+  .sidebar .brand { display: none; }
+  .sidebar .space { margin-top: 14px; }
+  .sidebar.shown { box-shadow: 0 0 0 100vmax #21192e40; clip-path: inset(0 -100vmax -100vmax 0); }
+  [dir=rtl] .sidebar.shown { clip-path: inset(0 0 -100vmax -100vmax); }
+}
+/* Narrow phones: drop the decorative icons, then the brand name, so the signed-out top bar fits on one line. */
+@media (max-width: 400px) {
+  .mobile-report > .icon, .topright .sign-btn > .icon { display: none; }
+}
+@media (max-width: 350px) {
+  .mobilebrand { font-size: 0; }
+}
