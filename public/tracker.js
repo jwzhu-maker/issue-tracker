@@ -10,7 +10,7 @@ import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from 
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
 import {ic,brand,artwork} from './visuals.js';
-import {buildLabel, pageBuild} from './build-label.js';
+import {buildLabel, issueBuild, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
@@ -1553,6 +1553,7 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
 }
 const issueDialogTitle=id=>esc(code(id))+' · '+esc(displayWorkspaceName());
 function issueSummary(i){
+  const build=issueBuild(i);
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
     <p class="body-copy">${esc(issueText(i,'description'))}</p>
@@ -1562,6 +1563,7 @@ function issueSummary(i){
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
+      ${build?`<div><small>Build</small><span class="issue-build" data-no-i18n title="${esc(build.title)}">${esc(build.text)}</span></div>`:''}
     </div>`;
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
@@ -2727,7 +2729,7 @@ try{
    location.assign(workspaceUrl('/login',code));
  }else if(mode==='feedback'){
    const isCurrent=currentDialog(), epoch=accountEpoch;
-   const result=await send('feedback',b);
+   const result=await send('feedback',{...b,...(frontendBuild.commit?{web_commit:frontendBuild.commit}:{})});
    if(epoch!==accountEpoch)return;
    if(isDefaultProject(workspaceCode)){
      rememberIssue(normalizeIssue(result));
@@ -2741,6 +2743,8 @@ try{
   // Keep the same submission identity when a connection drops after commit.
   form.dataset.submissionKey??=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   data.set('idempotency_key',form.dataset.submissionKey);
+  // Records which page build the report came from; the API adds its own.
+  if(frontendBuild.commit)data.set('web_commit',frontendBuild.commit);
   if(data.has('custom_area')){
     data.set('area',b.custom_area);
     data.delete('custom_area');

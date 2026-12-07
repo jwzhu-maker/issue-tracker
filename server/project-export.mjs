@@ -48,7 +48,7 @@ const sources=[
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
   ['workAreas','workspace_work_areas r','workspace project_type work_areas revision','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
-  ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time created updated version','r.workspace='+projectScope],
+  ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time web_commit api_commit created updated version','r.workspace='+projectScope],
   ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind',issueScope],
   ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version',issueScope],
   ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
@@ -119,7 +119,8 @@ export const attachmentFallback=(id,path)=>{
 };
 // Version 3 names record pages after their section (issues/issues-1.json), stores attachments under
 // their original filenames and records each one's archive path in its file record.
-const projectArchiveVersion=3;
+// Version 4 adds each issue's web_commit and api_commit.
+const projectArchiveVersion=4;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

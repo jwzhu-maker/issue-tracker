@@ -1,5 +1,6 @@
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
+import {verifyIssueBuilds} from './verify-issue-builds.mjs';
 import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
 import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
@@ -336,8 +337,9 @@ async function verifyTrackerFeedback(db,owner){
   const before=(await json('GET','issues',undefined,member)).items;
   const [external,local]=await Promise.all([
     json('POST',endpoint,{...draft,workspace:project,status:'Closed',assignee_id:1},member,201),
-    json('POST','feedback?workspace=operations',{...draft,type:'Feature request',title:'Add keyboard shortcuts'},owner,201),
+    json('POST','feedback?workspace=operations',{...draft,type:'Feature request',title:'Add keyboard shortcuts',web_commit:'a'.repeat(40)},owner,201),
   ]);
+  await json('POST',endpoint,{...draft,web_commit:'not-a-commit'},member,400);
   assert.deepEqual(external,{ok:true});
   assert.deepEqual((await json('GET','issues',undefined,member)).items,before);
   const tickets=(await json('GET','issues?workspace=operations',undefined,owner)).items;
@@ -353,6 +355,9 @@ async function verifyTrackerFeedback(db,owner){
   assert.equal(detail.history.length,1);
   assert.equal(detail.history[0].actor,saved.reporter);
   assert.equal(local.area,'Feature request');
+  // Feedback records the page build it was sent from; the external report above sent none.
+  assert.deepEqual([local.web_commit,local.api_commit],['a'.repeat(40),testBuild.commit]);
+  assert.deepEqual([saved.web_commit,saved.api_commit],[null,testBuild.commit]);
   assert.notEqual(local.reporter_id,saved.reporter_id);
   assert.equal(Math.abs(local.id-saved.id),1);
   await json('GET','issues/'+saved.id+'?workspace=operations',undefined,member,403);
@@ -478,7 +483,7 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -625,6 +630,7 @@ try {
   }
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
+  assert.equal(legacy.web_commit,null);assert.equal(legacy.api_commit,null);
   // Older writers can leave number null. In that case the public issue number is its row ID.
   await db.prepare('UPDATE issues SET number=NULL WHERE id=17').run();
   assert.deepEqual(await json('GET','issues/17',undefined,legacyToken),legacy);
@@ -1929,6 +1935,7 @@ try {
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
   await verifyAttachmentRecovery({db,bucket,call});
+  await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});
   console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
   console.log('Passed: all six UTC deadline milestones, active administrators, retry and concurrent delivery.');
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');

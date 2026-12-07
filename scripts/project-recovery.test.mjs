@@ -16,7 +16,7 @@ const csvZip=async response=>Object.fromEntries(Object.entries(unzipSync(new Uin
 
 import {statisticsDownload} from '../server/statistics-export.mjs';
 
-function legacyArchive(entries){
+function legacyArchive(entries,{keepBuilds=false}={}){
   // Recreate the fields and TAR footer emitted before the snapshot/integrity migration.
   // Version 1 named pages by number alone and attachments by ID alone, with no paths in file records.
   const ids=new Map([...entries].filter(([name])=>name.startsWith('files/'))
@@ -31,7 +31,7 @@ function legacyArchive(entries){
       const value=JSON.parse(original);
       if(name==='project.json'){delete value.workspace;value.formatVersion=1;value.deleteAt=1;}
       if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;}
-      if(name.startsWith('issues/'))for(const row of value)delete row.request_hash;
+      if(name.startsWith('issues/'))for(const row of value){delete row.request_hash;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
       if(name.startsWith('files/'))for(const row of value)delete row.path;
       data=Buffer.from(JSON.stringify(value));
     }
@@ -48,8 +48,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   const temp=await mkdtemp(join(tmpdir(),'project-recovery-'));
   t.after(()=>rm(temp,{recursive:true,force:true}));
   const exporter=await readFile(new URL('../server/project-export.mjs',import.meta.url),'utf8');
-  const issueInsert=i=>`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,assignee_id,created,updated,version)
-    VALUES ('fixture',${i},'ref-${i}','Issue ${i}','Description','Low','Area','Open',1,1,1,1,1)`;
+  const webCommit='1'.repeat(40),apiCommit='2'.repeat(40);
+  const issueInsert=i=>`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,assignee_id,created,updated,version,web_commit,api_commit)
+    VALUES ('fixture',${i},'ref-${i}','Issue ${i}','Description','Low','Area','Open',1,1,1,1,1,'${webCommit}','${apiCommit}')`;
   const eventInsert=i=>`INSERT INTO events(issue_id,actor_id,status,created,version) VALUES (${i},1,'Open',1,1)`;
   const bindings={modules:true,compatibilityDate:'2026-05-15',
     d1Databases:{DB:'00000000-0000-4000-8000-000000000000'},r2Buckets:{BUCKET:'site-creator-r2'}};
@@ -94,7 +95,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     ['attachments/bytes-00000000.bin','attachments/BYTES-11111111.BIN','attachments/登录错误.png']);
   // Archive tools without PAX support still see an ASCII name with the extension.
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
-  assert.deepEqual(records('issues').map(r=>r.id),[1]);
+  assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,4);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
   await db.prepare("DELETE FROM sessions WHERE token='source-session'").run();
@@ -108,13 +110,13 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   const bundle=await build({stdin:{contents:"import {api} from './server/api.mjs'; export default {fetch:api}",resolveDir:process.cwd()},
     bundle:true,write:false,platform:'browser',format:'esm',target:'es2022'});
   const setupKey=randomBytes(32).toString('hex'),password=randomBytes(32).toString('hex');
-  async function verifyRecoveredApi(path,archived){
+  async function verifyRecoveredApi(path,archived,builds){
     const restored=new Miniflare(convertV4MiniflareOptions({...bindings,script:bundle.outputFiles[0].text,
       bindings:{ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},resourcePersistencePath:join(path,'state/v3')}));
     try{
       const restoredDb=await restored.getD1Database('DB'),restoredBucket=await restored.getR2Bucket('BUCKET');
-      const copy=await restoredDb.prepare('SELECT title,description,status,assignee_id,version FROM issues').first();
-      assert.deepEqual(copy,{title:'Issue 1',description:'Description',status:'Open',assignee_id:1,version:1});
+      const copy=await restoredDb.prepare('SELECT title,description,status,assignee_id,version,web_commit,api_commit FROM issues').first();
+      assert.deepEqual(copy,{title:'Issue 1',description:'Description',status:'Open',assignee_id:1,version:1,...builds});
       assert.equal(await restoredDb.prepare('SELECT password FROM users WHERE id=1').first('password'),'!unusable');
       assert.deepEqual(new Uint8Array(await (await restoredBucket.get(key)).arrayBuffer()),bytes);
       const call=(path,method='GET',body,headers={})=>restored.dispatchFetch('http://local.test/api/'+path,
@@ -143,7 +145,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     }finally{await restored.dispose();}
   }
   assert.equal(result.sourceDigestVerified,true);
-  await verifyRecoveredApi(dest,false);
+  await verifyRecoveredApi(dest,false,{web_commit:webCommit,api_commit:apiCommit});
   const olderArchive=join(temp,'legacy.tar'),olderDestination=join(temp,'legacy');
   await writeFile(olderArchive,legacyArchive(entries));
   const legacy=await restoreProject(olderArchive,olderDestination);
@@ -151,7 +153,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.match(legacy.legacyLimitations,/no producer checksum/);
   assert.equal(legacy.recoveryGrace.originalDeleteAt,1);
   assert.ok(legacy.recoveryGrace.deleteAt>Date.now());
-  await verifyRecoveredApi(olderDestination,true);
+  // Archives from before version 4 have no recorded builds.
+  await verifyRecoveredApi(olderDestination,true,{web_commit:null,api_commit:null});
   // A v1 export could lose the issue or the attachment after exporting its related rows.
   for(const [missing,expected] of [['attachments/bytes-00000000.bin',/Incomplete D1 or R2 references/],['issues/issues-1.json',/FOREIGN KEY/i]]){
     const partial=new Map(entries);
@@ -161,6 +164,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     await assert.rejects(restoreProject(olderArchive,failed),expected);
     await assert.rejects(access(failed),{code:'ENOENT'});
   }
+  // Only version 4 carries builds, so an older archive that has them is not what it claims.
+  await writeFile(olderArchive,legacyArchive(entries,{keepBuilds:true}));
+  await assert.rejects(restoreProject(olderArchive,join(temp,'mislabelled')),/Unexpected record fields in issues/);
   await assert.rejects(restoreProject(archive,dest),{code:'EEXIST'});
   const modified=Buffer.from(payload);
   modified[modified.indexOf(bytes)]^=1;
