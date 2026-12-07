@@ -2,6 +2,8 @@
 
 A multi-project issue tracker with reporter and administrator sign-in, issue history, testing statistics, image evidence, and on-demand video playback. The web app runs on a Cloudflare Worker through Sites. D1 stores accounts, tickets, sessions, and events. R2 stores attachment bytes.
 
+**Try it at https://www.issue-tracker.site/** with a free workspace, or run your own copy under the [license terms](#license).
+
 ## Free workspace signup
 
 Choose **Create free workspace** on the home page, enter the project name, review the suggested code and sign-in link, choose a project type, and request a verification email. Enter the 15-minute code and choose your administrator name and password. If you close the form, reopen it and select **I have a verification code**. Successful verification creates the workspace, makes you its first administrator, and opens its administration page. The creator receives a confirmation email with the site owner in CC. The verification code goes only to the signup address. Each address can receive three codes in ten minutes and five a day, counting letter case and `+tag` variants as one address. Each client address can request 30 codes a day, and the site sends at most 500 a day (set `WORKSPACE_SIGNUP_DAILY_LIMIT` on the Worker to change this). Project names cannot contain control, invisible or direction-changing characters. For later sign-ins, use `/projects/YOUR-CODE/admin`.
