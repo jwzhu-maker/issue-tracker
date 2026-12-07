@@ -216,7 +216,14 @@
       "idx": 30,
       "version": "6",
       "when": 1795622400030,
-      "tag": "0030_issue_handoff_rule",
+      "tag": "0030_issue_build_commits",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1795622400031,
+      "tag": "0031_issue_handoff_rule",
       "breakpoints": true
     }
   ]

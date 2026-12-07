@@ -1531,6 +1531,15 @@ for(const [code,values] of Object.entries({
   if(values.length!==uxReviewKeys.length)throw Error('Incomplete review translations for '+code);
   Object.assign(dictionaries[code],Object.fromEntries(uxReviewKeys.map((key,index)=>[key,values[index]])));
 }
+// The issue detail label for the software build (commit) a report came from.
+const buildKeys=['Build'];
+for(const [code,values] of Object.entries({
+  'zh-CN':['构建版本'],'zh-TW':['建置版本'],de:['Build'],fr:['Build'],es:['Compilación'],ms:['Binaan'],
+  ja:['ビルド'],ko:['빌드'],pt:['Compilação'],ar:['الإصدار البرمجي'],hi:['बिल्ड'],
+})){
+  if(values.length!==buildKeys.length)throw Error('Incomplete build translations for '+code);
+  Object.assign(dictionaries[code],Object.fromEntries(buildKeys.map((key,index)=>[key,values[index]])));
+}
 
 const accessRequestKeys=[
   'Request received. Open the verification link we emailed you within 24 hours. Your workspace administrator then reviews your request. If this name or email is already registered here, no new request is created, so ask your administrator.',
@@ -3610,7 +3619,7 @@ for(const [code,values] of Object.entries(issueWorkflowTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(issueWorkflowKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...issueWorkflowKeys];
+export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
