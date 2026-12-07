@@ -36,7 +36,7 @@ export function storagePanel(usage, state='ready') {
     <div class="storage-heading"><h2 id="storage-title">Storage summary</h2>
     ${button}</div>
     <p data-storage-refresh-state role="status" ${feedback?'':'hidden'}>${t(feedback)}</p>
-    <p data-storage-measured>${tf('Workspace attachment sizes and estimated database usage as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale())})}</p>
+    <p data-storage-measured>${tf('Workspace attachment sizes and estimated database usage as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})})}</p>
     <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${t(name)}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
     <section class="storage-forecast" aria-labelledby="forecast-title">
     <h3 id="forecast-title">Monthly hosting estimate</h3>
