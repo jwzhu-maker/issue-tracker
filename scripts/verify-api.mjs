@@ -1,6 +1,7 @@
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
 import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
+import {verifyIssueWorkflow} from './verify-issue-workflow.mjs';
 import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
 import assert from 'node:assert/strict';
@@ -478,7 +479,7 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_handoff_rule'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -560,10 +561,17 @@ try {
         db.prepare("INSERT INTO admin_mfa(user_id,secret,last_step) VALUES(-29,'migration-check',100)"),
       ]);
     }
+    if(name==='0030_issue_handoff_rule.sql'){
+      // A project that saved its work areas before 0030 keeps them and starts with the rule off.
+      await db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision) VALUES('handoff-upgrade','Construction','[\"General\",\"Boring\"]',4)").run();
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
   assert.deepEqual(await db.prepare('SELECT last_step,recent_steps FROM admin_mfa WHERE user_id=-29').first(),{last_step:100,recent_steps:3});
+  assert.deepEqual(await db.prepare("SELECT project_type,work_areas,revision,handoff_rule FROM workspace_work_areas WHERE workspace='handoff-upgrade'").first(),
+    {project_type:'Construction',work_areas:'["General","Boring"]',revision:4,handoff_rule:0});
+  await db.prepare("DELETE FROM workspace_work_areas WHERE workspace='handoff-upgrade'").run();
   await db.prepare('DELETE FROM users WHERE id=-29').run();
   assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
     {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
@@ -1928,6 +1936,8 @@ try {
   await verifyAdminMfa({db,call,json,owner:ownerAgain.access_token,password,encryptionKey});
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
+  await verifyIssueWorkflow({db,call,json,api});
+  console.log('Passed: issue workflow rule off by default, revisioned saves, each role\'s status changes, Closed only through Fixed, mid-flow issues and the setting racing a status change.');
   await verifyAttachmentRecovery({db,bucket,call});
   console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
   console.log('Passed: all six UTC deadline milestones, active administrators, retry and concurrent delivery.');
