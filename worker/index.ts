@@ -2,10 +2,13 @@ import { sendReporterFixEmails } from '../server/reporter-fixes.mjs';
 import { sendDeadlineReminders } from '../server/project-deadlines.mjs';
 import { maintainProjects } from '../server/project-lifecycle.mjs';
 import { api } from '../server/api.mjs';
-import shell from '../app/tracker-shell.html?raw';
+import { buildInfo, stampShell } from '../server/build-info.mjs';
+import shellTemplate from '../app/tracker-shell.html?raw';
 import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
+
+const shell = stampShell(shellTemplate, buildInfo);
 
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
