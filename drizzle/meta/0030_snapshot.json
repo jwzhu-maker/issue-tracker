@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a9102b10-dc6d-4fc6-91e7-28aeb74858c4",
+  "id": "2c5b7d24-4e76-4ae8-b7a1-6577b86d4f55",
   "prevId": "bd416c6f-f2c9-423f-b729-009eff58b08f",
   "tables": {
     "admin_mfa": {
@@ -551,6 +551,20 @@
         },
         "due_time": {
           "name": "due_time",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "web_commit": {
+          "name": "web_commit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "api_commit": {
+          "name": "api_commit",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1579,14 +1593,6 @@
         },
         "revision": {
           "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "handoff_rule": {
-          "name": "handoff_rule",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
