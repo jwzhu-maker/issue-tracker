@@ -591,3 +591,4 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 /* Commit of the page and of the API, for bug reports. Amber while the two differ. */
 .build-label { margin: -10px 0 12px; font: 10px/1.4 Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
 .build-label.differ { color: #8a5a12; }
+.issue-build { font-family: Consolas, monospace; overflow-wrap: anywhere; }

@@ -11,6 +11,8 @@ const issueFields = {
   status:issueStatus, reporter_id:'i.reporter_id', created:'i.created', updated:'i.updated',
   version:'i.version', reporter:'u.name', assignee_id:'i.assignee_id', assignee:'a.name',
   due_date:'i.due_date', due_time:'i.due_time',
+  // The page the reporter used and the API that received the report, each a full commit SHA or null.
+  web_commit:'i.web_commit', api_commit:'i.api_commit',
 };
 export const issueJoins = `FROM issues i JOIN users u ON u.id=i.reporter_id
     AND (u.workspace=i.workspace OR (i.workspace='uat' AND u.workspace=':feedback'))

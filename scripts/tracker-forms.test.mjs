@@ -9,8 +9,10 @@ import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n
 
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
-function browser(t,path='/') {
-  const dom=new JSDOM('<div id="tracker"></div>',{url:'https://tracker.test'+path});
+function browser(t,path='/',{build}={}) {
+  // A build stamps the page's meta tags, as scripts/build-vercel.mjs and the Worker do.
+  const head=build?`<meta name="build-commit" content="${build}"><meta name="build-time" content="2026-12-07T09:00:00.000Z">`:'';
+  const dom=new JSDOM(head+'<div id="tracker"></div>',{url:'https://tracker.test'+path});
   const {window}=dom;
   const {document}=window;
   const style=document.createElement('style');style.textContent=trackerCss;document.head.append(style);
@@ -49,8 +51,8 @@ function browser(t,path='/') {
 
 const tester={id:1,name:'Dev',email:'dev@example.invalid',role:'reporter',workspace:'mobile'};
 const ticket={id:1,title:'Save failed',description:'Details',reporter:'Dev',reporter_id:1,area:'UI',priority:'High',status:'Open',created:1,updated:1,version:1};
-async function app(t,path,user,onRequest=()=>undefined) {
-  const ui=browser(t,path), calls=[];
+async function app(t,path,user,onRequest=()=>undefined,page={}) {
+  const ui=browser(t,path,page), calls=[];
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
@@ -733,6 +735,54 @@ test('retrying a report sends the same submission key and a new report gets anot
   assert.match(keys[0],/^[0-9a-f]{32}$/);
   assert.equal(keys[1],keys[0]);
   assert.notEqual(keys[2],keys[0]);
+});
+
+test('reports and feedback carry the page build, and issue details show the builds they came from',async t=>{
+  const web='a'.repeat(40), api='b'.repeat(40);
+  const reports=[], feedback=[];
+  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues' && method==='POST'){reports.push(body.get('web_commit'));return ticket;}
+    if(route==='issues')return [ticket,{...ticket,id:2},{...ticket,id:3}];
+    if(route==='feedback'){feedback.push(JSON.parse(body));return {ok:true};}
+    if(route==='issues/1')return {...ticket,web_commit:web,api_commit:api,history:[],files:[]};
+    if(route==='issues/2')return {...ticket,id:2,web_commit:web,api_commit:web,history:[],files:[]};
+    if(route==='issues/3')return {...ticket,id:3,history:[],files:[]};
+  },{build:web});
+  await action('new');
+  find('dialog form').elements.title.value='Seen on this build';
+  find('dialog form').elements.description.value='Details';
+  await submit();
+  assert.deepEqual(reports,[web]);
+  await action('feedback');
+  find('dialog input[name=title]').value='Keyboard navigation';
+  find('dialog textarea').value='Tab skips the menu.';
+  await submit();
+  assert.equal(feedback.at(-1).web_commit,web);
+  await action('dismiss');
+
+  await action('nav-issues');
+  await action('issue-1');
+  const build=find('.details .issue-build');
+  assert.equal(build.textContent,'Web aaaaaaa · API bbbbbbb');
+  assert.equal(build.title,`Web ${web}\nAPI ${api}`);
+  assert.equal(build.previousElementSibling.textContent,'Build');
+  await action('dismiss');await action('issue-2');
+  assert.equal(find('.details .issue-build').textContent,'aaaaaaa');
+  await action('dismiss');await action('issue-3');
+  assert.equal(find('.details .issue-build'),null,'Reports from before the build was recorded show none');
+});
+
+test('a page without a full build commit sends none',async t=>{
+  const reports=[];
+  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues' && method==='POST'){reports.push(body.has('web_commit'));return ticket;}
+  },{build:'abc1234'});
+  await action('new');
+  find('dialog form').elements.title.value='Local build';
+  find('dialog form').elements.description.value='Details';
+  await submit();
+  assert.deepEqual(reports,[false]);
+  assert.equal(find('.build-label'),null);
 });
 
 test('report form submits preset and custom modules, project assignees and optional deadlines',async t=>{
