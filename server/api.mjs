@@ -16,6 +16,7 @@ import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
 import {dashboardIssues, dueIssuePage, issueAreaPage, searchIssuePage} from './issue-browser.mjs';
 import {statisticsDownload,statisticsRecords} from './statistics-export.mjs';
+import {buildInfo} from './build-info.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
@@ -323,6 +324,8 @@ async function handle(req,env,ctx) {
       fail(403,'Cross-origin changes are restricted.');
     }
   }
+  // Public and storage-free, so a release can confirm which commit is live before anything else works.
+  if(p==='/api/version'&&method==='GET') return json(buildInfo);
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
   const requested=url.searchParams.has('workspace')?workspaceCode(url.searchParams.get('workspace')):null;
   if(method==='GET'){
@@ -450,7 +453,7 @@ async function handle(req,env,ctx) {
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB},reporterPasswordSetup:true,
       // Public: tells the access-request form whether the password is chosen after email verification.
-      requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings)});
+      requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings),build:buildInfo});
   }
   if(p==='/api/logout'&&method==='POST') {
     if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
