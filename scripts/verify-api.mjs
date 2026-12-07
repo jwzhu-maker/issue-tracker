@@ -10,6 +10,7 @@ import { randomBytes, createHash, pbkdf2Sync } from 'node:crypto';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { unzipSync, strFromU8 } from 'fflate';
 import { build } from 'esbuild';
+import { buildDefines } from './build-info.mjs';
 import { api } from '../server/api.mjs';
 // The CSV download is a ZIP of CSV tables. Map each file name to its text without the BOM.
 const csvZip=async response=>{
@@ -38,6 +39,8 @@ if(coverageDir){
     },
   });
 }
+// The disposable Worker is stamped like a release build, so /api/version can be checked.
+const testBuild={commit:'0123456789abcdef0123456789abcdef01234567',builtAt:'2026-12-01T08:30:00.000Z'};
 // The coverage endpoint exists only in the instrumented disposable Worker.
 const bundle=await build({
   stdin:{resolveDir:resolve('server'),contents:`
@@ -55,7 +58,7 @@ const bundle=await build({
       return api(req,env,ctx);
     }};
   `},
-  plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',
+  plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',define:buildDefines(testBuild),
 });
 const outbox=[];
 const confirmationAttempts=[];
@@ -627,6 +630,14 @@ try {
   assert.deepEqual(await json('GET','issues/17',undefined,legacyToken),legacy);
   await db.prepare('UPDATE issues SET number=17 WHERE id=17').run();
   const home=await json('GET','session');
+  assert.deepEqual(home.build,testBuild);
+  // The version needs no sign-in and no workspace, and answers on both API prefixes.
+  for(const path of ['http://localhost/api/version','http://localhost/api/v2/version']){
+    const version=await dispatch(path);
+    assert.equal(version.status,200);
+    assert.equal(version.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await version.json(),testBuild);
+  }
   assert.equal(home.workspace.name,'Issue tracker');
   assert.equal(home.workspace.code,'issue-tracker');
   for(const alias of ['uat','issue-tracker']){
