@@ -89,6 +89,8 @@ function recordStatement(db,section,row,project){
     if(section==='issues')row={request_hash:null,...row};
     if(section==='settings')row={reporter_digest_hour:-1,unresolved_days:30,...row};
   }
+  // Archives made before the issue workflow rule existed restore with it off, as the project had it.
+  if(section==='workAreas')row={handoff_rule:0,...row};
   const fields=projectArchiveFields[section], names=[...fields];
   if(!row || fields.some(key=>!Object.hasOwn(row,key)) || Object.keys(row).some(key=>!fields.includes(key)))
     throw Error('Unexpected record fields in '+section);
