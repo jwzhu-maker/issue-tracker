@@ -588,6 +588,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .chart-x { top: 93.5%; transform: translate(-50%, -50%); }
 .project-settings-modal > .details > h3 + p { margin: 0 0 12px; font-size: 14px; color: var(--muted); }
 /* Phone layout fixes. */
+.menu-backdrop { display: none; }
 @media (max-width: 760px) {
   /* Keep the brand, Sign in and View all on one line each in the top bar and panel heads. */
   .mobilebrand, .sign-btn, .recent .panel-head .text-btn { white-space: nowrap; }
@@ -606,8 +607,8 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   /* The top bar already shows the brand above the open menu, and the page behind the menu dims. */
   .sidebar .brand { display: none; }
   .sidebar .space { margin-top: 14px; }
-  .sidebar.shown { box-shadow: 0 0 0 100vmax #21192e40; clip-path: inset(0 -100vmax -100vmax 0); }
-  [dir=rtl] .sidebar.shown { clip-path: inset(0 0 -100vmax -100vmax); }
+  /* The backdrop catches every tap outside the open menu, so the tap only closes it. */
+  .sidebar.shown + .menu-backdrop { display: block; position: fixed; inset: 0; z-index: 3; background: linear-gradient(transparent 54px, #21192e40 54px); touch-action: none; }
 }
 /* Narrow phones: drop the decorative icons, then the brand name, so the signed-out top bar fits on one line. */
 @media (max-width: 400px) {
