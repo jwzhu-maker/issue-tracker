@@ -16,7 +16,7 @@ import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
 import {dashboardIssues, dueIssuePage, issueAreaPage, searchIssuePage} from './issue-browser.mjs';
 import {statisticsDownload,statisticsRecords} from './statistics-export.mjs';
-import {buildInfo} from './build-info.mjs';
+import {buildInfo, isCommit} from './build-info.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
@@ -261,6 +261,12 @@ function assignmentRoles(value) {
   return [...roles.values()];
 }
 const withAssignmentRoles = row => ({...row, assignment_roles:JSON.parse(row.assignment_roles)});
+// The commit of the page that submitted a report. API clients without one leave it out.
+export function reportedWebCommit(value) {
+  if(value===undefined || value===null || value==='') return null;
+  if(!isCommit(value)) fail(400,'Use a full commit SHA for web_commit, or leave it out.');
+  return value;
+}
 export async function issueBody(req, videoMiB = defaultVideoMiB) {
   const contentType=req.headers.get('content-type')||'';
   // A UTF-16 code unit can take six bytes in JSON Unicode-escape form.
@@ -1593,11 +1599,13 @@ Sign in with ${reporter.email} after verification.`},
     return {dueDate,dueTime};
   }
   async function createIssue(project,reporterId,fields,files,submissionKey){
-    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null}=fields;
+    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null,webCommit=null}=fields;
+    // The build is recorded but left out of requestHash: a retry from a reloaded page is the same report.
+    const apiCommit=buildInfo.commit;
     const ref=submissionKey ? await digest(JSON.stringify(['issue',project,reporterId,submissionKey])) : crypto.randomUUID();
     let requestHash=null;
     async function submissionResult(status=200){
-      const row=await sql(`SELECT COALESCE(i.number,i.id) AS id,i.created,i.request_hash,u.name AS reporter,a.name AS assignee
+      const row=await sql(`SELECT COALESCE(i.number,i.id) AS id,i.created,i.request_hash,i.web_commit,i.api_commit,u.name AS reporter,a.name AS assignee
         FROM issues i JOIN users u ON u.id=i.reporter_id LEFT JOIN users a ON a.id=? AND a.workspace=i.workspace
         WHERE i.ref=? AND i.workspace=? AND i.reporter_id=? AND ${activeCredential}`,
         assignee,ref,project,reporterId,key,user.id).first();
@@ -1606,7 +1614,7 @@ Sign in with ${reporter.email} after verification.`},
       // A retry after later edits still receives the original creation result.
       return json({id:row.id,title,description,priority,area,status:'Open',reporter_id:reporterId,
         created:row.created,updated:row.created,version:1,reporter:row.reporter,assignee_id:assignee,
-        assignee:row.assignee,due_date:dueDate,due_time:dueTime},status);
+        assignee:row.assignee,due_date:dueDate,due_time:dueTime,web_commit:row.web_commit,api_commit:row.api_commit},status);
     }
     if(submissionKey){
       const attachments=[];
@@ -1620,12 +1628,12 @@ Sign in with ${reporter.email} after verification.`},
     if(assignee!==null && !await sql(eligibleAssignee,project,assignee).first()) fail(400,'Choose an active workspace member.');
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
-    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time)
+    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time,web_commit,api_commit)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
-        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?
+        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?
       WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
-      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee,dueDate,dueTime,
+      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee,dueDate,dueTime,webCommit,apiCommit,
       key,user.id,assignee,project,assignee,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,'Open',?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
     try { await commitIssueChange(commands,files,ref,1); }
@@ -1649,6 +1657,7 @@ Sign in with ${reporter.email} after verification.`},
     const b=await readJSON(req,80000);
     const title=field(b.title,'title',160), description=field(b.description,'description',12000);
     if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
+    const webCommit=reportedWebCommit(b.web_commit);
     await limit('feedback-user:'+user.id,5,DAY,1,'Your daily feedback limit has been reached. Try again later.');
     await limit('feedback-project:'+scope,20,DAY,1,'This project has reached its daily feedback limit. Try again later.');
     await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
@@ -1660,7 +1669,7 @@ Sign in with ${reporter.email} after verification.`},
         VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
         ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
     }
-    return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type},[]);
+    return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit},[]);
   }
   if(p==='/api/issues'&&method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
@@ -1673,10 +1682,11 @@ Sign in with ${reporter.email} after verification.`},
         fail(400,'Choose an active workspace member.');
       }
       const {dueDate,dueTime}=issueDeadline(b);
+      const webCommit=reportedWebCommit(b.web_commit);
       const submissionKey=req.headers.get('Idempotency-Key')??b.idempotency_key;
       if(submissionKey!==undefined && (typeof submissionKey!=='string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(submissionKey)))
         fail(400,'Use an idempotency key of 1 to 128 letters, digits, dots, colons, underscores or hyphens.');
-      return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime},files,submissionKey);
+      return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime,webCommit},files,submissionKey);
     });
   }
   const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete))?$/);

@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+
+// Each new report records the commit of the page that sent it (web_commit, optional) and of the
+// API that stored it (api_commit). Both are fixed at creation.
+export async function verifyIssueBuilds({db,call,apiCommit}) {
+  const workspace='build-records', now=Date.now(), day=86400000;
+  const sql=(q,...args)=>db.prepare(q).bind(...args);
+  await sql("INSERT INTO workspaces(code,name,created) VALUES(?,'Build records',?)",workspace,now).run();
+  const actor=await sql("INSERT INTO users(workspace,name,email,password,salt,role,created) VALUES(?,'Build Tester','builds@example.org','','','admin',?) RETURNING id",
+    workspace,now).first('id');
+  const token=randomBytes(32).toString('hex');
+  await sql("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'api')",createHash('sha256').update(token).digest('hex'),actor,now+day).run();
+  const send=async(path,method,body,expected)=>{
+    let payload=body&&JSON.stringify(body), type='application/json';
+    if(body instanceof FormData){
+      // Encode the form here, so the dispatched request keeps its multipart boundary.
+      const encoded=new Request('http://local/',{method:'POST',body});
+      payload=await encoded.arrayBuffer(); type=encoded.headers.get('content-type');
+    }
+    const response=await call(path,{method,body:payload,headers:{authorization:'Bearer '+token,'content-type':type}});
+    const value=await response.json();
+    assert.equal(response.status,expected,method+' '+path+': '+(value.error??response.status));
+    return value;
+  };
+  const webCommit='fedcba9876543210fedcba9876543210fedcba98';
+  const report={title:'Build recorded',description:'Seen on this build.',web_commit:webCommit,idempotency_key:'build-commit'};
+
+  const created=await send('issues','POST',report,201);
+  assert.equal(created.web_commit,webCommit);
+  assert.equal(created.api_commit,apiCommit);
+  // A retry from a reloaded page carries another page build, but it is the same report.
+  assert.deepEqual(await send('issues','POST',{...report,web_commit:'1'.repeat(40)},200),created);
+  // Later edits leave the recorded builds alone.
+  await send('issues/'+created.id,'PATCH',{status:'In progress',version:1},200);
+  const detail=await send('issues/'+created.id,'GET',undefined,200);
+  assert.deepEqual([detail.web_commit,detail.api_commit],[webCommit,apiCommit]);
+  assert.deepEqual((await send('issues','GET',undefined,200)).items.map(i=>[i.id,i.web_commit,i.api_commit]),
+    [[created.id,webCommit,apiCommit]]);
+
+  const scripted=await send('issues','POST',{title:'No page build',description:'Sent by a script.',web_commit:''},201);
+  assert.deepEqual([scripted.web_commit,scripted.api_commit],[null,apiCommit]);
+  const form=new FormData();
+  form.set('title','Multipart report'); form.set('description','Sent with the upload form.'); form.set('web_commit',webCommit);
+  const uploaded=await send('issues','POST',form,201);
+  assert.deepEqual([uploaded.web_commit,uploaded.api_commit],[webCommit,apiCommit]);
+
+  const count=await sql('SELECT COUNT(*) AS n FROM issues WHERE workspace=?',workspace).first('n');
+  for(const web_commit of ['fedcba9','F'.repeat(40),webCommit+'-dirty',42,true])
+    await send('issues','POST',{title:'Refused build',description:'Not a full SHA.',web_commit},400);
+  assert.equal(await sql('SELECT COUNT(*) AS n FROM issues WHERE workspace=?',workspace).first('n'),count);
+}

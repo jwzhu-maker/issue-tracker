@@ -3,9 +3,10 @@
 // scripts/build-info.mjs). Unbundled, as in the unit tests, they are undeclared, so read them
 // through typeof and report null instead of a guess.
 const commitPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+export const isCommit = value => typeof value === 'string' && commitPattern.test(value);
 
 export function normalizeBuild({commit, builtAt} = {}) {
-  const sha = typeof commit === 'string' && commitPattern.test(commit) ? commit : null;
+  const sha = isCommit(commit) ? commit : null;
   const time = typeof builtAt === 'string' && !Number.isNaN(Date.parse(builtAt)) ? new Date(builtAt).toISOString() : null;
   return Object.freeze({commit: sha, builtAt: time});
 }

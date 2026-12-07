@@ -63,7 +63,7 @@ function paxPath(data){
 }
 
 async function makeWorkspace(db,project){
-  if(![1,2,3].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
   // The empty migrated bindings contain a placeholder UAT project and its alias.
@@ -88,6 +88,11 @@ function recordStatement(db,section,row,project){
     }
     if(section==='issues')row={request_hash:null,...row};
     if(section==='settings')row={reporter_digest_hour:-1,unresolved_days:30,...row};
+  }
+  // Issues exported before version 4 have no recorded build.
+  if(project.formatVersion<4 && section==='issues'){
+    if(['web_commit','api_commit'].some(key=>Object.hasOwn(row,key)))throw Error('Unexpected record fields in issues');
+    row={...row,web_commit:null,api_commit:null};
   }
   const fields=projectArchiveFields[section], names=[...fields];
   if(!row || fields.some(key=>!Object.hasOwn(row,key)) || Object.keys(row).some(key=>!fields.includes(key)))
