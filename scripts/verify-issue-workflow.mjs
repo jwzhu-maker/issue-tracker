@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {handoffMessages} from '../public/issue-workflow.js';
+
+// The optional "assignee fixes, reporter closes" rule: off by default, saved with the work-area
+// revision, and enforced on every status change for each role once a project turns it on.
+export async function verifyIssueWorkflow({db,call,json,api}){
+  const project='handoff-rule', created=Date.parse('2026-01-05T09:00Z'), query='?workspace='+project;
+  await db.prepare('INSERT INTO workspaces(code,name,created) VALUES(?,?,?)').bind(project,'Handoff project',created).run();
+  async function account(name,role){
+    const {id}=await db.prepare(`INSERT INTO users(workspace,name,email,role,password,salt,created)
+      VALUES(?,?,?,?,'','',?) RETURNING id`).bind(project,name,name+'@example.invalid',role,created).first();
+    const token=randomBytes(32).toString('hex');
+    await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'browser')")
+      .bind(createHash('sha256').update(token).digest('hex'),id,Date.now()+3600000).run();
+    return {id,token,cookie:'it_session_'+project+'='+token};
+  }
+  const admin=await account('handoff-admin','project-admin'), reporter=await account('handoff-reporter','reporter');
+  const assignee=await account('handoff-assignee','reporter'), other=await account('handoff-other','reporter');
+  const settingsRoute='workspaces/'+project+'/settings', workflowRoute='workspaces/'+project+'/workflow';
+  const areasRoute='workspaces/'+project+'/work-areas';
+  const report=(title,owner=assignee,by=reporter)=>json('POST','issues',{title,description:'Handoff rule check',assignee_id:owner?.id??null},by.token,201);
+  const read=id=>json('GET','issues/'+id,undefined,admin.token);
+  async function move(issue,actor,status,expected=200){
+    const {version}=await read(issue.id);
+    const result=await json('PATCH','issues/'+issue.id,{status,version,...(status==='Fixed'?{comment:'Fixed in build 42.'}:{})},actor.token,expected);
+    if(expected===200) assert.equal(result.status,status);
+    else assert.equal((await read(issue.id)).version,version,'a refused change writes nothing');
+    return result;
+  }
+  const refuse=async(issue,actor,status,message)=>assert.equal((await move(issue,actor,status,403)).error,message);
+  const sessionWorkspace=async user=>(await (await call('session'+query,{headers:{cookie:user.cookie}})).json()).workspace;
+
+  // Off by default: a project without a saved row, and any member may set any status as before.
+  const initial=await json('GET',settingsRoute,undefined,admin.token);
+  assert.equal(initial.areaSettings.handoffRule,false);
+  assert.equal(initial.areaSettings.revision,0);
+  assert.equal((await json('GET','work-areas',undefined,other.token)).handoffRule,false);
+  assert.equal(Object.hasOwn(await sessionWorkspace(other),'handoffRule'),false);
+  const offIssue=await report('Closed straight from Open while the rule is off');
+  await move(offIssue,other,'Closed');
+  const fixedBefore=await report('Fixed before the rule was turned on');
+  await move(fixedBefore,other,'Fixed');
+  const progressBefore=await report('In progress before the rule was turned on');
+  await move(progressBefore,assignee,'In progress');
+
+  // Saving the setting: administrators only, validated, and guarded by the shared revision.
+  await json('PATCH',workflowRoute,{handoffRule:true,revision:0},reporter.token,403);
+  for(const body of [{handoffRule:'yes',revision:0},{handoffRule:1,revision:0},{handoffRule:true},{handoffRule:true,revision:-1}])
+    await json('PATCH',workflowRoute,body,admin.token,400);
+  const turnedOn=await json('PATCH',workflowRoute,{handoffRule:true,revision:0},admin.token);
+  assert.deepEqual(turnedOn,{...initial.areaSettings,handoffRule:true,revision:1});
+  assert.deepEqual((await json('GET',settingsRoute,undefined,admin.token)).areaSettings,turnedOn);
+  assert.deepEqual(await json('GET','work-areas',undefined,other.token),turnedOn);
+  await json('PATCH',workflowRoute,{handoffRule:false,revision:0},admin.token,409);
+  // A work-area save keeps the rule, and a workflow save keeps the work areas. Both advance one revision.
+  const areas=await json('PATCH',areasRoute,{projectType:'Software engineering',workAreas:['Checkout'],revision:1},admin.token);
+  assert.deepEqual(areas,{projectType:'Software engineering',workAreas:['General','Checkout'],revision:2,handoffRule:true});
+  await json('PATCH',workflowRoute,{handoffRule:false,revision:1},admin.token,409);
+  const kept=await json('PATCH',workflowRoute,{handoffRule:true,revision:2},admin.token);
+  assert.deepEqual(kept,{...areas,revision:3});
+  assert.equal((await sessionWorkspace(other)).handoffRule,true);
+
+  // Enforcement for each role on an assigned issue.
+  const flow=await report('Checkout total is wrong');
+  for(const actor of [other,reporter,admin]) await refuse(flow,actor,'In progress',handoffMessages.assigneeOnly);
+  for(const actor of [other,reporter,admin]) await refuse(flow,actor,'Fixed',handoffMessages.assigneeOnly);
+  for(const actor of [other,reporter,admin,assignee]) await refuse(flow,actor,'Closed',handoffMessages.closeWithoutFix);
+  await move(flow,assignee,'In progress');
+  await refuse(flow,other,'Open',handoffMessages.assigneeOnly);
+  await refuse(flow,assignee,'Closed',handoffMessages.closeWithoutFix);
+  await move(flow,assignee,'Open');
+  await move(flow,assignee,'Fixed');
+  for(const actor of [other,assignee]){
+    await refuse(flow,actor,'Closed',handoffMessages.reporterOnly);
+    await refuse(flow,actor,'Open',handoffMessages.reporterOnly);
+  }
+  await refuse(flow,reporter,'In progress',handoffMessages.assigneeOnly);
+  await move(flow,assignee,'In progress');
+  await move(flow,assignee,'Fixed');
+  await move(flow,reporter,'Open');
+  await move(flow,assignee,'Fixed');
+  await move(flow,reporter,'Closed');
+  for(const status of ['In progress','Fixed']){
+    await refuse(flow,assignee,status,handoffMessages.reopenFirst);
+    await refuse(flow,reporter,status,handoffMessages.reopenFirst);
+  }
+  await refuse(flow,other,'Open',handoffMessages.reporterOnly);
+  await refuse(flow,assignee,'Open',handoffMessages.reporterOnly);
+  await move(flow,reporter,'Open');
+  // An administrator stands in for the reporter, for example after the reporter has left.
+  await move(flow,assignee,'Fixed');
+  await move(flow,admin,'Open');
+  await move(flow,assignee,'Fixed');
+  await move(flow,admin,'Closed');
+  await move(flow,admin,'Open');
+
+  // Unassigned issues wait for an assignee. Assignment and triage stay open to every member.
+  const unassigned=await report('Nobody owns this yet',null);
+  for(const actor of [other,reporter,admin]) await refuse(unassigned,actor,'In progress',handoffMessages.unassigned);
+  await refuse(unassigned,admin,'Fixed',handoffMessages.unassigned);
+  const {version}=await read(unassigned.id);
+  await json('PATCH','issues/'+unassigned.id+'/triage',{assignee_id:other.id,version},other.token);
+  await move(unassigned,other,'In progress');
+  // Removing the assignee leaves the work waiting again.
+  await json('PATCH','issues/'+unassigned.id+'/triage',{assignee_id:'',version:(await read(unassigned.id)).version},admin.token);
+  await refuse(unassigned,other,'Fixed',handoffMessages.unassigned);
+
+  // The reporter may also be the assignee and then moves the issue through every step.
+  const own=await report('Found and fixed by the reporter',reporter);
+  await move(own,reporter,'In progress');
+  await move(own,reporter,'Fixed');
+  await move(own,reporter,'Closed');
+
+  // Issues already mid-flow keep their status and continue under the rule.
+  assert.equal((await read(offIssue.id)).status,'Closed');
+  assert.equal((await read(fixedBefore.id)).status,'Fixed');
+  await refuse(fixedBefore,other,'Closed',handoffMessages.reporterOnly);
+  await move(fixedBefore,reporter,'Closed');
+  await refuse(progressBefore,reporter,'Fixed',handoffMessages.assigneeOnly);
+  await move(progressBefore,assignee,'Fixed');
+
+  // Deleting still closes an open issue: it records that no fix is needed, and only the reporter or
+  // an administrator may do it, as before.
+  const unwanted=await report('Reported by mistake');
+  await json('POST','issues/'+unwanted.id+'/delete',{version:(await read(unwanted.id)).version},other.token,403);
+  assert.equal((await json('POST','issues/'+unwanted.id+'/delete',{version:(await read(unwanted.id)).version},reporter.token)).status,'Closed');
+
+  // Turned off again, the same refused changes go through.
+  const off=await json('PATCH',workflowRoute,{handoffRule:false,revision:3},admin.token);
+  assert.equal(off.handoffRule,false);
+  assert.equal(Object.hasOwn(await sessionWorkspace(other),'handoffRule'),false);
+  const loose=await report('Any member may close this');
+  await move(loose,other,'Fixed');
+  await move(loose,other,'Closed');
+
+  // A change the rule would refuse is written only if the rule is still off. Here an administrator
+  // turns it on after the request read the setting and before the status is written.
+  const raced=await report('Rule turned on mid-request');
+  const racedVersion=(await read(raced.id)).version;
+  const racingDB={
+    prepare(statement){
+      if(statement.startsWith('UPDATE issues SET status='))
+        racingDB.pending=db.prepare("UPDATE workspace_work_areas SET handoff_rule=1,revision=revision+1 WHERE workspace=?").bind(project).run();
+      return db.prepare(statement);
+    },
+    async batch(statements){await racingDB.pending;return db.batch(statements);},
+  };
+  const response=await api(new Request('http://localhost/api/v2/issues/'+raced.id,{method:'PATCH',
+    headers:{Authorization:'Bearer '+other.token,'Content-Type':'application/json'},
+    body:JSON.stringify({status:'Closed',version:racedVersion})}),{DB:racingDB});
+  assert.equal(response.status,409,'the rule turned on between the check and the write refuses the change');
+  assert.deepEqual(await read(raced.id).then(({status,version})=>({status,version})),{status:'Open',version:racedVersion});
+  assert.equal((await json('GET','work-areas',undefined,other.token)).handoffRule,true);
+}
