@@ -2,6 +2,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
+import {handoffMessages, handoffRefusal} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
@@ -9,6 +10,8 @@ import {attachmentField, enableAttachments, uploadAttachments} from './attachmen
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
+// Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
+let handoffRule=false;
 import {ic,brand,artwork} from './visuals.js';
 import {buildLabel, issueBuild, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities} from './issue-options.js';
@@ -138,7 +141,7 @@ function clearAccount() {
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
-  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
+  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filter=''; priority=''; workAreaFilter=''; assignment=''; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
@@ -444,6 +447,7 @@ function finishDueUpdate(form,issue,conflict) {
   if(conflict&&form.isConnected){
     form.dataset.currentStatus=issue.status;
     form.dataset.version=issue.version;
+    refreshStatusRule(form,issue);
     syncStatusFields(form);
   }else{
     if(conflict&&form.elements.comment.value.trim()){
@@ -566,6 +570,7 @@ async function refresh(includeFixSummary=false){
     me=session.user;sessionExpires=session.sessionExpires;
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
+    handoffRule=session.workspace?.handoffRule===true;
     workspaceName=resolvedWorkspaceName;
     issues=first?(first.legacy?first.items:sortIssues(first.items)):[];
     events=[];
@@ -1142,6 +1147,21 @@ function workAreaForm(project,settings) {
       ${err}<div class="modal-actions">${action('reset-areas','Use template areas','outline')}<button class="primary">Save work areas</button></div>
     </form></details>`;
 }
+function workflowForm(project,settings) {
+  if(!settings) return '';
+  return `<details class="assignment-settings"><summary>Issue workflow</summary>
+    <form data-form="issue-workflow" data-project="${esc(project)}" data-revision="${settings.revision}">
+      <fieldset class="password-rules"><legend>Status changes</legend>
+        <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>The assignee fixes, the reporter closes</label></div>
+        <p class="help" id="handoff-rule-help">When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.</p>
+      </fieldset>
+      ${err}<div class="modal-actions"><button class="primary">Save workflow</button></div>
+    </form></details>`;
+}
+// Work areas and the workflow rule are saved with one revision, so a save in either form updates both.
+function syncAreaRevision(dialog,revision) {
+  for(const form of dialog.querySelectorAll('form[data-form="work-areas"],form[data-form="issue-workflow"]'))form.dataset.revision=String(revision);
+}
 function configureProjectType(form) {
   const preset=form.elements.typePreset;
   preset.addEventListener('change',()=>{
@@ -1242,7 +1262,7 @@ function showWorkspaceSettings(project,settings){
   const archiveControls=lifecycle?`<section class="details"><h3>Project status</h3><p>${esc(lifecycle.status)}</p>
     ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
   if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
-  modal('Project settings',`${archiveControls}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
+  modal('Project settings',`${archiveControls}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
@@ -1535,15 +1555,43 @@ function historyEntry(event,files) {
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
     ${note}${attachments}</div>`;
 }
-function statusForm(currentStatus,issue=null) {
+// With the project's handoff rule on, a status the member may not set stays listed but disabled, and
+// the reasons are shown under the control. The server enforces the same rule.
+function statusRule(currentStatus,subject) {
+  const refusals=new Map();
+  if(handoffRule&&subject&&me){
+    for(const s of states){
+      const reason=handoffRefusal({...subject,status:currentStatus},s,{id:me.id,admin:isWorkspaceAdmin(me)});
+      if(reason)refusals.set(s,reason);
+    }
+  }
+  return {
+    options:states.map(s=>`<option value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(s)}</option>`).join(''),
+    help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
+  };
+}
+function statusForm(currentStatus,issue=null,subject=issue) {
+  const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
-    <label>Update status<select name="status">${states.map(s=>option(s,currentStatus)).join('')}</select></label>
+    <label>Update status<select name="status"${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
+    <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
     <div data-evidence ${['Fixed','Closed'].includes(currentStatus)?'':'hidden'}>${attachmentField(videoMiB,issue?`due-attachment-help-${issue.id}`:'attachment-help')}</div>
     ${err}<button class="primary" disabled>Save status</button>
   </form>`;
+}
+// After a conflict the issue may have a new status, assignee or reporter-side state.
+function refreshStatusRule(form,issue) {
+  const select=form.elements.status, chosen=select.value, rule=statusRule(issue.status,issue);
+  select.innerHTML=rule.options;
+  if([...select.options].some(o=>o.value===chosen&&!o.disabled))select.value=chosen;
+  const help=form.querySelector('[data-status-rule]');
+  const helpId='status-rule-'+(form.dataset.form==='due-update'?'due-':'')+issue.id;
+  help.innerHTML=rule.help;help.hidden=!rule.help;
+  if(rule.help){help.id=helpId;select.setAttribute('aria-describedby',helpId);}else{help.removeAttribute('id');select.removeAttribute('aria-describedby');}
+  translateTree(select);translateTree(help);
 }
 function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCount||0)) {
   form.dataset.attachmentCount=attachmentCount;
@@ -1694,7 +1742,7 @@ function issueDetailContents(i){
     <h4 id="activity-history-title">Activity history</h4>
     ${i.historyPending||i.historyFailed?'<p class="help" role="status" data-history-pending>'+historyLoadNotice(i)+'</p>':''}
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>
-    ${me?(i.awaitingVersion?'':statusForm(i.status)):'<p class="help">This issue is part of the sample workspace.</p>'}`;
+    ${me?(i.awaitingVersion?'':statusForm(i.status,null,i)):'<p class="help">This issue is part of the sample workspace.</p>'}`;
 }
 function bindIssueDetail(i){
   detail=i;
@@ -2650,8 +2698,18 @@ try{
    forgetIssueChoices();
    // Project settings stays open, so edits in its other sections are kept. The form takes the saved
    // list and revision, so it can be saved again.
-   if(form.isConnected){form.dataset.revision=String(saved.revision);workAreaControllers.get(form)?.(saved.workAreas);}
+   if(form.isConnected){syncAreaRevision(form.closest('dialog'),saved.revision);workAreaControllers.get(form)?.(saved.workAreas);}
    toast('Work areas saved');
+ }else if(mode==='issue-workflow'){
+   const saved=await send('workspaces/'+form.dataset.project+'/workflow',{
+     handoffRule:data.has('handoffRule'),revision:Number(form.dataset.revision),
+   },'PATCH');
+   if(form.dataset.project===workspaceCode)handoffRule=saved.handoffRule===true;
+   if(form.isConnected){
+     syncAreaRevision(form.closest('dialog'),saved.revision);
+     form.elements.handoffRule.checked=saved.handoffRule===true;
+   }
+   toast(saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
  }else if(mode==='project-lifecycle'){
    const {project,status}=form.dataset;
    await send('workspaces/'+project+'/lifecycle',{status},'PATCH');
@@ -2773,6 +2831,8 @@ try{
       updated=await api('issues/'+id,{method:'PATCH',body:data,uploadForm:form});
     } else updated=await send('issues/'+id,update,'PATCH');
   }catch(error){
+    // The project turned the handoff rule on after this page loaded. Later status forms follow it.
+    if(error.status===403&&Object.values(handoffMessages).includes(error.message))handoffRule=true;
     if(!onHome||error.status!==409)throw error;
     conflict=error.message;
   }

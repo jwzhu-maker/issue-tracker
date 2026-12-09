@@ -7,6 +7,7 @@ import {projectExport} from './project-export.mjs';
 import {deliverTrackerEmail, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
+import {handoffRefusal} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {defaultProjectType, templateAreas, priorities} from '../public/issue-options.js';
@@ -426,11 +427,14 @@ async function handle(req,env,ctx) {
     const workspace=await projectRecord(u.workspace);
     return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
   }
-  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision FROM workspace_work_areas WHERE workspace=?',project);
+  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
   function workAreaSettingsFrom(row) {
     const projectType=row?.project_type??defaultProjectType;
-    return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0};
+    return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0,
+      handoffRule:row?.handoff_rule===1};
   }
+  // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
+  const handoffRuleOn=async project=>await sql('SELECT handoff_rule FROM workspace_work_areas WHERE workspace=?',project).first('handoff_rule')===1;
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
   const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
@@ -453,11 +457,12 @@ async function handle(req,env,ctx) {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
     const settings=await limitsFor(scope);
+    const handoffRule=Boolean(user && record) && await handoffRuleOn(scope);
     const fixes=user && !authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1'
       ? (await sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id).all()).results : [];
     return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
-      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB},reporterPasswordSetup:true,
+      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
       // Public: tells the access-request form whether the password is chosen after email verification.
       requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings),build:buildInfo});
   }
@@ -882,7 +887,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!released.meta.changes)fail(409,'Only an earlier code of this project can be released.');
     return json({ok:true});
   }
-  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles|work-areas|lifecycle|export)(?:\/([a-f0-9-]{36}))?$/);
+  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles|work-areas|workflow|lifecycle|export)(?:\/([a-f0-9-]{36}))?$/);
   if(management) {
     const [,targetCode,section,fileId]=management;
     const workspace=await projectRecord(targetCode);
@@ -915,19 +920,34 @@ The project administrator reviews the request after you confirm. If you did not 
       return json({status});
     }
     const scopedFiles='FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?';
+    // Work areas and the issue workflow rule share one row and one revision. Each write rechecks the
+    // administrator's credential and the project's incarnation.
+    const areaRowWrite=`${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w
+          JOIN workspace_lifecycle l ON l.workspace=w.code WHERE w.code=? AND w.created=? AND l.id=? AND l.delete_at IS NULL
+          UNION ALL SELECT 1 FROM workspaces w WHERE w.code=? AND w.code='uat' AND w.created=?)`;
+    const areaRowArgs=[...actorArgs,project,workspace.created,workspace.lifecycleId,project,workspace.created];
     if(section==='work-areas' && !fileId && method==='PATCH') {
       const b=await readJSON(req), projectType=projectLabel(b.projectType,'project type');
       const workAreas=configuredAreas(b.workAreas);
       if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
       const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision)
-        SELECT ?,?,?,1 WHERE ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w
-          JOIN workspace_lifecycle l ON l.workspace=w.code WHERE w.code=? AND w.created=? AND l.id=? AND l.delete_at IS NULL
-          UNION ALL SELECT 1 FROM workspaces w WHERE w.code=? AND w.code='uat' AND w.created=?)
+        SELECT ?,?,?,1 WHERE ${areaRowWrite}
         ON CONFLICT(workspace) DO UPDATE SET project_type=excluded.project_type,work_areas=excluded.work_areas,revision=revision+1
-        WHERE revision=? RETURNING revision`,project,projectType,JSON.stringify(workAreas),...actorArgs,
-        project,workspace.created,workspace.lifecycleId,project,workspace.created,b.revision).first();
+        WHERE revision=? RETURNING revision,handoff_rule`,project,projectType,JSON.stringify(workAreas),...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Work areas changed. Reopen Project settings to load the latest list.');
-      return json({projectType,workAreas,revision:saved.revision});
+      return json({projectType,workAreas,revision:saved.revision,handoffRule:saved.handoff_rule===1});
+    }
+    if(section==='workflow' && !fileId && method==='PATCH') {
+      const b=await readJSON(req);
+      if(typeof b.handoffRule!=='boolean') fail(400,'Turn the assignee-fixes, reporter-closes rule on or off with true or false.');
+      if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
+      // A project without a saved row uses the default type and its template areas, which this keeps.
+      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,revision)
+        SELECT ?,?,?,1 WHERE ${areaRowWrite}
+        ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,revision=revision+1
+        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule`,project,defaultProjectType,Number(b.handoffRule),...areaRowArgs,b.revision).first();
+      if(!saved) fail(409,'Project settings changed. Reopen Project settings to load the latest workflow.');
+      return json(workAreaSettingsFrom(saved));
     }
     if(section==='member-roles' && !fileId && method==='PATCH') {
       const b=await readJSON(req);
@@ -1768,10 +1788,16 @@ Sign in with ${reporter.email} after verification.`},
           if(typeof b.comment==='string' && b.comment.trim()) fail(400,'The issue already has that status. Add the comment with POST /api/issues/{id}/comments, or change the status.');
           return json(i);
         }
+        // The project's optional handoff rule. The version guard below keeps the assignee and reporter
+        // checked here; a change the rule would refuse also requires the rule to still be off when written.
+        const refusal=sameStatus?null:handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
+        if(refusal && await handoffRuleOn(scope)) fail(403,refusal);
+        const ruleGuard=refusal?' AND NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)':'';
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;
-        const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential,status,now,id,scope,b.version,key,user.id),
+        const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+ruleGuard,
+            status,now,id,scope,b.version,key,user.id,...(refusal?[scope]:[])),
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,status,now,b.version+1,comment,sameStatus?'evidence':'status')];
         await commitIssueChange(commands,files,row.ref,b.version+1);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
