@@ -46,7 +46,7 @@ const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}=
 const sources=[
   ['members','users r','id workspace name email role blocked pending assignment_roles locale created',memberScope('r')],
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
-  ['workAreas','workspace_work_areas r','workspace project_type work_areas revision','r.workspace='+projectScope],
+  ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
   ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time web_commit api_commit created updated version','r.workspace='+projectScope],
   ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind',issueScope],
@@ -120,7 +120,8 @@ export const attachmentFallback=(id,path)=>{
 // Version 3 names record pages after their section (issues/issues-1.json), stores attachments under
 // their original filenames and records each one's archive path in its file record.
 // Version 4 adds each issue's web_commit and api_commit.
-const projectArchiveVersion=4;
+// Version 5 adds each project's issue workflow rule (workAreas handoff_rule).
+const projectArchiveVersion=5;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

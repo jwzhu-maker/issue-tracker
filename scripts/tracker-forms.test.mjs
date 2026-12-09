@@ -6,6 +6,7 @@ import {JSDOM} from 'jsdom';
 import {defaultProjectType, projectTemplates, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
+import {handoffMessages} from '../public/issue-workflow.js';
 
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
@@ -1939,6 +1940,173 @@ test('admins can switch project templates and save a custom work area for the is
   assert.deepEqual(JSON.parse(calls.at(-1).body).workAreas,['Exhibits','Visitor access']);
   await action('new');
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
+});
+
+test('admins turn the assignee-fixes, reporter-closes rule on and off in Project settings with the work-area revision',async t=>{
+  let settings={projectType:'Store opening',workAreas:['General','Fit-out'],revision:2,handoffRule:false}, conflict=false;
+  const {action,find,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings') return {name:'Mobile QA',areaSettings:settings};
+    if(route==='workspaces/mobile/workflow'){
+      if(conflict)return {error:'Project settings changed. Reopen Project settings to load the latest workflow.',httpStatus:409};
+      const {handoffRule,revision}=JSON.parse(body);
+      settings={...settings,handoffRule,revision:revision+1};
+      return settings;
+    }
+    if(route==='workspaces/mobile/work-areas'){
+      const {projectType,workAreas,revision}=JSON.parse(body);
+      settings={...settings,projectType,workAreas:['General',...workAreas],revision:revision+1};
+      return settings;
+    }
+  });
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]'), toggle=form.elements.handoffRule;
+  assert.equal(form.closest('details').querySelector('summary').textContent,'Issue workflow');
+  assert.equal(toggle.type,'checkbox');assert.equal(toggle.checked,false,'the rule is off by default');
+  assert.equal(toggle.closest('label').textContent.trim(),'The assignee fixes, the reporter closes');
+  assert.match(find('#'+toggle.getAttribute('aria-describedby')).textContent,/only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it/);
+  toggle.checked=true;form.requestSubmit();await settle();
+  assert.deepEqual([calls.at(-1).route,calls.at(-1).method],['workspaces/mobile/workflow','PATCH']);
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{handoffRule:true,revision:2});
+  // Both sections share one revision, so the work areas can still be saved afterwards, and vice versa.
+  assert.equal(form.dataset.revision,'3');assert.equal(find('[data-form="work-areas"]').dataset.revision,'3');
+  assert.ok(form.closest('dialog').open);assert.equal(toggle.checked,true);
+  assert.match(find('.toast').textContent,/Workflow rule turned on/);
+  await submit();
+  assert.deepEqual([calls.at(-1).route,JSON.parse(calls.at(-1).body).revision],['workspaces/mobile/work-areas',3]);
+  assert.equal(form.dataset.revision,'4');
+  conflict=true;toggle.checked=false;form.requestSubmit();await settle();
+  assert.equal(form.querySelector('.form-error').hidden,false);
+  assert.equal(form.querySelector('.form-error').textContent,'Project settings changed. Reopen Project settings to load the latest workflow.');
+  conflict=false;form.requestSubmit();await settle();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{handoffRule:false,revision:4});
+  assert.match(find('.toast').textContent,/Workflow rule turned off/);
+  // Reopened, the dialog shows the saved state.
+  await action('dismiss');await action('workspace-settings');
+  assert.equal(find('[data-form="issue-workflow"]').elements.handoffRule.checked,false);
+  assert.equal(find('[data-form="issue-workflow"]').dataset.revision,'5');
+});
+
+const handoffIssues=[
+  {...ticket,id:1,title:'Reported by me, assigned to Lee',reporter_id:tester.id,assignee_id:2,status:'Open'},
+  {...ticket,id:2,title:'Assigned to me and fixed',reporter_id:8,assignee_id:tester.id,status:'Fixed'},
+  {...ticket,id:3,title:'Reported by me and fixed',reporter_id:tester.id,assignee_id:2,status:'Fixed'},
+  {...ticket,id:4,title:'Nobody assigned',reporter_id:8,assignee_id:null,status:'Open'},
+  {...ticket,id:5,title:'Someone else’s fixed issue',reporter_id:8,assignee_id:9,status:'Fixed'},
+  {...ticket,id:6,title:'Closed issue I reported',reporter_id:tester.id,assignee_id:tester.id,status:'Closed'},
+];
+async function handoffApp(t,user,rule,onRequest=()=>undefined){
+  return app(t,'/?workspace=mobile',user,(route,method,body,url)=>{
+    const answer=onRequest(route,method,body,url);
+    if(answer!==undefined)return answer;
+    if(route==='session')return {user,workspace:{name:'Mobile',code:'mobile',...(rule?{handoffRule:true}:{})}};
+    if(route==='issues')return handoffIssues;
+    const id=Number(route.match(/^issues\/(\d+)$/)?.[1]);
+    if(id&&method==='GET')return {...handoffIssues.find(issue=>issue.id===id),files:[],history:[]};
+  });
+}
+const statusChoices=find=>[...find('dialog [name=status]').options].filter(o=>!o.disabled).map(o=>o.value);
+const statusReasons=find=>[...find('dialog [data-status-rule]').querySelectorAll('p')].map(p=>p.textContent);
+
+test('with the handoff rule on, the status control offers only the statuses each member may set and says why',async t=>{
+  const {action,find}=await handoffApp(t,tester,true);
+  await action('nav-issues');
+  const expect=async(id,choices,reasons)=>{
+    await action('issue-'+id);
+    assert.deepEqual(statusChoices(find),choices,'issue '+id);
+    assert.deepEqual(statusReasons(find),reasons,'issue '+id);
+    const select=find('dialog [name=status]');
+    assert.equal(select.getAttribute('aria-describedby'),find('dialog [data-status-rule]').id);
+    assert.equal(find('dialog [data-status-rule]').hidden,false);
+    await action('dismiss');
+  };
+  await expect(1,['Open'],[handoffMessages.assigneeOnly,handoffMessages.closeWithoutFix]);
+  await expect(2,['In progress','Fixed'],[handoffMessages.reporterOnly]);
+  await expect(3,['Open','Fixed','Closed'],[handoffMessages.assigneeOnly]);
+  await expect(4,['Open'],[handoffMessages.unassigned,handoffMessages.closeWithoutFix]);
+  await expect(5,['Fixed'],[handoffMessages.reporterOnly,handoffMessages.assigneeOnly]);
+  await expect(6,['Open','Closed'],[handoffMessages.reopenFirst]);
+});
+
+test('with the handoff rule on, an administrator may close or reopen in the reporter’s place but not fix unassigned work',async t=>{
+  const {action,find}=await handoffApp(t,{...tester,id:7,role:'project-admin'},true);
+  await action('issue-5');
+  assert.deepEqual(statusChoices(find),['Open','Fixed','Closed']);
+  assert.deepEqual(statusReasons(find),[handoffMessages.assigneeOnly]);
+  await action('dismiss');await action('issue-4');
+  assert.deepEqual(statusChoices(find),['Open']);
+  assert.deepEqual(statusReasons(find),[handoffMessages.unassigned,handoffMessages.closeWithoutFix]);
+});
+
+test('with the handoff rule off, every status stays available as before',async t=>{
+  const {action,find}=await handoffApp(t,tester,false);
+  await action('nav-issues');
+  for(const id of [1,2,4,5,6]){
+    await action('issue-'+id);
+    assert.deepEqual(statusChoices(find),['Open','In progress','Fixed','Closed']);
+    assert.equal(find('dialog [data-status-rule]').hidden,true);
+    assert.equal(find('dialog [name=status]').hasAttribute('aria-describedby'),false);
+    await action('dismiss');
+  }
+});
+
+test('handoff rule reasons are translated with the status names',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['de']}));
+  const {action,find}=await handoffApp(t,tester,true);
+  await action('issue-1');
+  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Behoben','Geschlossen']);
+  assert.deepEqual(statusReasons(find),[
+    'In diesem Projekt kann nur die zuständige Person dieses Issue beginnen, pausieren oder beheben.',
+    'Nur ein behobenes Issue kann geschlossen werden. In diesem Projekt setzt die zuständige Person es auf „Behoben“, danach schließt es die meldende Person.',
+  ]);
+});
+
+test('the server’s handoff refusal is shown in the status form and later forms follow the rule',async t=>{
+  const {action,find,change,calls,window}=await handoffApp(t,tester,false,(route,method)=>{
+    if(route==='issues/1'&&method==='PATCH')return {error:handoffMessages.assigneeOnly,httpStatus:403};
+  });
+  window.confirm=()=>true;
+  await action('issue-1');
+  const form=find('dialog form[data-form="update"]');
+  change(form.elements.status,'Fixed');form.elements.comment.value='Patched the total.';
+  form.requestSubmit();await settle();
+  assert.equal(calls.at(-1).method,'PATCH');
+  assert.equal(form.querySelector('.form-error').hidden,false);
+  assert.equal(form.querySelector('.form-error').textContent,handoffMessages.assigneeOnly);
+  assert.ok(find('dialog').open,'the form stays open with the draft');
+  assert.equal(form.elements.comment.value,'Patched the total.');
+  await action('dismiss');await action('issue-1');
+  assert.deepEqual(statusChoices(find),['Open']);
+});
+
+test('the home-page due editor follows the handoff rule and rebuilds its choices after a conflict',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  let latest={...ticket,id:7,title:'Due fix',due_date:today,reporter_id:tester.id,assignee_id:tester.id,status:'In progress',version:2};
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile',handoffRule:true},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{'In progress':1},recent:[],reported:[],due:{items:[latest],next:null}};
+    if(route==='issues/7'&&method==='PATCH'){
+      latest={...latest,assignee_id:9,version:3};
+      return {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409};
+    }
+    if(route==='issues/7')return {...latest,files:[],history:[]};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,7);
+  const form=()=>find('[data-form="due-update"][data-id="7"]');
+  const choices=()=>[...form().elements.status.options].filter(o=>!o.disabled).map(o=>o.value);
+  const reasons=()=>[...form().querySelectorAll('[data-status-rule] p')].map(p=>p.textContent);
+  // The reporter is also the assignee, so only Closed (not yet Fixed) is unavailable.
+  assert.deepEqual(choices(),['Open','In progress','Fixed']);
+  assert.deepEqual(reasons(),[handoffMessages.closeWithoutFix]);
+  assert.equal(form().elements.status.getAttribute('aria-describedby'),'status-rule-due-7');
+  change(form().elements.status,'Open');
+  form().requestSubmit();await delay(10);
+  assert.match(find('[data-due-feedback]').textContent,/This issue changed/);
+  // Reassigned meanwhile: the editor keeps the latest version and explains what is no longer available.
+  assert.equal(form().dataset.version,'3');
+  assert.deepEqual(choices(),['In progress']);
+  assert.equal(form().elements.status.value,'In progress');
+  assert.deepEqual(reasons(),[handoffMessages.assigneeOnly,handoffMessages.closeWithoutFix]);
 });
 
 test('all built-in work areas have labels in every supported language',()=>{

@@ -1,0 +1,1 @@
+ALTER TABLE `workspace_work_areas` ADD `handoff_rule` integer DEFAULT 0 NOT NULL;

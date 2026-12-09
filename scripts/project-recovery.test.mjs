@@ -23,7 +23,7 @@ function legacyArchive(entries,{keepBuilds=false}={}){
     .flatMap(([,data])=>JSON.parse(data).map(file=>[file.path,file.id])));
   const chunks=[];
   for(const [current,original] of entries){
-    if(!/^(project\.json|(?:members|issues|events|files|attachments)\/)/.test(current))continue;
+    if(!/^(project\.json|(?:members|workAreas|issues|events|files|attachments)\/)/.test(current))continue;
     const name=current.startsWith('attachments/')?'attachments/'+ids.get(current)
       :current.replace(/^(\w+)\/\1-(\d+)\.json$/,'$1/$2.json');
     let data=original;
@@ -33,6 +33,8 @@ function legacyArchive(entries,{keepBuilds=false}={}){
       if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;}
       if(name.startsWith('issues/'))for(const row of value){delete row.request_hash;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
       if(name.startsWith('files/'))for(const row of value)delete row.path;
+      // The issue workflow rule was added after version 1.
+      if(name.startsWith('workAreas/'))for(const row of value)delete row.handoff_rule;
       data=Buffer.from(JSON.stringify(value));
     }
     const header=Buffer.alloc(512);
@@ -80,6 +82,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("UPDATE workspaces SET current_code='recovery-demo' WHERE code='fixture'"),
     db.prepare("INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(1,'fixture','Lead','lead@example.invalid','private-password-hash','salt','admin',1)"),
     db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('source-session',1,?,'api')").bind(Date.now()+60000),
+    db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision,handoff_rule) VALUES('fixture','Construction','[\"General\",\"Boring\"]',3,1)"),
     db.prepare(issueInsert(1)),db.prepare(eventInsert(1)),
     db.prepare("INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,'bytes.bin','application/octet-stream',?)").bind(key,bytes.length),
     ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
@@ -95,8 +98,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     ['attachments/bytes-00000000.bin','attachments/BYTES-11111111.BIN','attachments/登录错误.png']);
   // Archive tools without PAX support still see an ASCII name with the extension.
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
+  assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,4);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,5);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
   await db.prepare("DELETE FROM sessions WHERE token='source-session'").run();
@@ -110,7 +114,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   const bundle=await build({stdin:{contents:"import {api} from './server/api.mjs'; export default {fetch:api}",resolveDir:process.cwd()},
     bundle:true,write:false,platform:'browser',format:'esm',target:'es2022'});
   const setupKey=randomBytes(32).toString('hex'),password=randomBytes(32).toString('hex');
-  async function verifyRecoveredApi(path,archived,builds){
+  async function verifyRecoveredApi(path,archived,builds,handoffRule){
     const restored=new Miniflare(convertV4MiniflareOptions({...bindings,script:bundle.outputFiles[0].text,
       bindings:{ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},resourcePersistencePath:join(path,'state/v3')}));
     try{
@@ -133,6 +137,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       const login=await call('login?workspace=recovery-demo','POST',{identity:'lead@example.invalid',password,admin:true,api:true});
       assert.equal(login.status,200);
       const headers={Authorization:'Bearer '+(await login.json()).access_token};
+      const areas=await (await call('work-areas','GET',undefined,headers)).json();
+      assert.deepEqual(areas,{projectType:'Construction',workAreas:['General','Boring'],revision:3,handoffRule});
       const issue=await call('issues/1','GET',undefined,headers);
       assert.equal(issue.status,200);
       const detail=await issue.json();
@@ -145,7 +151,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     }finally{await restored.dispose();}
   }
   assert.equal(result.sourceDigestVerified,true);
-  await verifyRecoveredApi(dest,false,{web_commit:webCommit,api_commit:apiCommit});
+  await verifyRecoveredApi(dest,false,{web_commit:webCommit,api_commit:apiCommit},true);
   const olderArchive=join(temp,'legacy.tar'),olderDestination=join(temp,'legacy');
   await writeFile(olderArchive,legacyArchive(entries));
   const legacy=await restoreProject(olderArchive,olderDestination);
@@ -153,8 +159,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.match(legacy.legacyLimitations,/no producer checksum/);
   assert.equal(legacy.recoveryGrace.originalDeleteAt,1);
   assert.ok(legacy.recoveryGrace.deleteAt>Date.now());
-  // Archives from before version 4 have no recorded builds.
-  await verifyRecoveredApi(olderDestination,true,{web_commit:null,api_commit:null});
+  // Archives from before version 4 have no recorded builds, and from before version 5 no workflow rule.
+  await verifyRecoveredApi(olderDestination,true,{web_commit:null,api_commit:null},false);
   // A v1 export could lose the issue or the attachment after exporting its related rows.
   for(const [missing,expected] of [['attachments/bytes-00000000.bin',/Incomplete D1 or R2 references/],['issues/issues-1.json',/FOREIGN KEY/i]]){
     const partial=new Map(entries);
