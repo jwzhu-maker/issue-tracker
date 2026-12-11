@@ -1,3 +1,5 @@
+import { backfillThumbnails } from '../server/attachment-thumbnails.mjs';
+import { renderThumbnail } from '../server/render-thumbnail.mjs';
 import { sendReporterFixEmails } from '../server/reporter-fixes.mjs';
 import { sendDeadlineReminders } from '../server/project-deadlines.mjs';
 import { maintainProjects } from '../server/project-lifecycle.mjs';
@@ -14,11 +16,14 @@ const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
     if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
     else if (event.cron === "3-59/5 * * * *") await sendReporterFixEmails(env);
-    else await maintainProjects(env);
+    else {
+      await maintainProjects(env);
+      await backfillThumbnails(env, renderThumbnail);
+    }
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const { pathname } = new URL(request.url);
-    if (pathname.startsWith("/api/")) return api(request, env, ctx);
+    if (pathname.startsWith("/api/")) return api(request, env, ctx, renderThumbnail);
     // The production tracker is a static document. All state changes go through the API.
     // Static asset requests are handled by the Workers Assets binding before this entry.
     if (import.meta.env.PROD) {

@@ -1,4 +1,4 @@
-import { integer, text, sqliteTable, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, integer, text, sqliteTable, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 const id = () => integer('id').primaryKey({autoIncrement:true});
 const workspace = () => text('workspace').notNull().default('uat');
@@ -48,6 +48,11 @@ export const issues=sqliteTable('issues',{id:id(),workspace:workspace(),number:i
   index('workspace_issue_area').on(t.workspace,t.area)]);
 export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[index('events_issue').on(t.issue_id,t.version)]);
 export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull()},t=>[index('files_issue').on(t.issue_id)]);
+export const fileThumbnails=sqliteTable('file_thumbnails',{
+  file_id:text('file_id').primaryKey().references(()=>files.id,{onDelete:'cascade'}),
+  preview:blob('preview',{mode:'buffer'}),
+  retry_at:integer('retry_at').notNull().default(0),
+},t=>[index('pending_thumbnails').on(t.retry_at).where(sql`preview IS NULL`)]);
 
 export const pendingUploads = sqliteTable('pending_uploads', {
   id:text('id').primaryKey(), workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'restrict'}),

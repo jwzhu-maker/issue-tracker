@@ -47,20 +47,22 @@ const testBuild={commit:'0123456789abcdef0123456789abcdef01234567',builtAt:'2026
 const bundle=await build({
   stdin:{resolveDir:resolve('server'),contents:`
     import {api} from './api.mjs';
+    import {renderThumbnail} from './render-thumbnail.mjs';
+    import {backfillThumbnails} from './attachment-thumbnails.mjs';
     import {maintainProjects} from './project-lifecycle.mjs';
     import {sendDeadlineReminders} from './project-deadlines.mjs';
     import {sendReporterFixEmails} from './reporter-fixes.mjs';
-    const jobs={'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
+    const jobs={thumbnails:env=>backfillThumbnails(env,renderThumbnail),'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
     export default {async fetch(req,env,ctx){
       ${coverageDir?"if(req.url==='http://coverage.invalid/')return Response.json(globalThis.__coverage__);":''}
       if(new URL(req.url).pathname==='/api/test-maintenance'){
         await (jobs[req.headers.get('x-test-job')]??maintainProjects)(env,Number(req.headers.get('x-test-time')));
         return new Response('ok');
       }
-      return api(req,env,ctx);
+      return api(req,env,ctx,renderThumbnail);
     }};
   `},
-  plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',define:buildDefines(testBuild),
+  conditions:['workerd'],external:['*.wasm'],plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',define:buildDefines(testBuild),
 });
 const outbox=[];
 const confirmationAttempts=[];
@@ -75,8 +77,10 @@ const providerStarted=Promise.withResolvers();
 const finishFirstReview=Promise.withResolvers();
 const reviewFixture={health:'Two open issues need triage.',progress:'Testing is underway.',recommendations:'=Review urgent issues first'};
 const runtime = new Miniflare(convertV4MiniflareOptions({
-  modules: true,
-  script: bundle.outputFiles[0].text,
+  modules: [
+    {type:'ESModule',path:'index.js',contents:bundle.outputFiles[0].text},
+    {type:'CompiledWasm',path:'lib/photon_rs_bg.wasm',contents:await readFile(new URL(import.meta.resolve('@cf-wasm/photon/photon.wasm')))},
+  ],
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   outboundService: async request=>{
@@ -484,7 +488,7 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -698,7 +702,7 @@ try {
   const form=new FormData();
   form.set('title','Verify evidence and status history');form.set('description','Test ticket.');form.set('priority','High');
   form.set('assignee_id',String(reporter.id));form.set('due_date','2028-02-29');form.set('due_time','00:00');
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2n8AAAAASUVORK5CYII=','base64');
+  const png=await readFile('public/apple-touch-icon.png');
   for(const name of ['before.png','after.png']) form.append('files',new Blob([png],{type:'image/png'}),name);
   const video = Buffer.from('000000186674797069736f6d00000200', 'hex');
   form.append('files', new Blob([video], {type:'video/mp4'}), 'clip.mp4');
@@ -891,6 +895,20 @@ try {
   assert.equal(file.headers.get('Accept-Ranges'),'bytes');
   // Safari plays video only through byte ranges, so a range must return exactly those bytes.
   const pngId=latest.files.find(f=>f.type==='image/png').id;
+  const previewPath='files/'+pngId+'/thumbnail';
+  assert.equal((await call(previewPath)).status,401);
+  const preview=await call(previewPath,{headers:{Authorization:'Bearer '+token}});
+  assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
+  const bytes=Buffer.from(await preview.arrayBuffer());
+  assert.equal(bytes.readUInt16BE(0),0xffd8);
+  assert.equal(await db.prepare('SELECT length(preview) FROM file_thumbnails WHERE file_id=?').bind(pngId).first('length(preview)'),bytes.length);
+  const secondImage=latest.files.filter(f=>f.type==='image/png')[1];
+  await call('test-maintenance',{headers:{'x-test-job':'thumbnails'}});
+  const cached=await db.prepare('SELECT length(preview) AS size FROM file_thumbnails WHERE file_id=?')
+    .bind(secondImage.id).first('size');
+  assert.equal(cached,bytes.length);
+  const savedPreview=await call('files/'+secondImage.id+'/thumbnail',{headers:{Authorization:'Bearer '+token}});
+  assert.deepEqual(Buffer.from(await savedPreview.arrayBuffer()),bytes);
   const ranged=range=>call('files/'+pngId,{headers:{Authorization:'Bearer '+token,Range:range}});
   for(const [range,start,end] of [['bytes=0-7',0,7],['bytes=8-',8,png.length-1],['bytes=-4',png.length-4,png.length-1],['bytes=2-9999',2,png.length-1]]){
     const part=await ranged(range);

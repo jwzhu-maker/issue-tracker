@@ -1761,8 +1761,10 @@ test('saved image previews navigate within the issue with buttons and arrow keys
   const {document,window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
     route==='issues/1'?{...ticket,files,history:[]}:undefined);
   const opener=document.querySelectorAll('.media .attachment-preview')[2];
+  assert.match(opener.querySelector('img').src,/files\/c\/thumbnail\?workspace=mobile$/);
   opener.click();
   const viewer=find('.attachment-viewer');
+  assert.match(viewer.querySelector('img').src,/files\/c\?workspace=mobile$/);
   const current=()=>[viewer.querySelector('h2').textContent,viewer.querySelector('img').alt];
   assert.deepEqual(current(),['c','c']);
   viewer.querySelector('[aria-keyshortcuts="ArrowRight"]').click();
@@ -2638,13 +2640,13 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   await action('issue-1');
   assert.equal(find('#dialog-title').textContent,'MOBILE-001 · Mobile <QA>');
   assert.equal(find('#dialog-title').children.length,0);
-  assert.match(find('.media img').src,/\/api\/v2\/files\/p\?workspace=mobile/);
+  assert.match(find('.media img').src,/\/api\/v2\/files\/p\/thumbnail\?workspace=mobile/);
   assert.match(find('.media video').src,/\/api\/v2\/files\/v\?workspace=mobile/);
   for(const tag of ['img','video']){
     const opener=find('.media '+tag).closest('button');
     opener.click();
     const viewer=find('.attachment-viewer[open]');
-    assert.equal(viewer.querySelector(tag).src,opener.querySelector(tag).src);
+    assert.equal(viewer.querySelector(tag).src,opener.querySelector(tag).src.replace('/thumbnail?', '?'));
     assert.equal(viewer.querySelector('h2').textContent,opener.textContent);
     if(tag==='img')viewer.querySelector('button').click();
     else viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));

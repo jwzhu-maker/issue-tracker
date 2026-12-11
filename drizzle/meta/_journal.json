@@ -225,6 +225,13 @@
       "when": 1795622400031,
       "tag": "0031_issue_handoff_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797006036744,
+      "tag": "0032_attachment_thumbnails",
+      "breakpoints": true
     }
   ]
 }

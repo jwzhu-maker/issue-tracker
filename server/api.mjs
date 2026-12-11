@@ -1,3 +1,4 @@
+import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
 import {factorAttempt,factorClaim,manageMfa} from './admin-mfa.mjs';
 import {cancelPendingUploads,legacyAttachmentInventory,reclaimPendingUploads,uploadLeaseMs,uploadMetadata} from './attachment-recovery.mjs';
@@ -319,7 +320,7 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
-async function handle(req,env,ctx) {
+async function handle(req,env,ctx,renderThumbnail) {
   const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
   const origin = req.headers.get('origin');
   const authorization = req.headers.get('authorization');
@@ -1876,8 +1877,14 @@ Sign in with ${reporter.email} after verification.`},
       });
     }
   }
-  const file=p.match(/^\/api\/files\/([0-9a-f-]{36})$/);
+  const file=p.match(/^\/api\/files\/([0-9a-f-]{36})(\/thumbnail)?$/);
   if(file&&method==='GET'){const f=await sql('SELECT f.* FROM files f JOIN issues i ON i.id=f.issue_id WHERE f.id=? AND i.workspace=?',file[1],scope).first();if(!f) fail(404,'Attachment not found.');
+    if(file[2]){
+      const bytes=await thumbnail(env,f.id,renderThumbnail);
+      if(!bytes?.length) fail(404,'Thumbnail unavailable.');
+      return new Response(bytes,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store',
+        'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'}});
+    }
     // Browsers, and Safari in particular, play and seek video only through byte ranges.
     const range=byteRange(req.headers.get('range'),f.size);
     if(range==='unsatisfiable') return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+f.size,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
@@ -1887,8 +1894,8 @@ Sign in with ${reporter.email} after verification.`},
     return new Response(obj.body,{status:range?206:200,headers:{...download,...partial,'Accept-Ranges':'bytes','Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(range?range.end-range.start+1:f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
 }
-export async function api(req,env,ctx) {
-  try { return await handle(req,env,ctx); }
+export async function api(req,env,ctx,renderThumbnail) {
+  try { return await handle(req,env,ctx,renderThumbnail); }
   catch(e) {
     if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
     // The archive trigger refuses a sign-in session for a member of an archived project.
