@@ -1808,6 +1808,10 @@ try {
   const searchBucket=createHash('sha256').update('issue-search:'+bulk.user.id).digest('hex');
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
+  const latestIssue=await bulkRead('issue-latest');
+  assert.deepEqual(latestIssue,{latestNumber:1205});
+  await bulkRead('issue-latest?workspace=uat',403);
+  assert.equal((await bulkRead('issue-search?status=Closed')).latestNumber,latestIssue.latestNumber);
   const openPage=await bulkRead('issue-search?status=Open');
   assert.equal(openPage.items.length,50);
   assert.equal(openPage.total,(await bulkRead(overviewPath)).counts.Open);
