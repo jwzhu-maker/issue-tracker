@@ -1176,8 +1176,12 @@ The project administrator reviews the request after you confirm. If you did not 
     if(cursor!==null && (!cursor || cursor.length>4096))fail(400,'Invalid inventory cursor.');
     return json(await legacyAttachmentInventory(env,now,cursor??undefined));
   }
-  if (p === '/api/admin/storage' && method === 'GET') {
+  if ((p === '/api/admin/storage' || p === '/api/admin/site-storage') && method === 'GET') {
     admin();
+    const siteWide = p === '/api/admin/site-storage';
+    if (siteWide && !isSiteOwner(user)) fail(403,'Site owner access required.');
+    const scopeArgs = siteWide ? [] : [scope];
+    const workspaceFilter = column => siteWide ? '' : `WHERE ${column}=?1`;
     const usageStatement = sql(`
       SELECT
         COUNT(CASE WHEN type LIKE 'image/%' THEN 1 END) AS imageCount,
@@ -1186,17 +1190,17 @@ The project administrator reviews the request after you confirm. If you did not 
         COALESCE(SUM(CASE WHEN type LIKE 'video/%' THEN size END), 0) AS videoBytes,
         COUNT(CASE WHEN type='application/octet-stream' THEN 1 END) AS otherCount,
         COALESCE(SUM(CASE WHEN type='application/octet-stream' THEN size END),0) AS otherBytes
-      FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?
-    `,scope);
-    // Physical D1 pages are shared. Estimate only this project's stored row payloads.
+      FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}
+    `,...scopeArgs);
+    // Physical D1 pages are shared. Estimate stored row payloads within the requested scope.
     const estimateStatement = sql(`SELECT
-      (SELECT COALESCE(SUM(length(CAST(name||email||password||salt||role||assignment_roles AS BLOB))+32),0) FROM users WHERE workspace=?1) +
-      (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues WHERE workspace=?1) +
-      (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id WHERE i.workspace=?1) +
-      (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?1) +
-      (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.workspace=?1) +
-      (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews WHERE workspace=?1) +
-      (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE u.workspace=?1) AS databaseBytes`,scope);
+      (SELECT COALESCE(SUM(length(CAST(name||email||password||salt||role||assignment_roles AS BLOB))+32),0) FROM users ${workspaceFilter('workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues ${workspaceFilter('workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id ${workspaceFilter('i.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}) +
+      (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews ${workspaceFilter('workspace')}) +
+      (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
     const {databaseBytes}=estimate.results[0];
     return json({

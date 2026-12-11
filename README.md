@@ -159,7 +159,7 @@ For a new ready commit, check out that exact revision from the connected private
 
 When packaging a standalone Worker build, run `npm run build` and `bash scripts/package-sites.sh` from the release checkout. The script checks the built D1 migration directory and journal against the source, then writes the archive under `outputs/`. After publishing a schema change, verify the expected columns in the hosted D1 binding.
 
-The Sites environment variable TRUSTED_FRONTEND_ORIGIN identifies the exact Vercel production origin that can submit browser mutations. A newly assigned domain requires updating that value and publishing Sites. The admin storage summary estimates project database row bytes and sums the recorded sizes of that project’s attachments. Shared D1 page and index overhead cannot be attributed to an individual project. Forecasts use the proposed January 2027 Sites rates and the administrator's traffic and available-credit assumptions. Vercel usage is billed separately.
+The Sites environment variable TRUSTED_FRONTEND_ORIGIN identifies the exact Vercel production origin that can submit browser mutations. A newly assigned domain requires updating that value and publishing Sites. The site owner can open Site management to see estimated database row bytes and recorded attachment sizes across all workspaces. Project settings shows attachment usage for an individual workspace. Shared D1 page and index overhead cannot be attributed to an individual project. Forecasts use the proposed January 2027 Sites rates and the administrator's traffic and available-credit assumptions. Vercel usage is billed separately.
 
 ## License
 

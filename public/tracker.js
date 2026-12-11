@@ -950,7 +950,7 @@ function usersView(){
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
-    ${accessControl(u)}</td></tr>`).join('')}</tbody></table></section>${rosterProject?'':'<div data-user-storage>'+storagePanel(storageUsage,storageState)+'</div>'}`;
+    ${accessControl(u)}</td></tr>`).join('')}</tbody></table></section>`;
 }
 function tokenList(){
   const now=Date.now();
@@ -1076,7 +1076,8 @@ function workspacesView() {
           ${action('cleanup-'+project.code,'Clean up files','outline')}
           ${action('members-'+project.code,'Manage members','outline')}
           ${action('admins-'+project.code,'Manage project-admins','outline')}</div>
-      </div>`).join('')}</section>`;
+      </div>`).join('')}</section>
+    <div data-site-storage>${storagePanel(storageUsage,storageState)}</div>`;
 }
 async function showWorkspaceIssues(projectCode,offset,trigger) {
   const project=projects.find(item=>item.code===projectCode);
@@ -1865,7 +1866,7 @@ function navigate(target,project=null,restoringHistory=false,statusFilter=''){
   navigationRequest++;
   rosterProject=project;
   page=project?'workspaces':target;q='';filter=statusFilter;priority='';workAreaFilter='';assignment='';ordering='newest';visibleRows=50;
-  if(page!=='users'){
+  if(target!=='workspaces'){
     storageRequest++;storageUsage=null;storageState='loading';
   }
   if(target==='reviews'&&publicSample())loadSampleReviews();
@@ -1906,7 +1907,6 @@ async function loadNavigationContent(load){
       if(!isCurrent())return;
       members=roster;
       if(project)rosterProject={...project,policy};
-      storageState='loading';
     }else{
       const tokens=await api('tokens',{isCurrent});
       if(!isCurrent())return;
@@ -1918,10 +1918,10 @@ async function loadNavigationContent(load){
     load.error=error.message||'Request failed.';
   }
   updateNavigationPanel();
-  if(!load.error&&page==='users')void refreshStorageSummary();
+  if(!load.error&&target==='workspaces')void refreshStorageSummary();
 }
 function updateStorageSummary(){
-  const host=root.querySelector('[data-user-storage]');
+  const host=root.querySelector('[data-site-storage]');
   if(!host)return;
   const html=storagePanel(storageUsage,storageState);
   if(storageUsage&&host.querySelector('.storage-inputs')){
@@ -1936,10 +1936,10 @@ function updateStorageSummary(){
 }
 async function refreshStorageSummary(){
   const epoch=accountEpoch, request=++storageRequest;
-  const isCurrent=()=>epoch===accountEpoch&&request===storageRequest&&page==='users'&&isWorkspaceAdmin(me);
+  const isCurrent=()=>epoch===accountEpoch&&request===storageRequest&&page==='workspaces'&&!rosterProject&&owner();
   storageState='loading';updateStorageSummary();
   try {
-    const usage=await api('admin/storage',{isCurrent});
+    const usage=await api('admin/site-storage',{isCurrent});
     if(!isCurrent())return;
     if(!usage)throw Error();
     storageUsage=usage;storageState='ready';
@@ -2002,7 +2002,7 @@ if(a==='go-to-due-issues'&&me){
   maybeShowLoginAlert();
   return;
 }
-if(a==='refresh-storage'&&page==='users'&&isWorkspaceAdmin(me)){void refreshStorageSummary();return;}
+if(a==='refresh-storage'&&page==='workspaces'&&!rosterProject&&owner()){void refreshStorageSummary();return;}
 if(a.startsWith('retry-project-settings:')&&isWorkspaceAdmin(me))return workspaceSettings(a.slice('retry-project-settings:'.length));
 if(a.startsWith('retry-project-usage:')&&owner()){
   void loadProjectUsage(a.slice('retry-project-usage:'.length),trigger.closest('[data-project-usage]'),currentDialog());return;
