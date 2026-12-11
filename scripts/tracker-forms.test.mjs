@@ -2564,6 +2564,8 @@ test('members can edit issues they did not report, reload after conflicts, and p
       const data=JSON.parse(body);
       if(conflict){conflict=false;version++;return {error:'Issue changed',httpStatus:409};}
       assert.equal(data.version,version);
+      assert.equal(data.title,'Revised title');
+      assert.equal(data.description,'Steps to reproduce');
       assert.equal(data.area,'Custom mobile area');
       assert.equal(data.due_date,'2028-02-29');
       assert.equal(data.priority,'Low');
@@ -2576,6 +2578,10 @@ test('members can edit issues they did not report, reload after conflicts, and p
   await submit();assert.match(find('.form-error').textContent,/Reload issue/);
   find('.form-error button').click();await settle();
   await action('triage');
+  assert.equal(find('[name=title]').value,ticket.title);
+  assert.equal(find('[name=description]').value,ticket.description);
+  find('[name=title]').value='Revised title';
+  find('[name=description]').value='Steps to reproduce';
   find('[name=assignee_id]').value='9';
   find('[name=priority]').value='Low';
   find('[name=due_date]').value='2028-02-29';

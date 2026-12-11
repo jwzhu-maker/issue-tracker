@@ -1742,6 +1742,8 @@ Sign in with ${reporter.email} after verification.`},
           note='This issue does not need a fix because it was deleted by '+user.name+'.';
           update=sql(`UPDATE issues SET status='Closed',updated=?,version=version+1 ${guard}`,now,...args);
         }else{
+          const title=Object.hasOwn(b,'title')?field(b.title,'title',160):i.title;
+          const description=Object.hasOwn(b,'description')?field(b.description,'description',12000):i.description;
           const priority=Object.hasOwn(b,'priority')?b.priority:i.priority;
           if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
           const area=Object.hasOwn(b,'area')?field(b.area,'work area',60):i.area;
@@ -1753,6 +1755,8 @@ Sign in with ${reporter.email} after verification.`},
             ? await sql(eligibleAssignee,scope,assigneeId).first() : null;
           if(validateAssignee && !assignee) fail(400,'Choose an active workspace member.');
           const changes=[];
+          if(title!==i.title) changes.push('Title changed');
+          if(description!==i.description) changes.push('Description changed');
           if(priority!==i.priority) changes.push('Priority: '+i.priority+' → '+priority);
           if(assignmentChanged) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
           if(area!==i.area) changes.push('Work area: '+i.area+' → '+area);
@@ -1762,8 +1766,8 @@ Sign in with ${reporter.email} after verification.`},
           }
           if(!changes.length && !files.length) return json({...i,historyEntry:null});
           note=changes.join('\n')||null;
-          update=sql(`UPDATE issues SET assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
-            AND (?=0 OR EXISTS (${eligibleAssignee}))`,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId);
+          update=sql(`UPDATE issues SET title=?,description=?,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
+            AND (?=0 OR EXISTS (${eligibleAssignee}))`,title,description,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId);
         }
         const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
         const status=operation==='delete'?'Closed':i.status;
