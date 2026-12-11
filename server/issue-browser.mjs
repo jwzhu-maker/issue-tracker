@@ -85,6 +85,12 @@ export async function issueAreaPage(sql,user,params){
 }
 
 const priorityRank="CASE i.priority WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 ELSE 1 END";
+// New reports receive increasing workspace numbers. Use the workspace_issue_number index
+// so checking for reports never needs to repeat a filtered search.
+export function latestIssueQuery(sql,user){
+  return sql('SELECT COALESCE(MAX(number),0) AS latestNumber FROM issues WHERE workspace=?',user.workspace);
+}
+
 export async function searchIssuePage(db,sql,user,params,fail){
   const args=[];
   const bind=value=>{args.push(value);return '?'+args.length;};
@@ -128,9 +134,11 @@ export async function searchIssuePage(db,sql,user,params,fail){
   const statements=[sql(summaryProjection+' WHERE '+where.join(' AND ')+' ORDER BY '+fields.map(f=>f+' DESC').join(',')+
     ' LIMIT '+(pageSize+1),...args)];
   if(count)statements.push(count);
+  if(!after&&!mine)statements.push(latestIssueQuery(sql,user));
   if(params.get('areas')==='1')statements.push(areaQuery(sql,user,mine));
   const [rows,...rest]=await db.batch(statements);
-  const total=count?rest.shift().results[0].n:undefined, areas=rest[0];
+  const total=count?rest.shift().results[0].n:undefined;
+  const latest=!after&&!mine?rest.shift().results[0]:{}, areas=rest[0];
   const orderValues=i=>order==='priority'?[({High:3,Medium:2})[i.priority]??1,i.created,i.id]:[order==='updated'?i.updated:i.created,i.id];
-  return {...issuePage(rows.results,orderValues),...(total===undefined?{}:{total}),...(areas?areaPage(areas.results):{})};
+  return {...issuePage(rows.results,orderValues),...latest,...(total===undefined?{}:{total}),...(areas?areaPage(areas.results):{})};
 }

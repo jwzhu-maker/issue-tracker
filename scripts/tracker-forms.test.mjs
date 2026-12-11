@@ -1630,6 +1630,8 @@ test('Project settings opens before its read, ignores a closed dialog reply and 
   let reads=0;
   const {action,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,_method,_body,url)=>{
     if(route!=='workspaces/mobile/settings')return;
+    if(url.searchParams.get('view')==='usage')
+      return {usedBytes:3*1024*1024,fileCount:3,imageBytes:2*1024*1024,videoBytes:1024*1024,otherBytes:0,storageMiB:100};
     assert.equal(url.searchParams.get('view'),'editor');
     reads++;
     return reads===1?stale.promise:reads===2?{error:'Network issue',httpStatus:500}:slow.promise;
@@ -1652,8 +1654,15 @@ test('Project settings opens before its read, ignores a closed dialog reply and 
   await settle();
   assert.equal(find('[name=minLength]').value,'12');
   assert.equal(find('[data-form="work-areas"]').dataset.revision,'4');
-  assert.equal(find('[data-project-usage]'),null);
-  assert.equal(calls.filter(c=>c.route==='workspaces/mobile/settings').length,3);
+  // A project administrator sees the project's own storage usage against its quota, read-only.
+  await settle();
+  assert.equal(find('[name=storageMiB]'),null);
+  const usage=find('[data-project-usage]').textContent;
+  assert.match(usage,/3 MiB · 3 attachments/);
+  assert.match(usage,/Quota: 100 MiB \(3% used\)/);
+  assert.match(usage,/Screenshots and images 2 MiB · Videos 1 MiB · Other files 0 B/);
+  assert.equal(find('[data-project-usage] meter').value,3*1024*1024);
+  assert.equal(calls.filter(c=>c.route==='workspaces/mobile/settings'&&c.search.includes('view=editor')).length,3);
 });
 
 test('site owner can edit project settings while optional attachment usage is delayed',async t=>{
@@ -1695,6 +1704,81 @@ test('storage forecast recalculates as the administrator changes traffic, price 
   edit('requests','');assert.match(estimate(),/nonnegative/);
   edit('requests','0');edit('price','');assert.match(estimate(),/US\$0/);
   usage.databaseBytes=null;await action('nav-workspaces');assert.match(estimate(),/measurement is unavailable/);
+});
+
+test('pasting files into the report dialog queues attachments with removable image previews',async t=>{
+  const {window,document,find,action,FormData}=await app(t,'/?workspace=mobile',tester);
+  await action('new');
+  const form=find('form[data-form="new"]');
+  const paste=(target,clipboardData)=>{
+    const event=new window.Event('paste',{bubbles:true,cancelable:true});
+    Object.assign(event,{clipboardData});
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const image=new window.File(['preview'],'screenshot.png',{type:'image/png'});
+  const note=new window.File(['note'],'note.txt',{type:'text/plain'});
+  const field=form.querySelector('textarea');
+  assert.equal(paste(field,{files:[],items:[{kind:'string'}]}),false);
+  assert.equal(paste(find('.dialog-head button'),{files:[image]}),true);
+  assert.equal(paste(field,{items:[{kind:'file',getAsFile:()=>note}]}),true);
+  assert.equal(paste(field,{files:Array(9).fill(image)}),true);
+  assert.match(form.querySelector('.attachment-error').textContent,/10 files/);
+  // Text copied from Excel or Word also carries a picture of it. In a text field the text is pasted.
+  assert.equal(paste(field,{types:['text/plain','text/html','Files'],files:[image]}),false);
+  assert.equal(paste(form.querySelector('[name=title]'),{types:['text/plain','Files'],files:[image]}),false);
+  assert.equal(form.querySelectorAll('.attachment-list li').length,2);
+  for(let i=0;i<20&&!find('.attachment-list img');i++)await delay(5);
+  const thumbnail=find('.attachment-list img');
+  const opener=thumbnail.closest('button');
+  field.value='Unsaved description';
+  for(const cancel of [false,true]){
+    opener.click();
+    const viewer=find('.attachment-viewer[open]');
+    assert.equal(viewer.querySelector('img').src,thumbnail.src);
+    assert.equal(viewer.querySelector('h2').textContent,image.name);
+    if(cancel)viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+    else viewer.querySelector('button').click();
+    assert.equal(document.activeElement,opener);
+    assert.equal(field.value,'Unsaved description');
+    assert.ok(form.closest('dialog').open);
+    await settle();
+  }
+  assert.match(find('.attachment-list img').src,/^data:image\/png;base64,/);
+  assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['screenshot.png','note.txt']);
+  find('.attachment-list button').click();
+  assert.equal(find('.attachment-list img'),null);
+  assert.equal(document.activeElement.getAttribute('aria-label'),'Remove note.txt');
+  assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt']);
+  // A browser's Copy image carries HTML but no plain text, so it still attaches from a text field.
+  assert.equal(paste(field,{types:['text/html','Files'],files:[image]}),true);
+  assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt','screenshot.png']);
+});
+
+test('saved image previews navigate within the issue with buttons and arrow keys',async t=>{
+  const files=[['a','image/png'],['b','video/mp4'],['c','image/jpeg'],['d','text/plain'],['e','image/webp']]
+    .map(([name,type])=>({id:name,name,type,event_version:1}));
+  const {document,window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  const opener=document.querySelectorAll('.media .attachment-preview')[2];
+  opener.click();
+  const viewer=find('.attachment-viewer');
+  const current=()=>[viewer.querySelector('h2').textContent,viewer.querySelector('img').alt];
+  assert.deepEqual(current(),['c','c']);
+  viewer.querySelector('[aria-keyshortcuts="ArrowRight"]').click();
+  assert.deepEqual(current(),['e','e']);
+  function arrow(key){viewer.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));}
+  arrow('ArrowRight');assert.deepEqual(current(),['a','a']);
+  arrow('ArrowLeft');assert.deepEqual(current(),['e','e']);
+  viewer.querySelector('[aria-keyshortcuts="ArrowLeft"]').click();
+  assert.deepEqual(current(),['c','c']);
+  assert.match(viewer.querySelector('img').src,/files\/c\?/);
+  viewer.querySelector('.iconbtn').click();
+  assert.equal(document.activeElement,opener);
+  await settle();
+  find('.media video').closest('button').click();
+  assert.ok(find('.attachment-viewer video'));
+  assert.equal(find('.attachment-navigation'),null);
 });
 
 test('drop and picker append, reject invalid batches atomically, support removal, preserve focus and serialize only visible evidence',t=>{
@@ -2392,6 +2476,8 @@ test('the first project admin can confirm promotions for two active reporters',a
   await action('promote-3');await submit();assert.match(find('.admin-seat-count').textContent,/3 of 3/);
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
+  // The first administrator keeps their role.
+  assert.equal(find('[data-action^="transfer-"]'),null);
 });
 
 test('UAT /admin shows the slots and role actions for existing reporters',async t=>{
@@ -2456,6 +2542,34 @@ test('an additional project admin cannot offer promotion, or a password reset fo
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.equal(find('[data-action="member-password-1"]'),null);
   assert.ok(find('[data-action="member-password-3"]'));assert.ok(find('[data-action="member-password-4"]'));
+});
+
+test('an additional project admin can transfer their role to an active reporter',async t=>{
+  const second={...tester,id:2,role:'admin'};
+  const people=[second,{id:1,role:'admin',name:'First'},{id:6,role:'reporter',name:'Taylor'},
+    {id:7,role:'reporter',name:'Pending tester',pending:1},{id:8,role:'reporter',name:'Blocked tester',blocked:1}];
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',second,(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/6/transfer' && method==='POST')return {ok:true};
+  });
+  await action('nav-users');
+  assert.equal(find('[data-action="transfer-7"]'),null);
+  assert.equal(find('[data-action="transfer-8"]'),null);
+  await action('transfer-6');
+  assert.match(find('dialog').textContent,/Mobile <QA>.*Taylor/);
+  await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/transfer')));
+  await action('transfer-6');await submit();
+  assert.ok(calls.some(c=>c.route==='users/6/transfer' && c.method==='POST' && c.workspace==='mobile'));
+  assert.ok(find('form[data-form="login"]'));
+});
+
+test('a reporter who joined before the first administrator is not offered a transfer',async t=>{
+  const second={...tester,id:20,role:'admin'};
+  const {action,find}=await app(t,'/?workspace=mobile',second,route=>route==='users'
+    ?[second,{id:10,role:'admin',name:'First'},{id:3,role:'reporter',name:'Early reporter'},{id:30,role:'reporter',name:'Later reporter'}]:undefined);
+  await action('nav-users');
+  assert.equal(find('[data-action="transfer-3"]'),null);
+  assert.ok(find('[data-action="transfer-30"]'));
 });
 
 test('the owner can return an additional admin to reporter to free a full slot',async t=>{
@@ -2526,6 +2640,19 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(find('#dialog-title').children.length,0);
   assert.match(find('.media img').src,/\/api\/v2\/files\/p\?workspace=mobile/);
   assert.match(find('.media video').src,/\/api\/v2\/files\/v\?workspace=mobile/);
+  for(const tag of ['img','video']){
+    const opener=find('.media '+tag).closest('button');
+    opener.click();
+    const viewer=find('.attachment-viewer[open]');
+    assert.equal(viewer.querySelector(tag).src,opener.querySelector(tag).src);
+    assert.equal(viewer.querySelector('h2').textContent,opener.textContent);
+    if(tag==='img')viewer.querySelector('button').click();
+    else viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+    assert.ok(find('#modal').open);
+    assert.equal(viewer.isConnected,false);
+    assert.equal(window.document.activeElement,opener);
+    await settle();
+  }
   assert.ok(find('.media a[download]'));assert.match(find('.history').textContent,/3 attachments/);
   assert.match(find('.history').textContent,/added resolution evidence/);
   assert.equal(find('.history').getAttribute('role'),'region');
@@ -2565,6 +2692,9 @@ test('members can edit issues they did not report, reload after conflicts, and p
       const data=JSON.parse(body);
       if(conflict){conflict=false;version++;return {error:'Issue changed',httpStatus:409};}
       assert.equal(data.version,version);
+      // Only the reporter or an administrator changes the title and description.
+      assert.equal(Object.hasOwn(data,'title'),false);
+      assert.equal(Object.hasOwn(data,'description'),false);
       assert.equal(data.area,'Custom mobile area');
       assert.equal(data.due_date,'2028-02-29');
       assert.equal(data.priority,'Low');
@@ -2577,6 +2707,8 @@ test('members can edit issues they did not report, reload after conflicts, and p
   await submit();assert.match(find('.form-error').textContent,/Reload issue/);
   find('.form-error button').click();await settle();
   await action('triage');
+  assert.equal(find('[name=title]'),null);
+  assert.equal(find('[name=description]'),null);
   find('[name=assignee_id]').value='9';
   find('[name=priority]').value='Low';
   find('[name=due_date]').value='2028-02-29';
@@ -2598,6 +2730,23 @@ test('members can edit issues they did not report, reload after conflicts, and p
   assert.ok(calls.every(c=>c.workspace==='mobile'));
 });
 
+test('the reporter can edit the title and description, and only changed text is sent',async t=>{
+  const sent=[];
+  const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='assignees') return [];
+    if(route==='issues/1') return {...ticket,files:[],history:[]};
+    if(route==='issues/1/triage'){sent.push(JSON.parse(body));return {...ticket,version:ticket.version+1};}
+  });
+  await action('triage');
+  assert.equal(find('[name=title]').value,ticket.title);
+  assert.equal(find('[name=description]').value,ticket.description);
+  find('[name=title]').value='Revised title';
+  await submit();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].title,'Revised title');
+  assert.equal(Object.hasOwn(sent[0],'description'),false);
+});
+
 test('adding media to an open issue preserves its existing attachments and shows the new activity',async t=>{
   const original={id:'original',name:'original.txt',type:'text/plain',event_version:1};
   const added={id:'added',name:'login.png',type:'image/png',event_version:2};
@@ -2614,7 +2763,7 @@ test('adding media to an open issue preserves its existing attachments and shows
   drag(find('.attachment-drop'),'drop',[new window.File(['image'],added.name,{type:added.type})]);
   await submit();
   assert.match(find('.media').textContent,/original.txt/);
-  assert.equal(find('.media img').alt,added.name);
+  assert.equal(find('.attachment-preview span').textContent,added.name);
   assert.match(find('.history').textContent,/1 attachment/);
   assert.equal(find('[name=status]').value,'Open');
   assert.equal(calls.filter(call=>call.route==='issues/1').length,1);
@@ -3951,3 +4100,100 @@ for(const [scenario,draft] of [
     assert.ok(!calls.some(call=>call.method!=='GET'));
   });
 }
+
+test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let latestNumber=0;
+  const other={...ticket,reporter_id:2,reporter:'Another tester'};
+  const {action,change,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:latestNumber?[other]:[],latestNumber,next:null};
+    if(route==='issue-latest')return {latestNumber};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  change(find('#priority-filter'),'High');
+  change(find('#issue-order'),'priority');
+  await settle();
+  const count=route=>calls.filter(c=>c.route===route).length;
+  const searches=count('issue-search');
+  t.mock.timers.tick(29999);await settle();
+  assert.equal(count('issue-latest'),0);
+  t.mock.timers.tick(1);await settle();
+  assert.equal(count('issue-latest'),1);
+  assert.equal(count('issue-search'),searches);
+  latestNumber=1;
+  t.mock.timers.tick(30000);await settle();
+  assert.match(find('#results').textContent,/Another tester/);
+  const params=new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
+  assert.equal(params.get('priority'),'High');
+  assert.equal(params.get('order'),'priority');
+  Object.defineProperty(document,'hidden',{value:true});
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(count('issue-latest'),2);
+  Object.defineProperty(document,'hidden',{value:false});
+  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  assert.equal(count('issue-latest'),3);
+  assert.equal(count('issue-search'),searches+1);
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(count('issue-latest'),4);
+  assert.equal(count('issue-search'),searches+1);
+  await action('nav-mine');
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(count('issue-latest'),4);
+});
+
+test('a text search checks for new reports at most every 10 minutes',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']});
+  let latestNumber=1;
+  const {find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[ticket],latestNumber,next:null};
+    if(route==='issue-latest')return {latestNumber};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  find('[data-action="nav-issues"]').click();await settle();
+  const query=find('#query');query.value='save';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  t.mock.timers.tick(180);await settle();
+  const count=route=>calls.filter(c=>c.route===route).length;
+  const searches=count('issue-search');
+  latestNumber=2;
+  for(let i=0;i<19;i++){t.mock.timers.tick(30000);await settle();}
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(count('issue-latest'),0);
+  assert.equal(count('issue-search'),searches);
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(count('issue-latest'),1);
+  assert.equal(count('issue-search'),searches+1);
+  assert.equal(new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search).get('q'),'save');
+  // The refresh restarts the 10 minutes.
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(count('issue-latest'),1);
+});
+
+test('a slow automatic refresh cannot replace a newer All issues search',async t=>{
+  const pending=deferred();
+  let checks=0, searches=0;
+  const {action,change,find,document,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-latest'){checks++;return {latestNumber:2};}
+    if(route==='issue-search'){
+      if(url.searchParams.has('priority'))return {items:[],next:null,latestNumber:2};
+      return ++searches===1?{items:[ticket],next:null,latestNumber:1}:pending.promise;
+    }
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  await action('nav-issues');
+  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(checks,1);
+  assert.equal(searches,2);
+  assert.match(find('#results').textContent,/Save failed/);
+  change(find('#priority-filter'),'Low');await settle();
+  pending.resolve({items:[ticket],next:null,latestNumber:2});await settle();
+  assert.match(find('#results').textContent,/No issues found/);
+});

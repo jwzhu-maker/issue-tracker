@@ -71,7 +71,10 @@
 .attachments .attachment-drop input, .attachment-count { position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .attachments .help { margin: 8px 0 0; }
 .attachment-list { list-style: none; margin: 0; padding: 0; }
-.attachment-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.attachment-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px 12px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.attachment-list .attachment-preview { grid-column: 1 / -1; justify-self: start; cursor: zoom-in; }
+.attachment-list img { display: block; max-width: min(100%, 220px); max-height: 140px; border-radius: 4px; }
+.attachment-drop kbd { display: block; margin-top: 4px; font: inherit; font-size: 12px; color: var(--muted); }
 .attachment-list li span, .attachment-error { overflow-wrap: anywhere; }
 .attachment-error { color: #923e3e; font-size: 12px; margin: 6px 0; }
 .attachment-error:empty { margin: 0; }
@@ -174,6 +177,10 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 .workspace-missing a.outline{color:inherit;text-decoration:none}
 
 .free-signup-btn{margin-top:12px;border-radius:6px;background:white;color:#51305e;padding:7px 12px;font-weight:600}
+
+@media (min-width: 761px) {
+  dialog.report-issue-modal { width: min(680px, 94vw); }
+}
 
 .project-settings-modal > .dialog-head {
   position: sticky;
@@ -622,3 +629,46 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .build-label { margin: -10px 0 12px; font: 10px/1.4 Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
 .build-label.differ { color: #8a5a12; }
 .issue-build { font-family: Consolas, monospace; overflow-wrap: anywhere; }
+
+.attachment-preview {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--purple);
+  font-size: 12px;
+  text-align: start;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+dialog.attachment-viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 96vw;
+  height: 94dvh;
+  max-height: 94dvh;
+  overflow: hidden;
+}
+.attachment-viewer h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-viewer .iconbtn { flex: none; }
+.attachment-viewer > :is(img,video) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #201d23;
+}
+
+.attachment-navigation {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+}
+.project-settings-modal [data-project-usage] meter { width: 100%; max-width: 24rem; }

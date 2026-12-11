@@ -7,7 +7,7 @@ import {handoffMessages, handoffRefusal} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
-import {attachmentField, enableAttachments, uploadAttachments} from './attachments.js';
+import {attachmentField, enableAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
@@ -19,6 +19,7 @@ import {defaultProjectType, projectTemplates, moduleChoices, priorities} from '.
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
+document.addEventListener('paste',pasteAttachments);
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
@@ -737,7 +738,7 @@ function startIssueSearch(delay=0){
     if(issueText({area},'area').toLowerCase().includes(query))params.append('areaAlias',area);
   }
   clearTimeout(load.list?.timer);
-  const list=load.list={params,items:[],next:null,loading:true,view:page};
+  const list=load.list={params,items:[],next:null,loading:true,view:page,checkedAt:Date.now()};
   if(root.querySelector('#results'))updateResults();
   if(delay)list.timer=setTimeout(()=>readSearchPage(load,list),delay);
   else void readSearchPage(load,list);
@@ -762,6 +763,7 @@ async function readSearchPage(load,list){
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
     list.next=result.next;
+    if(!params.has('after'))list.latestNumber=result.latestNumber;
     if(Number.isSafeInteger(result.total))list.total=result.total;
     rememberAreas(load,list.view,result);
   }catch(error){
@@ -782,14 +784,39 @@ function rememberAreas(load,view,result){
   const select=root.querySelector('#work-area-filter');
   if(select)select.innerHTML=workAreaFilterOptions();
 }
-// After an edit, read again as many results as are on screen without clearing them, so
+// A text search scans every candidate row and counts against the reader's search limit, so while one is
+// shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
+const textSearchCheckMs=10*60_000;
+async function checkNewIssues(){
+  const load=workspaceLoad, list=load?.list;
+  if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
+  if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
+  const available=()=>!document.hidden && page==='issues' && workspaceLoad===load && load.list===list &&
+    !list.loading && !list.failed && !root.querySelector('dialog[open]');
+  if(!available())return;
+  const generation=load.refresh;
+  const isCurrent=()=>available() && load.refresh===generation;
+  list.checking=true;list.checkedAt=Date.now();
+  try{
+    const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
+    if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
+      await refreshIssueSearch(load,available);
+    }
+  }catch{/* Keep the current rows and retry on the next tick. */}
+  finally{list.checking=false;}
+}
+window.setInterval(checkNewIssues,30_000);
+document.addEventListener('visibilitychange',checkNewIssues);
+window.addEventListener('focus',checkNewIssues);
+
+// After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.
-async function refreshIssueSearch(load){
+async function refreshIssueSearch(load,available=()=>true){
   const shown=load.list;
   if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
   const refresh=load.refresh=(load.refresh??0)+1;
-  const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view;
-  const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total};
+  const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view && available();
+  const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total,checkedAt:Date.now()};
   try{
     for(let read=0;read<20;read++){
       const params=new URLSearchParams(shown.params);
@@ -800,6 +827,7 @@ async function refreshIssueSearch(load){
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
       fresh.next=result.next;
+      if(!read)fresh.latestNumber=result.latestNumber;
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
       rememberAreas(load,shown.view,result);
       if(!fresh.next || fresh.items.length>=shown.items.length)break;
@@ -935,6 +963,9 @@ function usersView(){
   const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
   const managesRoles = isDefaultProject(rosterCode()) ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
+  // The first administrator keeps their role, and a transfer never makes someone else the first
+  // administrator. In the built-in workspace only the site owner assigns project-admin roles.
+  const canTransfer = !rosterProject && isWorkspaceAdmin(me) && !owner() && !isDefaultProject(rosterCode()) && me.id!==firstAdminId(admins);
   const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
   return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
@@ -948,6 +979,7 @@ function usersView(){
     <td role="cell" data-label="${esc(t('Access'))}">${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td>
     <td role="cell" class="member-actions">
     ${u.awaitingVerification?(u.blocked?'':action('approve-invitation-'+u.id,'Approve without email','outline')+' ')+action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
+    ${canTransfer && u.role==='reporter' && !u.pending && !u.blocked && u.id>firstAdminId(admins) ? action('transfer-'+u.id,'Transfer my admin role','outline') : ''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
@@ -981,7 +1013,7 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
   "status": "Fixed",
   "version": 1,
   "comment": "Restored the missing checkout button handler."
@@ -1231,7 +1263,16 @@ async function loadProjectSettings(project,isCurrent){
   if(isCurrent())showWorkspaceSettings(project,settings);
 }
 function projectUsageMarkup(usage){
-  return `<strong>${size(usage.usedBytes)}</strong> · ${esc(tf(usage.fileCount===1?'{count} attachment':'{count} attachments',{count:usage.fileCount}))}`;
+  const total=`<strong>${size(usage.usedBytes)}</strong> · ${esc(tf(usage.fileCount===1?'{count} attachment':'{count} attachments',{count:usage.fileCount}))}`;
+  // Older Workers return only the total.
+  if(!['imageBytes','videoBytes','otherBytes'].every(key=>Number.isSafeInteger(usage[key])))return total;
+  const quotaBytes=Number.isSafeInteger(usage.storageMiB)?usage.storageMiB*1024*1024:null;
+  const quota=quotaBytes===null?esc(tf('Quota: {quota}',{quota:t('Unlimited')})):
+    esc(tf('Quota: {quota} ({percent}% used)',{quota:size(quotaBytes),percent:Math.floor(usage.usedBytes/quotaBytes*100)}))+
+    `<br><meter min="0" max="${quotaBytes}" high="${Math.floor(quotaBytes*0.9)}" value="${Math.min(usage.usedBytes,quotaBytes)}" aria-label="${esc(t('Attachment storage used'))}"></meter>`;
+  const types=[['Screenshots and images',usage.imageBytes],['Videos',usage.videoBytes],['Other files',usage.otherBytes]]
+    .map(([label,bytes])=>`${esc(t(label))} ${size(bytes)}`).join(' · ');
+  return `${total}<br>${quota}<br><small>${types}</small>`;
 }
 async function loadProjectUsage(project,element,active){
   const isCurrent=()=>active()&&element.isConnected;
@@ -1338,7 +1379,10 @@ function showWorkspaceSettings(project,settings){
   const archiveControls=lifecycle?`<section class="details"><h3>Project status</h3><p>${esc(lifecycle.status)}</p>
     ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
   if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
-  modal('Project settings',`${archiveControls}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
+  // The site owner sees usage beside the quota field. A project administrator sees it read-only here.
+  const usageSection=fullAccess?'':`<section class="details"><h3>Storage usage</h3>
+    <p data-project-usage role="status">${esc(t('Loading attachment usage…'))}</p></section>`;
+  modal('Project settings',`${archiveControls}${usageSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
@@ -1544,12 +1588,12 @@ function newIssue(){
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
-    <label>Assigned to<select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees):loadingOption()}</select></label>
+    <label>Assigned to <small>Optional</small><select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees):loadingOption()}</select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31"></label>
       <label>Due by time <small>Optional</small><input type="time" name="due_time"></label>
     </div>
-    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary" ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`);
+    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary" ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
@@ -1614,13 +1658,72 @@ function newIssue(){
 }
 function attachmentView(file) {
   const url=esc(workspaceUrl('/api/v2/files/'+file.id)), name=esc(file.name);
-  if(file.type.startsWith('image/')) return `<a href="${url}" target="_blank" rel="noopener"><img alt="${name}" src="${url}" loading="lazy"><span data-no-i18n>${name}</span></a>`;
-  if(file.type.startsWith('video/')) return `<div><video controls preload="none" src="${url}"></video><small data-no-i18n>${name}</small></div>`;
+  const image=['image/png','image/jpeg','image/webp'].includes(file.type);
+  const video=['video/mp4','video/webm'].includes(file.type);
+  if(image||video){
+    const thumbnail=image?`<img alt="" src="${url}" loading="lazy">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
+    return `<button type="button" class="attachment-preview" data-action="preview-attachment" aria-haspopup="dialog">${thumbnail}<span data-no-i18n>${name}</span></button>`;
+  }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
+}
+function openAttachmentPreview(trigger){
+  const thumbnail=trigger.querySelector('img,video');
+  const filename=button=>button.getAttribute('aria-label')??button.querySelector('span').textContent;
+  const name=filename(trigger);
+  const viewer=document.createElement('dialog');
+  viewer.className='attachment-viewer';
+  viewer.setAttribute('aria-labelledby','attachment-viewer-title');
+  viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
+    <button type="button" class="iconbtn" autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
+  const media=document.createElement(thumbnail.localName);
+  media.src=thumbnail.src;
+  if(media.localName==='video'){media.controls=true;media.playsInline=true;}
+  else media.alt=name;
+  viewer.append(media);
+  if(thumbnail.localName==='img'){
+    const group=trigger.closest('.media,.attachment-list');
+    const images=[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
+    if(images.length>1){
+      let index=images.indexOf(trigger);
+      const title=viewer.querySelector('h2');
+      const controls=document.createElement('div');
+      controls.className='attachment-navigation';
+      controls.innerHTML=`<button type="button" class="outline" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
+        <button type="button" class="outline" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
+      function move(step){
+        index=(index+step+images.length)%images.length;
+        const button=images[index];
+        media.src=button.querySelector('img').src;
+        media.alt=filename(button);
+        title.textContent=media.alt;
+      }
+      controls.firstElementChild.addEventListener('click',()=>move(-1));
+      controls.lastElementChild.addEventListener('click',()=>move(1));
+      viewer.append(controls);
+      viewer.addEventListener('keydown',event=>{
+        if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
+        if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+        event.preventDefault();
+        event.stopPropagation();
+        move(event.key==='ArrowLeft'?-1:1);
+      });
+    }
+  }
+  function close(){
+    viewer.close();
+    viewer.remove();
+    trigger.focus({preventScroll:true});
+  }
+  viewer.querySelector('button').addEventListener('click',close);
+  viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
+  (trigger.closest('dialog')||root).append(viewer);
+  viewer.showModal();
 }
 // Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
 const isDeleted=issue=>issue.status==='Closed' && issue.history?.[0]?.kind==='deletion';
 const canDelete=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id) && !isDeleted(issue);
+// Only the reporter or an administrator may change an issue's title and description. The server enforces this.
+const canEditText=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id);
 function historyEntry(event,files) {
   const message = event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
@@ -2054,6 +2157,7 @@ function openMenuDialog(a){
   return false;
 }
 async function click(a,trigger){
+if(a==='preview-attachment')return openAttachmentPreview(trigger);
 if(a==='retry-navigation'&&pageLoad?.error){
   pageLoad={target:pageLoad.target,project:pageLoad.project};
   updateNavigationPanel();
@@ -2079,7 +2183,7 @@ if(a==='go-to-due-issues'&&me){
 }
 if(a==='refresh-storage'&&page==='workspaces'&&!rosterProject&&owner()){void refreshStorageSummary();return;}
 if(a.startsWith('retry-project-settings:')&&isWorkspaceAdmin(me))return workspaceSettings(a.slice('retry-project-settings:'.length));
-if(a.startsWith('retry-project-usage:')&&owner()){
+if(a.startsWith('retry-project-usage:')&&isWorkspaceAdmin(me)){
   void loadProjectUsage(a.slice('retry-project-usage:'.length),trigger.closest('[data-project-usage]'),currentDialog());return;
 }
 if(a==='retry-issues'&&workspaceLoad?.issues==='failed'){
@@ -2188,6 +2292,15 @@ if(a.startsWith('revoke-token-')&&me){
 if(a==='free-signup')return freeWorkspaceForm(false,document.querySelector('dialog [name=code]')?.value);
 if(a==='enter-verification')return freeWorkspaceForm(true,document.querySelector('dialog [name=code]').value);
 
+if(a.startsWith('transfer-')){
+  const member=members.find(u=>u.id===Number(a.slice('transfer-'.length)));
+  if(!member) throw Error('Refresh User management and choose a reporter.');
+  modal('Transfer my admin role',`<form data-form="transfer" data-id="${member.id}">
+    <p>Transfer your administrator role in <b data-no-i18n>${esc(rosterName())}</b> to <b data-no-i18n>${esc(member.name)}</b>?
+    You will become a reporter. Both of you will need to sign in again.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Transfer my admin role</button></div></form>`);
+  return;
+}
 if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
   if(!member) throw Error('Refresh User management and choose a reporter.');
@@ -2301,6 +2414,8 @@ if(a==='triage' && detail && me && !detail.awaitingVersion){
   const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
   const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
+    ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(selected.title)}"></label>
+    <label>Description<textarea name="description" data-no-i18n ${selected.description?'required':''} maxlength="12000" rows="5">${esc(selected.description)}</textarea></label>`:''}
     <div class="form-grid">
       <label>Work area<select name="area">${workAreaOptions(areas)}</select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
@@ -2519,7 +2634,7 @@ root.addEventListener('click',async e=>{
 });
 root.addEventListener('cancel',event=>{
   // Escape dismisses a dialog the same way its close button does, including any pending destination.
-  if(event.target.matches('dialog')){recordDialogDismissal();destination=null;void resumeAfterLapse();}
+  if(event.target.matches('#modal')){recordDialogDismissal();destination=null;void resumeAfterLapse();}
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -2540,6 +2655,7 @@ root.addEventListener('focusout',event=>{
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
 root.addEventListener('keydown', event => {
+  if(event.target.closest('.attachment-viewer'))return;
   if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing){
     const dialog=event.target.closest('dialog[open]');
     if(dialog?.matches('.issue-detail-modal')){
@@ -2685,6 +2801,11 @@ try{
    else {
      const payload={assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,
        area:b.custom_area??b.area,due_date:b.due_date,due_time:b.due_time,version};
+     for(const name of ['title','description']){
+       const field=form.elements.namedItem(name);
+       if(field&&field.value!==field.defaultValue)payload[name]=b[name];
+       else data.delete(name);
+     }
      if(data.has('files')){
        data.set('area',payload.area);
        data.delete('custom_area');
@@ -2958,6 +3079,10 @@ try{
  else if(mode==='reject'){
    await api(rosterPath('/'+form.dataset.id),{method:'DELETE'});
    await refreshRoster(request);toast('Request rejected');
+ }
+ else if(mode==='transfer'){
+   await send(rosterPath('/'+form.dataset.id+'/transfer'),{});
+   clearAccount();render();auth('login');toast('Role transferred. Sign in as a reporter.');
  }
  else if(mode==='promote'){
    await send(rosterPath('/'+form.dataset.id+'/promote'),{});
