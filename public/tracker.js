@@ -1563,9 +1563,36 @@ function newIssue(){
 }
 function attachmentView(file) {
   const url=esc(workspaceUrl('/api/v2/files/'+file.id)), name=esc(file.name);
-  if(file.type.startsWith('image/')) return `<a href="${url}" target="_blank" rel="noopener"><img alt="${name}" src="${url}" loading="lazy"><span data-no-i18n>${name}</span></a>`;
-  if(file.type.startsWith('video/')) return `<div><video controls preload="none" src="${url}"></video><small data-no-i18n>${name}</small></div>`;
+  const image=['image/png','image/jpeg','image/webp'].includes(file.type);
+  const video=['video/mp4','video/webm'].includes(file.type);
+  if(image||video){
+    const thumbnail=image?`<img alt="" src="${url}" loading="lazy">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
+    return `<button type="button" class="attachment-preview" data-action="preview-attachment" aria-haspopup="dialog">${thumbnail}<span data-no-i18n>${name}</span></button>`;
+  }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
+}
+function openAttachmentPreview(trigger){
+  const thumbnail=trigger.querySelector('img,video');
+  const name=trigger.querySelector('span').textContent;
+  const viewer=document.createElement('dialog');
+  viewer.className='attachment-viewer';
+  viewer.setAttribute('aria-labelledby','attachment-viewer-title');
+  viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" data-no-i18n>${esc(name)}</h2>
+    <button type="button" class="iconbtn" autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
+  const media=document.createElement(thumbnail.localName);
+  media.src=thumbnail.src;
+  if(media.localName==='video'){media.controls=true;media.playsInline=true;}
+  else media.alt=name;
+  viewer.append(media);
+  function close(){
+    viewer.close();
+    viewer.remove();
+    trigger.focus({preventScroll:true});
+  }
+  viewer.querySelector('button').addEventListener('click',close);
+  viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
+  trigger.closest('dialog').append(viewer);
+  viewer.showModal();
 }
 // Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
 const isDeleted=issue=>issue.status==='Closed' && issue.history?.[0]?.kind==='deletion';
@@ -2003,6 +2030,7 @@ function openMenuDialog(a){
   return false;
 }
 async function click(a,trigger){
+if(a==='preview-attachment')return openAttachmentPreview(trigger);
 if(a==='retry-navigation'&&pageLoad?.error){
   pageLoad={target:pageLoad.target,project:pageLoad.project};
   updateNavigationPanel();
@@ -2474,7 +2502,7 @@ root.addEventListener('click',async e=>{
 });
 root.addEventListener('cancel',event=>{
   // Escape dismisses a dialog the same way its close button does, including any pending destination.
-  if(event.target.matches('dialog')){recordDialogDismissal();destination=null;void resumeAfterLapse();}
+  if(event.target.matches('#modal')){recordDialogDismissal();destination=null;void resumeAfterLapse();}
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -2495,6 +2523,7 @@ root.addEventListener('focusout',event=>{
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
 root.addEventListener('keydown', event => {
+  if(event.target.closest('.attachment-viewer'))return;
   if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing){
     const dialog=event.target.closest('dialog[open]');
     if(dialog?.matches('.issue-detail-modal')){

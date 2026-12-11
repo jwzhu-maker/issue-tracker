@@ -622,3 +622,38 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .build-label { margin: -10px 0 12px; font: 10px/1.4 Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
 .build-label.differ { color: #8a5a12; }
 .issue-build { font-family: Consolas, monospace; overflow-wrap: anywhere; }
+
+.attachment-preview {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--purple);
+  font-size: 12px;
+  text-align: start;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+dialog.attachment-viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 96vw;
+  height: 94dvh;
+  max-height: 94dvh;
+  overflow: hidden;
+}
+.attachment-viewer h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-viewer .iconbtn { flex: none; }
+.attachment-viewer > :is(img,video) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #201d23;
+}
