@@ -1342,7 +1342,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const {results}=await sql('SELECT id,name,assignment_roles '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all();
     return json(results.map(withAssignmentRoles));
   }
-  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote))?)?$/);
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
   if(memberRoute){
@@ -1413,6 +1413,21 @@ Sign in with ${reporter.email} after verification.`},
       hash,salt,memberId,memberWorkspace,awaitingEmail,awaitingRequestEmail,...actorArgs,memberWorkspace).run();
     if(!r.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
+  }
+  if(memberAction==='transfer' && method==='POST'){
+    if(ownerProject || isSiteOwner(user)) fail(403,'Only a project administrator can transfer their own role.');
+    // The batch holds the write lock across both updates. changes() gates the promotion
+    // on the demotion, including when a concurrent transfer already revoked this session.
+    const [outgoing]=await db.batch([
+      sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${currentCredential}
+        AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0)
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
+        user.id,scope,...actorArgs,memberId,scope,scope),
+      sql('UPDATE users SET role=? WHERE id=? AND workspace=? AND changes()=1',
+        scope===defaultWorkspace?'project-admin':'admin',memberId,scope),
+    ]);
+    if(!outgoing.meta.changes) fail(409,'Transfer unavailable. Refresh User management and choose an active reporter.');
+    return json({ok:true},200,clearCookie);
   }
   if(memberAction==='promote' && method==='POST'){
     const first = await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first();
