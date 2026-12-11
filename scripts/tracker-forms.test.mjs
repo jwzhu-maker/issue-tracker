@@ -2377,6 +2377,7 @@ test('the first project admin can confirm promotions for two active reporters',a
     {id:6,name:'Taylor',role:'reporter'}];
   const {action,submit,find,calls}=await app(t,'/?workspace=mobile',lead,(route,method)=>{
     if(route==='users')return people;
+    if(route==='users/6/transfer' && method==='POST')return {ok:true};
     const promotion=route.match(/^users\/(\d+)\/promote$/);
     if(promotion && method==='POST'){people.find(u=>u.id===Number(promotion[1])).role='admin';return {ok:true};}
   });
@@ -2391,6 +2392,14 @@ test('the first project admin can confirm promotions for two active reporters',a
   await action('promote-3');await submit();assert.match(find('.admin-seat-count').textContent,/3 of 3/);
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
+  assert.equal(find('[data-action="transfer-4"]'),null);
+  assert.equal(find('[data-action="transfer-5"]'),null);
+  await action('transfer-6');
+  assert.match(find('dialog').textContent,/Mobile <QA>.*Taylor/);
+  await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/transfer')));
+  await action('transfer-6');await submit();
+  assert.ok(calls.some(c=>c.route==='users/6/transfer' && c.method==='POST' && c.workspace==='mobile'));
+  assert.ok(find('form[data-form="login"]'));
 });
 
 test('UAT /admin shows the slots and role actions for existing reporters',async t=>{

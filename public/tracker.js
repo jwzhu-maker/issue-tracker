@@ -947,6 +947,7 @@ function usersView(){
     <td role="cell" data-label="${esc(t('Access'))}">${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td>
     <td role="cell" class="member-actions">
     ${u.awaitingVerification?(u.blocked?'':action('approve-invitation-'+u.id,'Approve without email','outline')+' ')+action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
+    ${!rosterProject && isWorkspaceAdmin(me) && !owner() && u.role==='reporter' && !u.pending && !u.blocked ? action('transfer-'+u.id,'Transfer my admin role','outline') : ''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
@@ -2108,6 +2109,15 @@ if(a.startsWith('revoke-token-')&&me){
 if(a==='free-signup')return freeWorkspaceForm(false,document.querySelector('dialog [name=code]')?.value);
 if(a==='enter-verification')return freeWorkspaceForm(true,document.querySelector('dialog [name=code]').value);
 
+if(a.startsWith('transfer-')){
+  const member=members.find(u=>u.id===Number(a.slice('transfer-'.length)));
+  if(!member) throw Error('Refresh User management and choose a reporter.');
+  modal('Transfer my admin role',`<form data-form="transfer" data-id="${member.id}">
+    <p>Transfer your administrator role in <b data-no-i18n>${esc(rosterName())}</b> to <b data-no-i18n>${esc(member.name)}</b>?
+    You will become a reporter. Both of you will need to sign in again.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Transfer my admin role</button></div></form>`);
+  return;
+}
 if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
   if(!member) throw Error('Refresh User management and choose a reporter.');
@@ -2869,6 +2879,10 @@ try{
  else if(mode==='reject'){
    await api(rosterPath('/'+form.dataset.id),{method:'DELETE'});
    await refreshRoster(request);toast('Request rejected');
+ }
+ else if(mode==='transfer'){
+   await send(rosterPath('/'+form.dataset.id+'/transfer'),{});
+   clearAccount();render();auth('login');toast('Role transferred. Sign in as a reporter.');
  }
  else if(mode==='promote'){
    await send(rosterPath('/'+form.dataset.id+'/promote'),{});
