@@ -62,3 +62,7 @@ Files from other projects keep their own licenses. These include
 `vendor/shadcn-tailwind-4.13.0.css` (see
 `vendor/shadcn-tailwind-4.13.0.LICENSE.md`) and the npm packages listed in
 `package.json` and `package-lock.json`.
+
+The browser SHA-256 implementation in `public/vendor/sha256.js` comes from
+`@noble/hashes` 1.8.0 and uses the MIT license in
+`public/vendor/sha256.LICENSE.txt`.
