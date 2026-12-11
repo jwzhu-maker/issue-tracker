@@ -1696,6 +1696,74 @@ test('storage forecast recalculates as the administrator changes traffic, price 
   usage.databaseBytes=null;await action('nav-workspaces');assert.match(estimate(),/measurement is unavailable/);
 });
 
+test('pasting files into the report dialog queues attachments with removable image previews',async t=>{
+  const {window,document,find,action,FormData}=await app(t,'/?workspace=mobile',tester);
+  await action('new');
+  const form=find('form[data-form="new"]');
+  const paste=(target,clipboardData)=>{
+    const event=new window.Event('paste',{bubbles:true,cancelable:true});
+    Object.assign(event,{clipboardData});
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const image=new window.File(['preview'],'screenshot.png',{type:'image/png'});
+  const note=new window.File(['note'],'note.txt',{type:'text/plain'});
+  const field=form.querySelector('textarea');
+  assert.equal(paste(field,{files:[],items:[{kind:'string'}]}),false);
+  assert.equal(paste(find('.dialog-head button'),{files:[image]}),true);
+  assert.equal(paste(field,{items:[{kind:'file',getAsFile:()=>note}]}),true);
+  assert.equal(paste(field,{files:Array(9).fill(image)}),true);
+  assert.match(form.querySelector('.attachment-error').textContent,/10 files/);
+  for(let i=0;i<20&&!find('.attachment-list img');i++)await delay(5);
+  const thumbnail=find('.attachment-list img');
+  const opener=thumbnail.closest('button');
+  field.value='Unsaved description';
+  for(const cancel of [false,true]){
+    opener.click();
+    const viewer=find('.attachment-viewer[open]');
+    assert.equal(viewer.querySelector('img').src,thumbnail.src);
+    assert.equal(viewer.querySelector('h2').textContent,image.name);
+    if(cancel)viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+    else viewer.querySelector('button').click();
+    assert.equal(document.activeElement,opener);
+    assert.equal(field.value,'Unsaved description');
+    assert.ok(form.closest('dialog').open);
+    await settle();
+  }
+  assert.match(find('.attachment-list img').src,/^data:image\/png;base64,/);
+  assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['screenshot.png','note.txt']);
+  find('.attachment-list button').click();
+  assert.equal(find('.attachment-list img'),null);
+  assert.equal(document.activeElement.getAttribute('aria-label'),'Remove note.txt');
+  assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt']);
+});
+
+test('saved image previews navigate within the issue with buttons and arrow keys',async t=>{
+  const files=[['a','image/png'],['b','video/mp4'],['c','image/jpeg'],['d','text/plain'],['e','image/webp']]
+    .map(([name,type])=>({id:name,name,type,event_version:1}));
+  const {document,window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  const opener=document.querySelectorAll('.media .attachment-preview')[2];
+  opener.click();
+  const viewer=find('.attachment-viewer');
+  const current=()=>[viewer.querySelector('h2').textContent,viewer.querySelector('img').alt];
+  assert.deepEqual(current(),['c','c']);
+  viewer.querySelector('[aria-keyshortcuts="ArrowRight"]').click();
+  assert.deepEqual(current(),['e','e']);
+  function arrow(key){viewer.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));}
+  arrow('ArrowRight');assert.deepEqual(current(),['a','a']);
+  arrow('ArrowLeft');assert.deepEqual(current(),['e','e']);
+  viewer.querySelector('[aria-keyshortcuts="ArrowLeft"]').click();
+  assert.deepEqual(current(),['c','c']);
+  assert.match(viewer.querySelector('img').src,/files\/c\?/);
+  viewer.querySelector('.iconbtn').click();
+  assert.equal(document.activeElement,opener);
+  await settle();
+  find('.media video').closest('button').click();
+  assert.ok(find('.attachment-viewer video'));
+  assert.equal(find('.attachment-navigation'),null);
+});
+
 test('drop and picker append, reject invalid batches atomically, support removal, preserve focus and serialize only visible evidence',t=>{
   const {document,window,find,drag,FormData}=browser(t);
   document.body.innerHTML='<form><div id="resolution">'+attachmentField()+'</div></form>';

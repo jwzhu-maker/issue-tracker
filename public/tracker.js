@@ -6,7 +6,7 @@ import {handoffMessages, handoffRefusal} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
-import {attachmentField, enableAttachments, uploadAttachments} from './attachments.js';
+import {attachmentField, enableAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
@@ -18,6 +18,7 @@ import {defaultProjectType, projectTemplates, moduleChoices, priorities} from '.
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
+document.addEventListener('paste',pasteAttachments);
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
@@ -1573,17 +1574,47 @@ function attachmentView(file) {
 }
 function openAttachmentPreview(trigger){
   const thumbnail=trigger.querySelector('img,video');
-  const name=trigger.querySelector('span').textContent;
+  const filename=button=>button.getAttribute('aria-label')??button.querySelector('span').textContent;
+  const name=filename(trigger);
   const viewer=document.createElement('dialog');
   viewer.className='attachment-viewer';
   viewer.setAttribute('aria-labelledby','attachment-viewer-title');
-  viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" data-no-i18n>${esc(name)}</h2>
+  viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
     <button type="button" class="iconbtn" autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const media=document.createElement(thumbnail.localName);
   media.src=thumbnail.src;
   if(media.localName==='video'){media.controls=true;media.playsInline=true;}
   else media.alt=name;
   viewer.append(media);
+  if(thumbnail.localName==='img'){
+    const group=trigger.closest('.media,.attachment-list');
+    const images=[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
+    if(images.length>1){
+      let index=images.indexOf(trigger);
+      const title=viewer.querySelector('h2');
+      const controls=document.createElement('div');
+      controls.className='attachment-navigation';
+      controls.innerHTML=`<button type="button" class="outline" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
+        <button type="button" class="outline" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
+      function move(step){
+        index=(index+step+images.length)%images.length;
+        const button=images[index];
+        media.src=button.querySelector('img').src;
+        media.alt=filename(button);
+        title.textContent=media.alt;
+      }
+      controls.firstElementChild.addEventListener('click',()=>move(-1));
+      controls.lastElementChild.addEventListener('click',()=>move(1));
+      viewer.append(controls);
+      viewer.addEventListener('keydown',event=>{
+        if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
+        if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+        event.preventDefault();
+        event.stopPropagation();
+        move(event.key==='ArrowLeft'?-1:1);
+      });
+    }
+  }
   function close(){
     viewer.close();
     viewer.remove();
@@ -1591,7 +1622,7 @@ function openAttachmentPreview(trigger){
   }
   viewer.querySelector('button').addEventListener('click',close);
   viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
-  trigger.closest('dialog').append(viewer);
+  (trigger.closest('dialog')||root).append(viewer);
   viewer.showModal();
 }
 // Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
