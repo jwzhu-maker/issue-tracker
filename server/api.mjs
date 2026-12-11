@@ -1,3 +1,4 @@
+import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
 import {factorAttempt,factorClaim,manageMfa} from './admin-mfa.mjs';
@@ -320,7 +321,7 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
-async function handle(req,env,ctx,renderThumbnail) {
+async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
   const origin = req.headers.get('origin');
   const authorization = req.headers.get('authorization');
@@ -1112,14 +1113,14 @@ The project administrator reviews the request after you confirm. If you did not 
         return json({items:results.slice(0,20),hasMore:results.length>20});
       }
       if(method==='DELETE' && fileId) {
-        const removed=await sql(`DELETE FROM files WHERE id=? AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
+        const removed=await sql(`DELETE FROM files WHERE (id=? OR bmp_source_id=?) AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
           AND ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
-            WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL)`,
-          fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null).run();
-        if(!removed.meta.changes) fail(404,'Attachment not found in this workspace.');
+            WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL) RETURNING id`,
+          fileId,fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null).first('id');
+        if(!removed) fail(404,'Attachment not found in this workspace.');
         // The deletion trigger durably queues R2 cleanup. An active export can
         // finish reading the object before the scheduled job reclaims its bytes.
-        try { await reclaimPendingUploads(env,Date.now(),[fileId]); }
+        try { await reclaimPendingUploads(env,Date.now(),[removed]); }
         catch { console.error('Attachment deletion queued for retry'); }
         return json({ok:true});
       }
@@ -1612,14 +1613,17 @@ Sign in with ${reporter.email} after verification.`},
       for(const [index,file] of files.entries()){
         const id=ids[index];
         // The hosted bucket binding can serialize bytes across Workers, but not a multipart File.
-        await env.BUCKET.put(id,await file.arrayBuffer(),{customMetadata:uploadMetadata});
-        const type=previewTypes.has(file.type)?file.type:'application/octet-stream';
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        const jpeg=bmpSignature(bytes)?convertBmp(bytes):null;
+        await env.BUCKET.put(id,(jpeg??bytes).buffer,{customMetadata:uploadMetadata});
+        const name=jpeg?jpegName(file.name):file.name.slice(0,180);
+        const type=jpeg?'image/jpeg':previewTypes.has(file.type)?file.type:'application/octet-stream';
         // NULL violates files.id and rolls back the entire batch if a slow
         // request lost its upload lease. A successful insert consumes the lease.
-        commands.push(sql(`INSERT INTO files(id,issue_id,name,type,size,event_version)
-          SELECT (SELECT id FROM pending_uploads WHERE id=? AND expires>unixepoch('subsec')*1000),id,?,?,?,?
+        commands.push(sql(`INSERT INTO files(id,issue_id,name,type,size,event_version,bmp_scan_at)
+          SELECT (SELECT id FROM pending_uploads WHERE id=? AND expires>unixepoch('subsec')*1000),id,?,?,?,?,NULL
           FROM issues WHERE workspace=? AND ref=? AND changes()=1`,
-          id,file.name.slice(0,180),type,file.size,version,scope,ref));
+          id,name,type,jpeg?.length??file.size,version,scope,ref));
       }
       const result=await db.batch(commands);
       if(!result[0].meta.changes) fail(409,'This issue or your access changed. Reopen it to get the latest version.');
@@ -1878,7 +1882,7 @@ Sign in with ${reporter.email} after verification.`},
     }
   }
   const file=p.match(/^\/api\/files\/([0-9a-f-]{36})(\/thumbnail)?$/);
-  if(file&&method==='GET'){const f=await sql('SELECT f.* FROM files f JOIN issues i ON i.id=f.issue_id WHERE f.id=? AND i.workspace=?',file[1],scope).first();if(!f) fail(404,'Attachment not found.');
+  if(file&&method==='GET'){const f=await sql('SELECT f.* FROM files f JOIN issues i ON i.id=f.issue_id WHERE (f.id=? OR f.bmp_source_id=?) AND i.workspace=?',file[1],file[1],scope).first();if(!f) fail(404,'Attachment not found.');
     if(file[2]){
       const bytes=await thumbnail(env,f.id,renderThumbnail);
       if(!bytes?.length) fail(404,'Thumbnail unavailable.');
@@ -1894,8 +1898,8 @@ Sign in with ${reporter.email} after verification.`},
     return new Response(obj.body,{status:range?206:200,headers:{...download,...partial,'Accept-Ranges':'bytes','Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(range?range.end-range.start+1:f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
 }
-export async function api(req,env,ctx,renderThumbnail) {
-  try { return await handle(req,env,ctx,renderThumbnail); }
+export async function api(req,env,ctx,renderThumbnail,convertBmp) {
+  try { return await handle(req,env,ctx,renderThumbnail,convertBmp); }
   catch(e) {
     if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
     // The archive trigger refuses a sign-in session for a member of an archived project.

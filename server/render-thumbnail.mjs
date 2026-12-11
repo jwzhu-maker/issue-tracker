@@ -37,3 +37,25 @@ export function renderThumbnail(bytes) {
     source.free();
   }
 }
+
+// BMP can use the 12-byte OS/2 core header or a Windows-style DIB header.
+// Inspect dimensions before the codec allocates the full-resolution raster.
+export function bmpToJpeg(bytes) {
+  if(bytes.length<26 || bytes[0]!==0x42 || bytes[1]!==0x4d) return null;
+  const header=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const dib=header.getUint32(14,true);
+  if((dib!==12 && dib<40) || dib>bytes.length-14) return null;
+  const width=dib===12?header.getUint16(18,true):header.getInt32(18,true);
+  const height=dib===12?header.getUint16(20,true):Math.abs(header.getInt32(22,true));
+  if(width<=0 || !height || width>65535 || height>65535 || width*height>8_500_000) return null;
+  let image;
+  try {
+    image=PhotonImage.new_from_byteslice(bytes);
+    const jpeg=image.get_bytes_jpeg(90);
+    return jpeg.length && jpeg.length<=5*1024*1024?jpeg:null;
+  } catch {
+    return null;
+  } finally {
+    image?.free();
+  }
+}
