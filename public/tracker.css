@@ -175,6 +175,10 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 
 .free-signup-btn{margin-top:12px;border-radius:6px;background:white;color:#51305e;padding:7px 12px;font-weight:600}
 
+@media (min-width: 761px) {
+  dialog.report-issue-modal { width: min(680px, 94vw); }
+}
+
 .project-settings-modal > .dialog-head {
   position: sticky;
   top: 0;
