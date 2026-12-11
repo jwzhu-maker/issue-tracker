@@ -1076,6 +1076,11 @@ try {
   await json('GET','files/'+latest.files[0].id,undefined,subAdmin,404);
   await json('GET','files/'+document.id,undefined,subAdmin,404);
   assert.deepEqual(await json('GET','activity',undefined,subAdmin),[]);
+  await json('GET','admin/site-storage',undefined,subAdmin,403);
+  const siteUsage=await json('GET','admin/site-storage',undefined,admin);
+  const ownerUsage=await json('GET','admin/storage',undefined,admin);
+  assert.ok(siteUsage.databaseBytes>ownerUsage.databaseBytes);
+  assert.equal(siteUsage.imageBytes,ownerUsage.imageBytes);
   assert.equal((await json('GET','admin/storage',undefined,subAdmin)).imageBytes,0);
   assert.equal((await json('GET','statistics',undefined,subAdmin)).total,0);
   await json('POST','login'+param,{identity:account.email,password},null,401);
