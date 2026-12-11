@@ -1304,8 +1304,11 @@ try {
   const mobileLogin=()=>json('POST','login'+param,{identity:account.email,password,api:true});
   const {access_token:activeMobile}=await mobileLogin();
   await json('PATCH',triagePath,{version:1,due_date:'2027-02-29'},activeMobile,400);
+  await json('PATCH',triagePath,{version:1,title:' '},activeMobile,400);
+  await json('PATCH',triagePath,{version:1,description:'x'.repeat(12001)},activeMobile,400);
+  const editedText={title:'Submission fails',description:'Open two windows.\r\nTry submitting.'};
   const editForm=new FormData();
-  for(const [name,value] of Object.entries({...triage,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
+  for(const [name,value] of Object.entries({...triage,...editedText,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
     editForm.set(name,String(value));
   }
   editForm.append('files',new Blob([png],{type:'image/png'}),'login.png');
@@ -1313,6 +1316,11 @@ try {
   const editResponse=await call(triagePath,{method:editRequest.method,headers:Object.fromEntries(editRequest.headers),body:await editRequest.arrayBuffer()});
   const assigned=await editResponse.json();
   assert.equal(editResponse.status,200,assigned.error);
+  assert.equal(assigned.title,editedText.title);
+  assert.equal(assigned.description,editedText.description);
+  // The history keeps the replaced title and description.
+  assert.match(assigned.historyEntry.comment,/^Title: (One|Two) → Submission fails\n/);
+  assert.match(assigned.historyEntry.comment,/\nDescription changed\. Previous description:\nMobile only$/);
   assert.equal(assigned.status,'Open');
   assert.equal(assigned.area,'Mobile login');
   assert.equal(assigned.due_date,'2028-02-29');
@@ -1325,7 +1333,7 @@ try {
   assert.equal(assigned.assignee_id,mobileReporter.id);
   assert.equal(assigned.assignee,mobileReporter.name);
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
-  const unchanged=await json('PATCH',triagePath,{...triage,version:2},subAdmin);
+  const unchanged=await json('PATCH',triagePath,{...triage,...editedText,version:2},subAdmin);
   assert.equal(unchanged.version,2);assert.equal(unchanged.historyEntry,null);
   await json('POST',commentsPath,{version:2,comment:'   '},activeMobile,400);
   await json('POST',commentsPath,{version:1,comment:'Old view'},activeMobile,409);
@@ -1344,10 +1352,13 @@ try {
   assert.ok(trend.every(day=>day.created%86400000===0));
   const note='Confirmed on mobile <QA>';
   const commented=await json('POST',commentsPath,{version:2,comment:note},activeMobile);
-  const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
+  const released=await json('PATCH',triagePath,{version:3,title:'Submission fails in two windows',priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
   assert.equal(released.assignee,null);assert.equal(released.version,4);
   assert.equal(released.due_date,null);assert.equal(released.due_time,null);
   assert.equal(released.area,'Mobile login');
+  assert.match(released.historyEntry.comment,/^Title: Submission fails → Submission fails in two windows\n/);
+  assert.doesNotMatch(released.historyEntry.comment,/Description changed/);
+  assert.equal(released.description,editedText.description);
   const discussed=await json('GET','issues/1',undefined,activeMobile);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
   assert.deepEqual(discussed.files,assigned.addedFiles);
@@ -1448,6 +1459,11 @@ try {
   const [robin,kim,ari]=candidates;
   const signInWeb=(u,asAdmin=false)=>json('POST','login'+webParam,{identity:u.email,password,api:true,admin:asAdmin});
   const oldRobin=(await signInWeb(robin)).access_token;
+  // Another reporter may triage the issue but not rewrite its text. Resending the current text is allowed.
+  const webTriage='v2/issues/1/triage', webCurrent=await json('GET','issues/1',undefined,oldRobin);
+  await json('PATCH',webTriage,{version:webCurrent.version,title:'Rewritten by another reporter'},oldRobin,403);
+  await json('PATCH',webTriage,{version:webCurrent.version,description:'Rewritten'},oldRobin,403);
+  assert.equal((await json('PATCH',webTriage,{version:webCurrent.version,title:webCurrent.title,description:webCurrent.description},oldRobin)).historyEntry,null);
   await json('POST',promotePath(kim.id),{},oldRobin,403);
   await json('POST',promotePath(robin.id),{},null,401);
   await json('POST',promotePath(reporter.id),{},webAdmin,404);
@@ -1483,6 +1499,27 @@ try {
   assert.deepEqual(raced.map(r=>r.status).sort(),[200,409]);
   const additional=raced[0].ok?kim:ari;
   const waiting=raced[0].ok?ari:kim;
+  const transferPath=id=>'v2/users/'+id+'/transfer';
+  const outgoingToken=(await signInWeb(additional,true)).access_token;
+  const recipientToken=(await signInWeb(waiting)).access_token;
+  await json('POST',transferPath(waiting.id),{},recipientToken,403);
+  await json('POST',transferPath(reporter.id),{},outgoingToken,409);
+  await json('POST',transferPath(reporter.id),{},admin,403);
+  // The first administrator keeps their role.
+  await json('POST',transferPath(waiting.id),{},webAdmin,403);
+  // A reporter account older than the first administrator would become the first administrator.
+  await db.prepare(`INSERT INTO users(id,workspace,name,email,password,salt,role,created)
+    VALUES(0,'web','Early reporter','early-reporter@example.invalid','','','reporter',?)`).bind(Date.now()).run();
+  await json('POST',transferPath(0),{},outgoingToken,409);
+  await db.prepare('DELETE FROM users WHERE id=0').run();
+  await json('POST',transferPath(waiting.id),{},outgoingToken);
+  await json('GET','users',undefined,outgoingToken,401);
+  await json('GET','users',undefined,recipientToken,401);
+  const afterTransfer=await json('GET','users',undefined,webAdmin);
+  assert.equal(afterTransfer.filter(u=>u.role==='admin').length,3);
+  assert.equal(afterTransfer.find(u=>u.id===additional.id).role,'reporter');
+  const successor=(await signInWeb(waiting,true)).access_token;
+  await json('POST',transferPath(additional.id),{},successor);
   const additionalSession=(await signInWeb(additional,true)).access_token;
   const peerPassword='peer-'+password;
   await json('PATCH','v2/users/'+additional.id,{password:peerPassword},webAdmin);
@@ -1566,6 +1603,7 @@ try {
   await json('GET','users?workspace=web',undefined,delegated,403);
   await json('PATCH','users/'+uatOwner.id,{password:'forbidden-'+password},delegated,404);
   await json('POST',promotePath(created.id),{},delegated,403);
+  await json('POST','v2/users/'+created.id+'/transfer',{},delegated,403);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},delegated,403);
   // A delegated administrator's export keeps the roster, including the site owner's name for issue
   // history, but not the email of the site owner, whose account they cannot manage.
@@ -1623,12 +1661,16 @@ try {
   const scopedEditor=await json('GET',settingsPath+'?view=editor',undefined,webAdmin);
   const {usedBytes,fileCount,...editorFields}=defaults;
   assert.deepEqual(scopedEditor,editorFields);
-  assert.deepEqual(await json('GET',settingsPath+'?view=usage',undefined,admin),{usedBytes,fileCount});
+  const usageView=await json('GET',settingsPath+'?view=usage',undefined,admin);
+  assert.deepEqual({usedBytes:usageView.usedBytes,fileCount:usageView.fileCount},{usedBytes,fileCount});
+  assert.equal(usageView.storageMiB,null);
+  assert.equal(usageView.imageBytes+usageView.videoBytes+usageView.otherBytes,usedBytes);
+  // The project's own administrator sees the same usage, but not another project's.
+  assert.deepEqual(await json('GET',settingsPath+'?view=usage',undefined,webAdmin),usageView);
   const {minLength,requireUpper,requireLower,requireNumber,requireSymbol}=defaults;
   assert.deepEqual(await json('GET',settingsPath+'?view=policy',undefined,admin),
     {minLength,requireUpper,requireLower,requireNumber,requireSymbol});
   await json('GET',settingsPath+'?view=editor',undefined,null,401);
-  await json('GET',settingsPath+'?view=usage',undefined,webAdmin,403);
   for(const view of ['editor','policy','usage']){
     await json('GET',settingsPath+'?view='+view,undefined,subAdmin,403);
     await json('GET',settingsPath+'?view='+view,undefined,returned.access_token,403);
@@ -1640,6 +1682,7 @@ try {
     await json('PATCH',settingsPath,{...settings,...invalid},admin,400);
   }
   await json('PATCH',settingsPath,settings,admin);
+  assert.equal((await json('GET',settingsPath+'?view=usage',undefined,webAdmin)).storageMiB,1);
   const strictPolicy={minLength:10,requireUpper:true,requireLower:true,requireNumber:true,requireSymbol:true};
   await json('PATCH',settingsPath,strictPolicy,webAdmin);
   const savedPolicy=await json('GET',settingsPath,undefined,webAdmin);
@@ -1800,6 +1843,10 @@ try {
   const searchBucket=createHash('sha256').update('issue-search:'+bulk.user.id).digest('hex');
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
+  const latestIssue=await bulkRead('issue-latest');
+  assert.deepEqual(latestIssue,{latestNumber:1205});
+  await bulkRead('issue-latest?workspace=uat',403);
+  assert.equal((await bulkRead('issue-search?status=Closed')).latestNumber,latestIssue.latestNumber);
   const openPage=await bulkRead('issue-search?status=Open');
   assert.equal(openPage.items.length,50);
   assert.equal(openPage.total,(await bulkRead(overviewPath)).counts.Open);

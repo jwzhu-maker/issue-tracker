@@ -15,7 +15,7 @@ import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
-import {dashboardIssues, dueIssuePage, issueAreaPage, searchIssuePage} from './issue-browser.mjs';
+import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage} from './issue-browser.mjs';
 import {statisticsDownload,statisticsRecords} from './statistics-export.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
 
@@ -994,9 +994,14 @@ The project administrator reviews the request after you confirm. If you did not 
       if(method==='GET') {
         const view=url.searchParams.get('view');
         const usageStatement=()=>sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project);
+        // The site owner and the project's own administrators see its attachment usage against its quota.
         if(view==='usage'){
-          if(!isSiteOwner(user))fail(403,'Site owner access required.');
-          return json(await usageStatement().first());
+          const [usage,limits,types]=await db.batch([usageStatement(),limitsStatement(project),sql(`SELECT
+              COALESCE(SUM(CASE WHEN f.type LIKE 'image/%' THEN f.size END),0) AS imageBytes,
+              COALESCE(SUM(CASE WHEN f.type LIKE 'video/%' THEN f.size END),0) AS videoBytes,
+              COALESCE(SUM(CASE WHEN f.type NOT LIKE 'image/%' AND f.type NOT LIKE 'video/%' THEN f.size END),0) AS otherBytes
+              `+scopedFiles,project)]);
+          return json({...usage.results[0],...types.results[0],storageMiB:limitsFrom(limits.results[0]).storageMiB??null});
         }
         if(view==='policy' || view==='invitation'){
           const settings=await limitsFor(project);
@@ -1242,6 +1247,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(p==='/api/dashboard')return json(await dashboardIssues(db,sql,user,today,now));
     return json(await dueIssuePage(sql,user,today,url.searchParams.get('after'),fail));
   }
+  if(method==='GET' && p==='/api/issue-latest')return json(await latestIssueQuery(sql,user).first());
   if(method==='GET' && p==='/api/issue-areas')return json(await issueAreaPage(sql,user,url.searchParams));
   if(method==='GET' && p==='/api/issue-search'){
     // Text searches scan every candidate row in the shared database. Filters and paging alone use indexes.
@@ -1368,7 +1374,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const {results}=await sql('SELECT id,name,assignment_roles '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all();
     return json(results.map(withAssignmentRoles));
   }
-  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote))?)?$/);
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
   if(memberRoute){
@@ -1439,6 +1445,28 @@ Sign in with ${reporter.email} after verification.`},
       hash,salt,memberId,memberWorkspace,awaitingEmail,awaitingRequestEmail,...actorArgs,memberWorkspace).run();
     if(!r.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
+  }
+  if(memberAction==='transfer' && method==='POST'){
+    if(ownerProject || isSiteOwner(user)) fail(403,'Only a project administrator can transfer their own role.');
+    // In the built-in workspace only the site owner assigns project-admin roles.
+    if(scope===defaultWorkspace) fail(403,'In this workspace only the site owner can assign project-admin roles.');
+    const first=await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first('id');
+    if(first===user.id) fail(403,'The first project administrator cannot transfer their role.');
+    // The batch holds the write lock across both updates. changes() gates the promotion
+    // on the demotion, including when a concurrent transfer already revoked this session.
+    // The first administrator is the lowest-numbered admin account, so the write also refuses an
+    // outgoing first administrator and a recipient who would become the first administrator.
+    const [outgoing]=await db.batch([
+      sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${currentCredential}
+        AND id<>${firstProjectAdmin} AND ?>${firstProjectAdmin}
+        AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0)
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
+        user.id,scope,...actorArgs,scope,Number(memberId),scope,memberId,scope,scope),
+      sql('UPDATE users SET role=? WHERE id=? AND workspace=? AND changes()=1',
+        scope===defaultWorkspace?'project-admin':'admin',memberId,scope),
+    ]);
+    if(!outgoing.meta.changes) fail(409,'Transfer unavailable. Refresh User management and choose an active reporter.');
+    return json({ok:true},200,clearCookie);
   }
   if(memberAction==='promote' && method==='POST'){
     const first = await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first();
@@ -1769,6 +1797,8 @@ Sign in with ${reporter.email} after verification.`},
           note='This issue does not need a fix because it was deleted by '+user.name+'.';
           update=sql(`UPDATE issues SET status='Closed',updated=?,version=version+1 ${guard}`,now,...args);
         }else{
+          const title=Object.hasOwn(b,'title')?field(b.title,'title',160):i.title;
+          const description=Object.hasOwn(b,'description')?field(b.description,'description',12000):i.description;
           const priority=Object.hasOwn(b,'priority')?b.priority:i.priority;
           if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
           const area=Object.hasOwn(b,'area')?field(b.area,'work area',60):i.area;
@@ -1779,7 +1809,13 @@ Sign in with ${reporter.email} after verification.`},
           const assignee=validateAssignee && Number.isSafeInteger(assigneeId)
             ? await sql(eligibleAssignee,scope,assigneeId).first() : null;
           if(validateAssignee && !assignee) fail(400,'Choose an active workspace member.');
+          // Only the reporter or an administrator may rewrite the issue's text. Sending the current text unchanged
+          // is allowed, so API clients can resend every field.
+          const textEdited=title!==i.title || description!==i.description;
+          const editsAsAdmin=textEdited && user.id!==i.reporter_id;
+          if(editsAsAdmin && !isWorkspaceAdmin(user)) fail(403,'Only an administrator or the person who reported this issue can edit its title or description.');
           const changes=[];
+          if(title!==i.title) changes.push('Title: '+i.title+' → '+title);
           if(priority!==i.priority) changes.push('Priority: '+i.priority+' → '+priority);
           if(assignmentChanged) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
           if(area!==i.area) changes.push('Work area: '+i.area+' → '+area);
@@ -1787,10 +1823,14 @@ Sign in with ${reporter.email} after verification.`},
             const deadline=(date,time)=>[date,time].filter(Boolean).join(' ')||'None';
             changes.push('Due by: '+deadline(i.due_date,i.due_time)+' → '+deadline(dueDate,dueTime));
           }
+          // The history keeps the replaced description, so an edit can be reviewed and undone. It comes last
+          // because it can span several lines.
+          if(description!==i.description) changes.push('Description changed. Previous description:\n'+i.description);
           if(!changes.length && !files.length) return json({...i,historyEntry:null});
           note=changes.join('\n')||null;
-          update=sql(`UPDATE issues SET assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
-            AND (?=0 OR EXISTS (${eligibleAssignee}))`,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId);
+          update=sql(`UPDATE issues SET title=?,description=?,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
+            AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
+            ...(editsAsAdmin?actorArgs:[]));
         }
         const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
         const status=operation==='delete'?'Closed':i.status;

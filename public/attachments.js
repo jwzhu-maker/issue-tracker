@@ -1,13 +1,36 @@
 import { MiB, batchMiB, defaultVideoMiB } from './upload-limits.js';
 import { t, tf } from './i18n.js';
 
+const addFilesByForm = new WeakMap();
+
+// Fields where a paste inserts text, so copied text is not replaced by an image the clipboard also holds.
+const textEntry = target => target?.closest?.('textarea, [contenteditable]:not([contenteditable="false"]), input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="tel"], input[type="number"], input[type="password"]');
+
+export function pasteAttachments(event) {
+  if (event.defaultPrevented || !event.clipboardData) return;
+  // Copying from Excel or Word puts both the text and a picture of it on the clipboard. Pasting into a
+  // text field keeps the text. Screenshots and a browser's Copy image carry no plain text, so they attach.
+  if (textEntry(event.target) && Array.from(event.clipboardData.types || []).includes('text/plain')) return;
+  const dialog = Array.from(document.querySelectorAll('dialog[open]')).at(-1);
+  const form = dialog
+    ? dialog.querySelector('.attachment-drop input')?.form
+    : event.target.closest?.('form');
+  const picker = form?.querySelector('.attachment-drop input');
+  if (!picker || picker.disabled || picker.closest('[hidden]')) return;
+  const incoming = event.clipboardData.files?.length ? event.clipboardData.files :
+    Array.from(event.clipboardData.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
+  if (!incoming.length || !addFilesByForm.has(form)) return;
+  event.preventDefault();
+  addFilesByForm.get(form)(incoming);
+}
+
 const videoTypes = ['video/mp4', 'video/webm'];
 
 export function attachmentField(videoMiB = defaultVideoMiB, helpId = 'attachment-help') { return `<fieldset class="attachments">
   <legend>${t('Attachments')} <small>${t('Optional')}</small></legend>
   <label class="attachment-drop">
     <input type="file" multiple aria-label="${t('Choose attachments')}" aria-describedby="${helpId}">
-    <span>${t('Drop files here or choose files')}</span>
+    <span>${t('Drop files here or choose files')}</span> <kbd>Ctrl / ⌘ + V</kbd>
   </label>
   <p id="${helpId}" class="help">${tf('Up to 10 files, {batch} MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to {video} MB each.',{batch:batchMiB(videoMiB),video:videoMiB})}</p>
   <p class="attachment-error" role="alert"></p>
@@ -37,43 +60,64 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
   const list = form.querySelector('.attachment-list');
   const error = form.querySelector('.attachment-error');
   const count = form.querySelector('.attachment-count');
-  let files = [];
+  const files = [];
 
-  function renderFiles() {
-    list.replaceChildren();
+  function updateCount() {
     count.textContent = tf(files.length === 1 ? '{count} attachment selected.' : '{count} attachments selected.', {count:files.length});
-    files.forEach((file, index) => {
-      const row = document.createElement('li');
-      const name = document.createElement('span');
-      name.textContent = file.name;
-      name.dataset.noI18n = '';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'text-btn';
-      remove.textContent = t('Remove');
-      remove.setAttribute('aria-label', tf('Remove {name}', {name:file.name}));
-      remove.addEventListener('click', () => {
-        files.splice(index, 1);
-        error.textContent = '';
-        renderFiles();
-        (list.children[Math.min(index, files.length - 1)]?.querySelector('button') || picker).focus();
-      });
-      row.append(name, remove);
-      list.append(row);
-    });
     onChange(files.length);
+  }
+
+  function appendFile(file) {
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = file.name;
+    name.dataset.noI18n = '';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'text-btn';
+    remove.textContent = t('Remove');
+    remove.setAttribute('aria-label', tf('Remove {name}', {name:file.name}));
+    remove.addEventListener('click', () => {
+      const index = Array.from(list.children).indexOf(row);
+      files.splice(index, 1);
+      row.remove();
+      error.textContent = '';
+      updateCount();
+      (list.children[Math.min(index, files.length - 1)]?.querySelector('button') || picker).focus();
+    });
+    row.append(name, remove);
+    if (file.type.startsWith('image/')) {
+      const preview = document.createElement('img');
+      preview.alt = '';
+      const opener = document.createElement('button');
+      opener.type = 'button';
+      opener.className = 'attachment-preview';
+      opener.dataset.action = 'preview-attachment';
+      opener.setAttribute('aria-haspopup', 'dialog');
+      opener.setAttribute('aria-label', file.name);
+      opener.append(preview);
+      preview.addEventListener('error', () => opener.remove(), {once:true});
+      const reader = new window.FileReader();
+      reader.addEventListener('load', () => {
+        preview.src = reader.result;
+        row.append(opener);
+      }, {once:true});
+      reader.readAsDataURL(file);
+    }
+    list.append(row);
+    files.push(file);
   }
 
   function addFiles(incoming) {
     if (picker.disabled || !incoming.length) return;
-    const next = [...files, ...incoming];
-    const problem = selectionError(next, videoMiB);
+    const problem = selectionError([...files, ...incoming], videoMiB);
     error.textContent = problem ? tf('No files added. {problem}', {problem}) : '';
     if (problem) return;
-    files = next;
-    renderFiles();
+    for (const file of incoming) appendFile(file);
+    updateCount();
   }
 
+  addFilesByForm.set(form, addFiles);
   picker.addEventListener('change', () => {
     addFiles(picker.files);
     picker.value = '';

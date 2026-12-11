@@ -3619,6 +3619,31 @@ for(const [code,values] of Object.entries(issueWorkflowTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(issueWorkflowKeys.map((key,index)=>[key,values[index]])));
 }
 
+// Project settings storage usage, issue text edits and project-admin transfers.
+const reviewFixKeys = [
+  'Storage usage','Quota: {quota}','Quota: {quota} ({percent}% used)','Attachment storage used',
+  'Only an administrator or the person who reported this issue can edit its title or description.',
+  'In this workspace only the site owner can assign project-admin roles.',
+  'The first project administrator cannot transfer their role.',
+];
+const reviewFixTranslations = {
+  'zh-CN':['存储用量','配额：{quota}','配额：{quota}（已用 {percent}%）','已用附件存储空间','只有管理员或报告此问题的人可以编辑其标题或描述。','在此工作区中，只有站点所有者可以分配项目管理员角色。','第一位项目管理员不能转让其角色。'],
+  'zh-TW':['儲存空間用量','配額：{quota}','配額：{quota}（已使用 {percent}%）','已使用的附件儲存空間','只有管理員或回報此問題的人可以編輯其標題或描述。','在此工作區中，只有網站擁有者可以指派專案管理員角色。','第一位專案管理員無法轉讓其角色。'],
+  de:['Speichernutzung','Kontingent: {quota}','Kontingent: {quota} ({percent} % belegt)','Belegter Speicher für Anhänge','Nur ein Administrator oder die Person, die dieses Issue gemeldet hat, kann Titel oder Beschreibung bearbeiten.','In diesem Arbeitsbereich kann nur der Website-Eigentümer Projektadministrator-Rollen vergeben.','Der erste Projektadministrator kann seine Rolle nicht übertragen.'],
+  fr:['Utilisation du stockage','Quota : {quota}','Quota : {quota} ({percent} % utilisés)','Stockage des pièces jointes utilisé','Seul un administrateur ou la personne qui a signalé ce problème peut modifier son titre ou sa description.','Dans cet espace de travail, seul le propriétaire du site peut attribuer les rôles d’administrateur de projet.','Le premier administrateur du projet ne peut pas transférer son rôle.'],
+  es:['Uso del almacenamiento','Cuota: {quota}','Cuota: {quota} ({percent} % usado)','Almacenamiento de adjuntos usado','Solo un administrador o la persona que informó esta incidencia puede editar su título o descripción.','En este espacio de trabajo, solo el propietario del sitio puede asignar roles de administrador del proyecto.','El primer administrador del proyecto no puede transferir su rol.'],
+  ms:['Penggunaan storan','Kuota: {quota}','Kuota: {quota} ({percent}% digunakan)','Storan lampiran yang digunakan','Hanya pentadbir atau orang yang melaporkan isu ini boleh mengedit tajuk atau penerangannya.','Dalam ruang kerja ini, hanya pemilik laman boleh menetapkan peranan pentadbir projek.','Pentadbir projek pertama tidak boleh memindahkan peranannya.'],
+  ja:['ストレージ使用量','割り当て: {quota}','割り当て: {quota}（{percent}% 使用中）','使用中の添付ファイル容量','タイトルや説明を編集できるのは、管理者またはこの課題の報告者だけです。','このワークスペースでは、プロジェクト管理者のロールを割り当てられるのはサイト所有者だけです。','最初のプロジェクト管理者は自分のロールを譲渡できません。'],
+  ko:['저장 공간 사용량','할당량: {quota}','할당량: {quota} ({percent}% 사용)','사용 중인 첨부 파일 저장 공간','관리자 또는 이 이슈를 보고한 사람만 제목이나 설명을 편집할 수 있습니다.','이 작업 공간에서는 사이트 소유자만 프로젝트 관리자 역할을 지정할 수 있습니다.','첫 번째 프로젝트 관리자는 자신의 역할을 이전할 수 없습니다.'],
+  pt:['Utilização do armazenamento','Quota: {quota}','Quota: {quota} ({percent}% utilizado)','Armazenamento de anexos utilizado','Só um administrador ou a pessoa que comunicou este problema pode editar o título ou a descrição.','Neste espaço de trabalho, só o proprietário do site pode atribuir funções de administrador do projeto.','O primeiro administrador do projeto não pode transferir a sua função.'],
+  ar:['استخدام التخزين','الحصة: {quota}','الحصة: {quota} (مستخدم {percent}%)','مساحة تخزين المرفقات المستخدمة','لا يمكن تعديل عنوان هذه المشكلة أو وصفها إلا للمسؤول أو للشخص الذي أبلغ عنها.','في مساحة العمل هذه، يستطيع مالك الموقع وحده تعيين أدوار مسؤولي المشروع.','لا يمكن لأول مسؤول عن المشروع نقل دوره.'],
+  hi:['स्टोरेज उपयोग','कोटा: {quota}','कोटा: {quota} ({percent}% उपयोग)','उपयोग किया गया अटैचमेंट स्टोरेज','केवल व्यवस्थापक या इस समस्या की रिपोर्ट करने वाला व्यक्ति इसका शीर्षक या विवरण संपादित कर सकता है।','इस कार्यस्थान में केवल साइट स्वामी प्रोजेक्ट-व्यवस्थापक भूमिकाएँ असाइन कर सकता है।','पहला प्रोजेक्ट व्यवस्थापक अपनी भूमिका स्थानांतरित नहीं कर सकता।'],
+};
+for(const [code,values] of Object.entries(reviewFixTranslations)){
+  if(values.length!==reviewFixKeys.length) throw Error(code+' review fix translations are incomplete.');
+  Object.assign(dictionaries[code], Object.fromEntries(reviewFixKeys.map((key,index)=>[key,values[index]])));
+}
+
 // Site owner workspace deletion (Site management → Delete workspace).
 const housekeepingKeys = [
   "Delete workspace",
@@ -3664,7 +3689,7 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...housekeepingKeys];
+export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
