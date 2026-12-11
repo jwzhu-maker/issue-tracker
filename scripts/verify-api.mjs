@@ -1725,7 +1725,8 @@ try {
   const directory=await json('GET',issueDirectory,undefined,admin);
   assert.equal(directory[0].code,'issue-tracker');
   assert.ok(directory[0].issueCount>0);
-  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null});
+  assert.deepEqual(directory.find(item=>item.code==='bulk'),{code:'bulk',name:'Bulk project',issueCount:1205,deleteAt:null,
+    lifecycleId:await db.prepare("SELECT id FROM workspace_lifecycle WHERE workspace='bulk'").first('id')});
   assert.deepEqual((await json('GET',bulkIssues,undefined,admin)).items[0],{number:1205,title:'Seeded 1205',status:'Open'});
   const lastIssuePage=await json('GET',bulkIssues+'?offset=1200',undefined,admin);
   assert.deepEqual(lastIssuePage.items.map(item=>item.number),[5,4,3,2,1]);

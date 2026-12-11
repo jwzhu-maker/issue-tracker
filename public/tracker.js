@@ -1075,7 +1075,8 @@ function workspacesView() {
           ${action('settings-'+project.code,'Project settings','outline')}
           ${action('cleanup-'+project.code,'Clean up files','outline')}
           ${action('members-'+project.code,'Manage members','outline')}
-          ${action('admins-'+project.code,'Manage project-admins','outline')}</div>
+          ${action('admins-'+project.code,'Manage project-admins','outline')}
+          ${project.lifecycleId && (!project.deleteAt || project.deleteAt>Date.now())?action('housekeep:'+project.code,'Delete workspace','primary danger'):''}</div>
       </div>`).join('')}</section>
     <div data-site-storage>${storagePanel(storageUsage,storageState)}</div>`;
 }
@@ -1243,6 +1244,60 @@ async function loadProjectUsage(project,element,active){
   }
   if(isCurrent())translateTree(element);
 }
+function confirmHousekeeping(project,step){
+  const heading=['Delete this workspace?','Release the workspace code?','Confirm workspace deletion'][step-1];
+  const explanation=['All members will lose access. Cleanup permanently removes the issues, attachments and project settings.',
+    'After cleanup, another project can use this workspace code and its sign-in links.',
+    'Type the workspace code below. The project archive will download before deletion.'][step-1];
+  modal(heading,`<form data-form="housekeeping-confirm" data-project="${esc(project.code)}" data-step="${step}">
+    <p>Confirmation ${step} of 3</p><p><b data-no-i18n>${esc(project.name)} (${esc(project.code)})</b></p><p>${explanation}</p>
+    ${step===3?inp('Workspace code','code','text','autocomplete="off" spellcheck="false"'):''}
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">${step===3?'Confirm and download archive':'Continue'}</button></div></form>`);
+}
+
+async function downloadHousekeepingArchive(project){
+  const isCurrent=currentDialog();
+  const filename=project.code+'-project.tar';
+  const handle=window.showSaveFilePicker?await window.showSaveFilePicker({suggestedName:filename}):null;
+  if(!isCurrent())return;
+  const response=await requestApi('workspaces/'+project.code+'/export?housekeeping='+project.lifecycleId,{isCurrent});
+  if(response.headers.get('Content-Type')!=='application/x-tar')throw Error('Project export failed. Try again.');
+  if(handle){
+    await response.body.pipeTo(await handle.createWritable());
+    return deleteAfterBackup(project.code,await handle.getFile(),isCurrent);
+  }
+  const archive=await response.blob();
+  if(!isCurrent())return;
+  const url=URL.createObjectURL(archive), link=document.createElement('a');
+  link.href=url;link.download=filename;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  modal('Verify the downloaded archive',`<form data-form="housekeeping-delete" data-project="${esc(project.code)}">
+    <p>Select the archive you saved for <b data-no-i18n>${esc(project.code)}</b> to finish deletion.</p>
+    <label>Downloaded project archive<input type="file" name="archive" required></label>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">Verify archive and delete workspace</button></div></form>`);
+}
+
+async function housekeepingReceipt(file){
+  // The TAR ends with the integrity header, one JSON block and two zero blocks.
+  const tail=new Uint8Array(await file.slice(-2048).arrayBuffer());
+  if(tail.length===2048 && !tail.subarray(1024).some(Boolean)){
+    const decode=bytes=>new TextDecoder().decode(bytes).split('\0')[0];
+    if(decode(tail.subarray(0,100))==='integrity.json'){
+      const record=JSON.parse(decode(tail.subarray(512,1024)));
+      if(record.length===file.size-2048 && record.housekeepingReceipt)return record.housekeepingReceipt;
+    }
+  }
+  throw Error('Select the complete archive downloaded for workspace deletion.');
+}
+
+async function deleteAfterBackup(code,file,isCurrent){
+  const receipt=await housekeepingReceipt(file);
+  if(!isCurrent())return;
+  await send('workspaces/'+code+'/housekeeping',{receipt});
+  if(isCurrent())await navigate('workspaces');
+  toast('Workspace deletion started. Its code becomes available when cleanup finishes.');
+}
+
 function archiveDeadline(timestamp){
   return `<p>Scheduled for permanent deletion <time datetime="${new Date(timestamp).toISOString()}">${esc(new Date(timestamp).toLocaleString(locale(),{timeZone:'UTC'}))} UTC</time>.</p>`;
 }
@@ -2072,6 +2127,11 @@ if(owner() && a.startsWith('settings-'))return workspaceSettings(a.slice(9));
 if(owner() && a==='files-page-prev')return showCleanup(cleanup.project,Math.max(0,cleanup.offset-20));
 if(owner() && a==='files-page-next')return showCleanup(cleanup.project,cleanup.offset+20);
 if(owner() && a==='files-page-back')return showCleanup(cleanup.project,cleanup.offset);
+if(owner() && a.startsWith('housekeep:')){
+  const project=projects.find(item=>item.code===a.slice('housekeep:'.length));
+  if(project?.lifecycleId)confirmHousekeeping(project,1);
+  return;
+}
 if(owner() && a.startsWith('cleanup-'))return showCleanup(a.slice(8));
 if(owner() && a.startsWith('remove-file-'))return confirmCleanup(a.slice(12));
 if(owner() && a.startsWith('members-')){
@@ -2710,6 +2770,15 @@ try{
      form.elements.handoffRule.checked=saved.handoffRule===true;
    }
    toast(saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+ }else if(mode==='housekeeping-confirm'){
+   const project=projects.find(item=>item.code===form.dataset.project), step=Number(form.dataset.step);
+   if(step<3)confirmHousekeeping(project,step+1);
+   else{
+     if(b.code!==project.code)throw Error('Enter the exact workspace code.');
+     await downloadHousekeepingArchive(project);
+   }
+ }else if(mode==='housekeeping-delete'){
+   await deleteAfterBackup(form.dataset.project,b.archive,currentDialog());
  }else if(mode==='project-lifecycle'){
    const {project,status}=form.dataset;
    await send('workspaces/'+project+'/lifecycle',{status},'PATCH');

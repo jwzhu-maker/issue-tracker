@@ -2688,6 +2688,41 @@ test('an expired roster request still signs out when the /admin navigation is cu
   assert.ok(find('form[data-form=login]'));
 });
 
+test('workspace deletion needs three confirmations and a completed local archive',async t=>{
+  const receipt=crypto.randomUUID(), archive=new Uint8Array(2048);
+  archive.set(new TextEncoder().encode('integrity.json'));
+  archive.set(new TextEncoder().encode(JSON.stringify({length:0,housekeepingReceipt:receipt})),512);
+  const deleted=[];
+  const {window,find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method,body)=>{
+    if(route==='workspaces')return [{code:'uat',name:'Site owner'},{code:'mobile',name:'Mobile QA',lifecycleId:7}];
+    if(route==='workspaces/mobile/export')return new Response(archive,{headers:{'Content-Type':'application/x-tar'}});
+    if(route==='workspaces/mobile/housekeeping'){deleted.push(JSON.parse(body));return {ok:true};}
+  });
+  let saved;
+  window.showSaveFilePicker=async()=>({
+    createWritable:async()=>new WritableStream({write(bytes){saved=new Blob([bytes]);}}),
+    getFile:async()=>saved,
+  });
+  await action('nav-workspaces');
+  assert.equal(find('[data-action="housekeep:uat"]'),null);
+  await action('housekeep:mobile');
+  await submit();await action('dismiss');
+  assert.equal(calls.some(c=>c.route.endsWith('/export')),false);
+  await action('housekeep:mobile');
+  await submit();await submit();
+  find('dialog [name=code]').value='wrong';await submit();
+  assert.match(find('.form-error').textContent,/exact workspace code/);
+  find('dialog [name=code]').value='mobile';
+  const picker=window.showSaveFilePicker;
+  window.showSaveFilePicker=async()=>{throw Error('Save canceled');};
+  await submit();
+  assert.equal(calls.some(c=>c.route.endsWith('/export')),false);
+  window.showSaveFilePicker=picker;
+  await submit();
+  assert.equal(saved.size,archive.length);
+  assert.deepEqual(deleted,[{receipt}]);
+});
+
 test('the owner updates workspace limits and confirms the named attachment before cleanup',async t=>{
   const file={id:'4789ee4d-311c-46c6-be0e-bcdabddb41dc',name:'clip <2>.mp4',size:1024,number:3,title:'Player'};
   let items=[file];
