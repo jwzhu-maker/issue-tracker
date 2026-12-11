@@ -71,7 +71,9 @@
 .attachments .attachment-drop input, .attachment-count { position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .attachments .help { margin: 8px 0 0; }
 .attachment-list { list-style: none; margin: 0; padding: 0; }
-.attachment-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.attachment-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px 12px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.attachment-list img { grid-column: 1 / -1; max-width: min(100%, 220px); max-height: 140px; border-radius: 4px; }
+.attachment-drop kbd { display: block; margin-top: 4px; font: inherit; font-size: 12px; color: var(--muted); }
 .attachment-list li span, .attachment-error { overflow-wrap: anywhere; }
 .attachment-error { color: #923e3e; font-size: 12px; margin: 6px 0; }
 .attachment-error:empty { margin: 0; }
