@@ -1249,9 +1249,9 @@ function confirmHousekeeping(project,step){
   const heading=['Delete this workspace?','Release the workspace code?','Confirm workspace deletion'][step-1];
   const explanation=['All members will lose access. Cleanup permanently removes the issues, attachments and project settings.',
     'After cleanup, another project can use this workspace code and its sign-in links.',
-    'Type the workspace code below. The project archive will download before deletion.'][step-1];
+    'Type the workspace code below. The workspace is archived first, so members lose access and nothing changes while its project archive downloads. If you stop before deletion, reactivate it in Project settings.'][step-1];
   modal(heading,`<form data-form="housekeeping-confirm" data-project="${esc(project.code)}" data-step="${step}">
-    <p>Confirmation ${step} of 3</p><p><b data-no-i18n>${esc(project.name)} (${esc(project.code)})</b></p><p>${explanation}</p>
+    <p>${esc(tf('Confirmation {step} of 3',{step}))}</p><p><b data-no-i18n>${esc(project.name)} (${esc(project.code)})</b></p><p>${explanation}</p>
     ${step===3?inp('Workspace code','code','text','autocomplete="off" spellcheck="false"'):''}
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">${step===3?'Confirm and download archive':'Continue'}</button></div></form>`);
 }
@@ -1261,6 +1261,16 @@ async function downloadHousekeepingArchive(project){
   const filename=project.code+'-project.tar';
   const handle=window.showSaveFilePicker?await window.showSaveFilePicker({suggestedName:filename}):null;
   if(!isCurrent())return;
+  // Archive first. Members can no longer sign in or make changes, so the download matches the
+  // workspace when deletion is confirmed, and their activity cannot invalidate it.
+  if(!project.deleteAt && !project.archivedForDeletion){
+    try{await send('workspaces/'+project.code+'/lifecycle',{status:'Archive'},'PATCH');}
+    // A workspace archived elsewhere since Site management loaded is already ready. Any other
+    // change makes the deletion refuse, so nothing is lost.
+    catch(error){if(error.status!==409)throw error;}
+    project.archivedForDeletion=true;
+    if(!isCurrent())return;
+  }
   const response=await requestApi('workspaces/'+project.code+'/export?housekeeping='+project.lifecycleId,{isCurrent});
   if(response.headers.get('Content-Type')!=='application/x-tar')throw Error('Project export failed. Try again.');
   if(handle){
@@ -1273,7 +1283,7 @@ async function downloadHousekeepingArchive(project){
   link.href=url;link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
   modal('Verify the downloaded archive',`<form data-form="housekeeping-delete" data-project="${esc(project.code)}">
-    <p>Select the archive you saved for <b data-no-i18n>${esc(project.code)}</b> to finish deletion.</p>
+    <p>${esc(tf('Select the archive you saved for {code} to finish deletion.',{code:project.code}))}</p>
     <label>Downloaded project archive<input type="file" name="archive" required></label>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">Verify archive and delete workspace</button></div></form>`);
 }
