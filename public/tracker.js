@@ -1,3 +1,4 @@
+import {sha256} from './vendor/sha256.js';
 import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
@@ -1284,7 +1285,16 @@ async function housekeepingReceipt(file){
     const decode=bytes=>new TextDecoder().decode(bytes).split('\0')[0];
     if(decode(tail.subarray(0,100))==='integrity.json'){
       const record=JSON.parse(decode(tail.subarray(512,1024)));
-      if(record.length===file.size-2048 && record.housekeepingReceipt)return record.housekeepingReceipt;
+      if(record.length===file.size-2048 && record.housekeepingReceipt){
+        const hash=sha256.create(), chunkSize=1024*1024;
+        for(let offset=0;offset<record.length;offset+=chunkSize){
+          const chunk=file.slice(offset,Math.min(offset+chunkSize,record.length));
+          hash.update(new Uint8Array(await chunk.arrayBuffer()));
+        }
+        const digest=Array.from(hash.digest(),byte=>byte.toString(16).padStart(2,'0')).join('');
+        if(digest!==record.sha256)throw Error('The saved archive is damaged. Download a fresh copy before deleting this workspace.');
+        return record.housekeepingReceipt;
+      }
     }
   }
   throw Error('Select the complete archive downloaded for workspace deletion.');

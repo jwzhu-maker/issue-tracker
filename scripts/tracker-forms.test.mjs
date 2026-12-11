@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle, setTimeout as delay} from 'node:timers/promises';
@@ -2689,9 +2690,10 @@ test('an expired roster request still signs out when the /admin navigation is cu
 });
 
 test('workspace deletion needs three confirmations and a completed local archive',async t=>{
-  const receipt=crypto.randomUUID(), archive=new Uint8Array(2048);
-  archive.set(new TextEncoder().encode('integrity.json'));
-  archive.set(new TextEncoder().encode(JSON.stringify({length:0,housekeepingReceipt:receipt})),512);
+  const receipt=crypto.randomUUID(), archive=new Uint8Array(2560);
+  const sha256=createHash('sha256').update(archive.subarray(0,512)).digest('hex');
+  archive.set(new TextEncoder().encode('integrity.json'),512);
+  archive.set(new TextEncoder().encode(JSON.stringify({length:512,sha256,housekeepingReceipt:receipt})),1024);
   const deleted=[];
   const {window,find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'Site owner'},{code:'mobile',name:'Mobile QA',lifecycleId:7}];
@@ -2718,6 +2720,11 @@ test('workspace deletion needs three confirmations and a completed local archive
   await submit();
   assert.equal(calls.some(c=>c.route.endsWith('/export')),false);
   window.showSaveFilePicker=picker;
+  archive[0]=1;
+  await submit();
+  assert.match(find('.form-error').textContent,/saved archive is damaged/);
+  assert.deepEqual(deleted,[]);
+  archive[0]=0;
   await submit();
   assert.equal(saved.size,archive.length);
   assert.deepEqual(deleted,[{receipt}]);
