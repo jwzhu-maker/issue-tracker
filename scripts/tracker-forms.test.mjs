@@ -58,7 +58,7 @@ async function app(t,path,user,onRequest=()=>undefined,page={}) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,search:url.search,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
-    const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/storage':null};
+    const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/site-storage':null};
     const value=await onRequest(route,method,options.body,url) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -1406,7 +1406,7 @@ test('User management, storage and password reset render fully localized copy',a
     otherBytes:0,imageCount:1,videoCount:0,otherCount:0};
   const {action,find,document}=await app(t,'/?workspace=uat',ownerUser,route=>{
     if(route==='users')return people;
-    if(route==='admin/storage')return usage;
+    if(route==='admin/site-storage')return usage;
   });
   await action('nav-users');
   assert.match(find('.page-heading p').textContent,/UAT परीक्षण कार्यस्थान/);
@@ -1423,13 +1423,16 @@ test('User management, storage and password reset render fully localized copy',a
   assert.match(find('.member-list').textContent,/रिपोर्टर/);
   assert.equal(find('.profile small').textContent,'साइट स्वामी');
   assert.doesNotMatch(find('.member-list').textContent,/\b(?:Active|Reset password|Return to reporter)\b/);
+  assert.equal(find('.storage'),null);
+  await action('nav-workspaces');
   assert.match(find('.storage').textContent,/संग्रहण सारांश/);
   assert.match(find('.storage').textContent,/डेटाबेस/);
   assert.match(find('.storage').textContent,/स्क्रीनशॉट और चित्र/);
   assert.match(find('.storage').textContent,/मासिक होस्टिंग अनुमान/);
   assert.match(find('#storage-estimate').textContent,/क्रेडिट\/माह/);
-  assert.doesNotMatch(find('.storage').textContent,/Storage summary|Refresh usage|Estimated workspace row data|Other files/);
+  assert.doesNotMatch(find('.storage').textContent,/Storage summary|Refresh usage|Estimated row data|Other files/);
 
+  await action('nav-users');
   await action('export-stats');
   assert.equal(find('#dialog-title').textContent,'आँकड़े निर्यात करें');
   assert.match(find('dialog').textContent,/वर्तमान स्थिति और प्राथमिकता के अनुसार समूहित/);
@@ -1572,17 +1575,17 @@ test('the workspace creation deep link resumes the creation form after the owner
 
 const managementUsage={measuredAt:'2027-01-05',databaseBytes:55,imageBytes:0,videoBytes:0,imageCount:0,videoCount:0};
 
-test('User management renders the roster before its storage estimate and refresh does not reset inputs or dialogs',async t=>{
+test('Site management renders workspaces before its storage estimate and refresh does not reset inputs or dialogs',async t=>{
   const first=deferred(),again=deferred();
   let reads=0;
-  const {action,find,document,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
-    if(route==='users')return [{...tester,id:5,name:'Roster member'}];
-    if(route==='admin/storage')return (++reads===1?first:again).promise;
+  const {action,find,document,calls}=await app(t,'/?workspace=uat',{...tester,workspace:'uat',role:'admin'},route=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile QA'}];
+    if(route==='admin/site-storage')return (++reads===1?first:again).promise;
   });
-  await action('nav-users');
-  assert.match(find('.member-list').textContent,/Roster member/);
-  assert.match(find('[data-user-storage]').textContent,/Loading storage usage/);
-  await action('add-member');
+  await action('nav-workspaces');
+  assert.match(find('.workspaces-panel').textContent,/Mobile QA/);
+  assert.match(find('[data-site-storage]').textContent,/Loading storage usage/);
+  await action('create-workspace');
   const form=find('dialog form'), name=form.elements.name;
   name.value='Unsubmitted reporter';
   first.resolve(managementUsage);await settle();
@@ -1597,25 +1600,25 @@ test('User management renders the roster before its storage estimate and refresh
   again.resolve({...managementUsage,databaseBytes:65});await settle();
   assert.equal(find('#storage-requests'),estimate);
   assert.equal(estimate.value,'74391');assert.equal(document.activeElement,estimate);
-  assert.equal(calls.filter(c=>c.route==='users').length,1);
+  assert.equal(calls.filter(c=>c.route==='workspaces').length,1);
   assert.match(find('.storage-cards').textContent,/65 B/);
 });
 
 test('late storage errors do not replace another page and a current failure can be retried',async t=>{
   const stale=deferred();
   let reads=0;
-  const {action,find}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>{
-    if(route==='admin/storage'){
+  const {action,find}=await app(t,'/?workspace=uat',{...tester,workspace:'uat',role:'admin'},route=>{
+    if(route==='admin/site-storage'){
       reads++;
       return reads===1?stale.promise:reads===2?{error:'Temporary failure',httpStatus:500}:managementUsage;
     }
   });
-  await action('nav-users');
+  await action('nav-workspaces');
   await action('nav-overview');
   stale.resolve({error:'Expired request',httpStatus:401});await settle();
   assert.match(find('.hero').textContent,/overview/);
   assert.equal(find('dialog').open,false);
-  await action('nav-users');
+  await action('nav-workspaces');
   assert.match(find('.storage').textContent,/Usage could not be loaded/);
   await action('refresh-storage');
   assert.match(find('.storage-cards').textContent,/55 B/);
@@ -1681,8 +1684,8 @@ test('Project settings accepts usage included in an older Worker response withou
 
 test('storage forecast recalculates as the administrator changes traffic, price and allowance, and flags incomplete inputs',async t=>{
   const usage={measuredAt:'2027-01-05',databaseBytes:0,imageBytes:0,videoBytes:0,imageCount:0,videoCount:0};
-  const {action,find,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},route=>route==='admin/storage'?usage:undefined);
-  await action('nav-users');
+  const {action,find,window}=await app(t,'/?workspace=uat',{...tester,workspace:'uat',role:'admin'},route=>route==='admin/site-storage'?usage:undefined);
+  await action('nav-workspaces');
   const edit=(id,value)=>{const input=find('#storage-'+id);input.value=value;input.dispatchEvent(new window.Event('input',{bubbles:true}));};
   const estimate=()=>find('#storage-estimate').textContent;
   assert.equal(find('.free-period'),null);
@@ -1690,7 +1693,7 @@ test('storage forecast recalculates as the administrator changes traffic, price 
   assert.match(estimate(),/41 credits\/month/);assert.match(estimate(),/US\$20\.00 estimated overage/);
   edit('requests','');assert.match(estimate(),/nonnegative/);
   edit('requests','0');edit('price','');assert.match(estimate(),/US\$0/);
-  usage.databaseBytes=null;await action('nav-users');assert.match(estimate(),/measurement is unavailable/);
+  usage.databaseBytes=null;await action('nav-workspaces');assert.match(estimate(),/measurement is unavailable/);
 });
 
 test('drop and picker append, reject invalid batches atomically, support removal, preserve focus and serialize only visible evidence',t=>{
@@ -2268,11 +2271,12 @@ test('a project-admin sees only the project membership controls and approves a p
   const person={id:15,name:'Applicant',email:'applicant@example.invalid',role:'reporter',pending:true,blocked:false};
   const {action,find,calls,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method)=>{
     if(route==='users')return [person];
-    if(route==='admin/storage')return {databaseBytes:14,imageBytes:0,videoBytes:0,otherBytes:0,measuredAt:'2026-11-18'};
     if(route==='users/15' && method==='PATCH'){person.pending=false;return {ok:true};}
   });
   assert.equal(find('[data-action="nav-workspaces"]'),null);
   await action('nav-users');assert.match(find('tbody').textContent,/Pending approval/);
+  assert.equal(find('.storage'),null);
+  assert.ok(!calls.some(c=>c.route==='admin/storage'||c.route==='admin/site-storage'));
   assert.ok(find('a[href="/projects/mobile/login"]'));
   await action('invite-reporters');
   assert.equal(find('[aria-label="Project sign-in link"]').value,'https://tracker.test/projects/mobile/login');
@@ -2389,7 +2393,7 @@ test('the first project admin can confirm promotions for two active reporters',a
   assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
 });
 
-test('UAT /admin shows the slots and role actions above storage for existing reporters',async t=>{
+test('UAT /admin shows the slots and role actions for existing reporters',async t=>{
   const owner={...tester,id:15,role:'admin',workspace:'uat'};
   const people=[{...tester,id:2,workspace:'uat'},owner,{...tester,id:16,workspace:'uat'}];
   const {action,submit,find,calls}=await app(t,'/admin',owner,(route,method)=>{
@@ -2672,7 +2676,8 @@ for(const lateResult of [
     assert.doesNotMatch(find('.member-list').textContent,/Old UAT member/);
     assert.equal(find('dialog').open,false);
     assert.doesNotMatch(find('.toast')?.textContent??'',/Stale/);
-    assert.ok(!calls.some(({route})=>route==='admin/storage'));
+    assert.equal(find('.storage'),null);
+    assert.equal(calls.filter(({route})=>route==='admin/site-storage').length,1);
   });
 }
 
