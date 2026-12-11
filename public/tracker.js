@@ -761,6 +761,7 @@ async function readSearchPage(load,list){
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
     list.next=result.next;
+    if(!params.has('after'))list.latestNumber=result.latestNumber;
     if(Number.isSafeInteger(result.total))list.total=result.total;
     rememberAreas(load,list.view,result);
   }catch(error){
@@ -781,13 +782,33 @@ function rememberAreas(load,view,result){
   const select=root.querySelector('#work-area-filter');
   if(select)select.innerHTML=workAreaFilterOptions();
 }
-// After an edit, read again as many results as are on screen without clearing them, so
+async function checkNewIssues(){
+  const load=workspaceLoad, list=load?.list;
+  if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
+  const available=()=>!document.hidden && page==='issues' && workspaceLoad===load && load.list===list &&
+    !list.loading && !list.failed && !root.querySelector('dialog[open]');
+  if(!available())return;
+  const generation=load.refresh;
+  const isCurrent=()=>available() && load.refresh===generation;
+  list.checking=true;
+  try{
+    const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
+    if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
+      await refreshIssueSearch(load,available);
+    }
+  }catch{/* Keep the current rows and retry on the next tick. */}
+  finally{list.checking=false;}
+}
+window.setInterval(checkNewIssues,5000);
+document.addEventListener('visibilitychange',checkNewIssues);
+
+// After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.
-async function refreshIssueSearch(load){
+async function refreshIssueSearch(load,available=()=>true){
   const shown=load.list;
   if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
   const refresh=load.refresh=(load.refresh??0)+1;
-  const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view;
+  const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view && available();
   const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total};
   try{
     for(let read=0;read<20;read++){
@@ -799,6 +820,7 @@ async function refreshIssueSearch(load){
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
       fresh.next=result.next;
+      if(!read)fresh.latestNumber=result.latestNumber;
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
       rememberAreas(load,shown.view,result);
       if(!fresh.next || fresh.items.length>=shown.items.length)break;
