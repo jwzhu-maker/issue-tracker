@@ -2552,6 +2552,19 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(find('#dialog-title').children.length,0);
   assert.match(find('.media img').src,/\/api\/v2\/files\/p\?workspace=mobile/);
   assert.match(find('.media video').src,/\/api\/v2\/files\/v\?workspace=mobile/);
+  for(const tag of ['img','video']){
+    const opener=find('.media '+tag).closest('button');
+    opener.click();
+    const viewer=find('.attachment-viewer[open]');
+    assert.equal(viewer.querySelector(tag).src,opener.querySelector(tag).src);
+    assert.equal(viewer.querySelector('h2').textContent,opener.textContent);
+    if(tag==='img')viewer.querySelector('button').click();
+    else viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+    assert.ok(find('#modal').open);
+    assert.equal(viewer.isConnected,false);
+    assert.equal(window.document.activeElement,opener);
+    await settle();
+  }
   assert.ok(find('.media a[download]'));assert.match(find('.history').textContent,/3 attachments/);
   assert.match(find('.history').textContent,/added resolution evidence/);
   assert.equal(find('.history').getAttribute('role'),'region');
@@ -2640,7 +2653,7 @@ test('adding media to an open issue preserves its existing attachments and shows
   drag(find('.attachment-drop'),'drop',[new window.File(['image'],added.name,{type:added.type})]);
   await submit();
   assert.match(find('.media').textContent,/original.txt/);
-  assert.equal(find('.media img').alt,added.name);
+  assert.equal(find('.attachment-preview span').textContent,added.name);
   assert.match(find('.history').textContent,/1 attachment/);
   assert.equal(find('[name=status]').value,'Open');
   assert.equal(calls.filter(call=>call.route==='issues/1').length,1);
