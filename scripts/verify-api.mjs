@@ -1,3 +1,4 @@
+import {thumbnail} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
@@ -490,7 +491,7 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -903,14 +904,25 @@ try {
   assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
   const bytes=Buffer.from(await preview.arrayBuffer());
   assert.equal(bytes.readUInt16BE(0),0xffd8);
-  assert.equal(await db.prepare('SELECT length(preview) FROM file_thumbnails WHERE file_id=?').bind(pngId).first('length(preview)'),bytes.length);
+  assert.deepEqual(await db.prepare('SELECT size_bytes,preview FROM file_thumbnails WHERE file_id=?').bind(pngId).first(),{size_bytes:bytes.length,preview:null});
+  const thumbnailBucket=await runtime.getR2Bucket('BUCKET');
+  const key='thumbnails/'+pngId+'.jpg';
+  assert.deepEqual(Buffer.from(await (await thumbnailBucket.get(key)).arrayBuffer()),bytes);
+  await thumbnailBucket.delete(key);
+  assert.deepEqual(Buffer.from(await (await call(previewPath,{headers:{Authorization:'Bearer '+token}})).arrayBuffer()),bytes);
+  assert.ok(await thumbnailBucket.head(key));
   const secondImage=latest.files.filter(f=>f.type==='image/png')[1];
+  // Seed a legacy preview distinguishable from the encoder output.
+  const legacyBytes=Buffer.concat([bytes,Buffer.from('legacy')]);
+  await db.prepare('UPDATE file_thumbnails SET preview=? WHERE file_id=?').bind(legacyBytes,secondImage.id).run();
+  await assert.rejects(thumbnail({DB:db,BUCKET:{put:async()=>{throw Error('R2 unavailable');}}},secondImage.id),/R2 unavailable/);
+  assert.equal(await db.prepare('SELECT length(preview) AS size FROM file_thumbnails WHERE file_id=?')
+    .bind(secondImage.id).first('size'),legacyBytes.length);
   await call('test-maintenance',{headers:{'x-test-job':'thumbnails'}});
-  const cached=await db.prepare('SELECT length(preview) AS size FROM file_thumbnails WHERE file_id=?')
-    .bind(secondImage.id).first('size');
-  assert.equal(cached,bytes.length);
+  const cached=await db.prepare('SELECT size_bytes,preview FROM file_thumbnails WHERE file_id=?').bind(secondImage.id).first();
+  assert.deepEqual(cached,{size_bytes:legacyBytes.length,preview:null});
   const savedPreview=await call('files/'+secondImage.id+'/thumbnail',{headers:{Authorization:'Bearer '+token}});
-  assert.deepEqual(Buffer.from(await savedPreview.arrayBuffer()),bytes);
+  assert.deepEqual(Buffer.from(await savedPreview.arrayBuffer()),legacyBytes);
   const ranged=range=>call('files/'+pngId,{headers:{Authorization:'Bearer '+token,Range:range}});
   for(const [range,start,end] of [['bytes=0-7',0,7],['bytes=8-',8,png.length-1],['bytes=-4',png.length-4,png.length-1],['bytes=2-9999',2,png.length-1]]){
     const part=await ranged(range);
