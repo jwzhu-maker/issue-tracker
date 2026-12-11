@@ -162,5 +162,32 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
   assert.equal((await json('GET','issues/17?workspace=uat',undefined,owner)).title,'Existing UAT ticket');
   assert.equal(await db.prepare("SELECT 1 FROM workspace_lifecycle WHERE workspace='uat'").first(),null);
+  const createAgain=()=>json('POST','workspaces',{code:project,name:'Reuse test',admin:lead},owner,201);
+  await createAgain();
+  const newId=(await row()).id;
+  const backup=actor=>call(path+'/export?housekeeping='+newId,{headers:{Authorization:'Bearer '+actor}});
+  const erase=(receipt,actor,status)=>json('POST',path+'/housekeeping',{receipt},actor,status);
+  const getReceipt=async()=>{
+    const response=await backup(owner);
+    assert.equal(response.status,200);
+    const archive=Buffer.from(await response.arrayBuffer());
+    const integrity=JSON.parse(readTar(archive).get('integrity.json'));
+    assert.equal(integrity.length,archive.length-2048);
+    return integrity.housekeepingReceipt;
+  };
+  const newAdmin=await login(lead);
+  assert.equal((await backup(newAdmin)).status,403);
+  await erase(crypto.randomUUID(),owner,409);
+  await json('POST','workspaces/uat/housekeeping',{receipt:crypto.randomUUID()},owner,403);
+  const stale=await getReceipt();
+  await erase(stale,newAdmin,403);
+  await json('POST',path+'/members',member,owner,201);
+  await erase(stale,owner,409);
+  await mode('Archive',owner);
+  await erase(await getReceipt(),owner,200);
+  assert.equal(await row(),null);
+  await createAgain();
+  await erase(stale,owner,409);
+  assert.notEqual((await row()).id,newId);
   assert.equal(new Date(threeMonthsAfter(Date.UTC(2023,10,30))).toISOString(),'2024-02-29T00:00:00.000Z');
 }

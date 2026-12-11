@@ -20,7 +20,7 @@ export async function recordProjectActivity(db,id,now){
     .bind(now,threeMonthsAfter(now)-notice,id,now-day).run();
 }
 
-async function purge(env,row,now){
+export async function purgeProject(env,row,now){
   const db=env.DB;
   // Fence every deletion to this incarnation. A delayed retry cannot touch a reused code.
   const workspace='(SELECT workspace FROM workspace_lifecycle WHERE id=?1 AND delete_at<=?2)';
@@ -48,7 +48,7 @@ async function purge(env,row,now){
 }
 
 async function processProject(env,row,now){
-  if(row.delete_at!==null)return purge(env,row,now);
+  if(row.delete_at!==null)return purgeProject(env,row,now);
   const db=env.DB;
   if(row.warned_at!==null){
     const deletion=threeMonthsAfter(now);

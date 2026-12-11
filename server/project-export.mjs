@@ -128,7 +128,9 @@ const leaseMs=15*60000;
 async function snapshot(db,project,id,now,credential){
   const table=credential.table==='api_tokens'?'api_tokens':'sessions';
   const statements=[
-    db.prepare('DELETE FROM project_export_runs WHERE workspace=? AND expires<=?').bind(project.workspace,now),
+    db.prepare(`DELETE FROM project_export_runs WHERE workspace=? AND (expires<=? OR (? AND EXISTS (
+      SELECT 1 FROM project_export_rows WHERE run_id=project_export_runs.id AND section='housekeeping-ready')))`)
+      .bind(project.workspace,now,credential.housekeeping?1:0),
     db.prepare(`INSERT INTO project_export_runs(id,workspace,expires)
       SELECT ?,w.code,? FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
       WHERE w.code=? AND w.created=? AND l.id IS ? AND (l.delete_at IS NULL OR l.delete_at>unixepoch('subsec')*1000)
@@ -151,12 +153,26 @@ async function snapshot(db,project,id,now,credential){
       SELECT ?1,?2,r.rowid,json_object(${columns}),${section==='files'?'r.id':'NULL'}
       FROM ${from} WHERE ${where}`).bind(id,section));
   }
+  if(credential.housekeeping)statements.push(db.prepare(`INSERT INTO project_export_rows(run_id,section,sequence,payload)
+    SELECT ?1,'housekeeping',0,json_array(COALESCE(current_code,code),name) FROM workspaces WHERE code=${projectScope}`).bind(id));
   // All tables, including the object IDs to retain, enter one D1 transaction.
   const results=await db.batch(statements);
   return results[2].results[0];
 }
 
-async function* archive(env,id,metadata,now){
+// Run these predicates inside the deletion update so a change after the download
+// cannot remove data missing from the owner's copy. ?1 identifies the snapshot.
+export function housekeepingSnapshotMatches(){
+  const checks=sources.map(([section,from,fields,where])=>{
+    const columns=fields.split(' ').map(name=>`'${name}',r.${name}`).join(',');
+    return `NOT EXISTS (SELECT 1 FROM ${from} WHERE ${where} AND NOT EXISTS (
+      SELECT 1 FROM project_export_rows saved WHERE saved.run_id=?1 AND saved.section='${section}'
+        AND saved.sequence=r.rowid AND saved.payload=json_object(${columns})))`;
+  });
+  return checks.join(' AND ');
+}
+
+async function* archive(env,id,metadata,now,housekeeping){
   const db=env.DB;
   let renewed=now;
   async function keepAlive(){
@@ -235,7 +251,8 @@ async function* archive(env,id,metadata,now){
     await keepAlive();
     await writer.close();
     const sha256=Array.from(new Uint8Array(await hash.digest),n=>n.toString(16).padStart(2,'0')).join('');
-    yield* jsonEntry('integrity.json',{length,sha256},now);
+    if(housekeeping)await db.prepare("UPDATE project_export_rows SET section='housekeeping-ready' WHERE run_id=? AND section='housekeeping'").bind(id).run();
+    yield* jsonEntry('integrity.json',{length,sha256,...(housekeeping?{housekeepingReceipt:id}:{})},now);
     yield padding;
   }finally{
     writer.releaseLock();
@@ -247,7 +264,7 @@ export async function projectExport(env,project,now,credential){
   const metadata=await snapshot(env.DB,project,id,now,credential);
   if(!metadata)return Response.json({error:'An export is already running or project access changed. Refresh and retry.'},
     {status:409,headers:{'Cache-Control':'no-store','Retry-After':'5'}});
-  const entries=archive(env,id,metadata,now);
+  const entries=archive(env,id,metadata,now,credential.housekeeping);
   async function release(){
     try{await env.DB.prepare('DELETE FROM project_export_runs WHERE id=?').bind(id).run();}
     catch{console.error('Project export snapshot will expire');}
@@ -256,7 +273,7 @@ export async function projectExport(env,project,now,credential){
     async pull(controller){
       try{
         const {done,value}=await entries.next();
-        if(done){await release();controller.close();}else controller.enqueue(value);
+        if(done){if(!credential.housekeeping)await release();controller.close();}else controller.enqueue(value);
       }catch(error){await release();controller.error(error);}
     },
     async cancel(){try{await entries.return();}finally{await release();}}
