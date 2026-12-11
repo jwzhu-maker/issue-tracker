@@ -1304,8 +1304,11 @@ try {
   const mobileLogin=()=>json('POST','login'+param,{identity:account.email,password,api:true});
   const {access_token:activeMobile}=await mobileLogin();
   await json('PATCH',triagePath,{version:1,due_date:'2027-02-29'},activeMobile,400);
+  await json('PATCH',triagePath,{version:1,title:' '},activeMobile,400);
+  await json('PATCH',triagePath,{version:1,description:'x'.repeat(12001)},activeMobile,400);
+  const editedText={title:'Submission fails',description:'Open two windows.\r\nTry submitting.'};
   const editForm=new FormData();
-  for(const [name,value] of Object.entries({...triage,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
+  for(const [name,value] of Object.entries({...triage,...editedText,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
     editForm.set(name,String(value));
   }
   editForm.append('files',new Blob([png],{type:'image/png'}),'login.png');
@@ -1313,6 +1316,9 @@ try {
   const editResponse=await call(triagePath,{method:editRequest.method,headers:Object.fromEntries(editRequest.headers),body:await editRequest.arrayBuffer()});
   const assigned=await editResponse.json();
   assert.equal(editResponse.status,200,assigned.error);
+  assert.equal(assigned.title,editedText.title);
+  assert.equal(assigned.description,editedText.description);
+  assert.match(assigned.historyEntry.comment,/Title changed\nDescription changed/);
   assert.equal(assigned.status,'Open');
   assert.equal(assigned.area,'Mobile login');
   assert.equal(assigned.due_date,'2028-02-29');
@@ -1325,7 +1331,7 @@ try {
   assert.equal(assigned.assignee_id,mobileReporter.id);
   assert.equal(assigned.assignee,mobileReporter.name);
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
-  const unchanged=await json('PATCH',triagePath,{...triage,version:2},subAdmin);
+  const unchanged=await json('PATCH',triagePath,{...triage,...editedText,version:2},subAdmin);
   assert.equal(unchanged.version,2);assert.equal(unchanged.historyEntry,null);
   await json('POST',commentsPath,{version:2,comment:'   '},activeMobile,400);
   await json('POST',commentsPath,{version:1,comment:'Old view'},activeMobile,409);
@@ -1344,10 +1350,13 @@ try {
   assert.ok(trend.every(day=>day.created%86400000===0));
   const note='Confirmed on mobile <QA>';
   const commented=await json('POST',commentsPath,{version:2,comment:note},activeMobile);
-  const released=await json('PATCH',triagePath,{version:3,priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
+  const released=await json('PATCH',triagePath,{version:3,title:'Submission fails in two windows',priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
   assert.equal(released.assignee,null);assert.equal(released.version,4);
   assert.equal(released.due_date,null);assert.equal(released.due_time,null);
   assert.equal(released.area,'Mobile login');
+  assert.match(released.historyEntry.comment,/Title changed/);
+  assert.doesNotMatch(released.historyEntry.comment,/Description changed/);
+  assert.equal(released.description,editedText.description);
   const discussed=await json('GET','issues/1',undefined,activeMobile);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
   assert.deepEqual(discussed.files,assigned.addedFiles);
