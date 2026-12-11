@@ -2697,6 +2697,7 @@ test('workspace deletion needs three confirmations and a completed local archive
   const deleted=[];
   const {window,find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'Site owner'},{code:'mobile',name:'Mobile QA',lifecycleId:7}];
+    if(route==='workspaces/mobile/lifecycle'){assert.equal(method,'PATCH');assert.deepEqual(JSON.parse(body),{status:'Archive'});return {status:'Archive'};}
     if(route==='workspaces/mobile/export')return new Response(archive,{headers:{'Content-Type':'application/x-tar'}});
     if(route==='workspaces/mobile/housekeeping'){deleted.push(JSON.parse(body));return {ok:true};}
   });
@@ -2718,16 +2719,38 @@ test('workspace deletion needs three confirmations and a completed local archive
   const picker=window.showSaveFilePicker;
   window.showSaveFilePicker=async()=>{throw Error('Save canceled');};
   await submit();
-  assert.equal(calls.some(c=>c.route.endsWith('/export')),false);
+  // Cancelling the save dialog leaves the workspace active.
+  assert.equal(calls.some(c=>c.route.endsWith('/export')||c.route.endsWith('/lifecycle')),false);
   window.showSaveFilePicker=picker;
   archive[0]=1;
   await submit();
+  // The workspace is archived before its archive is exported.
+  const routes=calls.map(c=>c.route);
+  assert.ok(routes.indexOf('workspaces/mobile/lifecycle')>=0);
+  assert.ok(routes.indexOf('workspaces/mobile/lifecycle')<routes.indexOf('workspaces/mobile/export'));
   assert.match(find('.form-error').textContent,/saved archive is damaged/);
   assert.deepEqual(deleted,[]);
   archive[0]=0;
   await submit();
   assert.equal(saved.size,archive.length);
   assert.deepEqual(deleted,[{receipt}]);
+  // A second attempt does not archive again.
+  assert.equal(calls.filter(c=>c.route==='workspaces/mobile/lifecycle').length,1);
+});
+
+test('deleting an archived workspace exports it without archiving it again',async t=>{
+  const deleteAt=Date.now()+86400000;
+  const {window,find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces')return [{code:'uat',name:'Site owner'},{code:'mobile',name:'Mobile QA',lifecycleId:7,deleteAt}];
+    if(route==='workspaces/mobile/export')return {error:'Stop here',httpStatus:409};
+  });
+  window.showSaveFilePicker=async()=>({createWritable:async()=>new WritableStream(),getFile:async()=>new window.Blob([])});
+  await action('nav-workspaces');
+  await action('housekeep:mobile');
+  await submit();await submit();
+  find('dialog [name=code]').value='mobile';await submit();
+  assert.ok(calls.some(c=>c.route==='workspaces/mobile/export'));
+  assert.equal(calls.some(c=>c.route.endsWith('/lifecycle')),false);
 });
 
 test('the owner updates workspace limits and confirms the named attachment before cleanup',async t=>{
