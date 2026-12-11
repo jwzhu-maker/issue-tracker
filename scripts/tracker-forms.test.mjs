@@ -3886,3 +3886,65 @@ for(const [scenario,draft] of [
     assert.ok(!calls.some(call=>call.method!=='GET'));
   });
 }
+
+test('All issues checks for new reports every five seconds and keeps the selected filters',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let latestNumber=0;
+  const other={...ticket,reporter_id:2,reporter:'Another tester'};
+  const {action,change,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:latestNumber?[other]:[],latestNumber,next:null};
+    if(route==='issue-latest')return {latestNumber};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  change(find('#priority-filter'),'High');
+  change(find('#issue-order'),'priority');
+  await settle();
+  const count=route=>calls.filter(c=>c.route===route).length;
+  const searches=count('issue-search');
+  t.mock.timers.tick(5000);await settle();
+  assert.equal(count('issue-latest'),1);
+  assert.equal(count('issue-search'),searches);
+  latestNumber=1;
+  t.mock.timers.tick(5000);await settle();
+  assert.match(find('#results').textContent,/Another tester/);
+  const params=new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
+  assert.equal(params.get('priority'),'High');
+  assert.equal(params.get('order'),'priority');
+  Object.defineProperty(document,'hidden',{value:true});
+  t.mock.timers.tick(5000);await settle();
+  assert.equal(count('issue-latest'),2);
+  Object.defineProperty(document,'hidden',{value:false});
+  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  assert.equal(count('issue-latest'),3);
+  assert.equal(count('issue-search'),searches+1);
+  await action('nav-mine');
+  t.mock.timers.tick(5000);await settle();
+  assert.equal(count('issue-latest'),3);
+});
+
+test('a slow automatic refresh cannot replace a newer All issues search',async t=>{
+  const pending=deferred();
+  let checks=0, searches=0;
+  const {action,change,find,document,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-latest'){checks++;return {latestNumber:2};}
+    if(route==='issue-search'){
+      if(url.searchParams.has('priority'))return {items:[],next:null,latestNumber:2};
+      return ++searches===1?{items:[ticket],next:null,latestNumber:1}:pending.promise;
+    }
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  await action('nav-issues');
+  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  assert.equal(checks,1);
+  assert.equal(searches,2);
+  assert.match(find('#results').textContent,/Save failed/);
+  change(find('#priority-filter'),'Low');await settle();
+  pending.resolve({items:[ticket],next:null,latestNumber:2});await settle();
+  assert.match(find('#results').textContent,/No issues found/);
+});
