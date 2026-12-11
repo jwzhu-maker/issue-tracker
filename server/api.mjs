@@ -967,9 +967,14 @@ The project administrator reviews the request after you confirm. If you did not 
       if(method==='GET') {
         const view=url.searchParams.get('view');
         const usageStatement=()=>sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project);
+        // The site owner and the project's own administrators see its attachment usage against its quota.
         if(view==='usage'){
-          if(!isSiteOwner(user))fail(403,'Site owner access required.');
-          return json(await usageStatement().first());
+          const [usage,limits,types]=await db.batch([usageStatement(),limitsStatement(project),sql(`SELECT
+              COALESCE(SUM(CASE WHEN f.type LIKE 'image/%' THEN f.size END),0) AS imageBytes,
+              COALESCE(SUM(CASE WHEN f.type LIKE 'video/%' THEN f.size END),0) AS videoBytes,
+              COALESCE(SUM(CASE WHEN f.type NOT LIKE 'image/%' AND f.type NOT LIKE 'video/%' THEN f.size END),0) AS otherBytes
+              `+scopedFiles,project)]);
+          return json({...usage.results[0],...types.results[0],storageMiB:limitsFrom(limits.results[0]).storageMiB??null});
         }
         if(view==='policy' || view==='invitation'){
           const settings=await limitsFor(project);
@@ -1416,13 +1421,20 @@ Sign in with ${reporter.email} after verification.`},
   }
   if(memberAction==='transfer' && method==='POST'){
     if(ownerProject || isSiteOwner(user)) fail(403,'Only a project administrator can transfer their own role.');
+    // In the built-in workspace only the site owner assigns project-admin roles.
+    if(scope===defaultWorkspace) fail(403,'In this workspace only the site owner can assign project-admin roles.');
+    const first=await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first('id');
+    if(first===user.id) fail(403,'The first project administrator cannot transfer their role.');
     // The batch holds the write lock across both updates. changes() gates the promotion
     // on the demotion, including when a concurrent transfer already revoked this session.
+    // The first administrator is the lowest-numbered admin account, so the write also refuses an
+    // outgoing first administrator and a recipient who would become the first administrator.
     const [outgoing]=await db.batch([
       sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${currentCredential}
+        AND id<>${firstProjectAdmin} AND ?>${firstProjectAdmin}
         AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0)
         AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
-        user.id,scope,...actorArgs,memberId,scope,scope),
+        user.id,scope,...actorArgs,scope,Number(memberId),scope,memberId,scope,scope),
       sql('UPDATE users SET role=? WHERE id=? AND workspace=? AND changes()=1',
         scope===defaultWorkspace?'project-admin':'admin',memberId,scope),
     ]);
@@ -1770,9 +1782,13 @@ Sign in with ${reporter.email} after verification.`},
           const assignee=validateAssignee && Number.isSafeInteger(assigneeId)
             ? await sql(eligibleAssignee,scope,assigneeId).first() : null;
           if(validateAssignee && !assignee) fail(400,'Choose an active workspace member.');
+          // Only the reporter or an administrator may rewrite the issue's text. Sending the current text unchanged
+          // is allowed, so API clients can resend every field.
+          const textEdited=title!==i.title || description!==i.description;
+          const editsAsAdmin=textEdited && user.id!==i.reporter_id;
+          if(editsAsAdmin && !isWorkspaceAdmin(user)) fail(403,'Only an administrator or the person who reported this issue can edit its title or description.');
           const changes=[];
-          if(title!==i.title) changes.push('Title changed');
-          if(description!==i.description) changes.push('Description changed');
+          if(title!==i.title) changes.push('Title: '+i.title+' → '+title);
           if(priority!==i.priority) changes.push('Priority: '+i.priority+' → '+priority);
           if(assignmentChanged) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
           if(area!==i.area) changes.push('Work area: '+i.area+' → '+area);
@@ -1780,10 +1796,14 @@ Sign in with ${reporter.email} after verification.`},
             const deadline=(date,time)=>[date,time].filter(Boolean).join(' ')||'None';
             changes.push('Due by: '+deadline(i.due_date,i.due_time)+' → '+deadline(dueDate,dueTime));
           }
+          // The history keeps the replaced description, so an edit can be reviewed and undone. It comes last
+          // because it can span several lines.
+          if(description!==i.description) changes.push('Description changed. Previous description:\n'+i.description);
           if(!changes.length && !files.length) return json({...i,historyEntry:null});
           note=changes.join('\n')||null;
           update=sql(`UPDATE issues SET title=?,description=?,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
-            AND (?=0 OR EXISTS (${eligibleAssignee}))`,title,description,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId);
+            AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
+            ...(editsAsAdmin?actorArgs:[]));
         }
         const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
         const status=operation==='delete'?'Closed':i.status;

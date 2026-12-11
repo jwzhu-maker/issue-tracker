@@ -3,8 +3,14 @@ import { t, tf } from './i18n.js';
 
 const addFilesByForm = new WeakMap();
 
+// Fields where a paste inserts text, so copied text is not replaced by an image the clipboard also holds.
+const textEntry = target => target?.closest?.('textarea, [contenteditable]:not([contenteditable="false"]), input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="tel"], input[type="number"], input[type="password"]');
+
 export function pasteAttachments(event) {
   if (event.defaultPrevented || !event.clipboardData) return;
+  // Copying from Excel or Word puts both the text and a picture of it on the clipboard. Pasting into a
+  // text field keeps the text. Screenshots and a browser's Copy image carry no plain text, so they attach.
+  if (textEntry(event.target) && Array.from(event.clipboardData.types || []).includes('text/plain')) return;
   const dialog = Array.from(document.querySelectorAll('dialog[open]')).at(-1);
   const form = dialog
     ? dialog.querySelector('.attachment-drop input')?.form
