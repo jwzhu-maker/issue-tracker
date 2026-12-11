@@ -1738,6 +1738,32 @@ test('pasting files into the report dialog queues attachments with removable ima
   assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt']);
 });
 
+test('saved image previews navigate within the issue with buttons and arrow keys',async t=>{
+  const files=[['a','image/png'],['b','video/mp4'],['c','image/jpeg'],['d','text/plain'],['e','image/webp']]
+    .map(([name,type])=>({id:name,name,type,event_version:1}));
+  const {document,window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  const opener=document.querySelectorAll('.media .attachment-preview')[2];
+  opener.click();
+  const viewer=find('.attachment-viewer');
+  const current=()=>[viewer.querySelector('h2').textContent,viewer.querySelector('img').alt];
+  assert.deepEqual(current(),['c','c']);
+  viewer.querySelector('[aria-keyshortcuts="ArrowRight"]').click();
+  assert.deepEqual(current(),['e','e']);
+  function arrow(key){viewer.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));}
+  arrow('ArrowRight');assert.deepEqual(current(),['a','a']);
+  arrow('ArrowLeft');assert.deepEqual(current(),['e','e']);
+  viewer.querySelector('[aria-keyshortcuts="ArrowLeft"]').click();
+  assert.deepEqual(current(),['c','c']);
+  assert.match(viewer.querySelector('img').src,/files\/c\?/);
+  viewer.querySelector('.iconbtn').click();
+  assert.equal(document.activeElement,opener);
+  await settle();
+  find('.media video').closest('button').click();
+  assert.ok(find('.attachment-viewer video'));
+  assert.equal(find('.attachment-navigation'),null);
+});
+
 test('drop and picker append, reject invalid batches atomically, support removal, preserve focus and serialize only visible evidence',t=>{
   const {document,window,find,drag,FormData}=browser(t);
   document.body.innerHTML='<form><div id="resolution">'+attachmentField()+'</div></form>';

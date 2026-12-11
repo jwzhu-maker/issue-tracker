@@ -660,3 +660,10 @@ dialog.attachment-viewer[open] {
   object-fit: contain;
   background: #201d23;
 }
+
+.attachment-navigation {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+}
