@@ -83,11 +83,18 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
     if (file.type.startsWith('image/')) {
       const preview = document.createElement('img');
       preview.alt = '';
-      preview.addEventListener('error', () => preview.remove(), {once:true});
+      const opener = document.createElement('button');
+      opener.type = 'button';
+      opener.className = 'attachment-preview';
+      opener.dataset.action = 'preview-attachment';
+      opener.setAttribute('aria-haspopup', 'dialog');
+      opener.setAttribute('aria-label', file.name);
+      opener.append(preview);
+      preview.addEventListener('error', () => opener.remove(), {once:true});
       const reader = new window.FileReader();
       reader.addEventListener('load', () => {
         preview.src = reader.result;
-        row.append(preview);
+        row.append(opener);
       }, {once:true});
       reader.readAsDataURL(file);
     }

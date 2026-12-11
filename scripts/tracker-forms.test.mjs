@@ -1715,6 +1715,21 @@ test('pasting files into the report dialog queues attachments with removable ima
   assert.equal(paste(field,{files:Array(9).fill(image)}),true);
   assert.match(form.querySelector('.attachment-error').textContent,/10 files/);
   for(let i=0;i<20&&!find('.attachment-list img');i++)await delay(5);
+  const thumbnail=find('.attachment-list img');
+  const opener=thumbnail.closest('button');
+  field.value='Unsaved description';
+  for(const cancel of [false,true]){
+    opener.click();
+    const viewer=find('.attachment-viewer[open]');
+    assert.equal(viewer.querySelector('img').src,thumbnail.src);
+    assert.equal(viewer.querySelector('h2').textContent,image.name);
+    if(cancel)viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+    else viewer.querySelector('button').click();
+    assert.equal(document.activeElement,opener);
+    assert.equal(field.value,'Unsaved description');
+    assert.ok(form.closest('dialog').open);
+    await settle();
+  }
   assert.match(find('.attachment-list img').src,/^data:image\/png;base64,/);
   assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['screenshot.png','note.txt']);
   find('.attachment-list button').click();

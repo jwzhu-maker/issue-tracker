@@ -1550,7 +1550,7 @@ function attachmentView(file) {
 }
 function openAttachmentPreview(trigger){
   const thumbnail=trigger.querySelector('img,video');
-  const name=trigger.querySelector('span').textContent;
+  const name=trigger.getAttribute('aria-label')??trigger.querySelector('span').textContent;
   const viewer=document.createElement('dialog');
   viewer.className='attachment-viewer';
   viewer.setAttribute('aria-labelledby','attachment-viewer-title');
@@ -1568,7 +1568,7 @@ function openAttachmentPreview(trigger){
   }
   viewer.querySelector('button').addEventListener('click',close);
   viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
-  trigger.closest('dialog').append(viewer);
+  (trigger.closest('dialog')||root).append(viewer);
   viewer.showModal();
 }
 // Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
