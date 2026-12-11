@@ -799,8 +799,9 @@ async function checkNewIssues(){
   }catch{/* Keep the current rows and retry on the next tick. */}
   finally{list.checking=false;}
 }
-window.setInterval(checkNewIssues,5000);
+window.setInterval(checkNewIssues,30_000);
 document.addEventListener('visibilitychange',checkNewIssues);
+window.addEventListener('focus',checkNewIssues);
 
 // After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.

@@ -3887,7 +3887,7 @@ for(const [scenario,draft] of [
   });
 }
 
-test('All issues checks for new reports every five seconds and keeps the selected filters',async t=>{
+test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=0;
   const other={...ticket,reporter_id:2,reporter:'Another tester'};
@@ -3904,25 +3904,31 @@ test('All issues checks for new reports every five seconds and keeps the selecte
   await settle();
   const count=route=>calls.filter(c=>c.route===route).length;
   const searches=count('issue-search');
-  t.mock.timers.tick(5000);await settle();
+  t.mock.timers.tick(29999);await settle();
+  assert.equal(count('issue-latest'),0);
+  t.mock.timers.tick(1);await settle();
   assert.equal(count('issue-latest'),1);
   assert.equal(count('issue-search'),searches);
   latestNumber=1;
-  t.mock.timers.tick(5000);await settle();
+  t.mock.timers.tick(30000);await settle();
   assert.match(find('#results').textContent,/Another tester/);
   const params=new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
   assert.equal(params.get('priority'),'High');
   assert.equal(params.get('order'),'priority');
   Object.defineProperty(document,'hidden',{value:true});
-  t.mock.timers.tick(5000);await settle();
+  t.mock.timers.tick(30000);await settle();
   assert.equal(count('issue-latest'),2);
   Object.defineProperty(document,'hidden',{value:false});
   document.dispatchEvent(new window.Event('visibilitychange'));await settle();
   assert.equal(count('issue-latest'),3);
   assert.equal(count('issue-search'),searches+1);
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(count('issue-latest'),4);
+  assert.equal(count('issue-search'),searches+1);
   await action('nav-mine');
-  t.mock.timers.tick(5000);await settle();
-  assert.equal(count('issue-latest'),3);
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(count('issue-latest'),4);
 });
 
 test('a slow automatic refresh cannot replace a newer All issues search',async t=>{
@@ -3940,7 +3946,7 @@ test('a slow automatic refresh cannot replace a newer All issues search',async t
   Object.defineProperty(document,'hidden',{value:false});
   await action('nav-issues');
   document.dispatchEvent(new window.Event('visibilitychange'));await settle();
-  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  window.dispatchEvent(new window.Event('focus'));await settle();
   assert.equal(checks,1);
   assert.equal(searches,2);
   assert.match(find('#results').textContent,/Save failed/);
