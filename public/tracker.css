@@ -671,3 +671,4 @@ dialog.attachment-viewer[open] {
   gap: 12px;
   padding: 8px 16px;
 }
+.project-settings-modal [data-project-usage] meter { width: 100%; max-width: 24rem; }

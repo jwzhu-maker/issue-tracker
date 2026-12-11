@@ -737,7 +737,7 @@ function startIssueSearch(delay=0){
     if(issueText({area},'area').toLowerCase().includes(query))params.append('areaAlias',area);
   }
   clearTimeout(load.list?.timer);
-  const list=load.list={params,items:[],next:null,loading:true,view:page};
+  const list=load.list={params,items:[],next:null,loading:true,view:page,checkedAt:Date.now()};
   if(root.querySelector('#results'))updateResults();
   if(delay)list.timer=setTimeout(()=>readSearchPage(load,list),delay);
   else void readSearchPage(load,list);
@@ -783,15 +783,19 @@ function rememberAreas(load,view,result){
   const select=root.querySelector('#work-area-filter');
   if(select)select.innerHTML=workAreaFilterOptions();
 }
+// A text search scans every candidate row and counts against the reader's search limit, so while one is
+// shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
+const textSearchCheckMs=10*60_000;
 async function checkNewIssues(){
   const load=workspaceLoad, list=load?.list;
   if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
+  if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
   const available=()=>!document.hidden && page==='issues' && workspaceLoad===load && load.list===list &&
     !list.loading && !list.failed && !root.querySelector('dialog[open]');
   if(!available())return;
   const generation=load.refresh;
   const isCurrent=()=>available() && load.refresh===generation;
-  list.checking=true;
+  list.checking=true;list.checkedAt=Date.now();
   try{
     const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
     if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
@@ -811,7 +815,7 @@ async function refreshIssueSearch(load,available=()=>true){
   if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
   const refresh=load.refresh=(load.refresh??0)+1;
   const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view && available();
-  const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total};
+  const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total,checkedAt:Date.now()};
   try{
     for(let read=0;read<20;read++){
       const params=new URLSearchParams(shown.params);
@@ -958,6 +962,9 @@ function usersView(){
   const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
   const managesRoles = isDefaultProject(rosterCode()) ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
+  // The first administrator keeps their role, and a transfer never makes someone else the first
+  // administrator. In the built-in workspace only the site owner assigns project-admin roles.
+  const canTransfer = !rosterProject && isWorkspaceAdmin(me) && !owner() && !isDefaultProject(rosterCode()) && me.id!==firstAdminId(admins);
   const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
   return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
@@ -971,7 +978,7 @@ function usersView(){
     <td role="cell" data-label="${esc(t('Access'))}">${u.blocked?accessLabels[memberAccess(u)]:u.awaitingVerification?'Awaiting email verification':u.pending?'Pending approval':'Active'}</td>
     <td role="cell" class="member-actions">
     ${u.awaitingVerification?(u.blocked?'':action('approve-invitation-'+u.id,'Approve without email','outline')+' ')+action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
-    ${!rosterProject && isWorkspaceAdmin(me) && !owner() && u.role==='reporter' && !u.pending && !u.blocked ? action('transfer-'+u.id,'Transfer my admin role','outline') : ''}
+    ${canTransfer && u.role==='reporter' && !u.pending && !u.blocked && u.id>firstAdminId(admins) ? action('transfer-'+u.id,'Transfer my admin role','outline') : ''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
@@ -1254,7 +1261,16 @@ async function loadProjectSettings(project,isCurrent){
   if(isCurrent())showWorkspaceSettings(project,settings);
 }
 function projectUsageMarkup(usage){
-  return `<strong>${size(usage.usedBytes)}</strong> · ${esc(tf(usage.fileCount===1?'{count} attachment':'{count} attachments',{count:usage.fileCount}))}`;
+  const total=`<strong>${size(usage.usedBytes)}</strong> · ${esc(tf(usage.fileCount===1?'{count} attachment':'{count} attachments',{count:usage.fileCount}))}`;
+  // Older Workers return only the total.
+  if(!['imageBytes','videoBytes','otherBytes'].every(key=>Number.isSafeInteger(usage[key])))return total;
+  const quotaBytes=Number.isSafeInteger(usage.storageMiB)?usage.storageMiB*1024*1024:null;
+  const quota=quotaBytes===null?esc(tf('Quota: {quota}',{quota:t('Unlimited')})):
+    esc(tf('Quota: {quota} ({percent}% used)',{quota:size(quotaBytes),percent:Math.floor(usage.usedBytes/quotaBytes*100)}))+
+    `<br><meter min="0" max="${quotaBytes}" high="${Math.floor(quotaBytes*0.9)}" value="${Math.min(usage.usedBytes,quotaBytes)}" aria-label="${esc(t('Attachment storage used'))}"></meter>`;
+  const types=[['Screenshots and images',usage.imageBytes],['Videos',usage.videoBytes],['Other files',usage.otherBytes]]
+    .map(([label,bytes])=>`${esc(t(label))} ${size(bytes)}`).join(' · ');
+  return `${total}<br>${quota}<br><small>${types}</small>`;
 }
 async function loadProjectUsage(project,element,active){
   const isCurrent=()=>active()&&element.isConnected;
@@ -1288,7 +1304,10 @@ function showWorkspaceSettings(project,settings){
   const archiveControls=lifecycle?`<section class="details"><h3>Project status</h3><p>${esc(lifecycle.status)}</p>
     ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
   if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
-  modal('Project settings',`${archiveControls}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
+  // The site owner sees usage beside the quota field. A project administrator sees it read-only here.
+  const usageSection=fullAccess?'':`<section class="details"><h3>Storage usage</h3>
+    <p data-project-usage role="status">${esc(t('Loading attachment usage…'))}</p></section>`;
+  modal('Project settings',`${archiveControls}${usageSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
@@ -1628,6 +1647,8 @@ function openAttachmentPreview(trigger){
 // Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
 const isDeleted=issue=>issue.status==='Closed' && issue.history?.[0]?.kind==='deletion';
 const canDelete=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id) && !isDeleted(issue);
+// Only the reporter or an administrator may change an issue's title and description. The server enforces this.
+const canEditText=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id);
 function historyEntry(event,files) {
   const message = event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
@@ -2087,7 +2108,7 @@ if(a==='go-to-due-issues'&&me){
 }
 if(a==='refresh-storage'&&page==='workspaces'&&!rosterProject&&owner()){void refreshStorageSummary();return;}
 if(a.startsWith('retry-project-settings:')&&isWorkspaceAdmin(me))return workspaceSettings(a.slice('retry-project-settings:'.length));
-if(a.startsWith('retry-project-usage:')&&owner()){
+if(a.startsWith('retry-project-usage:')&&isWorkspaceAdmin(me)){
   void loadProjectUsage(a.slice('retry-project-usage:'.length),trigger.closest('[data-project-usage]'),currentDialog());return;
 }
 if(a==='retry-issues'&&workspaceLoad?.issues==='failed'){
@@ -2313,8 +2334,8 @@ if(a==='triage' && detail && me && !detail.awaitingVersion){
   const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
   const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
-    <label>Issue title<input name="title" required maxlength="160" value="${esc(selected.title)}"></label>
-    <label>Description<textarea name="description" data-no-i18n ${selected.description?'required':''} maxlength="12000" rows="5">${esc(selected.description)}</textarea></label>
+    ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(selected.title)}"></label>
+    <label>Description<textarea name="description" data-no-i18n ${selected.description?'required':''} maxlength="12000" rows="5">${esc(selected.description)}</textarea></label>`:''}
     <div class="form-grid">
       <label>Work area<select name="area">${workAreaOptions(areas)}</select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
@@ -2702,7 +2723,7 @@ try{
        area:b.custom_area??b.area,due_date:b.due_date,due_time:b.due_time,version};
      for(const name of ['title','description']){
        const field=form.elements.namedItem(name);
-       if(field.value!==field.defaultValue)payload[name]=b[name];
+       if(field&&field.value!==field.defaultValue)payload[name]=b[name];
        else data.delete(name);
      }
      if(data.has('files')){
