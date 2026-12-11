@@ -2,8 +2,8 @@ import {trackerAiOptions} from './ai-model.mjs';
 import {factorAttempt,factorClaim,manageMfa} from './admin-mfa.mjs';
 import {cancelPendingUploads,legacyAttachmentInventory,reclaimPendingUploads,uploadLeaseMs,uploadMetadata} from './attachment-recovery.mjs';
 import {deadlineNotice} from './project-deadlines.mjs';
-import {recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
-import {projectExport} from './project-export.mjs';
+import {purgeProject, recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
+import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
@@ -765,7 +765,8 @@ The project administrator reviews the request after you confirm. If you did not 
   const mfaPath=p.match(/^\/api\/account\/mfa(?:\/(begin|confirm|remove))?$/);
   const securingOwnAccount=(method==='POST' && mfaPath) || (method==='DELETE' && apiToken?.[1]) ||
     (method==='POST' && (p==='/api/account/password' || p==='/api/account/logout-all'));
-  if(method!=='GET' && !lifecycleRoute && !securingOwnAccount){
+  const ownerHousekeeping=projectPath && projectPath[2]==='housekeeping' && isSiteOwner(user) && method==='POST';
+  if(method!=='GET' && !lifecycleRoute && !ownerHousekeeping && !securingOwnAccount){
     if(user.delete_at || (projectPath && isSiteOwner(user) && (await projectRecord(projectPath[1]))?.delete_at))
       fail(403,'Reactivate this archived project before making changes.');
   }
@@ -887,7 +888,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!released.meta.changes)fail(409,'Only an earlier code of this project can be released.');
     return json({ok:true});
   }
-  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles|work-areas|workflow|lifecycle|export)(?:\/([a-f0-9-]{36}))?$/);
+  const management=p.match(/^\/api\/workspaces\/([a-z0-9-]+)\/(settings|attachments|member-roles|work-areas|workflow|lifecycle|export|housekeeping)(?:\/([a-f0-9-]{36}))?$/);
   if(management) {
     const [,targetCode,section,fileId]=management;
     const workspace=await projectRecord(targetCode);
@@ -899,8 +900,34 @@ The project administrator reviews the request after you confirm. If you did not 
     if(workspace.delete_at && workspace.delete_at<=now)fail(410,'This project has reached its deletion date.');
     // A delegated administrator of the built-in workspace exports its members, but not the email of
     // the site owner, whose account they cannot manage.
-    if(section==='export' && !fileId && method==='GET')return projectExport(env,workspace,now,
-      {table:credentialTable,key,userId:user.id,browserOnly:!authorization,withholdOwnerEmail:!isSiteOwner(user)});
+    const housekeepingExport=section==='export' && url.searchParams.has('housekeeping');
+    if(housekeepingExport || section==='housekeeping'){
+      if(!isSiteOwner(user) || project===defaultWorkspace)fail(403,'Only the site owner can delete an unprotected workspace.');
+      if(targetCode!==workspace.code)fail(409,'The workspace code changed. Reload Site management.');
+    }
+    if(section==='export' && !fileId && method==='GET'){
+      if(housekeepingExport && String(workspace.lifecycleId)!==url.searchParams.get('housekeeping'))
+        fail(409,'The workspace changed. Reload Site management.');
+      return projectExport(env,workspace,now,{table:credentialTable,key,userId:user.id,browserOnly:!authorization,
+        withholdOwnerEmail:!isSiteOwner(user),housekeeping:housekeepingExport});
+    }
+    if(section==='housekeeping' && !fileId && method==='POST'){
+      const {receipt}=await readJSON(req);
+      if(typeof receipt!=='string' || !/^[0-9a-f-]{36}$/.test(receipt))fail(400,'Select the downloaded project archive.');
+      const changed=await sql(`UPDATE workspace_lifecycle SET delete_at=?2,check_at=?2
+        WHERE id=?3 AND workspace=(SELECT workspace FROM project_export_runs WHERE id=?1 AND expires>?2)
+        AND EXISTS (SELECT 1 FROM project_export_rows r JOIN workspaces w ON w.code=workspace_lifecycle.workspace
+          WHERE r.run_id=?1 AND r.section='housekeeping-ready' AND COALESCE(w.current_code,w.code)=?4
+          AND r.payload=json_array(?4,w.name))
+        AND ${currentCredential} AND ${housekeepingSnapshotMatches()}`,
+        receipt,now,workspace.lifecycleId,targetCode,...actorArgs).run();
+      if(!changed.meta.changes)fail(409,'The archive expired or the workspace changed. Download a fresh archive and try again.');
+      await sql('DELETE FROM project_export_runs WHERE id=?',receipt).run();
+      // Maintenance resumes any remaining attachment batches or interrupted purge.
+      try{await purgeProject(env,{id:workspace.lifecycleId},now);}
+      catch(error){console.error('Workspace deletion will retry',workspace.lifecycleId,error.message);}
+      return json({ok:true});
+    }
     if(section==='lifecycle' && !fileId && method==='PATCH'){
       if(project===defaultWorkspace)fail(403,'The site-owner workspace is protected.');
       const {status}=await readJSON(req);
@@ -1156,7 +1183,7 @@ The project administrator reviews the request after you confirm. If you did not 
   if(p==='/api/workspaces'){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
     if(method==='GET'&&url.searchParams.get('includeIssueCounts')==='1'){
-      return json((await sql(`SELECT COALESCE(w.current_code,w.code) AS code,w.name,l.delete_at AS deleteAt,
+      return json((await sql(`SELECT COALESCE(w.current_code,w.code) AS code,w.name,l.id AS lifecycleId,l.delete_at AS deleteAt,
         (SELECT COUNT(*) FROM issues WHERE workspace=w.code) AS issueCount
         FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code ORDER BY w.code=? DESC,w.name`,defaultWorkspace).all()).results);
     }
