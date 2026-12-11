@@ -1555,7 +1555,8 @@ Sign in with ${reporter.email} after verification.`},
       }
       for(const [index,file] of files.entries()){
         const id=ids[index];
-        await env.BUCKET.put(id,file,{customMetadata:uploadMetadata});
+        // The hosted bucket binding can serialize bytes across Workers, but not a multipart File.
+        await env.BUCKET.put(id,await file.arrayBuffer(),{customMetadata:uploadMetadata});
         const type=previewTypes.has(file.type)?file.type:'application/octet-stream';
         // NULL violates files.id and rolls back the entire batch if a slow
         // request lost its upload lease. A successful insert consumes the lease.
