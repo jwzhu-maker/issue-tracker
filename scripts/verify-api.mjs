@@ -941,11 +941,17 @@ try {
   assert.equal((await uploadEvidence('Fixed',7)).status,400);
   const bucket=await runtime.getR2Bucket('BUCKET');
   const initialObjects=(await bucket.list()).objects.length;
+  const attemptedSizes=[];
   const failedUpload = await api(evidenceRequest('Fixed',7,'Repaired'),{DB:db,BUCKET:{
-    put: async (key,bytes)=>{if(bytes.size===video.length) throw Error('Simulated write failure');return bucket.put(key,bytes);},
+    put: async (key,bytes,options)=>{
+      attemptedSizes.push(bytes.byteLength);
+      if(bytes.byteLength===video.length) throw Error('Simulated write failure');
+      return bucket.put(key,bytes,options);
+    },
     delete:key=>bucket.delete(key)
   }});
   assert.equal(failedUpload.status,500);
+  assert.deepEqual(attemptedSizes,[png.length,video.length]);
   assert.equal((await bucket.list()).objects.length,initialObjects);
   assert.equal((await json('GET',path,undefined,token)).version,7);
   const racing=await Promise.all([uploadEvidence('Fixed',7,'Verified fix'),uploadEvidence('Fixed',7,'Tested patch')]);
