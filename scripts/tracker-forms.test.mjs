@@ -1696,6 +1696,33 @@ test('storage forecast recalculates as the administrator changes traffic, price 
   usage.databaseBytes=null;await action('nav-workspaces');assert.match(estimate(),/measurement is unavailable/);
 });
 
+test('pasting files into the report dialog queues attachments with removable image previews',async t=>{
+  const {window,document,find,action,FormData}=await app(t,'/?workspace=mobile',tester);
+  await action('new');
+  const form=find('form[data-form="new"]');
+  const paste=(target,clipboardData)=>{
+    const event=new window.Event('paste',{bubbles:true,cancelable:true});
+    Object.assign(event,{clipboardData});
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const image=new window.File(['preview'],'screenshot.png',{type:'image/png'});
+  const note=new window.File(['note'],'note.txt',{type:'text/plain'});
+  const field=form.querySelector('textarea');
+  assert.equal(paste(field,{files:[],items:[{kind:'string'}]}),false);
+  assert.equal(paste(find('.dialog-head button'),{files:[image]}),true);
+  assert.equal(paste(field,{items:[{kind:'file',getAsFile:()=>note}]}),true);
+  assert.equal(paste(field,{files:Array(9).fill(image)}),true);
+  assert.match(form.querySelector('.attachment-error').textContent,/10 files/);
+  for(let i=0;i<20&&!find('.attachment-list img');i++)await delay(5);
+  assert.match(find('.attachment-list img').src,/^data:image\/png;base64,/);
+  assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['screenshot.png','note.txt']);
+  find('.attachment-list button').click();
+  assert.equal(find('.attachment-list img'),null);
+  assert.equal(document.activeElement.getAttribute('aria-label'),'Remove note.txt');
+  assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt']);
+});
+
 test('drop and picker append, reject invalid batches atomically, support removal, preserve focus and serialize only visible evidence',t=>{
   const {document,window,find,drag,FormData}=browser(t);
   document.body.innerHTML='<form><div id="resolution">'+attachmentField()+'</div></form>';
