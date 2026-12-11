@@ -1884,9 +1884,9 @@ Sign in with ${reporter.email} after verification.`},
   const file=p.match(/^\/api\/files\/([0-9a-f-]{36})(\/thumbnail)?$/);
   if(file&&method==='GET'){const f=await sql('SELECT f.* FROM files f JOIN issues i ON i.id=f.issue_id WHERE (f.id=? OR f.bmp_source_id=?) AND i.workspace=?',file[1],file[1],scope).first();if(!f) fail(404,'Attachment not found.');
     if(file[2]){
-      const bytes=await thumbnail(env,f.id,renderThumbnail);
-      if(!bytes?.length) fail(404,'Thumbnail unavailable.');
-      return new Response(bytes,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store',
+      const body=await thumbnail(env,f.id,renderThumbnail);
+      if(!body) fail(404,'Thumbnail unavailable.');
+      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store',
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'}});
     }
     // Browsers, and Safari in particular, play and seek video only through byte ranges.

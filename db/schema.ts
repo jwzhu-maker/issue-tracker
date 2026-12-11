@@ -52,9 +52,11 @@ export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version
   uniqueIndex('files_bmp_source').on(t.bmp_source_id).where(sql`bmp_source_id IS NOT NULL`)]);
 export const fileThumbnails=sqliteTable('file_thumbnails',{
   file_id:text('file_id').primaryKey().references(()=>files.id,{onDelete:'cascade'}),
+  // Legacy previews are cleared after the R2 write succeeds.
   preview:blob('preview',{mode:'buffer'}),
+  size_bytes:integer('size_bytes'),
   retry_at:integer('retry_at').notNull().default(0),
-},t=>[index('pending_thumbnails').on(t.retry_at).where(sql`preview IS NULL`)]);
+},t=>[index('pending_thumbnails').on(t.retry_at).where(sql`size_bytes IS NULL OR preview IS NOT NULL`)]);
 
 export const pendingUploads = sqliteTable('pending_uploads', {
   id:text('id').primaryKey(), workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'restrict'}),

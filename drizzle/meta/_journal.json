@@ -239,6 +239,13 @@
       "when": 1797007112945,
       "tag": "0033_convert_bmp_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797008053021,
+      "tag": "0034_r2_thumbnail_storage",
+      "breakpoints": true
     }
   ]
 }
