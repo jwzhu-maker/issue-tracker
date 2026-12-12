@@ -1,4 +1,4 @@
-import {thumbnail} from '../server/attachment-thumbnails.mjs';
+import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
@@ -491,7 +491,7 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -923,6 +923,39 @@ try {
   assert.deepEqual(cached,{size_bytes:legacyBytes.length,preview:null});
   const savedPreview=await call('files/'+secondImage.id+'/thumbnail',{headers:{Authorization:'Bearer '+token}});
   assert.deepEqual(Buffer.from(await savedPreview.arrayBuffer()),legacyBytes);
+  // A codec fault may be memory pressure, so it is retried before the preview is given up.
+  const thumbnailState=()=>db.prepare('SELECT size_bytes,failures,retry_at>0 AS waiting FROM file_thumbnails WHERE file_id=?').bind(pngId).first();
+  const requeue=()=>db.prepare('UPDATE file_thumbnails SET size_bytes=NULL,preview=NULL,retry_at=0 WHERE file_id=?').bind(pngId).run();
+  const thumbnailEnv={DB:db,BUCKET:thumbnailBucket};
+  await requeue();
+  await assert.rejects(thumbnail(thumbnailEnv,pngId),/renderer unavailable/);
+  assert.deepEqual(await thumbnailState(),{size_bytes:null,failures:0,waiting:0});
+  const trap=()=>{throw new WebAssembly.RuntimeError('unreachable');};
+  for(let attempt=1;attempt<thumbnailAttempts;attempt++){
+    assert.equal(await thumbnail(thumbnailEnv,pngId,trap),null);
+    assert.deepEqual(await thumbnailState(),{size_bytes:null,failures:attempt,waiting:1});
+    assert.equal(await thumbnail(thumbnailEnv,pngId,()=>assert.fail('rendered before the retry time')),null);
+    await db.prepare('UPDATE file_thumbnails SET retry_at=0 WHERE file_id=?').bind(pngId).run();
+  }
+  assert.equal(await thumbnail(thumbnailEnv,pngId,trap),null);
+  assert.deepEqual(await thumbnailState(),{size_bytes:0,failures:0,waiting:0});
+  // A successful render clears earlier faults.
+  await requeue();
+  assert.equal(await thumbnail(thumbnailEnv,pngId,trap),null);
+  await requeue();
+  assert.equal((await thumbnailState()).failures,1);
+  assert.deepEqual(Buffer.from(await (await call(previewPath,{headers:{Authorization:'Bearer '+token}})).arrayBuffer()),bytes);
+  assert.deepEqual(await thumbnailState(),{size_bytes:bytes.length,failures:0,waiting:0});
+  // An image the renderer rejects by its header is recorded at once, without retries.
+  const oversized=crypto.randomUUID(), header=Buffer.alloc(33);
+  Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(header);
+  header.writeUInt32BE(4032,16);header.writeUInt32BE(3024,20);header.writeUInt8(8,24);header.writeUInt8(6,25);
+  await thumbnailBucket.put(oversized,header);
+  await db.prepare("INSERT INTO files(id,issue_id,name,type,size,event_version) SELECT ?,issue_id,'photo.png','image/png',?,event_version FROM files WHERE id=?")
+    .bind(oversized,header.length,pngId).run();
+  assert.equal((await call('files/'+oversized+'/thumbnail',{headers:{Authorization:'Bearer '+token}})).status,404);
+  assert.deepEqual(await db.prepare('SELECT size_bytes,failures FROM file_thumbnails WHERE file_id=?').bind(oversized).first(),{size_bytes:0,failures:0});
+  await db.prepare('DELETE FROM files WHERE id=?').bind(oversized).run();
   const ranged=range=>call('files/'+pngId,{headers:{Authorization:'Bearer '+token,Range:range}});
   for(const [range,start,end] of [['bytes=0-7',0,7],['bytes=8-',8,png.length-1],['bytes=-4',png.length-4,png.length-1],['bytes=2-9999',2,png.length-1]]){
     const part=await ranged(range);

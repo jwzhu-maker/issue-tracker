@@ -1,11 +1,19 @@
 import { imageSize } from 'image-size';
 import { PhotonImage, resize, SamplingFilter } from '@cf-wasm/photon/workerd';
 
+// Marks a failure that retrying cannot fix, as opposed to a codec fault.
+function unsupported(message) {
+  return Object.assign(new Error(message),{unsupportedImage:true});
+}
+
 export function renderThumbnail(bytes) {
   // Bound decoded memory before invoking the image codec inside a Worker isolate.
-  const {width,height,type,orientation=1}=imageSize(bytes);
+  let info;
+  try { info=imageSize(bytes); }
+  catch { throw unsupported('Unrecognized image header'); }
+  const {width,height,type,orientation=1}=info;
   if (!['png','jpg','webp'].includes(type) || !width || !height || width*height>8_500_000)
-    throw new Error('Unsupported preview dimensions');
+    throw unsupported('Unsupported preview dimensions');
   const scale=Math.min(1,512/Math.max(width,height));
   const source=PhotonImage.new_from_byteslice(bytes);
   let small,opaque;

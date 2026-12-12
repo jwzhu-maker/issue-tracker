@@ -20,6 +20,12 @@ import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
 document.addEventListener('paste',pasteAttachments);
+// A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
+// Show the original instead of a broken image. Error events do not bubble, so listen in the capture phase.
+document.addEventListener('error',event=>{
+  const image=event.target, original=image.dataset?.original;
+  if(image.localName==='img' && original && image.getAttribute('src')!==original) image.src=original;
+},true);
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {imageSize} from 'image-size';
 import {reclaimPendingUploads} from '../server/attachment-recovery.mjs';
+import {backfillBmps} from '../server/bmp-attachments.mjs';
 
 // 24-bit Windows BMP, with a row width already aligned to a four-byte boundary.
 function bitmap() {
@@ -61,4 +62,28 @@ export async function verifyBmpAttachments({db,bucket,call,token}) {
   await reclaimPendingUploads({DB:db,BUCKET:bucket},Date.now(),[old]);
   assert.equal(await bucket.get(old),null);
   assert.deepEqual(Buffer.from(await (await call('files/'+old,{headers})).arrayBuffer()),stored);
+
+  // One failed conversion leaves the rest of the batch to proceed, and a file
+  // whose stored object is gone finishes its scan instead of repeating hourly.
+  const [failing,next,missing]=[randomUUID(),randomUUID(),randomUUID()];
+  for(const [order,key] of [[-3,missing],[-2,failing],[-1,next]]){
+    if(key!==missing) await bucket.put(key,bmp);
+    await db.prepare("INSERT INTO files(id,issue_id,name,type,size,event_version,bmp_scan_at) VALUES(?,?,'scan','application/octet-stream',?,1,?)")
+      .bind(key,issue,bmp.length,order).run();
+  }
+  let puts=0;
+  const flaky={get:(...args)=>bucket.get(...args),delete:(...args)=>bucket.delete(...args),
+    put:(...args)=>{if(!puts++)throw new Error('R2 unavailable');return bucket.put(...args);}};
+  const logged=console.error;
+  console.error=()=>{};
+  try { await backfillBmps({DB:db,BUCKET:flaky},()=>stored); }
+  finally { console.error=logged; }
+  const scan=key=>db.prepare('SELECT id,bmp_scan_at FROM files WHERE id=? OR bmp_source_id=?').bind(key,key).first();
+  assert.ok((await scan(failing)).bmp_scan_at>Date.now());
+  const replaced=await scan(next);
+  assert.notEqual(replaced.id,next);
+  assert.equal(replaced.bmp_scan_at,null);
+  assert.equal((await scan(missing)).bmp_scan_at,null);
+  await db.prepare('DELETE FROM files WHERE id IN (?,?,?)').bind(failing,replaced.id,missing).run();
+  await reclaimPendingUploads({DB:db,BUCKET:bucket},Date.now(),[failing,replaced.id,missing,next]);
 }
