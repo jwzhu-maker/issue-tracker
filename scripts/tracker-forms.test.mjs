@@ -1755,6 +1755,21 @@ test('pasting files into the report dialog queues attachments with removable ima
   assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt','screenshot.png']);
 });
 
+test('a saved image whose preview fails to load shows the original once',async t=>{
+  const files=[{id:'big',name:'photo.jpg',type:'image/jpeg',event_version:1}];
+  const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  const image=find('.media .attachment-preview img');
+  assert.match(image.src,/files\/big\/thumbnail\?workspace=mobile$/);
+  image.dispatchEvent(new window.Event('error'));
+  assert.match(image.src,/files\/big\?workspace=mobile$/);
+  // If the original fails too, keep it rather than retrying in a loop.
+  image.dispatchEvent(new window.Event('error'));
+  assert.match(image.src,/files\/big\?workspace=mobile$/);
+  find('.media .attachment-preview').click();
+  assert.match(find('.attachment-viewer img').src,/files\/big\?workspace=mobile$/);
+});
+
 test('saved image previews navigate within the issue with buttons and arrow keys',async t=>{
   const files=[['a','image/png'],['b','video/mp4'],['c','image/jpeg'],['d','text/plain'],['e','image/webp']]
     .map(([name,type])=>({id:name,name,type,event_version:1}));

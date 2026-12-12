@@ -56,6 +56,8 @@ export const fileThumbnails=sqliteTable('file_thumbnails',{
   preview:blob('preview',{mode:'buffer'}),
   size_bytes:integer('size_bytes'),
   retry_at:integer('retry_at').notNull().default(0),
+  // Render faults that may be transient, such as running out of memory, are retried a few times.
+  failures:integer('failures').notNull().default(0),
 },t=>[index('pending_thumbnails').on(t.retry_at).where(sql`size_bytes IS NULL OR preview IS NOT NULL`)]);
 
 export const pendingUploads = sqliteTable('pending_uploads', {

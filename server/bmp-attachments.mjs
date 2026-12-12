@@ -38,6 +38,22 @@ async function replaceBmp(env,file,jpeg) {
   }
 }
 
+// Returns true once the BMP is replaced. False means the file is not an
+// eligible BMP, or its stored object is gone or no longer matches its size.
+async function convertBmp(env,file,convert) {
+  const prefix=await env.BUCKET.get(file.id,{range:{offset:0,length:2}});
+  if(!prefix) return false;
+  if(!bmpSignature(new Uint8Array(await new Response(prefix.body).arrayBuffer())) || file.size>5*1024*1024) return false;
+  const original=await env.BUCKET.get(file.id);
+  if(!original) return false;
+  const bytes=new Uint8Array(await new Response(original.body).arrayBuffer());
+  if(bytes.length!==file.size) return false;
+  const jpeg=convert(bytes);
+  if(!jpeg) return false;
+  await replaceBmp(env,file,jpeg);
+  return true;
+}
+
 export async function backfillBmps(env,convert) {
   const db=env.DB, now=Date.now();
   // Older uploaders stored arbitrary file types as octet-stream. A two-byte
@@ -46,19 +62,13 @@ export async function backfillBmps(env,convert) {
     (SELECT id FROM files WHERE bmp_scan_at<=? AND type NOT IN ('image/jpeg','image/png','image/webp','video/mp4','video/webm')
      ORDER BY bmp_scan_at LIMIT 4) RETURNING id,name,size`).bind(now+uploadLeaseMs,now).all();
   for(const file of results){
-    const prefix=await env.BUCKET.get(file.id,{range:{offset:0,length:2}});
-    if(!prefix) continue;
-    if(bmpSignature(new Uint8Array(await new Response(prefix.body).arrayBuffer())) && file.size<=5*1024*1024){
-      const original=await env.BUCKET.get(file.id);
-      if(!original) continue;
-      const bytes=new Uint8Array(await new Response(original.body).arrayBuffer());
-      if(bytes.length!==file.size) continue;
-      const jpeg=convert(bytes);
-      if(jpeg){
-        await replaceBmp(env,file,jpeg);
-        continue;
-      }
+    try {
+      if(await convertBmp(env,file,convert)) continue;
+      // Finish the scan. A missing object would otherwise be rechecked every hour.
+      await db.prepare('UPDATE files SET bmp_scan_at=NULL WHERE id=?').bind(file.id).run();
+    } catch {
+      // The claim above holds this file until the lease ends. Carry on with the rest.
+      console.error('BMP conversion unavailable, queued for retry');
     }
-    await db.prepare('UPDATE files SET bmp_scan_at=NULL WHERE id=?').bind(file.id).run();
   }
 }

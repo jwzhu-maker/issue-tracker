@@ -1,4 +1,5 @@
 import { backfillBmps } from '../server/bmp-attachments.mjs';
+import { runMaintenanceJobs } from '../server/scheduled-maintenance.mjs';
 import { backfillThumbnails } from '../server/attachment-thumbnails.mjs';
 import { renderThumbnail, bmpToJpeg } from '../server/render-thumbnail.mjs';
 import { sendReporterFixEmails } from '../server/reporter-fixes.mjs';
@@ -17,11 +18,11 @@ const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
     if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
     else if (event.cron === "3-59/5 * * * *") await sendReporterFixEmails(env);
-    else {
-      await maintainProjects(env);
-      await backfillBmps(env, bmpToJpeg);
-      await backfillThumbnails(env, renderThumbnail);
-    }
+    else await runMaintenanceJobs({
+      projects: () => maintainProjects(env),
+      bmps: () => backfillBmps(env, bmpToJpeg),
+      thumbnails: () => backfillThumbnails(env, renderThumbnail),
+    });
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const { pathname } = new URL(request.url);
