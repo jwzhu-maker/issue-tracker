@@ -225,6 +225,34 @@
       "when": 1795622400031,
       "tag": "0031_issue_handoff_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797006036744,
+      "tag": "0032_attachment_thumbnails",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1797007112945,
+      "tag": "0033_convert_bmp_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797008053021,
+      "tag": "0034_r2_thumbnail_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1797040823192,
+      "tag": "0035_thumbnail_render_failures",
+      "breakpoints": true
     }
   ]
 }

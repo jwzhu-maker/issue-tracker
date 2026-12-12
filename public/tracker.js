@@ -20,6 +20,12 @@ import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews
 import {sample,states,colors} from './sample.js';
 const root=document.getElementById('tracker');
 document.addEventListener('paste',pasteAttachments);
+// A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
+// Show the original instead of a broken image. Error events do not bubble, so listen in the capture phase.
+document.addEventListener('error',event=>{
+  const image=event.target, original=image.dataset?.original;
+  if(image.localName==='img' && original && image.getAttribute('src')!==original) image.src=original;
+},true);
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
@@ -1661,7 +1667,7 @@ function attachmentView(file) {
   const image=['image/png','image/jpeg','image/webp'].includes(file.type);
   const video=['video/mp4','video/webm'].includes(file.type);
   if(image||video){
-    const thumbnail=image?`<img alt="" src="${url}" loading="lazy">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
+    const thumbnail=image?`<img alt="" data-original="${url}" src="${esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
     return `<button type="button" class="attachment-preview" data-action="preview-attachment" aria-haspopup="dialog">${thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
@@ -1676,7 +1682,7 @@ function openAttachmentPreview(trigger){
   viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
     <button type="button" class="iconbtn" autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const media=document.createElement(thumbnail.localName);
-  media.src=thumbnail.src;
+  media.src=thumbnail.dataset.original || thumbnail.src;
   if(media.localName==='video'){media.controls=true;media.playsInline=true;}
   else media.alt=name;
   viewer.append(media);
@@ -1693,7 +1699,8 @@ function openAttachmentPreview(trigger){
       function move(step){
         index=(index+step+images.length)%images.length;
         const button=images[index];
-        media.src=button.querySelector('img').src;
+        const image=button.querySelector('img');
+        media.src=image.dataset.original || image.src;
         media.alt=filename(button);
         title.textContent=media.alt;
       }
