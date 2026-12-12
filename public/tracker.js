@@ -1689,16 +1689,31 @@ function openAttachmentPreview(trigger){
       const controls=document.createElement('div');
       controls.className='attachment-navigation';
       controls.innerHTML=`<button type="button" class="outline" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
+        <span class="attachment-position" data-no-i18n></span>
         <button type="button" class="outline" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
+      const [previous,position,next]=controls.children;
+      // Navigation stops at the first and last image instead of wrapping around.
+      function sync(){
+        position.textContent=`${index+1} / ${images.length}`;
+        const focused=controls.contains(document.activeElement)&&document.activeElement;
+        previous.disabled=index===0;
+        next.disabled=index===images.length-1;
+        // A button disabled while focused would drop focus out of the dialog, so hand it to the other one.
+        if(focused?.disabled)(focused===previous?next:previous).focus();
+      }
       function move(step){
-        index=(index+step+images.length)%images.length;
+        const target=index+step;
+        if(target<0||target>=images.length)return;
+        index=target;
         const button=images[index];
         media.src=button.querySelector('img').src;
         media.alt=filename(button);
         title.textContent=media.alt;
+        sync();
       }
-      controls.firstElementChild.addEventListener('click',()=>move(-1));
-      controls.lastElementChild.addEventListener('click',()=>move(1));
+      previous.addEventListener('click',()=>move(-1));
+      next.addEventListener('click',()=>move(1));
+      sync();
       viewer.append(controls);
       viewer.addEventListener('keydown',event=>{
         if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
