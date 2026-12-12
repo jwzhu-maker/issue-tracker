@@ -667,9 +667,18 @@ dialog.attachment-viewer[open] {
 }
 
 .attachment-navigation {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
   gap: 12px;
   padding: 8px 16px;
+}
+.attachment-navigation > :first-child { justify-self: start; }
+.attachment-navigation > :last-child { justify-self: end; }
+.attachment-navigation button:disabled { opacity: .45; cursor: default; }
+.attachment-position {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .project-settings-modal [data-project-usage] meter { width: 100%; max-width: 24rem; }
