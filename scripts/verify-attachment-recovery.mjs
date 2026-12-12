@@ -65,6 +65,8 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   await lease('interrupted-upload',now-1); await lease('active-upload',now+day);
   await sql('INSERT INTO project_export_runs(id,workspace,expires) VALUES(?,?,?)','recovery-test-run',workspace,now+day).run();
   await sql("INSERT INTO project_export_rows(run_id,section,sequence,payload,object_key) VALUES(?,'files',1,'{}',?)",'recovery-test-run',fileId).run();
+  const previewKey='thumbnails/'+fileId+'.jpg';
+  await bucket.put(previewKey,'preview',{customMetadata:{trackerThumbnailOf:fileId}});
   await sql('DELETE FROM files WHERE id=?',fileId).run();
   await reclaimPendingUploads(env,now);
   assert.equal(await bucket.head('interrupted-upload'),null);
@@ -73,15 +75,18 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   await sql('DELETE FROM project_export_runs WHERE id=?','recovery-test-run').run();
   await reclaimPendingUploads(env,now,[fileId]);
   assert.equal(await bucket.head(fileId),null);
+  assert.equal(await bucket.head(previewKey),null);
 
   // Simulate an R2 write finally arriving after the first expiry sweep.
   await bucket.put('interrupted-upload','late',{customMetadata:uploadMetadata});
+  await bucket.put(previewKey,'late preview',{customMetadata:{trackerThumbnailOf:fileId}});
   await bucket.put('unmanaged-control','outside the attachment namespace');
   await sql("UPDATE attachment_scan SET cursor='', next_at=0 WHERE id=1").run();
   do {
     await reconcileLateUploads(env,now+2*day);
   } while(await sql("SELECT 1 FROM attachment_scan WHERE id=1 AND cursor<>''").first());
   assert.equal(await bucket.head('interrupted-upload'),null);
+  assert.equal(await bucket.head(previewKey),null);
   assert.ok(await bucket.head('unmanaged-control'));
   assert.ok(await bucket.head('active-upload'));
 
