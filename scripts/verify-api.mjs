@@ -1,3 +1,5 @@
+import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
+import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
 import {verifyIssueBuilds} from './verify-issue-builds.mjs';
@@ -47,20 +49,23 @@ const testBuild={commit:'0123456789abcdef0123456789abcdef01234567',builtAt:'2026
 const bundle=await build({
   stdin:{resolveDir:resolve('server'),contents:`
     import {api} from './api.mjs';
+    import {renderThumbnail,bmpToJpeg} from './render-thumbnail.mjs';
+    import {backfillBmps} from './bmp-attachments.mjs';
+    import {backfillThumbnails} from './attachment-thumbnails.mjs';
     import {maintainProjects} from './project-lifecycle.mjs';
     import {sendDeadlineReminders} from './project-deadlines.mjs';
     import {sendReporterFixEmails} from './reporter-fixes.mjs';
-    const jobs={'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
+    const jobs={bmps:env=>backfillBmps(env,bmpToJpeg),thumbnails:env=>backfillThumbnails(env,renderThumbnail),'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
     export default {async fetch(req,env,ctx){
       ${coverageDir?"if(req.url==='http://coverage.invalid/')return Response.json(globalThis.__coverage__);":''}
       if(new URL(req.url).pathname==='/api/test-maintenance'){
         await (jobs[req.headers.get('x-test-job')]??maintainProjects)(env,Number(req.headers.get('x-test-time')));
         return new Response('ok');
       }
-      return api(req,env,ctx);
+      return api(req,env,ctx,renderThumbnail,bmpToJpeg);
     }};
   `},
-  plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',define:buildDefines(testBuild),
+  conditions:['workerd'],external:['*.wasm'],plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',define:buildDefines(testBuild),
 });
 const outbox=[];
 const confirmationAttempts=[];
@@ -75,8 +80,10 @@ const providerStarted=Promise.withResolvers();
 const finishFirstReview=Promise.withResolvers();
 const reviewFixture={health:'Two open issues need triage.',progress:'Testing is underway.',recommendations:'=Review urgent issues first'};
 const runtime = new Miniflare(convertV4MiniflareOptions({
-  modules: true,
-  script: bundle.outputFiles[0].text,
+  modules: [
+    {type:'ESModule',path:'index.js',contents:bundle.outputFiles[0].text},
+    {type:'CompiledWasm',path:'lib/photon_rs_bg.wasm',contents:await readFile(new URL(import.meta.resolve('@cf-wasm/photon/photon.wasm')))},
+  ],
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   outboundService: async request=>{
@@ -484,7 +491,7 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -698,7 +705,7 @@ try {
   const form=new FormData();
   form.set('title','Verify evidence and status history');form.set('description','Test ticket.');form.set('priority','High');
   form.set('assignee_id',String(reporter.id));form.set('due_date','2028-02-29');form.set('due_time','00:00');
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2n8AAAAASUVORK5CYII=','base64');
+  const png=await readFile('public/apple-touch-icon.png');
   for(const name of ['before.png','after.png']) form.append('files',new Blob([png],{type:'image/png'}),name);
   const video = Buffer.from('000000186674797069736f6d00000200', 'hex');
   form.append('files', new Blob([video], {type:'video/mp4'}), 'clip.mp4');
@@ -891,6 +898,64 @@ try {
   assert.equal(file.headers.get('Accept-Ranges'),'bytes');
   // Safari plays video only through byte ranges, so a range must return exactly those bytes.
   const pngId=latest.files.find(f=>f.type==='image/png').id;
+  const previewPath='files/'+pngId+'/thumbnail';
+  assert.equal((await call(previewPath)).status,401);
+  const preview=await call(previewPath,{headers:{Authorization:'Bearer '+token}});
+  assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
+  const bytes=Buffer.from(await preview.arrayBuffer());
+  assert.equal(bytes.readUInt16BE(0),0xffd8);
+  assert.deepEqual(await db.prepare('SELECT size_bytes,preview FROM file_thumbnails WHERE file_id=?').bind(pngId).first(),{size_bytes:bytes.length,preview:null});
+  const thumbnailBucket=await runtime.getR2Bucket('BUCKET');
+  const key='thumbnails/'+pngId+'.jpg';
+  assert.deepEqual(Buffer.from(await (await thumbnailBucket.get(key)).arrayBuffer()),bytes);
+  await thumbnailBucket.delete(key);
+  assert.deepEqual(Buffer.from(await (await call(previewPath,{headers:{Authorization:'Bearer '+token}})).arrayBuffer()),bytes);
+  assert.ok(await thumbnailBucket.head(key));
+  const secondImage=latest.files.filter(f=>f.type==='image/png')[1];
+  // Seed a legacy preview distinguishable from the encoder output.
+  const legacyBytes=Buffer.concat([bytes,Buffer.from('legacy')]);
+  await db.prepare('UPDATE file_thumbnails SET preview=? WHERE file_id=?').bind(legacyBytes,secondImage.id).run();
+  await assert.rejects(thumbnail({DB:db,BUCKET:{put:async()=>{throw Error('R2 unavailable');}}},secondImage.id),/R2 unavailable/);
+  assert.equal(await db.prepare('SELECT length(preview) AS size FROM file_thumbnails WHERE file_id=?')
+    .bind(secondImage.id).first('size'),legacyBytes.length);
+  await call('test-maintenance',{headers:{'x-test-job':'thumbnails'}});
+  const cached=await db.prepare('SELECT size_bytes,preview FROM file_thumbnails WHERE file_id=?').bind(secondImage.id).first();
+  assert.deepEqual(cached,{size_bytes:legacyBytes.length,preview:null});
+  const savedPreview=await call('files/'+secondImage.id+'/thumbnail',{headers:{Authorization:'Bearer '+token}});
+  assert.deepEqual(Buffer.from(await savedPreview.arrayBuffer()),legacyBytes);
+  // A codec fault may be memory pressure, so it is retried before the preview is given up.
+  const thumbnailState=()=>db.prepare('SELECT size_bytes,failures,retry_at>0 AS waiting FROM file_thumbnails WHERE file_id=?').bind(pngId).first();
+  const requeue=()=>db.prepare('UPDATE file_thumbnails SET size_bytes=NULL,preview=NULL,retry_at=0 WHERE file_id=?').bind(pngId).run();
+  const thumbnailEnv={DB:db,BUCKET:thumbnailBucket};
+  await requeue();
+  await assert.rejects(thumbnail(thumbnailEnv,pngId),/renderer unavailable/);
+  assert.deepEqual(await thumbnailState(),{size_bytes:null,failures:0,waiting:0});
+  const trap=()=>{throw new WebAssembly.RuntimeError('unreachable');};
+  for(let attempt=1;attempt<thumbnailAttempts;attempt++){
+    assert.equal(await thumbnail(thumbnailEnv,pngId,trap),null);
+    assert.deepEqual(await thumbnailState(),{size_bytes:null,failures:attempt,waiting:1});
+    assert.equal(await thumbnail(thumbnailEnv,pngId,()=>assert.fail('rendered before the retry time')),null);
+    await db.prepare('UPDATE file_thumbnails SET retry_at=0 WHERE file_id=?').bind(pngId).run();
+  }
+  assert.equal(await thumbnail(thumbnailEnv,pngId,trap),null);
+  assert.deepEqual(await thumbnailState(),{size_bytes:0,failures:0,waiting:0});
+  // A successful render clears earlier faults.
+  await requeue();
+  assert.equal(await thumbnail(thumbnailEnv,pngId,trap),null);
+  await requeue();
+  assert.equal((await thumbnailState()).failures,1);
+  assert.deepEqual(Buffer.from(await (await call(previewPath,{headers:{Authorization:'Bearer '+token}})).arrayBuffer()),bytes);
+  assert.deepEqual(await thumbnailState(),{size_bytes:bytes.length,failures:0,waiting:0});
+  // An image the renderer rejects by its header is recorded at once, without retries.
+  const oversized=crypto.randomUUID(), header=Buffer.alloc(33);
+  Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(header);
+  header.writeUInt32BE(4032,16);header.writeUInt32BE(3024,20);header.writeUInt8(8,24);header.writeUInt8(6,25);
+  await thumbnailBucket.put(oversized,header);
+  await db.prepare("INSERT INTO files(id,issue_id,name,type,size,event_version) SELECT ?,issue_id,'photo.png','image/png',?,event_version FROM files WHERE id=?")
+    .bind(oversized,header.length,pngId).run();
+  assert.equal((await call('files/'+oversized+'/thumbnail',{headers:{Authorization:'Bearer '+token}})).status,404);
+  assert.deepEqual(await db.prepare('SELECT size_bytes,failures FROM file_thumbnails WHERE file_id=?').bind(oversized).first(),{size_bytes:0,failures:0});
+  await db.prepare('DELETE FROM files WHERE id=?').bind(oversized).run();
   const ranged=range=>call('files/'+pngId,{headers:{Authorization:'Bearer '+token,Range:range}});
   for(const [range,start,end] of [['bytes=0-7',0,7],['bytes=8-',8,png.length-1],['bytes=-4',png.length-4,png.length-1],['bytes=2-9999',2,png.length-1]]){
     const part=await ranged(range);
@@ -1993,6 +2058,7 @@ try {
   console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
+  await verifyBmpAttachments({db,bucket,call,token:ownerAgain.access_token});
   await verifyFreeWorkspaceSignup(db,owner.email);
   await verifyWorkspaceRenames(db,project,mobileAdmin,ownerAgain.access_token,otherOwner);
   console.log('Passed: workspace renames, legacy links, scoped admin access and concurrent code claims with three available suggestions.');

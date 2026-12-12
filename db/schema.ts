@@ -1,4 +1,4 @@
-import { integer, text, sqliteTable, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, integer, text, sqliteTable, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 const id = () => integer('id').primaryKey({autoIncrement:true});
 const workspace = () => text('workspace').notNull().default('uat');
@@ -47,7 +47,18 @@ export const issues=sqliteTable('issues',{id:id(),workspace:workspace(),number:i
   index('workspace_issue_due').on(t.workspace,t.due_date),index('workspace_issue_status').on(t.workspace,t.status),
   index('workspace_issue_area').on(t.workspace,t.area)]);
 export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[index('events_issue').on(t.issue_id,t.version)]);
-export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull()},t=>[index('files_issue').on(t.issue_id)]);
+export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull(),bmp_scan_at:integer('bmp_scan_at').default(0),bmp_source_id:text('bmp_source_id')},t=>[index('files_issue').on(t.issue_id),
+  index('files_bmp_scan').on(t.bmp_scan_at).where(sql`bmp_scan_at IS NOT NULL AND type NOT IN ('image/jpeg','image/png','image/webp','video/mp4','video/webm')`),
+  uniqueIndex('files_bmp_source').on(t.bmp_source_id).where(sql`bmp_source_id IS NOT NULL`)]);
+export const fileThumbnails=sqliteTable('file_thumbnails',{
+  file_id:text('file_id').primaryKey().references(()=>files.id,{onDelete:'cascade'}),
+  // Legacy previews are cleared after the R2 write succeeds.
+  preview:blob('preview',{mode:'buffer'}),
+  size_bytes:integer('size_bytes'),
+  retry_at:integer('retry_at').notNull().default(0),
+  // Render faults that may be transient, such as running out of memory, are retried a few times.
+  failures:integer('failures').notNull().default(0),
+},t=>[index('pending_thumbnails').on(t.retry_at).where(sql`size_bytes IS NULL OR preview IS NOT NULL`)]);
 
 export const pendingUploads = sqliteTable('pending_uploads', {
   id:text('id').primaryKey(), workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'restrict'}),

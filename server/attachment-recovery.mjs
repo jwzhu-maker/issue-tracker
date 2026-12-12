@@ -1,3 +1,4 @@
+import {thumbnailKey} from './attachment-thumbnails.mjs';
 const day = 86400000;
 export const uploadLeaseMs = 3600000;
 export const uploadMetadata = {trackerUpload:'v1'};
@@ -39,7 +40,7 @@ export async function reclaimPendingUploads(env, now, ids) {
   ) RETURNING id`).bind(...args).all();
   if (!results.length) return;
   const keys = results.map(row=>row.id);
-  await env.BUCKET.delete(keys);
+  await env.BUCKET.delete(keys.flatMap(id=>[id,thumbnailKey(id)]));
   await env.DB.prepare('DELETE FROM pending_uploads WHERE expires=0 AND id IN ('+scopedIds+')')
     .bind(JSON.stringify(keys)).run();
 }
@@ -61,6 +62,12 @@ export async function reconcileLateUploads(env, now) {
   const candidates = page.objects.filter(object=>object.customMetadata?.trackerUpload===uploadMetadata.trackerUpload
     && object.uploaded.getTime()<=now-day).map(object=>object.key);
   const keys=await unmatchedKeys(env.DB,candidates);
+  // A thumbnail PUT may finish after deletion, and its Worker may stop before
+  // clearing the orphan. Only sweep tagged objects in our thumbnail namespace.
+  const previews=page.objects.filter(object=>object.customMetadata?.trackerThumbnailOf &&
+    object.key===thumbnailKey(object.customMetadata.trackerThumbnailOf) && object.uploaded.getTime()<=now-day);
+  const orphanIds=await unmatchedKeys(env.DB,previews.map(object=>object.customMetadata.trackerThumbnailOf));
+  keys.push(...orphanIds.map(thumbnailKey));
   if (keys.length) await env.BUCKET.delete(keys);
   await env.DB.prepare('UPDATE attachment_scan SET cursor=?,next_at=? WHERE id=1 AND cursor=? AND next_at<=?')
     .bind(page.truncated?page.cursor:'',page.truncated?now:now+day,scan.cursor,now).run();
