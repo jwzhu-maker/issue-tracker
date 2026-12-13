@@ -516,6 +516,46 @@ test('a delayed older issue page cannot replace a newer saved version',async t=>
   assert.equal(find('.fix-note').textContent,'Priority: High → Low');
 });
 
+test('a concurrent attachment appears with its history count without replacing the status draft',async t=>{
+  const refresh=deferred();
+  let reads=0;
+  const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1'&&method==='GET')return ++reads===1?{...ticket,files:[],history:[]}:refresh.promise;
+    if(route==='issues/1/comments'&&reads===2)return {...ticket,version:4,historyEntry:{
+      kind:'comment',actor:'Dev',version:4,created:4,status:'Open',comment:'Done',
+    }};
+    if(route==='issues/1/comments')return {...ticket,version:3,historyEntry:{
+      kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'Checking',
+    }};
+  });
+  await action('comment');find('[name=comment]').value='Checking';await submit();
+  const draft=find('form[data-form="update"] textarea');
+  draft.value='Unsent explanation';
+  refresh.resolve({...ticket,version:3,files:[{id:'abc',name:'trace.log',type:'text/plain',event_version:3}],
+    history:[{kind:'triage',actor:'Dev',version:3,created:3,status:'Open'}]});
+  await settle();
+  assert.equal(find('.media a[download]').textContent,'trace.log');
+  assert.equal(find('.history-attachments').textContent,'1 attachment');
+  assert.equal(find('form[data-form="update"] textarea'),draft);
+  assert.equal(draft.value,'Unsent explanation');
+  await action('comment');find('[name=comment]').value='Done';await submit();
+  assert.equal(reads,2);
+  assert.equal(find('.media a[download]').textContent,'trace.log');
+});
+
+test('comments, evidence and triage preserve deletion until a later status change',async t=>{
+  const history=['comment','evidence','triage','deletion','status'].map((kind,index)=>({
+    kind,version:5-index,actor:'Dev',created:5-index,status:index===4?'Open':'Closed',
+  }));
+  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>
+    route==='issues/1'?{...ticket,status:'Closed',version:history.length,files:[],history:[...history]}:undefined);
+  assert.equal(find('[data-action="delete-issue"]'),null);
+  history.unshift({kind:'status',version:7,actor:'Dev',created:7,status:'Closed'},
+    {kind:'status',version:6,actor:'Dev',created:6,status:'Open'});
+  await action('issue-1');
+  assert.ok(find('[data-action="delete-issue"]'));
+});
+
 test('an older Worker history refresh does not clear a new draft or turn a saved comment into a failure',async t=>{
   const detailRead=deferred();
   let reads=0;
