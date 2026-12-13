@@ -4177,7 +4177,7 @@ test('issue dialog follows the displayed list and respects its ends and form con
     await settle();
   };
   for(const [action,label,shortcut,aria] of [
-    ['previous-issue','< Previous','←','ArrowLeft'],['next-issue','Next >','→','ArrowRight'],
+    ['previous-issue','< Previous','H / ←','h ArrowLeft'],['next-issue','Next >','L / →','l ArrowRight'],
   ]){
     const button=find(`[data-action="${action}"]`);
     assert.equal(button.textContent,label);
@@ -4189,9 +4189,17 @@ test('issue dialog follows the displayed list and respects its ends and form con
   assert.equal(position(),'2 / 3');
   const dialog=find('dialog');
   await key('j');
+  assert.ok(dialog.scrollTop>0);
   assert.equal(position(),'2 / 3');
   await key('k');
+  assert.equal(dialog.scrollTop,0);
   assert.equal(position(),'2 / 3');
+  await key('h');
+  assert.equal(position(),'1 / 3');
+  await key('l');
+  assert.equal(position(),'2 / 3');
+  await key('j',find('dialog textarea'));
+  await key('h',find('dialog select'));
   await key('ArrowDown',find('dialog select'));
   await key('ArrowRight',find('dialog textarea'));
   assert.equal(dialog.scrollTop,0);
@@ -4454,7 +4462,7 @@ for(const [scenario,draft] of [
     assert.ok(!calls.some(call=>call.route==='issues/3'));
     await keyboard(ui)('ArrowDown',{},find('#modal'));
     assert.equal(prompts.length,1);
-    await keyboard(ui)('ArrowRight',{},find('#modal'));
+    await keyboard(ui)('l',{},find('#modal'));
     assert.equal(prompts.length,2);
     assert.equal(find('form[data-form=update]'),form);
     discard=true;
