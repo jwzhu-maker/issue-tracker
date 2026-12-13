@@ -117,6 +117,8 @@ let pendingFixSummary=[], dueAlertPending=false, healthReminder=null, sessionExp
 const frontendBuild=pageBuild();
 let backendBuild=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, modalRevision=0;
+const openIssueKeys='title="I / Ctrl+I" aria-keyshortcuts="i Control+i"';
+const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new" title="R / N / Ctrl+R / Ctrl+N" aria-keyshortcuts="r n Control+r Control+n">${ic('plus',mobile?15:18)}Report issue</button>`;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
@@ -357,7 +359,7 @@ function dueIssues(today=localDateValue(Date.now())) {
 }
 function dueSummary(issue,today,onHome) {
   const title=`<small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b>`;
-  return `${onHome?`<button type="button" class="issue-link" data-action="issue-${issue.id}">${title}</button>`:`<div class="due-title">${title}</div>`}
+  return `${onHome?`<button type="button" class="issue-link" ${openIssueKeys} data-action="issue-${issue.id}">${title}</button>`:`<div class="due-title">${title}</div>`}
     <div class="due-meta"><span>${issue.due_date===today?'Due today':'Overdue'}</span>
     <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>`;
 }
@@ -536,7 +538,7 @@ function healthView(){
     if(issue.inactiveAssignee)warnings.push(t('The assignee cannot sign in to work on this issue.'));
     if(issue.inactiveReporter)warnings.push(t('The reporter cannot sign in to verify and close this issue.'));
     if(issue.unresolvedAgeDays!==null)warnings.push(tf('Unresolved for {days} days',{days:issue.unresolvedAgeDays}));
-    return `<li class="due-row"><div><button type="button" class="issue-link" data-action="issue-${issue.id}">
+    return `<li class="due-row"><div><button type="button" class="issue-link" ${openIssueKeys} data-action="issue-${issue.id}">
       <small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b></button>
       <div class="due-meta">${status(issue.status)}</div><ul>${warnings.map(w=>'<li>'+esc(w)+'</li>').join('')}</ul></div></li>`;
   });
@@ -627,7 +629,7 @@ function render(){
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
 root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
-${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright"><button class="primary mobile-report" data-action="new">${ic("plus",15)}Report issue</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
+${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${reportButton(true)}<span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');watchMoreIssues();}
 function buildFooter(){
   const label=buildLabel(frontendBuild,backendBuild);
@@ -680,7 +682,7 @@ function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
   return '<div class="panel-head"><div class="title-row"><h2>Recent issues</h2>'+
     (loading?'':'<span class="count">'+issueCount()+'</span>')+'</div><div class="actions">'+
-    action('nav-issues','View all','text-btn')+action('new','Report issue','primary','plus')+
+    action('nav-issues','View all','text-btn')+reportButton()+
     '</div></div>'+(workspaceLoad?.paged&&loading?loadNotice('issues'):table(workspaceLoad?.overview?.recent??issues.slice(0,5)));
 }
 function dashboard(){const title=isDefaultProject(workspaceCode)&&workspaceName==='UAT workspace'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><h1>${esc(title)}</h1><p>See what’s open, what’s been resolved, and which issues are due.</p>${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${me?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
@@ -702,7 +704,7 @@ return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewB
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
-const issueRow=i=>`<tr><td><button class="issue-link" data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
+const issueRow=i=>`<tr><td><button class="issue-link" ${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
 function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||filter||priority||workAreaFilter||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
@@ -717,7 +719,7 @@ function workAreaFilterOptions(){
   const more=workspaceLoad?.areas?.[page]?.next?'<option value="" data-more-areas>'+esc(t('Show more work areas'))+'</option>':'';
   return `<option value="">${esc(t('All work areas'))}</option>`+options.join('')+more;
 }
-function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${action('new','Report issue','primary','plus')}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}<option value="Resolved" ${filter==='Resolved'?'selected':''}>Resolved (Fixed and Closed)</option></select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="work-area-filter" aria-label="Filter by work area">${workAreaFilterOptions()}</select><select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
+function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}<option value="Resolved" ${filter==='Resolved'?'selected':''}>Resolved (Fixed and Closed)</option></select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="work-area-filter" aria-label="Filter by work area">${workAreaFilterOptions()}</select><select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
 async function moreIssueAreas(select){
   const load=workspaceLoad, view=page, areas=load?.areas?.[view];
   select.value=workAreaFilter;
@@ -2676,6 +2678,23 @@ root.addEventListener('focusout',event=>{
   const wrap=event.target.closest('.chart-wrap,.donut-wrap');
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
+// Listen on the document so shortcuts also work before anything has focus.
+document.addEventListener('keydown',event=>{
+  if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.metaKey||event.shiftKey)return;
+  const key=event.key?.toLowerCase();
+  if(!['r','n','i'].includes(key)||busy||root.querySelector('dialog[open],#workspace-navigation.shown')||
+    event.target.closest?.('input,textarea,select,[contenteditable],audio,video'))return;
+
+  const button=key==='i'
+    ? root.querySelector('main .issue-link:focus')||
+      root.querySelector('main .issue-table tr:hover .issue-link,main .due-row:hover .issue-link')||
+      root.querySelector('main .issue-table .issue-link,main .due-row:not([hidden]) .issue-link')
+    : root.querySelector('[data-action="new"]');
+  if(!button||button.disabled)return;
+  event.preventDefault();
+  if(!event.repeat)button.click();
+});
+
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
   if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing){
