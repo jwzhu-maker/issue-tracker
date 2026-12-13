@@ -1,4 +1,3 @@
-import {readReviews} from './project-reviews.mjs';
 import {issueStatus, publicNumber} from './issue-reads.mjs';
 import writeExcelFile from 'write-excel-file/universal';
 import {Zip,ZipDeflate} from 'fflate';
@@ -103,27 +102,43 @@ function csvCell(value) {
 const issueHeaders = ['Issue number','Title','Status','Priority','Module','Description'];
 const reviewHeaders = ['Reviewed (UTC)','Requested by','Project context','Issues at review','Project health','Progress','Recommended actions'];
 
-export function statisticsRecords(sql, workspace, lastIssue, lastReview) {
-  async function* issues() {
+// Capture detail rows in the same D1 batch as the summary. A private run key
+// keeps these short-lived snapshots independent of the project's TAR lease.
+export function statisticsRecords(sql,workspace,now) {
+  const id=crypto.randomUUID(), lease=15*60_000;
+  const statements=[
+    sql('INSERT INTO project_export_runs(id,workspace,expires) VALUES(?,?,?)',id,':statistics:'+id,now+lease),
+    sql(`INSERT INTO project_export_rows(run_id,section,sequence,payload)
+      SELECT ?,'issues',row_number() OVER (ORDER BY i.id),json_object(
+        'number',${publicNumber},'title',i.title,'status',${issueStatus},'priority',i.priority,'area',i.area,'description',i.description)
+      FROM issues i WHERE i.workspace=?`,id,workspace),
+    sql(`INSERT INTO project_export_rows(run_id,section,sequence,payload)
+      SELECT ?,'reviews',row_number() OVER (ORDER BY id DESC),json_object(
+        'created',created,'author',author,'context',context,'snapshot',json(snapshot),'report',json(report))
+      FROM project_reviews WHERE workspace=? AND report IS NOT NULL`,id,workspace),
+  ];
+  let renewed=now;
+  async function* rows(section,limit){
     let after=0;
-    while(after<lastIssue){
-      const {results}=await sql(`SELECT i.id AS cursor,${publicNumber} AS number,i.title,${issueStatus} AS status,i.priority,i.area,i.description
-        FROM issues i WHERE i.workspace=? AND i.id>? AND i.id<=? ORDER BY i.id LIMIT 100`,workspace,after,lastIssue).all();
-      if(!results.length)return;
-      yield* results;
-      after=results.at(-1).cursor;
+    for(;;){
+      const time=Date.now();
+      if(time-renewed>=lease/3){
+        const result=await sql('UPDATE project_export_runs SET expires=? WHERE id=? AND expires>?',time+lease,id,time).run();
+        if(!result.meta.changes)throw Error('Statistics export expired during download');
+        renewed=time;
+      }
+      const {results}=await sql(`SELECT sequence,payload FROM project_export_rows
+        WHERE run_id=? AND section=? AND sequence>? ORDER BY sequence LIMIT ?`,id,section,after,limit).all();
+      for(const row of results)yield JSON.parse(row.payload);
+      if(results.length<limit)return;
+      after=results.at(-1).sequence;
     }
   }
-  async function* reviews() {
-    let before=lastReview+1;
-    while(before>1){
-      const page=await readReviews(sql,workspace,before,25);
-      yield* page;
-      if(page.length<25)return;
-      before=page.at(-1).id;
-    }
+  async function release(){
+    try{await sql('DELETE FROM project_export_runs WHERE id=?',id).run();}
+    catch{console.error('Statistics export snapshot will expire');}
   }
-  return {issues:issues(),reviews:reviews()};
+  return {statements,issues:rows('issues',100),reviews:rows('reviews',25),release};
 }
 
 const issueRow=i=>[i.number,i.title,i.status,i.priority,i.area,i.description??''];
@@ -155,7 +170,7 @@ function csvFiles(project,snapshot,counts,priorities,metrics,records){
   return files;
 }
 
-function zipStream(files,time){
+function zipStream(files,time,release){
   const encoder=new TextEncoder();
   let controller, emitted=false, closed=false, failure=null, index=-1, entry=null;
   const zip=new Zip((error,chunk,final)=>{
@@ -184,13 +199,17 @@ function zipStream(files,time){
     async pull(){
       // Deflate buffers small inputs. Keep feeding until output appears, so a read never waits on an idle pull.
       emitted=false;
-      while(!emitted && !closed && !failure)await step();
-      if(failure)controller.error(failure);
-      else if(closed)controller.close();
+      try{
+        while(!emitted && !closed && !failure)await step();
+        if(failure)throw failure;
+        if(closed){await release?.();controller.close();}
+      }catch(error){await release?.();controller.error(error);}
     },
     async cancel(){
-      zip.terminate();
-      await Promise.all(files.slice(Math.max(index,0)).map(([,rows])=>rows.return?.()));
+      try{
+        zip.terminate();
+        await Promise.all(files.slice(Math.max(index,0)).map(([,rows])=>rows.return?.()));
+      }finally{await release?.();}
     },
   });
 }
@@ -199,7 +218,7 @@ export async function statisticsDownload(format, project, snapshot, counts, prio
   let body, type;
   if(format==='csv'){
     type='application/zip';
-    body=zipStream(csvFiles(project,snapshot,counts,priorities,metrics,records),snapshot);
+    body=zipStream(csvFiles(project,snapshot,counts,priorities,metrics,records),snapshot,records?.release);
   }else{
     // The workbook library materializes XML and a ZIP. Bound both the number of cells
     // and their text before calling it. CSV uses the same source without these limits.

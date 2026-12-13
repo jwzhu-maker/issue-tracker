@@ -188,6 +188,14 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal(await row(),null);
   await createAgain();
   await erase(stale,owner,409);
-  assert.notEqual((await row()).id,newId);
+  const replacement=(await row()).id;
+  assert.notEqual(replacement,newId);
+  const archiveSelection=lifecycleId=>json('PATCH',path+'/lifecycle',{status:'Archive',lifecycleId},owner,409);
+  await archiveSelection(newId);
+  assert.equal((await row()).delete_at,null);
+  // An earlier code can still resolve to the same project after a rename.
+  await db.prepare("UPDATE workspaces SET current_code='archive-renamed' WHERE code=?").bind(project).run();
+  await archiveSelection(replacement);
+  assert.equal((await row()).delete_at,null);
   assert.equal(new Date(threeMonthsAfter(Date.UTC(2023,10,30))).toISOString(),'2024-02-29T00:00:00.000Z');
 }

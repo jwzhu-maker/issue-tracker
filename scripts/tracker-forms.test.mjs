@@ -538,6 +538,7 @@ test('a concurrent attachment appears with its history count without replacing t
   assert.equal(find('.history-attachments').textContent,'1 attachment');
   assert.equal(find('form[data-form="update"] textarea'),draft);
   assert.equal(draft.value,'Unsent explanation');
+  draft.value='';
   await action('comment');find('[name=comment]').value='Done';await submit();
   assert.equal(reads,2);
   assert.equal(find('.media a[download]').textContent,'trace.log');
@@ -2911,7 +2912,7 @@ test('workspace deletion needs three confirmations and a completed local archive
   const deleted=[];
   const {window,find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'Site owner'},{code:'mobile',name:'Mobile QA',lifecycleId:7}];
-    if(route==='workspaces/mobile/lifecycle'){assert.equal(method,'PATCH');assert.deepEqual(JSON.parse(body),{status:'Archive'});return {status:'Archive'};}
+    if(route==='workspaces/mobile/lifecycle'){assert.equal(method,'PATCH');assert.deepEqual(JSON.parse(body),{status:'Archive',lifecycleId:7});return {status:'Archive'};}
     if(route==='workspaces/mobile/export')return new Response(archive,{headers:{'Content-Type':'application/x-tar'}});
     if(route==='workspaces/mobile/housekeeping'){deleted.push(JSON.parse(body));return {ok:true};}
   });
@@ -2950,6 +2951,23 @@ test('workspace deletion needs three confirmations and a completed local archive
   assert.deepEqual(deleted,[{receipt}]);
   // A second attempt does not archive again.
   assert.equal(calls.filter(c=>c.route==='workspaces/mobile/lifecycle').length,1);
+});
+
+test('a stale deletion confirmation stops before export and never assumes the replacement was archived',async t=>{
+  const {find,action,submit,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile QA',lifecycleId:7}];
+    if(route==='workspaces/mobile/lifecycle')return {error:'The workspace changed. Reload Site management.',httpStatus:409};
+  });
+  await action('nav-workspaces');
+  await action('housekeep:mobile');
+  await submit();
+  await submit();
+  find('dialog [name=code]').value='mobile';
+  await submit();
+  assert.match(find('.form-error').textContent,/workspace changed/);
+  await submit();
+  assert.equal(calls.filter(c=>c.route.endsWith('/lifecycle')).length,2);
+  assert.equal(calls.some(c=>c.route.endsWith('/export')||c.route.endsWith('/housekeeping')),false);
 });
 
 test('deleting an archived workspace exports it without archiving it again',async t=>{
@@ -3519,7 +3537,7 @@ test('a project administrator can export, confirm archiving and explicitly react
     if(route==='session')return {user:admin,workspace:{code:'mobile',name:'Mobile QA',deleteAt}};
     if(route==='tokens')return tokens;
     if(route==='tokens/3' && method==='DELETE'){tokens=[];return {ok:true};}
-    if(route==='workspaces/mobile/settings')return {name:'Mobile QA',lifecycle:{status:'Active',protected:false}};
+    if(route==='workspaces/mobile/settings')return {name:'Mobile QA',lifecycle:{id:82,status:'Active',protected:false}};
     if(route==='workspaces/mobile/lifecycle' && method==='PATCH'){
       deleteAt=JSON.parse(body).status==='Archive'?Date.now()+86400000:null;
       return {ok:true};
@@ -3547,7 +3565,7 @@ test('a project administrator can export, confirm archiving and explicitly react
   // sign-in reminders start again.
   const reactivated=calls.findIndex(c=>c.method==='PATCH' && JSON.parse(c.body).status==='Active');
   assert.ok(calls.slice(reactivated).some(c=>c.route==='session' && c.search.includes('includeFixSummary=1')));
-  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body).status),['Archive','Active']);
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{status:'Archive',lifecycleId:82},{status:'Active'}]);
 });
 
 const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
@@ -4261,4 +4279,162 @@ test('a slow automatic refresh cannot replace a newer All issues search',async t
   change(find('#priority-filter'),'Low');await settle();
   pending.resolve({items:[ticket],next:null,latestNumber:2});await settle();
   assert.match(find('#results').textContent,/No issues found/);
+});
+
+for(const actionName of ['share-issue','comment','triage','delete-issue','reload-after-409']){
+  test('leaving a status draft requires confirmation for '+actionName,async t=>{
+    const {find,window,change,action,drag,submit}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method)=>{
+      if(route==='issues/1')return method==='PATCH'?{error:'Changed',httpStatus:409}:{...ticket,history:[],files:[]};
+    });
+    const prompts=[];
+    window.confirm=msg=>{prompts.push(msg);return false;};
+    const form=find('dialog form');
+    change(form.elements.status,'Fixed');
+    form.elements.comment.value='Keep this fix explanation';
+    drag(form.querySelector('.attachment-drop'),'drop',[new window.File(['result'],'report.txt',{type:'text/plain'})]);
+    const leave=async()=>{
+      if(actionName==='reload-after-409'){
+        find('.form-error [data-action="issue-1"]').click();
+        await settle();
+      }else await action(actionName);
+    };
+    if(actionName==='reload-after-409')await submit();
+    await leave();
+    assert.deepEqual(prompts,['Discard unsaved changes and close this issue?']);
+    assert.equal(find('dialog form'),form);
+    assert.equal(form.elements.comment.value,'Keep this fix explanation');
+    assert.equal(form.dataset.attachmentCount,'1');
+    window.confirm=()=>true;
+    await leave();
+    assert.equal(form.isConnected,false);
+  });
+}
+
+test('a normal closure after reopening a deleted issue restores the delete action during reconciliation',async t=>{
+  const prior={...ticket,status:'Closed',version:2,files:[],history:[{kind:'deletion',version:2,created:2,actor:'Dev',status:'Closed'}]};
+  const fresh={...prior,version:5,history:[
+    {kind:'status',status:'Closed',version:5,actor:'Other',created:5},
+    {kind:'status',status:'Open',version:4,actor:'Other',created:4},
+    {kind:'comment',version:3,status:'Closed',actor:'Dev',created:3,comment:'ok'},...prior.history]};
+  let reads=0;
+  const {find,action,submit,document}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return ++reads===1?prior:fresh;
+    if(route==='issues/1/comments')return {...ticket,version:5,status:'Closed',historyEntry:fresh.history[2]};
+  });
+  assert.equal(find('[data-action="delete-issue"]'),null);
+  await action('comment');
+  find('dialog textarea').value='ok';
+  await submit();
+  assert.equal(document.querySelectorAll('[data-action="delete-issue"]').length,1);
+  await action('delete-issue');
+  assert.ok(find('[data-form="delete-issue"]'));
+});
+
+test('an open preview follows refreshed attachments and restores focus to the replacement thumbnail',async t=>{
+  const prior={...ticket,files:[{name:'1.png',id:'img',type:'image/png',event_version:1}],history:[]};
+  const fresh={...prior,version:3,files:[...prior.files,{name:'2.png',id:'img2',type:'image/png',event_version:3}]};
+  let reads=0;
+  const refresh=deferred();
+  const {find,action,document,submit}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return ++reads===1?prior:refresh.promise;
+    if(route==='issues/1/comments')return {...ticket,version:3,historyEntry:{version:2,kind:'comment'}};
+  });
+  await action('comment');
+  find('dialog textarea').value='ok';
+  await submit();
+  find('button.attachment-preview').focus();
+  await action('preview-attachment');
+  assert.equal(find('.attachment-navigation'),null);
+  refresh.resolve(fresh);
+  await settle();
+  assert.equal(find('.attachment-position').textContent,'1 / 2');
+  find('.attachment-navigation [aria-keyshortcuts="ArrowRight"]').click();
+  assert.equal(find('.attachment-viewer h2').textContent,'2.png');
+  find('.attachment-viewer .iconbtn').click();
+  assert.equal(document.activeElement,find('.media [data-file-id="img"]'));
+});
+
+test('posting a comment after site cleanup clears deleted links and attachment counts without a reload',async t=>{
+  let reads=0;
+  const {find,submit,action}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1'){
+      reads++;
+      return {...ticket,files:[{id:'file',name:'trace.log',type:'application/octet-stream',event_version:1}],
+        history:[{kind:'status',actor:'Dev',version:1,status:'Open',created:1}]};
+    }
+    if(route==='issues/1/comments')return {...ticket,version:2,files:[],
+      historyEntry:{kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'checked'}};
+  });
+  assert.ok(find('.media a'));
+  assert.ok(find('.history-attachments'));
+  await action('comment');
+  find('dialog textarea').value='checked';
+  await submit();
+  assert.equal(find('.media a'),null);
+  assert.equal(find('.history-attachments'),null);
+  assert.equal(reads,1);
+});
+
+const overdueTicket=id=>({...ticket,id,title:'Issue '+id,due_date:'2000-01-01'});
+test('refreshing an expanded due list follows the new cursor and replaces stale later pages',async t=>{
+  const page1=Array.from({length:50},(_,i)=>overdueTicket(i+1));
+  let changed=false;
+  const {find,action,document,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:52},recent:[],reported:[],due:{
+      items:page1.map(issue=>changed&&issue.id===1?{...issue,status:'In progress',version:2}:issue),next:changed?'fresh':'old'}};
+    if(route==='issue-due'){
+      assert.equal(url.searchParams.get('after'),changed?'fresh':'old');
+      return {items:[overdueTicket(51),overdueTicket(changed?53:52)],next:null};
+    }
+    if(route==='issues/1'&&method==='PATCH'){changed=true;return {...overdueTicket(1),status:'In progress',version:2};}
+  });
+  await action('go-to-due-issues');
+  await action('more-due-shown');
+  await action('more-due');
+  assert.ok(find('[data-due-id="52"]'));
+  await expandDueIssue(find,51);
+  const retained=find('[data-due-id="51"] form');
+  change(retained.elements.status,'Closed');
+  retained.elements.comment.value='Keep editing';
+  await expandDueIssue(find,1);
+  const first=find('[data-due-id="1"] form');
+  change(first.elements.status,'In progress');
+  first.requestSubmit();
+  await settle();
+  assert.deepEqual([...document.querySelectorAll('main [data-due-id]')].slice(-3).map(el=>el.dataset.dueId),['50','51','53']);
+  assert.equal(calls.filter(call=>call.route==='issue-due').length,2);
+  assert.equal(find('[data-action="more-due"]'),null);
+  assert.equal(find('[data-due-id="51"] form'),retained);
+  assert.equal(retained.elements.comment.value,'Keep editing');
+});
+
+test('saving one due issue keeps a displaced draft and restores its note and staged files against current data',async t=>{
+  let changed=false;
+  const {find,action,change,window,drag,FormData}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:changed?1:2},recent:[],reported:[],due:{
+      items:changed?[{...overdueTicket(1),status:'In progress',version:2}]:[overdueTicket(1),overdueTicket(2)],next:null}};
+    if(route==='issues/1'&&method==='PATCH'){changed=true;return {...overdueTicket(1),status:'In progress',version:2};}
+    if(route==='issues/2')return {...overdueTicket(2),due_date:null,version:3,files:[],history:[]};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,2);
+  const other=find('[data-due-id="2"] form');
+  change(other.elements.status,'Fixed');
+  other.elements.comment.value='Fix note to preserve';
+  drag(other.querySelector('.attachment-drop'),'drop',[new window.File(['test'],'report.txt',{type:'text/plain'})]);
+  await expandDueIssue(find,1);
+  const first=find('[data-due-id="1"] form');
+  change(first.elements.status,'In progress');
+  first.requestSubmit();
+  await settle();
+  assert.equal(find('main [data-due-id="2"]'),null);
+  assert.equal(find('[data-due-drafts] textarea[readonly]').value,'Fix note to preserve');
+  find('[data-due-drafts] button').click();
+  await settle();
+  const form=find('dialog form');
+  assert.equal(form.elements.status.value,'Fixed');
+  assert.equal(form.elements.comment.value,'Fix note to preserve');
+  assert.equal(new FormData(form).get('files').name,'report.txt');
 });
