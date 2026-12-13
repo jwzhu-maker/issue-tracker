@@ -22,6 +22,13 @@ export async function thumbnail(env,id,render) {
   if(row.preview!==null){
     // Migrate existing JPEGs without reading or decoding their originals.
     bytes=new Uint8Array(row.preview);
+    if(!bytes.length){
+      // Older decoders stored a failed render as an empty BLOB. Migrate
+      // only that marker so it stops taking up a backfill slot.
+      await db.prepare(`UPDATE file_thumbnails SET preview=NULL,size_bytes=COALESCE(size_bytes,0),retry_at=0,failures=0
+        WHERE file_id=? AND length(preview)=0`).bind(id).run();
+      return null;
+    }
   }else{
     if(row.retry_at>Date.now()) return null;
     // Treating a missing renderer as a decode failure would hide every preview for good.
