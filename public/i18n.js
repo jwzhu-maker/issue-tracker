@@ -1531,11 +1531,14 @@ for(const [code,values] of Object.entries({
   if(values.length!==uxReviewKeys.length)throw Error('Incomplete review translations for '+code);
   Object.assign(dictionaries[code],Object.fromEntries(uxReviewKeys.map((key,index)=>[key,values[index]])));
 }
-// The issue detail label for the software build (commit) a report came from.
-const buildKeys=['Build'];
+const buildKeys=['Tracker build','Build version'];
 for(const [code,values] of Object.entries({
-  'zh-CN':['构建版本'],'zh-TW':['建置版本'],de:['Build'],fr:['Build'],es:['Compilación'],ms:['Binaan'],
-  ja:['ビルド'],ko:['빌드'],pt:['Compilação'],ar:['الإصدار البرمجي'],hi:['बिल्ड'],
+  'zh-CN':['跟踪器构建版本','构建版本'],'zh-TW':['追蹤器建置版本','建置版本'],
+  de:['Tracker-Build','Build-Version'],fr:['Build du gestionnaire','Version du build'],
+  es:['Compilación del rastreador','Versión de compilación'],ms:['Binaan penjejak','Versi binaan'],
+  ja:['トラッカーのビルド','ビルドバージョン'],ko:['트래커 빌드','빌드 버전'],
+  pt:['Compilação do rastreador','Versão da compilação'],ar:['إصدار المتتبع','إصدار البناء'],
+  hi:['ट्रैकर बिल्ड','बिल्ड संस्करण'],
 })){
   if(values.length!==buildKeys.length)throw Error('Incomplete build translations for '+code);
   Object.assign(dictionaries[code],Object.fromEntries(buildKeys.map((key,index)=>[key,values[index]])));

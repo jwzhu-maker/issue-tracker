@@ -1738,6 +1738,7 @@ function newIssue(){
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
+    <label>Build version <small>Optional</small><input type="text" name="build_version" maxlength="100" placeholder="2.4.1 (123)"></label>
     <label>Assigned to <small>Optional</small><select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees):loadingOption()}</select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31"></label>
@@ -1980,7 +1981,8 @@ function issueSummary(i){
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
-      ${build?`<div><small>Build</small><span class="issue-build" data-no-i18n title="${esc(build.title)}">${esc(build.text)}</span></div>`:''}
+      ${i.build_version?`<div><small>Build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
+      ${build?`<div><small>Tracker build</small><span class="issue-build" data-no-i18n title="${esc(build.title)}">${esc(build.text)}</span></div>`:''}
     </div>`;
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list

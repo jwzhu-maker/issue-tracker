@@ -253,6 +253,13 @@
       "when": 1797040823192,
       "tag": "0035_thumbnail_render_failures",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797173581954,
+      "tag": "0036_issue_build_version",
+      "breakpoints": true
     }
   ]
 }

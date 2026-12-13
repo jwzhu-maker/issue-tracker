@@ -1694,8 +1694,8 @@ Sign in with ${reporter.email} after verification.`},
     return {dueDate,dueTime};
   }
   async function createIssue(project,reporterId,fields,files,submissionKey){
-    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null,webCommit=null}=fields;
-    // The build is recorded but left out of requestHash: a retry from a reloaded page is the same report.
+    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null,webCommit=null,buildVersion=null}=fields;
+    // The tracker build is recorded but left out of requestHash: a retry from a reloaded page is the same report.
     const apiCommit=buildInfo.commit;
     const ref=submissionKey ? await digest(JSON.stringify(['issue',project,reporterId,submissionKey])) : crypto.randomUUID();
     let requestHash=null;
@@ -1709,26 +1709,29 @@ Sign in with ${reporter.email} after verification.`},
       // A retry after later edits still receives the original creation result.
       return json({id:row.id,title,description,priority,area,status:'Open',reporter_id:reporterId,
         created:row.created,updated:row.created,version:1,reporter:row.reporter,assignee_id:assignee,
-        assignee:row.assignee,due_date:dueDate,due_time:dueTime,web_commit:row.web_commit,api_commit:row.api_commit},status);
+        assignee:row.assignee,due_date:dueDate,due_time:dueTime,build_version:buildVersion,web_commit:row.web_commit,api_commit:row.api_commit},status);
     }
     if(submissionKey){
       const attachments=[];
       for(const file of files){
         attachments.push([file.name,file.type,file.size,await attachmentDigest(file)]);
       }
-      requestHash=await digest(JSON.stringify([title,description,priority,area,assignee,dueDate,dueTime,attachments]));
+      // Preserve existing submission hashes for reports without a build version.
+      const payload=[title,description,priority,area,assignee,dueDate,dueTime,attachments];
+      if(buildVersion)payload.push(buildVersion);
+      requestHash=await digest(JSON.stringify(payload));
       const existing=await submissionResult();
       if(existing)return existing;
     }
     if(assignee!==null && !await sql(eligibleAssignee,project,assignee).first()) fail(400,'Choose an active workspace member.');
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
-    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time,web_commit,api_commit)
+    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time,web_commit,api_commit,build_version)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
-        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?
+        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?,?
       WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
-      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee,dueDate,dueTime,webCommit,apiCommit,
+      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,
       key,user.id,assignee,project,assignee,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,'Open',?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
     try { await commitIssueChange(commands,files,ref,1); }
@@ -1778,10 +1781,12 @@ Sign in with ${reporter.email} after verification.`},
       }
       const {dueDate,dueTime}=issueDeadline(b);
       const webCommit=reportedWebCommit(b.web_commit);
+      const buildVersion=b.build_version==null || (typeof b.build_version==='string' && !b.build_version.trim())
+        ? null : field(b.build_version,'build version',100);
       const submissionKey=req.headers.get('Idempotency-Key')??b.idempotency_key;
       if(submissionKey!==undefined && (typeof submissionKey!=='string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(submissionKey)))
         fail(400,'Use an idempotency key of 1 to 128 letters, digits, dots, colons, underscores or hyphens.');
-      return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime,webCommit},files,submissionKey);
+      return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
     });
   }
   const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete))?$/);

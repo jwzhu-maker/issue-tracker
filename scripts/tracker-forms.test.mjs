@@ -874,18 +874,21 @@ test('reports and feedback carry the page build, and issue details show the buil
   const web='a'.repeat(40), api='b'.repeat(40);
   const reports=[], feedback=[];
   const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
-    if(route==='issues' && method==='POST'){reports.push(body.get('web_commit'));return ticket;}
+    if(route==='issues' && method==='POST'){reports.push([body.get('web_commit'),body.get('build_version')]);return ticket;}
     if(route==='issues')return [ticket,{...ticket,id:2},{...ticket,id:3}];
     if(route==='feedback'){feedback.push(JSON.parse(body));return {ok:true};}
-    if(route==='issues/1')return {...ticket,web_commit:web,api_commit:api,history:[],files:[]};
+    if(route==='issues/1')return {...ticket,build_version:"2.0 <beta>",web_commit:web,api_commit:api,history:[],files:[]};
     if(route==='issues/2')return {...ticket,id:2,web_commit:web,api_commit:web,history:[],files:[]};
     if(route==='issues/3')return {...ticket,id:3,history:[],files:[]};
   },{build:web});
   await action('new');
   find('dialog form').elements.title.value='Seen on this build';
   find('dialog form').elements.description.value='Details';
+  const version=find('dialog input[name=build_version]');
+  assert.equal(version.required,false);
+  version.value='2.0 <beta>';
   await submit();
-  assert.deepEqual(reports,[web]);
+  assert.deepEqual(reports,[[web,'2.0 <beta>']]);
   await action('feedback');
   find('dialog input[name=title]').value='Keyboard navigation';
   find('dialog textarea').value='Tab skips the menu.';
@@ -898,7 +901,8 @@ test('reports and feedback carry the page build, and issue details show the buil
   const build=find('.details .issue-build');
   assert.equal(build.textContent,'Web aaaaaaa · API bbbbbbb');
   assert.equal(build.title,`Web ${web}\nAPI ${api}`);
-  assert.equal(build.previousElementSibling.textContent,'Build');
+  assert.equal(build.previousElementSibling.textContent,'Tracker build');
+  assert.equal(find('.details .issue-build-version').textContent,'2.0 <beta>');
   await action('dismiss');await action('issue-2');
   assert.equal(find('.details .issue-build').textContent,'aaaaaaa');
   await action('dismiss');await action('issue-3');
