@@ -1,0 +1,1 @@
+ALTER TABLE `issues` ADD `build_version` text;

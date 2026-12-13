@@ -31,7 +31,7 @@ function legacyArchive(entries,{keepBuilds=false}={}){
       const value=JSON.parse(original);
       if(name==='project.json'){delete value.workspace;value.formatVersion=1;value.deleteAt=1;}
       if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;}
-      if(name.startsWith('issues/'))for(const row of value){delete row.request_hash;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
+      if(name.startsWith('issues/'))for(const row of value){delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
       if(name.startsWith('files/'))for(const row of value){delete row.path;delete row.bmp_source_id;}
       // The issue workflow rule was added after version 1.
       if(name.startsWith('workAreas/'))for(const row of value)delete row.handoff_rule;
@@ -51,8 +51,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   t.after(()=>rm(temp,{recursive:true,force:true}));
   const exporter=await readFile(new URL('../server/project-export.mjs',import.meta.url),'utf8');
   const webCommit='1'.repeat(40),apiCommit='2'.repeat(40);
-  const issueInsert=i=>`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,assignee_id,created,updated,version,web_commit,api_commit)
-    VALUES ('fixture',${i},'ref-${i}','Issue ${i}','Description','Low','Area','Open',1,1,1,1,1,'${webCommit}','${apiCommit}')`;
+  const issueInsert=i=>`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,assignee_id,created,updated,version,web_commit,api_commit,build_version)
+    VALUES ('fixture',${i},'ref-${i}','Issue ${i}','Description','Low','Area','Open',1,1,1,1,1,'${webCommit}','${apiCommit}','v2.1')`;
   const eventInsert=i=>`INSERT INTO events(issue_id,actor_id,status,created,version) VALUES (${i},1,'Open',1,1)`;
   const bindings={modules:true,compatibilityDate:'2026-05-15',
     d1Databases:{DB:'00000000-0000-4000-8000-000000000000'},r2Buckets:{BUCKET:'site-creator-r2'}};
@@ -102,7 +102,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,6);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,7);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
@@ -122,7 +122,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       bindings:{ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},resourcePersistencePath:join(path,'state/v3')}));
     try{
       const restoredDb=await restored.getD1Database('DB'),restoredBucket=await restored.getR2Bucket('BUCKET');
-      const copy=await restoredDb.prepare('SELECT title,description,status,assignee_id,version,web_commit,api_commit FROM issues').first();
+      const copy=await restoredDb.prepare('SELECT title,description,status,assignee_id,version,web_commit,api_commit,build_version FROM issues').first();
       assert.deepEqual(copy,{title:'Issue 1',description:'Description',status:'Open',assignee_id:1,version:1,...builds});
       assert.equal(await restoredDb.prepare('SELECT password FROM users WHERE id=1').first('password'),'!unusable');
       assert.deepEqual(new Uint8Array(await (await restoredBucket.get(key)).arrayBuffer()),bytes);
@@ -159,7 +159,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     }finally{await restored.dispose();}
   }
   assert.equal(result.sourceDigestVerified,true);
-  await verifyRecoveredApi(dest,false,{web_commit:webCommit,api_commit:apiCommit},true);
+  await verifyRecoveredApi(dest,false,{web_commit:webCommit,api_commit:apiCommit,build_version:'v2.1'},true);
   const olderArchive=join(temp,'legacy.tar'),olderDestination=join(temp,'legacy');
   await writeFile(olderArchive,legacyArchive(entries));
   const legacy=await restoreProject(olderArchive,olderDestination);
@@ -168,7 +168,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.equal(legacy.recoveryGrace.originalDeleteAt,1);
   assert.ok(legacy.recoveryGrace.deleteAt>Date.now());
   // Archives from before version 4 have no recorded builds, and from before version 5 no workflow rule.
-  await verifyRecoveredApi(olderDestination,true,{web_commit:null,api_commit:null},false);
+  await verifyRecoveredApi(olderDestination,true,{web_commit:null,api_commit:null,build_version:null},false);
   // A v1 export could lose the issue or the attachment after exporting its related rows.
   for(const [missing,expected] of [['attachments/bytes-00000000.bin',/Incomplete D1 or R2 references/],['issues/issues-1.json',/FOREIGN KEY/i]]){
     const partial=new Map(entries);
