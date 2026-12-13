@@ -32,7 +32,7 @@ function legacyArchive(entries,{keepBuilds=false}={}){
       if(name==='project.json'){delete value.workspace;value.formatVersion=1;value.deleteAt=1;}
       if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;}
       if(name.startsWith('issues/'))for(const row of value){delete row.request_hash;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
-      if(name.startsWith('files/'))for(const row of value)delete row.path;
+      if(name.startsWith('files/'))for(const row of value){delete row.path;delete row.bmp_source_id;}
       // The issue workflow rule was added after version 1.
       if(name.startsWith('workAreas/'))for(const row of value)delete row.handoff_rule;
       data=Buffer.from(JSON.stringify(value));
@@ -70,6 +70,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     const text=await readFile(join('drizzle',name),'utf8');
     await db.batch(text.split('--> statement-breakpoint').filter(s=>s.trim()).map(s=>db.prepare(s)));
   }
+  const originalBmp=crypto.randomUUID();
   const key='00000000-0000-4000-8000-000000000001';
   const bytes=Uint8Array.from([0,255,4,88,0]);
   // A second name differing only in case and a non-ASCII name exercise suffixes and PAX headers.
@@ -86,6 +87,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare(issueInsert(1)),db.prepare(eventInsert(1)),
     db.prepare("INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,'bytes.bin','application/octet-stream',?)").bind(key,bytes.length),
     ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
+    db.prepare('UPDATE files SET bmp_source_id=? WHERE id=?').bind(originalBmp,extra[1][0]),
   ]);
   const response=await source.dispatchFetch('http://local.test/');
   assert.equal(response.status,200);
@@ -100,7 +102,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,5);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,6);
+  assert.equal(records('files')[2].bmp_source_id,originalBmp);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
   await db.prepare("DELETE FROM sessions WHERE token='source-session'").run();
@@ -148,6 +151,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       const download=await call('files/'+key,'GET',undefined,headers);
       assert.equal(download.status,200);
       assert.deepEqual(new Uint8Array(await download.arrayBuffer()),bytes);
+      const oldLink=await call('files/'+originalBmp,'GET',undefined,headers);
+      assert.equal(oldLink.status,archived?404:200);
+      if(!archived)assert.deepEqual(new Uint8Array(await oldLink.arrayBuffer()),extra[1][3]);
     }finally{await restored.dispose();}
   }
   assert.equal(result.sourceDigestVerified,true);
