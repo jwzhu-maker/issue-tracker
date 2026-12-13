@@ -701,3 +701,35 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
   border-radius: 5px; background: #faf8fc; font-size: 12px; color: #574069;
 }
 @media (max-width: 480px) { .topright .shortcut-trigger { display: none; } }
+
+.status-picker { position: relative; min-width: 0; max-width: 100%; }
+#status-filter {
+  display: block; width: 100%; max-width: 25em; height: 35px; padding: 7px 8px;
+  padding-inline-end: 32px; text-align: start; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; color: #51495a; font-size: 11px; background: white;
+  border: 1px solid #ded9e3; border-radius: 6px;
+}
+#status-filter::after {
+  content: ''; position: absolute; inset-inline-end: 13px; top: 12px;
+  width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+#status-filter[aria-expanded="true"] { border-color: var(--purple); }
+#status-filter[aria-expanded="true"]::after { transform: translateY(3px) rotate(225deg); }
+#status-options {
+  position: absolute; inset-inline-start: 0; top: calc(100% + 5px); z-index: 5;
+  width: max-content; min-width: 100%; max-width: min(22rem, 80vw);
+  max-height: 45dvh; overflow: auto; padding: 5px; border-radius: 9px;
+  background: white; border: 1px solid var(--line); box-shadow: 0 8px 24px #352c4026;
+}
+#status-options label {
+  display: flex; align-items: center; gap: 9px; min-height: 34px;
+  padding: 6px 10px; font-size: 13px; cursor: pointer; border-radius: 5px;
+}
+#status-options label:hover, #status-options label:focus-within { background: #f2eafa; }
+#status-options input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--purple); }
+@media (max-width: 760px) {
+  .status-picker { flex: 1 1 calc(50% - 5px); }
+  #status-filter { max-width: none; }
+  #status-options label { min-height: 42px; }
+}

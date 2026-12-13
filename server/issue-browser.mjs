@@ -98,12 +98,20 @@ export async function searchIssuePage(db,sql,user,params,fail){
   const where=['i.workspace='+scope];
   const mine=params.get('mine')==='1';
   if(mine)where.push('i.reporter_id='+bind(user.id));
-  const status=canonicalStatus(params.get('status')), priority=params.get('priority'), area=params.get('area');
-  if(status==='Resolved')where.push("i.status IN ('Fixed','Closed')");
-  else if(status){
-    if(!statuses.includes(status))fail(400,'Unknown status.');
-    where.push(issueStatus+'='+bind(status));
+  const priority=params.get('priority'), area=params.get('area');
+  const selected=new Set();
+  for(const value of params.getAll('status')){
+    const status=canonicalStatus(value);
+    if(!status)continue;
+    if(status==='Resolved'){
+      selected.add('Fixed');
+      selected.add('Closed');
+    }else{
+      if(!statuses.includes(status))fail(400,'Unknown status.');
+      selected.add(status);
+    }
   }
+  if(selected.size)where.push(issueStatus+' IN ('+[...selected].map(bind).join(',')+')');
   if(priority){
     if(!priorities.includes(priority))fail(400,'Unknown priority.');
     where.push('i.priority='+bind(priority));
