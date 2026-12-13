@@ -75,7 +75,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       }
       return;
     }
-    if(event.target.closest?.('input,textarea,select,[contenteditable],audio,video,#status-filter[aria-expanded="true"]'))return;
+    if(event.target.closest?.('input,textarea,select,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]'))return;
     if(modified&&!['r','n','i'].includes(key))return;
     if(event.repeat&&!['j','k'].includes(key)){
       if(modified&&!dialog)event.preventDefault();

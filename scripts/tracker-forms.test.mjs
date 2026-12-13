@@ -375,9 +375,22 @@ test('issue searches page on demand and discard responses from a previous filter
   await action('more-issues');
   assert.deepEqual(requests.at(-1).getAll('status'),statuses);
   assert.equal(requests.at(-1).get('after'),'[1,7]');
-  const select=find('#work-area-filter');
-  select.selectedIndex=select.options.length-1;select.dispatchEvent(new window.Event('change',{bubbles:true}));await settle();
-  assert.deepEqual([...select.options].map(o=>o.value),['','UI','Web']);
+  find('#priority-filter').click();
+  find('#priority-options input[value="Low"]').click();
+  find('#priority-options input[value="High"]').click();
+  find('#work-area-filter').click();
+  find('#work-area-options input[value="UI"]').click();await settle();
+  const more=find('[data-more-areas]');
+  more.focus();more.click();await settle();
+  assert.deepEqual([...find('#work-area-options').querySelectorAll('input')].map(o=>o.value),['','UI','Web']);
+  assert.ok(find('#work-area-options input[value="UI"]').checked);
+  assert.equal(window.document.activeElement,find('#work-area-options input[value="Web"]'));
+  window.document.activeElement.click();await settle();
+  await action('more-issues');
+  assert.deepEqual(requests.at(-1).getAll('area'),['UI','Web']);
+  assert.deepEqual(requests.at(-1).getAll('priority'),['High','Low']);
+  assert.deepEqual(requests.at(-1).getAll('status'),statuses);
+  assert.equal(requests.at(-1).get('after'),'[1,7]');
   await action('nav-mine');
   assert.equal(requests.at(-1).get('mine'),'1');
   const query=find('#query');query.value='web';query.dispatchEvent(new window.Event('input',{bubbles:true}));
@@ -407,7 +420,7 @@ test('the workspace opens on the first issue page without waiting for older issu
   older.resolve({items:[previous],nextBefore:null});await settle();
   assert.equal(find('#query'),query);
   assert.equal(query.value,'Older');
-  assert.deepEqual([...find('#work-area-filter').options].map(o=>o.value),['','Archive & storage','UI']);
+  assert.deepEqual([...find('#work-area-options').querySelectorAll('input')].map(o=>o.value),['','Archive & storage','UI']);
   assert.match(find('#results').textContent,/Older issue/);
   assert.equal(find('[data-issue-total]').textContent,'2');
   await action('nav-overview');
@@ -588,27 +601,59 @@ test('an older Worker history refresh does not clear a new draft or turn a saved
 test('My reports combines reporter, search, priority, work area and status filters, then resets them when navigating',async t=>{
   const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2,area:'Office'},
     {...ticket,id:3,title:'Layout',area:'Billing',priority:'Low',status:'Fixed'}];
-  const {action,find,window,change}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
   await action('nav-mine');
   assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
   assert.doesNotMatch(find('#results').textContent,/Other reporter/);
-  const area=find('#work-area-filter');
-  assert.deepEqual([...area.options].map(o=>o.value),['','Billing','UI']);
-  change(area,'Billing');
+  const area=value=>find(`#work-area-options input[value="${value}"]`).click();
+  find('#work-area-filter').click();
+  assert.deepEqual([...find('#work-area-options').querySelectorAll('input')].map(o=>o.value),['','Billing','UI']);
+  area('Billing');
   assert.deepEqual([...find('#results').querySelectorAll('.issue-link b')].map(el=>el.textContent),['Layout']);
   const query=find('#query');
   query.value='BILLING';query.dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.match(find('#results').textContent,/Layout/);assert.doesNotMatch(find('#results').textContent,/Save failed/);
-  change(find('#priority-filter'),'High');assert.match(find('#results').textContent,/No issues found/);
-  change(find('#priority-filter'),'Low');
+  find('#priority-filter').click();find('#priority-options input[value="High"]').click();assert.match(find('#results').textContent,/No issues found/);
+  find('#priority-options input[value="Low"]').click();
   find('#status-filter').click();find('#status-options input[value="Fixed"]').click();
   assert.match(find('#results').textContent,/MOBILE-003/);
-  change(area,'UI');assert.match(find('#results').textContent,/Adjust the search or filters/);
-  change(area,'');assert.match(find('#results').textContent,/Layout/);
-  change(area,'Billing');
+  find('#work-area-filter').click();area('UI');area('Billing');assert.match(find('#results').textContent,/Adjust the search or filters/);
+  area('');assert.match(find('#results').textContent,/Layout/);
+  area('Billing');
   await action('nav-issues');assert.equal(find('#query').value,'');
   assert.equal(find('#work-area-filter').value,'');
   assert.equal(find('#results').querySelectorAll('tbody tr').length,3);
+});
+
+test('priority and area checkboxes match any choice within each filter and intersect across filters',async t=>{
+  const issues=[
+    {...ticket,area:'Design, docs & QA'},
+    {...ticket,id:2,priority:'Medium',area:'Resolved'},
+    {...ticket,id:3,priority:'Low',area:'Resolved'},
+    {...ticket,id:4,priority:'High',area:'Other'},
+    {...ticket,id:5,priority:'High',area:'Resolved',status:'Closed'},
+  ];
+  const ui=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
+  const {action,find,document}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  const ids=()=>[...find('#results').querySelectorAll('.issue-link')].map(link=>link.dataset.action);
+  const toggle=(key,value)=>find(`#${key}-options input[value="${value}"]`).click();
+  find('#priority-filter').click();
+  toggle('priority','High');toggle('priority','Medium');
+  assert.equal(find('#priority-filter').textContent,'High, Medium');
+  assert.equal(find('#priority-options').hidden,false);
+  find('#work-area-filter').click();
+  assert.equal(find('#priority-options').hidden,true);
+  toggle('work-area','Design, docs & QA');toggle('work-area','Resolved');
+  assert.deepEqual(ids(),['issue-5','issue-2','issue-1']);
+  await press('Escape',{},find('#work-area-options input'));
+  assert.equal(document.activeElement,find('#work-area-filter'));
+  find('#status-filter').click();toggle('status','Open');
+  assert.deepEqual(ids(),['issue-2','issue-1']);
+  find('#priority-filter').click();toggle('priority','');
+  assert.deepEqual(ids(),['issue-3','issue-2','issue-1']);
+  find('#work-area-filter').click();toggle('work-area','');
+  assert.deepEqual(ids(),['issue-4','issue-3','issue-2','issue-1']);
 });
 
 test('status checkboxes combine matches and support Resolved, All statuses and keyboard dismissal',async t=>{
@@ -4274,10 +4319,10 @@ test('Back from Add comment or Edit issue asks before discarding a draft',async 
 
 test('an empty filtered issue list offers to clear the search and filters',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id,priority:'Low'}));
-  const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>{if(route==='issues')return rows;});
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{if(route==='issues')return rows;});
   await action('nav-issues');
   assert.equal(find('[data-action="clear-filters"]'),null);
-  change(find('#priority-filter'),'High');
+  find('#priority-filter').click();find('#priority-options input[value="High"]').click();
   assert.match(find('#results').textContent,/No issues found/);
   await action('clear-filters');
   assert.equal(find('#priority-filter').value,'');assert.equal(find('#query').value,'');
@@ -4414,7 +4459,7 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   });
   Object.defineProperty(document,'hidden',{value:false,configurable:true});
   await action('nav-issues');
-  change(find('#priority-filter'),'High');
+  find('#priority-filter').click();find('#priority-options input[value="High"]').click();
   change(find('#issue-order'),'priority');
   await settle();
   const count=route=>calls.filter(c=>c.route===route).length;
@@ -4478,7 +4523,7 @@ test('a text search checks for new reports at most every 10 minutes',async t=>{
 test('a slow automatic refresh cannot replace a newer All issues search',async t=>{
   const pending=deferred();
   let checks=0, searches=0;
-  const {action,change,find,document,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
     if(route==='session')return {...pagedSession,user:tester};
     if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-latest'){checks++;return {latestNumber:2};}
@@ -4494,7 +4539,7 @@ test('a slow automatic refresh cannot replace a newer All issues search',async t
   assert.equal(checks,1);
   assert.equal(searches,2);
   assert.match(find('#results').textContent,/Save failed/);
-  change(find('#priority-filter'),'Low');await settle();
+  find('#priority-filter').click();find('#priority-options input[value="Low"]').click();await settle();
   pending.resolve({items:[ticket],next:null,latestNumber:2});await settle();
   assert.match(find('#results').textContent,/No issues found/);
 });
