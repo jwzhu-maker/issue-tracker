@@ -1742,7 +1742,7 @@ function openAttachmentPreview(trigger){
   viewer.showModal();
 }
 // Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
-const isDeleted=issue=>issue.status==='Closed' && issue.history?.[0]?.kind==='deletion';
+const isDeleted=issue=>issue.status==='Closed' && issue.history?.find(e=>e.kind==='status'||e.kind==='deletion')?.kind==='deletion';
 const canDelete=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id) && !isDeleted(issue);
 // Only the reporter or an administrator may change an issue's title and description. The server enforces this.
 const canEditText=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id);
@@ -1933,9 +1933,12 @@ function showIssueDetail(i,keepOpen=false){
   modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'issue-detail-modal',keepOpen);
   bindIssueDetail(i);
 }
+function issueFiles(files){
+  return files.length?'<h4>Attachments</h4><div class="media">'+files.map(attachmentView).join('')+'</div>':'';
+}
 function issueDetailContents(i){
   return `${issueSummary(i)}
-    ${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}
+    <div data-issue-files>${issueFiles(i.files)}</div>
     ${me&&!i.awaitingVersion?`<div class="actions issue-actions">
       ${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}
       ${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
@@ -1973,9 +1976,17 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
     showIssueDetail(fresh,true);
   }else if(fresh.version===display.version){
     display.history=fresh.history;
+    display.files=fresh.files;
     display.historyPending=false;
     const history=root.querySelector('.history');
-    if(history&&pending){pending.remove();history.innerHTML=fresh.history.map(event=>historyEntry(event,display.files)).join('');}
+    if(history&&pending){
+      pending.remove();
+      const files=root.querySelector('[data-issue-files]');
+      files.innerHTML=issueFiles(display.files);
+      translateTree(files);
+      history.innerHTML=display.history.map(event=>historyEntry(event,display.files)).join('');
+      if(!canDelete(display))root.querySelector('.issue-actions [data-action="delete-issue"]')?.remove();
+    }
   }else{
     display.historyPending=false;display.historyFailed=true;
     if(pending){pending.innerHTML=historyLoadNotice(display);translateTree(pending);}
