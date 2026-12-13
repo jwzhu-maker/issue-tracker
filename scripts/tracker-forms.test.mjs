@@ -1772,12 +1772,13 @@ test('pasting files into the report dialog queues attachments with removable ima
   const thumbnail=find('.attachment-list img');
   const opener=thumbnail.closest('button');
   field.value='Unsaved description';
-  for(const cancel of [false,true]){
+  for(const dismissal of ['click','cancel','Escape']){
     opener.click();
     const viewer=find('.attachment-viewer[open]');
     assert.equal(viewer.querySelector('img').src,thumbnail.src);
     assert.equal(viewer.querySelector('h2').textContent,image.name);
-    if(cancel)viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+    if(dismissal==='Escape')viewer.querySelector('button').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    else if(dismissal==='cancel')viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
     else viewer.querySelector('button').click();
     assert.equal(document.activeElement,opener);
     assert.equal(field.value,'Unsaved description');
@@ -3888,6 +3889,43 @@ function keyboard(ui){
   };
 }
 
+test('Escape dismisses reporter sign in and related account dialogs from their fields',async t=>{
+  const ui=await app(t,'/?workspace=uat',null);
+  const {action,find,calls}=ui,press=keyboard(ui);
+  for(const [path,field] of [
+    [['new'],'identity'],[['login'],'password'],[['login','register'],'email'],
+    [['login','admin'],'identity'],[['login','admin','setup'],'setupKey'],
+    [['login','admin','recover'],'password'],[['login','switch-workspace'],'code'],
+  ]){
+    for(const step of path)await action(step);
+    const input=find(`#modal[open] input[name="${field}"]`);
+    input.focus();
+    assert.equal(await press('Escape',{isComposing:true}),false);
+    assert.ok(find('#modal[open]'));
+    assert.equal(await press('Escape'),true,path.join(' → '));
+    assert.equal(find('#modal').open,false);
+  }
+  assert.equal(calls.some(call=>call.method==='POST'),false);
+});
+
+test('Escape closes untouched forms and native cancellation respects a draft',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester);
+  const {action,find,window}=ui,press=keyboard(ui);
+  for(const step of ['new','feedback','settings']){
+    await action(step);
+    assert.ok(find('#modal[open]'));
+    await press('Escape',{},ui.document.body);
+    assert.equal(find('#modal').open,false);
+  }
+  await action('new');
+  find('[name=title]').value='Keep this draft';
+  window.confirm=()=>false;
+  const cancel=new window.Event('cancel',{cancelable:true});
+  find('#modal').dispatchEvent(cancel);
+  assert.ok(cancel.defaultPrevented);
+  assert.equal(find('#modal[open] [name=title]').value,'Keep this draft');
+});
+
 test('keyboard navigation follows visible rows, sequences and search controls',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
@@ -3918,6 +3956,7 @@ test('keyboard navigation follows visible rows, sequences and search controls',a
   await press('?',{shiftKey:true},find('#modal'));
   assert.match(find('.shortcut-help[open]').textContent,/G → O/);
   await press('Escape',{},find('.shortcut-help button'));
+  await press('Escape',{repeat:true},find('#modal'));
   assert.ok(find('.issue-detail-modal[open]'));
   assert.equal(find('.shortcut-help'),null);
 });
@@ -4148,6 +4187,10 @@ test('closing Edit issue asks before discarding a changed work area, priority or
   focus(find('[name=assignee_id]'));focus(find('[name=priority]'));focus(find('[name=area]'));
   find('#modal').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
   assert.equal(prompts.length,0);
+  assert.equal(find('#modal').open,false);
+  await action('issue-1');
+  await action('triage');
+  focus(find('[name=priority]'));
   change(find('[name=priority]'),'Low');
   await action('dismiss');
   assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
