@@ -283,7 +283,7 @@ test('issue navigation keeps reading pages after an edit refreshes the list',asy
   const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
   const searches=[];
   let version=1;
-  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
+  const {action,find,submit,document}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
     if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-areas')return {areas:[],nextArea:null};
@@ -309,6 +309,8 @@ test('issue navigation keeps reading pages after an edit refreshes the list',asy
   await settle();await settle();
   assert.equal(searches.at(-1).get('after'),'[1,71]');
   assert.equal(nav().dataset.current,'70');
+  await action('dismiss');
+  assert.equal(document.activeElement,find('#results [data-action="issue-70"]'));
 });
 
 test('scrolling near Show more issues loads the next page without a click',async t=>{
@@ -1773,12 +1775,13 @@ test('pasting files into the report dialog queues attachments with removable ima
   const thumbnail=find('.attachment-list img');
   const opener=thumbnail.closest('button');
   field.value='Unsaved description';
-  for(const cancel of [false,true]){
+  for(const dismissal of ['click','cancel','Escape']){
     opener.click();
     const viewer=find('.attachment-viewer[open]');
     assert.equal(viewer.querySelector('img').src,thumbnail.src);
     assert.equal(viewer.querySelector('h2').textContent,image.name);
-    if(cancel)viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+    if(dismissal==='Escape')viewer.querySelector('button').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    else if(dismissal==='cancel')viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
     else viewer.querySelector('button').click();
     assert.equal(document.activeElement,opener);
     assert.equal(field.value,'Unsaved description');
@@ -3906,6 +3909,43 @@ function keyboard(ui){
   };
 }
 
+test('Escape dismisses reporter sign in and related account dialogs from their fields',async t=>{
+  const ui=await app(t,'/?workspace=uat',null);
+  const {action,find,calls}=ui,press=keyboard(ui);
+  for(const [path,field] of [
+    [['new'],'identity'],[['login'],'password'],[['login','register'],'email'],
+    [['login','admin'],'identity'],[['login','admin','setup'],'setupKey'],
+    [['login','admin','recover'],'password'],[['login','switch-workspace'],'code'],
+  ]){
+    for(const step of path)await action(step);
+    const input=find(`#modal[open] input[name="${field}"]`);
+    input.focus();
+    assert.equal(await press('Escape',{isComposing:true}),false);
+    assert.ok(find('#modal[open]'));
+    assert.equal(await press('Escape'),true,path.join(' → '));
+    assert.equal(find('#modal').open,false);
+  }
+  assert.equal(calls.some(call=>call.method==='POST'),false);
+});
+
+test('Escape closes untouched forms and native cancellation respects a draft',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester);
+  const {action,find,window}=ui,press=keyboard(ui);
+  for(const step of ['new','feedback','settings']){
+    await action(step);
+    assert.ok(find('#modal[open]'));
+    await press('Escape',{},ui.document.body);
+    assert.equal(find('#modal').open,false);
+  }
+  await action('new');
+  find('[name=title]').value='Keep this draft';
+  window.confirm=()=>false;
+  const cancel=new window.Event('cancel',{cancelable:true});
+  find('#modal').dispatchEvent(cancel);
+  assert.ok(cancel.defaultPrevented);
+  assert.equal(find('#modal[open] [name=title]').value,'Keep this draft');
+});
+
 test('keyboard navigation follows visible rows, sequences and search controls',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
@@ -3936,8 +3976,57 @@ test('keyboard navigation follows visible rows, sequences and search controls',a
   await press('?',{shiftKey:true},find('#modal'));
   assert.match(find('.shortcut-help[open]').textContent,/G → O/);
   await press('Escape',{},find('.shortcut-help button'));
+  await press('Escape',{repeat:true},find('#modal'));
   assert.ok(find('.issue-detail-modal[open]'));
   assert.equal(find('.shortcut-help'),null);
+});
+
+test('closing issue details resumes list navigation from the last viewed issue',async t=>{
+  const rows=[1,2,3,4].map(id=>({...ticket,id,title:'Issue '+id}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  const {action,document,find}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  const link=id=>find(`#results [data-action="issue-${id}"]`);
+  link(4).focus();
+  await press('Enter');
+  await press('ArrowRight',{},find('#modal'));
+  await press('Escape');
+  assert.equal(document.activeElement,link(3));
+  await press('j');
+  assert.equal(document.activeElement,link(2));
+  await press('Enter');
+  await action('previous-issue');
+  await action('dismiss');
+  assert.equal(document.activeElement,link(3));
+  await press('k');
+  assert.equal(document.activeElement,link(4));
+});
+
+test('focus returns to the originating overview list and reveals a collapsed due row',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due=Array.from({length:6},(_,k)=>({...ticket,id:k+1,title:'Due '+(k+1),due_date:today}));
+  const {find,action,document,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:6},recent:due.slice(4),reported:[],due:{items:due,next:null}};
+    const issue=due.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  await action('go-to-due-issues');
+  const recent=find('[data-recent-issues] [data-action="issue-5"]');
+  recent.click();await settle();
+  await action('next-issue');
+  find('#modal').dispatchEvent(new window.Event('cancel',{cancelable:true}));
+  assert.equal(document.activeElement,find('[data-recent-issues] [data-action="issue-6"]'));
+  find('[data-due-id="5"] .issue-link').click();await settle();
+  await action('next-issue');
+  await action('dismiss');
+  const last=find('[data-due-id="6"]');
+  assert.equal(last.hidden,false);
+  assert.equal(document.activeElement,last.querySelector('.issue-link'));
 });
 
 test('issue keys focus permitted fields, protect drafts and submit a valid comment',async t=>{
@@ -4087,23 +4176,46 @@ test('issue dialog follows the displayed list and respects its ends and form con
     element.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
     await settle();
   };
-  for(const [action,label,shortcut] of [
-    ['previous-issue','< Previous','← / ↑'],['next-issue','Next >','→ / ↓'],
+  for(const [action,label,shortcut,aria] of [
+    ['previous-issue','< Previous','H / ←','h ArrowLeft'],['next-issue','Next >','L / →','l ArrowRight'],
   ]){
     const button=find(`[data-action="${action}"]`);
     assert.equal(button.textContent,label);
     assert.equal(button.nextElementSibling.textContent,shortcut);
+    assert.equal(button.title,shortcut);
+    assert.equal(button.getAttribute('aria-keyshortcuts'),aria);
   }
   const position=()=>find('.issue-navigation span').textContent;
   assert.equal(position(),'2 / 3');
+  const dialog=find('dialog');
+  await key('j');
+  assert.ok(dialog.scrollTop>0);
+  assert.equal(position(),'2 / 3');
+  await key('k');
+  assert.equal(dialog.scrollTop,0);
+  assert.equal(position(),'2 / 3');
+  await key('h');
+  assert.equal(position(),'1 / 3');
+  await key('l');
+  assert.equal(position(),'2 / 3');
+  await key('j',find('dialog textarea'));
+  await key('h',find('dialog select'));
   await key('ArrowDown',find('dialog select'));
+  await key('ArrowRight',find('dialog textarea'));
+  assert.equal(dialog.scrollTop,0);
+  assert.equal(position(),'2 / 3');
+  await key('ArrowDown',find('[data-action="next-issue"]'));
+  assert.ok(dialog.scrollTop>0);
+  assert.equal(position(),'2 / 3');
+  await key('ArrowUp');
+  assert.equal(dialog.scrollTop,0);
   assert.equal(position(),'2 / 3');
   await key('ArrowLeft');
   assert.equal(find('.details h3').textContent,rows[2].title);
   assert.ok(find('[data-action="previous-issue"]').disabled);
-  await key('ArrowUp');
+  await key('ArrowLeft');
   assert.equal(position(),'1 / 3');
-  await action('next-issue');await key('ArrowDown');
+  await action('next-issue');await key('ArrowRight');
   assert.equal(find('.details h3').textContent,rows[0].title);
   assert.ok(find('[data-action="next-issue"]').disabled);
   await key('ArrowRight');
@@ -4192,6 +4304,10 @@ test('closing Edit issue asks before discarding a changed work area, priority or
   focus(find('[name=assignee_id]'));focus(find('[name=priority]'));focus(find('[name=area]'));
   find('#modal').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
   assert.equal(prompts.length,0);
+  assert.equal(find('#modal').open,false);
+  await action('issue-1');
+  await action('triage');
+  focus(find('[name=priority]'));
   change(find('[name=priority]'),'Low');
   await action('dismiss');
   assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
@@ -4344,15 +4460,20 @@ for(const [scenario,draft] of [
     assert.equal(find('form[data-form=update]'),form);
     assert.deepEqual([form.elements.status.value,form.elements.comment.value,form.dataset.attachmentCount],original);
     assert.ok(!calls.some(call=>call.route==='issues/3'));
+    await keyboard(ui)('ArrowDown',{},find('#modal'));
+    assert.equal(prompts.length,1);
+    await keyboard(ui)('l',{},find('#modal'));
+    assert.equal(prompts.length,2);
+    assert.equal(find('form[data-form=update]'),form);
     discard=true;
     find('[data-action=next-issue]').dispatchEvent(new window.KeyboardEvent('keydown',{
       key:'ArrowRight',bubbles:true,cancelable:true,
     }));
     await settle();
-    assert.equal(prompts.length,2);
+    assert.equal(prompts.length,3);
     assert.equal(find('.details h3').textContent,'Issue 1');
     await action('previous-issue');
-    assert.equal(prompts.length,2);
+    assert.equal(prompts.length,3);
     assert.equal(find('.details h3').textContent,'Issue 2');
     assert.equal(find('[name=comment]').value,'');
     assert.ok(!calls.some(call=>call.method!=='GET'));
