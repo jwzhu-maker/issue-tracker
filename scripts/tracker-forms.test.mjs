@@ -3839,6 +3839,44 @@ test('an edit refresh keeps the rows shown beyond the twenty pages it reads agai
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
+test('issue shortcuts use the displayed list and leave typing and dialogs alone',async t=>{
+  const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
+  const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  await action('nav-issues');
+  async function press(key,options={},target=document.body){
+    const event=new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options});
+    target.dispatchEvent(event);
+    await settle();
+    return event.defaultPrevented;
+  }
+  for(const button of document.querySelectorAll('[data-action="new"]')){
+    assert.equal(button.title,'R / N / Ctrl+R / Ctrl+N');
+  }
+  for(const key of ['r','n','i'])assert.equal(await press(key,{},find('#query')),false);
+  for(const options of [{altKey:true},{metaKey:true},{shiftKey:true},{isComposing:true}]){
+    assert.equal(await press('r',options),false);
+  }
+  for(const key of ['r','n'])for(const ctrlKey of [false,true]){
+    assert.equal(await press(key,{ctrlKey}),true);
+    assert.ok(find('dialog[open] form[data-form="new"]'));
+    assert.equal(await press('i'),false);
+    await action('dismiss');
+  }
+  assert.equal(find('.issue-link').title,'I / Ctrl+I');
+  assert.equal(await press('i'),true);
+  assert.equal(find('.details h3').textContent,'Issue 2');
+  await press('Escape',{},find('dialog'));
+  const link=find('#results [data-action="issue-1"]');
+  link.focus();
+  assert.equal(await press('i',{ctrlKey:true},link),true);
+  assert.equal(find('.details h3').textContent,'Issue 1');
+  assert.equal(find('.issue-navigation span').textContent,'2 / 2');
+});
+
 test('issue dialog follows the displayed list and respects its ends and form controls',async t=>{
   const rows=['Session expires early','Login process is too long','Account settings'].map((title,index)=>({
     ...ticket,id:index+1,title,description:'It takes more than 15 seconds for the database to verify the login credentials.',
