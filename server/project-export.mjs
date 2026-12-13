@@ -50,7 +50,7 @@ const sources=[
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
   ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time web_commit api_commit created updated version','r.workspace='+projectScope],
   ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind',issueScope],
-  ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version',issueScope],
+  ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version bmp_source_id',issueScope],
   ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
   ['fixDays','reporter_fix_days r JOIN users u ON u.id=r.reporter_id','reporter_id day fixed_count seen_count retry_at',memberScope('u')],
   ['deadlineEmails','deadline_emails r JOIN users u ON u.id=r.user_id','user_id deadline days retry_at','u.workspace='+projectScope],
@@ -121,7 +121,8 @@ export const attachmentFallback=(id,path)=>{
 // their original filenames and records each one's archive path in its file record.
 // Version 4 adds each issue's web_commit and api_commit.
 // Version 5 adds each project's issue workflow rule (workAreas handoff_rule).
-const projectArchiveVersion=5;
+// Version 6 preserves old attachment links after a BMP conversion.
+const projectArchiveVersion=6;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

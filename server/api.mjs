@@ -932,19 +932,23 @@ The project administrator reviews the request after you confirm. If you did not 
     }
     if(section==='lifecycle' && !fileId && method==='PATCH'){
       if(project===defaultWorkspace)fail(403,'The site-owner workspace is protected.');
-      const {status}=await readJSON(req);
+      const {status,lifecycleId}=await readJSON(req);
+      if(lifecycleId!==undefined && (lifecycleId!==workspace.lifecycleId || targetCode!==workspace.code))
+        fail(409,'The workspace changed. Reload Site management.');
       if(!['Active','Archive'].includes(status))fail(400,'Choose Active or Archive.');
       const changedAt=Date.now(),deadline=threeMonthsAfter(changedAt);
       const transition=status==='Archive'
         ? 'SET delete_at=?1,check_at=?1 WHERE delete_at IS NULL'
         : 'SET delete_at=NULL,warned_at=NULL,activity_at=?2,check_at=?1 WHERE delete_at>?2';
       // Recheck the actor and workspace incarnation inside the status change.
-      const result=await sql(`UPDATE workspace_lifecycle ${transition} AND id=?3 AND EXISTS (
-        SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
-        WHERE s.token=?4 AND s.expires>?2 AND actor.id=?5 AND actor.blocked=0 AND actor.pending=0
-        AND ((actor.workspace=workspace_lifecycle.workspace AND actor.role IN ('admin','project-admin','sub-admin'))
-          OR (actor.workspace='uat' AND actor.role='admin')))`,
-        status==='Archive'?deadline:deadline-14*DAY,changedAt,workspace.lifecycleId,key,user.id).run();
+      const result=await sql(`UPDATE workspace_lifecycle ${transition} AND id=?3
+        AND EXISTS (SELECT 1 FROM workspaces w WHERE w.code=workspace_lifecycle.workspace AND COALESCE(w.current_code,w.code)=?6)
+        AND EXISTS (
+          SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
+          WHERE s.token=?4 AND s.expires>?2 AND actor.id=?5 AND actor.blocked=0 AND actor.pending=0
+          AND ((actor.workspace=workspace_lifecycle.workspace AND actor.role IN ('admin','project-admin','sub-admin'))
+            OR (actor.workspace='uat' AND actor.role='admin')))`,
+        status==='Archive'?deadline:deadline-14*DAY,changedAt,workspace.lifecycleId,key,user.id,workspace.code).run();
       if(!result.meta.changes)fail(409,'Project status or administrator access changed. Reload the project.');
       return json({status});
     }
@@ -1018,7 +1022,7 @@ The project administrator reviews the request after you confirm. If you did not 
           ...(includeUsage?[usageStatement()]:[]),
         ]);
         const settings=limitsFrom(limits.results[0]);
-        return json({settingsVersion:2,name:workspace.name,code:workspace.code,lifecycle:{status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
+        return json({settingsVersion:2,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
           deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
@@ -1327,40 +1331,42 @@ The project administrator reviews the request after you confirm. If you did not 
             SELECT MIN(created) FROM issues WHERE workspace=?1)) AS created FROM workspaces WHERE code=?1`
         : `SELECT COALESCE(current_code,code) AS code,name,created,${deadline} FROM workspaces WHERE code=?1`;
       const includeDetails=url.searchParams.get('includeReviews')==='1';
-      const [metadata, breakdown, history, modules, bounds]=await db.batch([
+      const details=includeDetails?statisticsRecords(sql,scope,now):null;
+      const [metadata, breakdown, history, modules]=await db.batch([
         sql(projectQuery,scope),groups,
         sql(`SELECT COUNT(*) AS n FROM issues i JOIN events e ON e.issue_id=i.id WHERE i.workspace=? AND ${resolutionTransition}`,scope),
         // The configured list can exceed D1's 100 bind parameters. Bind it as one JSON value.
         sql(`SELECT CASE WHEN area IN (SELECT value FROM json_each(?)) THEN area ELSE 'Other' END AS module, COUNT(*) AS n
           FROM issues WHERE workspace=? AND status IN ('New','Open','In progress') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,JSON.stringify(workAreas),scope),
-        ...(includeDetails?[sql(`SELECT
-          COALESCE((SELECT MAX(id) FROM issues WHERE workspace=?1),0) AS lastIssue,
-          COALESCE((SELECT MAX(id) FROM project_reviews WHERE workspace=?1),0) AS lastReview`,scope)]:[]),
+        ...(details?.statements??[]),
       ]);
-      const project=metadata.results[0];
-      if (!project) fail(404, 'Project not found.');
-      const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
-      for (const row of breakdown.results) {
-        const status=canonicalStatus(row.status);
-        if (statuses.includes(status) && priorities.includes(row.priority)) counts[status][row.priority]+=row.n;
-      }
-      const metrics=projectOutlook(project,now,counts,history.results[0].n,modules.results);
-      let analysis=method==='POST' ? 'No issues to analyze.' : 'Not requested.';
-      if (method==='POST' && metrics['Issues raised']) {
-        // With AI turned off the export still completes, without the AI paragraph.
-        if(env.OPENAI_API_KEY && !aiSiteLimit) analysis='Unavailable. AI analysis is turned off for this site.';
-        else {
-          if(env.OPENAI_API_KEY) {await limit('statistics-ai:'+user.id,20,600000);await aiBudget(scope);}
-          analysis=await aiProjectComments(env.OPENAI_API_KEY,metrics,counts);
+      let streaming=false;
+      try{
+        const project=metadata.results[0];
+        if (!project) fail(404, 'Project not found.');
+        const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
+        for (const row of breakdown.results) {
+          const status=canonicalStatus(row.status);
+          if (statuses.includes(status) && priorities.includes(row.priority)) counts[status][row.priority]+=row.n;
         }
+        const metrics=projectOutlook(project,now,counts,history.results[0].n,modules.results);
+        let analysis=method==='POST' ? 'No issues to analyze.' : 'Not requested.';
+        if (method==='POST' && metrics['Issues raised']) {
+          // With AI turned off the export still completes, without the AI paragraph.
+          if(env.OPENAI_API_KEY && !aiSiteLimit) analysis='Unavailable. AI analysis is turned off for this site.';
+          else {
+            if(env.OPENAI_API_KEY) {await limit('statistics-ai:'+user.id,20,600000);await aiBudget(scope);}
+            analysis=await aiProjectComments(env.OPENAI_API_KEY,metrics,counts);
+          }
+        }
+        metrics['AI analysis']=analysis;
+        const response=await statisticsDownload(format,project,new Date(now),counts,priorities,{metrics,records:details});
+        streaming=format==='csv';
+        return response;
+      }finally{
+        // The ZIP stream owns its snapshot until completion, cancellation or failure.
+        if(details&&!streaming)await details.release();
       }
-      metrics['AI analysis']=analysis;
-      let details;
-      if (includeDetails) {
-        const {lastIssue,lastReview}=bounds.results[0];
-        details=statisticsRecords(sql,scope,lastIssue,lastReview);
-      }
-      return statisticsDownload(format, project, new Date(now), counts, priorities, {metrics, records:details});
     }
     const rows=(await groups.all()).results;
     const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:priorityCounts()};
@@ -1785,6 +1791,9 @@ Sign in with ${reporter.email} after verification.`},
     const i=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
     if(operation==='delete' && !(isWorkspaceAdmin(user) || user.id===i.reporter_id)) fail(403,'Only an administrator or the person who reported this issue can delete it.');
     if(operation) {
+      // Site cleanup can remove attachments independently of the issue version.
+      const currentFiles=()=>sql(`SELECT id,? AS issue_id,name,type,size,event_version FROM files
+        WHERE issue_id=? ORDER BY event_version,rowid`,number,id);
       if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
       await limit('issue-write:'+user.id,120,600000);
       return withUploadBudget(req,async()=>{
@@ -1835,7 +1844,7 @@ Sign in with ${reporter.email} after verification.`},
           // The history keeps the replaced description, so an edit can be reviewed and undone. It comes last
           // because it can span several lines.
           if(description!==i.description) changes.push('Description changed. Previous description:\n'+i.description);
-          if(!changes.length && !files.length) return json({...i,historyEntry:null});
+          if(!changes.length && !files.length) return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
           note=changes.join('\n')||null;
           update=sql(`UPDATE issues SET title=?,description=?,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
             AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
@@ -1847,10 +1856,12 @@ Sign in with ${reporter.email} after verification.`},
         const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
           SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
         await commitIssueChange([update,event],files,row.ref,version);
-        const stored=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
-        if(operation==='delete')return json(stored);
-        const addedFiles=files.length?(await sql('SELECT id,? AS issue_id,name,type,size,event_version FROM files WHERE issue_id=? AND event_version=? ORDER BY rowid',number,id,version).all()).results:null;
-        return json({...stored,...(addedFiles?{addedFiles}:{}),historyEntry:{
+        const summary=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
+        if(operation==='delete')return json(await summary.first());
+        const [saved,{results:attachments}]=await db.batch([summary,currentFiles()]);
+        const stored=saved.results[0];
+        const addedFiles=files.length?attachments.filter(file=>file.event_version===version):null;
+        return json({...stored,files:attachments,...(addedFiles?{addedFiles}:{}),historyEntry:{
           issue_id:number,actor_id:user.id,status,kind,comment:note,created:now,version,actor:user.name,
         }});
       });

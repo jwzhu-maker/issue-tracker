@@ -803,6 +803,30 @@ try {
       assert.match(Object.values(archive).map(str=>strFromU8(str)).join(''),/Retail checkout UAT/);
     }
   }
+  // Hold the ZIP open across edits to records that already existed at export time.
+  const detailedExport=()=>api(new Request('http://localhost/api/v2/statistics?includeReviews=1&format=csv',{
+    headers:{authorization:'Bearer '+admin},
+  }),{DB:db});
+  const openSnapshots=()=>db.prepare("SELECT COUNT(*) AS n FROM project_export_runs WHERE workspace LIKE ':statistics:%'").first('n');
+  assert.equal(await openSnapshots(),0);
+  const pendingZip=await detailedExport();
+  assert.equal(pendingZip.status,200);
+  assert.equal(await openSnapshots(),1);
+  const editRecords=(title,context)=>db.batch([
+    db.prepare("UPDATE issues SET title=? WHERE id=17 AND workspace='uat'").bind(title),
+    db.prepare('UPDATE project_reviews SET context=? WHERE id=?').bind(context,firstReview.id),
+  ]);
+  try{
+    await editRecords('New title during download','New context during download');
+    const tables=await csvZip(pendingZip);
+    assert.match(tables['issues.csv'],/Existing UAT ticket/);
+    assert.match(tables['reviews.csv'],/Retail checkout UAT/);
+    assert.doesNotMatch(Object.values(tables).join(''),/during download/);
+  }finally{await editRecords('Existing UAT ticket',firstReview.context);}
+  assert.equal(await openSnapshots(),0);
+  const cancelled=await detailedExport();
+  await cancelled.body.cancel();
+  assert.equal(await openSnapshots(),0);
   assert.equal(reviewInputs.length,3);
   assert.equal(outlookInputs.length,2);
   assert.ok(outlookInputs.every(input=>Object.keys(input).sort().join(',')==='counts,metrics'));
@@ -946,6 +970,22 @@ try {
   assert.equal((await thumbnailState()).failures,1);
   assert.deepEqual(Buffer.from(await (await call(previewPath,{headers:{Authorization:'Bearer '+token}})).arrayBuffer()),bytes);
   assert.deepEqual(await thumbnailState(),{size_bytes:bytes.length,failures:0,waiting:0});
+  // Both requests see the last attempt. The slower decoder fails after a successful publish.
+  await requeue();
+  await db.prepare('UPDATE file_thumbnails SET failures=? WHERE file_id=?').bind(thumbnailAttempts-1,pngId).run();
+  const entered=Promise.withResolvers(),resume=Promise.withResolvers();
+  const slow=thumbnail({DB:db,BUCKET:{async get(id){
+    entered.resolve();
+    await resume.promise;
+    return thumbnailBucket.get(id);
+  }}},pngId,trap);
+  await entered.promise;
+  try{await thumbnail(thumbnailEnv,pngId,()=>new Uint8Array(bytes));}
+  finally{resume.resolve();}
+  assert.equal(await slow,null);
+  assert.deepEqual(await thumbnailState(),{size_bytes:bytes.length,failures:0,waiting:0});
+  const preserved=await thumbnail(thumbnailEnv,pngId,()=>assert.fail('re-rendered a saved preview'));
+  assert.deepEqual(Buffer.from(await new Response(preserved).arrayBuffer()),bytes);
   // An image the renderer rejects by its header is recorded at once, without retries.
   const oversized=crypto.randomUUID(), header=Buffer.alloc(33);
   Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(header);
@@ -1427,6 +1467,7 @@ try {
   const discussed=await json('GET','issues/1',undefined,activeMobile);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
   assert.deepEqual(discussed.files,assigned.addedFiles);
+  for(const change of [assigned,commented,released])assert.deepEqual(change.files,discussed.files);
   assert.deepEqual(discussed.history.slice(0,3),[released.historyEntry,commented.historyEntry,assigned.historyEntry]);
   assert.equal(discussed.history[1].comment,note);
   assert.equal(discussed.history[1].actor_id,mobileReporter.id);
@@ -1812,6 +1853,8 @@ try {
   assert.equal(await bucket.head(trace.id),null);
   const cleaned=await json('GET','issues/'+trace.number,undefined,webAdmin);
   assert.equal(cleaned.files.length,0);assert.equal(cleaned.history.length,1);
+  const afterCleanup=await json('POST','issues/'+trace.number+'/comments',{version:cleaned.version,comment:'Checked'},webAdmin);
+  assert.deepEqual(afterCleanup.files,[]);
   assert.equal((await json('GET',settingsPath,undefined,admin)).usedBytes,defaults.usedBytes);
   await json('PATCH',settingsPath,{...settings,storageMiB:30},admin);
   const largerClip=new Blob([video,new Uint8Array(20*1024**2)],{type:'video/mp4'});
