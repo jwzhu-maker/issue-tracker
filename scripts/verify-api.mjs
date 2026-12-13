@@ -1981,6 +1981,12 @@ try {
   assert.equal(openPage.total,(await bulkRead(overviewPath)).counts.Open);
   await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(searchBucket).run();
   await db.prepare("UPDATE issues SET priority='High' WHERE workspace='bulk' AND number<=51").run();
+  const multiFilter='issue-search?priority=High&priority=Low&area=Work+51&area=Work+52';
+  const both=await bulkRead(multiFilter);
+  assert.deepEqual(both.items.map(i=>i.id),[52,51]);
+  assert.equal(both.total,2);
+  assert.deepEqual((await bulkRead(multiFilter+'&status=Open')).items.map(i=>i.id),[51]);
+  await bulkRead('issue-search?priority=High&priority=Unknown',400);
   const ranked=await bulkRead('issue-search?order=priority');
   assert.deepEqual(ranked.items.map(i=>i.id),Array.from({length:50},(_,i)=>51-i));
   const rankedMore=await bulkRead('issue-search?order=priority&after='+encodeURIComponent(ranked.next));

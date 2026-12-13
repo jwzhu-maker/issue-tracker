@@ -105,8 +105,9 @@ function dueBy(issue) {
 }
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','bars'],['users','User management','users'],['api','API access','code']];
-let workAreaFilter='', assignment='', ordering='newest', visibleRows=50;
-let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',selectedStatuses=[],priority='',members=[],sessionError='';
+const emptyFilters=()=>({status:[],priority:[],area:[]});
+let filters=emptyFilters(), assignment='', ordering='newest', visibleRows=50;
+let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
 const rosterCode=()=>rosterProject?.code??workspaceCode;
 const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
@@ -154,7 +155,7 @@ function clearAccount() {
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
-  managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; selectedStatuses=[]; priority=''; workAreaFilter=''; assignment=''; ordering='newest';
+  managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); assignment=''; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
 }
@@ -239,8 +240,7 @@ function updateWorkspacePanels() {
     breakdown.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut();
     translateTree(breakdown);
   }
-  const areaSelect=root.querySelector('#work-area-filter');
-  if(areaSelect)areaSelect.innerHTML=workAreaFilterOptions();
+  refreshAreaChoices();
   if(root.querySelector('#results'))updateResults();
   updateActivityPanel();
 }
@@ -659,7 +659,7 @@ const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
 root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
 ${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
-translateTree(root);syncStatusPicker();document.title=t('Issue tracker');watchMoreIssues();}
+translateTree(root);syncPickers();document.title=t('Issue tracker');watchMoreIssues();}
 function buildFooter(){
   const label=buildLabel(frontendBuild,backendBuild);
   return label?`<p class="build-label${label.differ?' differ':''}" data-no-i18n title="${esc(label.title)}">${esc(label.text)}</p>`:'';
@@ -734,98 +734,141 @@ const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
 const issueRow=i=>`<tr><td><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
-function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||selectedStatuses.length||priority||workAreaFilter||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
+function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||filters.status.length||filters.priority.length||filters.area.length||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
   for(const issue of issues){
     if(issue.area && (page!=='mine'||issue.reporter_id===me?.id))names.add(issue.area);
   }
-  if(workAreaFilter)names.add(workAreaFilter);
+  for(const area of filters.area)names.add(area);
   const areas=[...names];
   const options=areas.map(area=>({area,label:workAreaLabel(area,areas)}))
     .sort((a,b)=>a.label.localeCompare(b.label,locale()))
-    .map(({area,label})=>`<option value="${esc(area)}" ${area===workAreaFilter?'selected':''} data-no-i18n>${esc(label)}</option>`);
-  const more=workspaceLoad?.areas?.[page]?.next?'<option value="" data-more-areas>'+esc(t('Show more work areas'))+'</option>':'';
-  return `<option value="">${esc(t('All work areas'))}</option>`+options.join('')+more;
+    .map(({area,label})=>`<label data-no-i18n><input type="checkbox" value="${esc(area)}">${esc(label)}</label>`);
+  const more=workspaceLoad?.areas?.[page]?.next?'<button type="button" class="text-btn" data-more-areas>'+esc(t('Show more work areas'))+'</button>':'';
+  return options.join('')+more;
 }
 const resolvedStatuses=['Fixed','Closed'];
-const includesResolved=()=>resolvedStatuses.every(status=>selectedStatuses.includes(status));
-const onlyResolved=()=>selectedStatuses.length===resolvedStatuses.length&&includesResolved();
-function statusPicker(){
-  return `<div class="status-picker">
-    <button type="button" id="status-filter"${hint('filter')} aria-expanded="false" aria-controls="status-options"></button>
-    <div id="status-options" hidden role="group" aria-label="Filter by status">
-      <label><input type="checkbox" value="">All statuses</label>
-      ${states.map(status=>`<label><input type="checkbox" value="${status}">${status}</label>`).join('')}
-      <label><input type="checkbox" value="Resolved">Resolved (Fixed and Closed)</label>
+const includesResolved=()=>resolvedStatuses.every(status=>filters.status.includes(status));
+const onlyResolved=()=>filters.status.length===resolvedStatuses.length&&includesResolved();
+const pickerLabels={
+  status:['Filter by status','All statuses'],
+  priority:['Filter by priority','All priorities'],
+  area:['Filter by work area','All work areas'],
+};
+function filterPicker(key){
+  const id=key==='area'?'work-area':key;
+  const [label,all]=pickerLabels[key];
+  const choices=key==='area'?workAreaFilterOptions():(key==='status'?states:priorities)
+    .map(value=>`<label><input type="checkbox" value="${value}">${value}</label>`).join('');
+  return `<div class="filter-picker" data-filter="${key}">
+    <button type="button" class="filter-toggle" id="${id}-filter"${key==='status'?hint('filter'):''} aria-expanded="false" aria-controls="${id}-options"></button>
+    <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
+      <label><input type="checkbox" value="">${all}</label>
+      ${key==='area'?`<div data-area-choices>${choices}</div>`:choices}
+      ${key==='status'?'<label><input type="checkbox" value="Resolved">Resolved (Fixed and Closed)</label>':''}
     </div>
   </div>`;
 }
-function syncStatusPicker(){
-  const button=root.querySelector('#status-filter');
-  if(!button)return;
-  const all=!selectedStatuses.length||selectedStatuses.length===states.length;
-  const label=all?t('All statuses'):onlyResolved()?t('Resolved'):selectedStatuses.map(status=>t(status)).join(', ');
-  button.value=onlyResolved()?'Resolved':selectedStatuses.join(',');
-  button.textContent=label;
-  button.setAttribute('aria-label',t('Filter by status')+' · '+label);
-  for(const box of root.querySelectorAll('#status-options input')){
-    box.checked=box.value==='Resolved'?includesResolved():box.value?selectedStatuses.includes(box.value):all;
+function syncPicker(picker){
+  const key=picker.dataset.filter, selected=filters[key];
+  const button=picker.querySelector('.filter-toggle');
+  const [label,allLabel]=pickerLabels[key];
+  const resolved=key==='status'&&onlyResolved();
+  const all=!selected.length||(key==='status'&&selected.length===states.length)||
+    (key==='priority'&&selected.length===priorities.length);
+  const labels=[];
+  for(const box of picker.querySelectorAll('input')){
+    if(!box.value)box.checked=all;
+    else if(key==='status'&&box.value==='Resolved')box.checked=includesResolved();
+    else{
+      box.checked=selected.includes(box.value);
+      if(box.checked)labels.push(box.parentElement.textContent);
+    }
   }
+  button.value=resolved?'Resolved':selected.join(',');
+  button.textContent=all?t(allLabel):resolved?t('Resolved'):labels.join(', ');
+  button.setAttribute('aria-label',t(label)+' · '+button.textContent);
+  if(button.getAttribute('aria-expanded')==='true')setPickerOpen(picker,true);
 }
-function setStatusPickerOpen(open){
-  const button=root.querySelector('#status-filter');
+function syncPickers(){
+  root.querySelectorAll('.filter-picker').forEach(syncPicker);
+}
+function setPickerOpen(picker,open){
+  const button=picker.querySelector('.filter-toggle'),options=picker.querySelector('.filter-options');
   button.setAttribute('aria-expanded',String(open));
-  root.querySelector('#status-options').hidden=!open;
+  options.hidden=!open;
+  if(open){
+    options.style.removeProperty('translate');
+    const {left,right}=options.getBoundingClientRect();
+    const shift=Math.max(8-left,Math.min(0,document.documentElement.clientWidth-8-right));
+    if(shift)options.style.translate=shift+'px';
+  }
 }
 root.addEventListener('change',event=>{
   const box=event.target;
-  if(!box.matches('#status-options input'))return;
-  if(!box.value)selectedStatuses=[];
-  else{
-    const group=box.value==='Resolved'?resolvedStatuses:[box.value];
-    selectedStatuses=states.filter(status=>group.includes(status)?box.checked:selectedStatuses.includes(status));
+  if(!box.matches('.filter-options input'))return;
+  const picker=box.closest('.filter-picker'),key=picker.dataset.filter;
+  if(!box.value)filters[key]=[];
+  else if(key==='status'&&box.value==='Resolved'){
+    filters.status=states.filter(status=>resolvedStatuses.includes(status)?box.checked:filters.status.includes(status));
+  }else{
+    filters[key]=[...picker.querySelectorAll('input:checked')].map(input=>input.value)
+      .filter(value=>value&&!(key==='status'&&value==='Resolved'));
   }
-  syncStatusPicker();
+  syncPicker(picker);
   visibleRows=50;
   startIssueSearch();
 });
 document.addEventListener('click',event=>{
-  const options=root.querySelector('#status-options');
-  if(!options)return;
-  if(event.target.closest('#status-filter'))setStatusPickerOpen(options.hidden);
-  else if(!options.hidden&&!event.target.closest('.status-picker'))setStatusPickerOpen(false);
+  const picker=event.target.closest('.filter-picker');
+  const open=root.querySelector('.filter-toggle[aria-expanded="true"]')?.closest('.filter-picker');
+  if(open&&open!==picker)setPickerOpen(open,false);
+  if(event.target.closest('.filter-toggle'))setPickerOpen(picker,picker.querySelector('.filter-options').hidden);
+  if(event.target.closest('[data-more-areas]'))void moreIssueAreas();
 });
 root.addEventListener('focusout',event=>{
-  const picker=event.target.closest('.status-picker');
-  if(picker&&event.relatedTarget&&!picker.contains(event.relatedTarget))setStatusPickerOpen(false);
+  const picker=event.target.closest('.filter-picker');
+  if(picker&&event.relatedTarget&&!picker.contains(event.relatedTarget))setPickerOpen(picker,false);
 });
 root.addEventListener('keydown',event=>{
-  if(!event.target.closest('.status-picker')||event.isComposing||event.defaultPrevented)return;
-  const options=root.querySelector('#status-options');
+  const picker=event.target.closest('.filter-picker');
+  if(!picker||event.isComposing||event.defaultPrevented)return;
+  const options=picker.querySelector('.filter-options');
   if(event.key==='Escape'&&!options.hidden){
     event.preventDefault();
-    setStatusPickerOpen(false);
-    root.querySelector('#status-filter').focus();
+    setPickerOpen(picker,false);
+    picker.querySelector('.filter-toggle').focus();
   }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
     event.preventDefault();
-    setStatusPickerOpen(true);
-    const inputs=[...options.querySelectorAll('input')],index=inputs.indexOf(event.target);
-    const next=event.key==='ArrowDown'?index+1:index<=0?inputs.length-1:index-1;
-    inputs[next%inputs.length].focus();
+    if(options.hidden)setPickerOpen(picker,true);
+    const controls=[...options.querySelectorAll('input,button')],index=controls.indexOf(event.target);
+    const next=event.key==='ArrowDown'?index+1:index<=0?controls.length-1:index-1;
+    controls[next%controls.length].focus();
   }
 });
-function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${statusPicker()}<select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="work-area-filter" aria-label="Filter by work area">${workAreaFilterOptions()}</select><select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
-async function moreIssueAreas(select){
+function refreshAreaChoices(){
+  const choices=root.querySelector('[data-area-choices]');
+  if(!choices)return;
+  const focused=choices.contains(document.activeElement)?document.activeElement:null;
+  const previous=focused?.matches('button')?new Set([...choices.querySelectorAll('input')].map(box=>box.value)):null;
+  choices.innerHTML=workAreaFilterOptions();
+  syncPicker(choices.closest('.filter-picker'));
+  if(focused){
+    const target=[...choices.querySelectorAll('input')].find(box=>previous?!previous.has(box.value):box.value===focused.value);
+    (target||root.querySelector('#work-area-filter')).focus();
+  }
+}
+function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
+async function moreIssueAreas(){
   const load=workspaceLoad, view=page, areas=load?.areas?.[view];
-  select.value=workAreaFilter;
   if(!areas?.next||areas.loading)return;
   const isCurrent=()=>workspaceLoad===load && load.areas?.[view]===areas && page===view;
   areas.loading=true;
   try{
     const params=new URLSearchParams({mine:view==='mine'?'1':'0',after:areas.next});
     const result=await api('issue-areas?'+params,{isCurrent});
-    if(isCurrent()){areas.items.push(...result.areas);areas.next=result.nextArea;select.innerHTML=workAreaFilterOptions();}
+    if(isCurrent()){areas.items.push(...result.areas);areas.next=result.nextArea;refreshAreaChoices();}
   }catch(error){if(isCurrent())toast(error.message);}
   finally{areas.loading=false;}
 }
@@ -834,9 +877,11 @@ function startIssueSearch(delay=0){
   if(!load?.paged)return updateResults();
   const params=new URLSearchParams({order:ordering});
   if(page==='mine')params.set('mine','1');
-  if(onlyResolved())params.set('status','Resolved');
-  else for(const status of selectedStatuses)params.append('status',status);
-  for(const [key,value] of Object.entries({priority,area:workAreaFilter,assignment,q:q.trim()})){
+  for(const [key,values] of Object.entries(filters)){
+    if(key==='status'&&onlyResolved())params.set(key,'Resolved');
+    else for(const value of values)params.append(key,value);
+  }
+  for(const [key,value] of Object.entries({assignment,q:q.trim()})){
     if(value)params.set(key,value);
   }
   const query=q.trim().toLowerCase();
@@ -887,8 +932,7 @@ async function readSearchPage(load,list){
 function rememberAreas(load,view,result){
   if(!result.areas)return;
   load.areas??={};load.areas[view]={items:result.areas,next:result.nextArea};
-  const select=root.querySelector('#work-area-filter');
-  if(select)select.innerHTML=workAreaFilterOptions();
+  refreshAreaChoices();
 }
 // A text search scans every candidate row and counts against the reader's search limit, so while one is
 // shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
@@ -967,8 +1011,9 @@ function results(){
   }
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
   const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id) &&
-    (!selectedStatuses.length||selectedStatuses.includes(i.status)) && (!priority||i.priority===priority) &&
-    (!workAreaFilter||i.area===workAreaFilter) &&
+    (!filters.status.length||filters.status.includes(i.status)) &&
+    (!filters.priority.length||filters.priority.includes(i.priority)) &&
+    (!filters.area.length||filters.area.includes(i.area)) &&
     (!assignment || (assignment==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
     [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),i.reporter,i.assignee]
       .some(s=>s?.toLowerCase().includes(query)));
@@ -2213,8 +2258,9 @@ function navigate(target,project=null,restoringHistory=false,statusFilter=''){
   if(!restoringHistory)recordNavigation(trackerView(target,project));
   navigationRequest++;
   rosterProject=project;
-  selectedStatuses=statusFilter==='Resolved'?resolvedStatuses:statusFilter?[statusFilter]:[];
-  page=project?'workspaces':target;q='';priority='';workAreaFilter='';assignment='';ordering='newest';visibleRows=50;
+  filters=emptyFilters();
+  if(statusFilter)filters.status=statusFilter==='Resolved'?resolvedStatuses:[statusFilter];
+  page=project?'workspaces':target;q='';assignment='';ordering='newest';visibleRows=50;
   if(target!=='workspaces'){
     storageRequest++;storageUsage=null;storageState='loading';
   }
@@ -2632,9 +2678,9 @@ if(a==='triage' && detail && me && !detail.awaitingVersion){
 }
 if(a==='retry')return boot();
 if(a==='clear-filters'){
-  q='';selectedStatuses=[];priority='';workAreaFilter='';assignment='';visibleRows=50;
-  syncStatusPicker();
-  for(const control of root.querySelectorAll('#query,#priority-filter,#work-area-filter,#assignment-filter'))control.value='';
+  q='';filters=emptyFilters();assignment='';visibleRows=50;
+  syncPickers();
+  for(const control of root.querySelectorAll('#query,#assignment-filter'))control.value='';
   startIssueSearch();
   root.querySelector('#query')?.focus();
   return;
@@ -2913,10 +2959,6 @@ root.addEventListener('change',e=>{
   const {id,value}=e.target;
   switch(id){
     case 'range': range=Number(value);updateActivityPanel();return;
-    case 'priority-filter': priority=value;break;
-    case 'work-area-filter':
-      if(e.target.selectedOptions[0]?.hasAttribute('data-more-areas')){void moreIssueAreas(e.target);return;}
-      workAreaFilter=value;break;
     case 'assignment-filter': assignment=value;break;
     case 'issue-order': ordering=value;break;
     default: return;
