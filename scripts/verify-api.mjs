@@ -970,6 +970,21 @@ try {
   assert.equal((await thumbnailState()).failures,1);
   assert.deepEqual(Buffer.from(await (await call(previewPath,{headers:{Authorization:'Bearer '+token}})).arrayBuffer()),bytes);
   assert.deepEqual(await thumbnailState(),{size_bytes:bytes.length,failures:0,waiting:0});
+  // A full batch of legacy empty BLOBs must give way to the next queued image.
+  const legacyFailures=Array.from({length:4},()=>crypto.randomUUID());
+  await db.batch([
+    ...legacyFailures.map(id=>db.prepare(`INSERT INTO files(id,issue_id,name,type,size,event_version)
+      SELECT ?,issue_id,'legacy.png','image/png',size,event_version FROM files WHERE id=?`).bind(id,pngId)),
+    db.prepare('UPDATE file_thumbnails SET preview=zeroblob(0),retry_at=-2 WHERE file_id IN (?,?,?,?)').bind(...legacyFailures),
+    db.prepare('UPDATE file_thumbnails SET size_bytes=NULL,retry_at=-1 WHERE file_id=?').bind(pngId),
+  ]);
+  await call('test-maintenance',{headers:{'x-test-job':'thumbnails'}});
+  assert.equal(await db.prepare(`SELECT COUNT(*) AS n FROM file_thumbnails
+    WHERE file_id IN (?,?,?,?) AND size_bytes=0 AND preview IS NULL`).bind(...legacyFailures).first('n'),4);
+  assert.equal((await thumbnailState()).size_bytes,null);
+  await call('test-maintenance',{headers:{'x-test-job':'thumbnails'}});
+  assert.deepEqual(await thumbnailState(),{size_bytes:bytes.length,failures:0,waiting:0});
+  await db.prepare('DELETE FROM files WHERE id IN (?,?,?,?)').bind(...legacyFailures).run();
   // Both requests see the last attempt. The slower decoder fails after a successful publish.
   await requeue();
   await db.prepare('UPDATE file_thumbnails SET failures=? WHERE file_id=?').bind(thumbnailAttempts-1,pngId).run();
