@@ -4127,19 +4127,33 @@ test('issue dialog follows the displayed list and respects its ends and form con
     await settle();
   };
   for(const [action,label,shortcut] of [
-    ['previous-issue','< Previous','← / ↑'],['next-issue','Next >','→ / ↓'],
+    ['previous-issue','< Previous','K / ← / ↑'],['next-issue','Next >','J / → / ↓'],
   ]){
     const button=find(`[data-action="${action}"]`);
     assert.equal(button.textContent,label);
     assert.equal(button.nextElementSibling.textContent,shortcut);
+    assert.equal(button.title,shortcut);
+    assert.ok(button.getAttribute('aria-keyshortcuts').split(' ').includes(shortcut[0].toLowerCase()));
   }
   const position=()=>find('.issue-navigation span').textContent;
+  assert.equal(position(),'2 / 3');
+  await key('j',find('dialog select'));
+  assert.equal(position(),'2 / 3');
+  await key('k',find('dialog textarea'));
+  assert.equal(position(),'2 / 3');
+  await key('j');
+  assert.equal(position(),'3 / 3');
+  await key('j');
+  assert.equal(position(),'3 / 3');
+  await key('k');
   assert.equal(position(),'2 / 3');
   await key('ArrowDown',find('dialog select'));
   assert.equal(position(),'2 / 3');
   await key('ArrowLeft');
   assert.equal(find('.details h3').textContent,rows[2].title);
   assert.ok(find('[data-action="previous-issue"]').disabled);
+  await key('k');
+  assert.equal(position(),'1 / 3');
   await key('ArrowUp');
   assert.equal(position(),'1 / 3');
   await action('next-issue');await key('ArrowDown');
@@ -4387,15 +4401,18 @@ for(const [scenario,draft] of [
     assert.equal(find('form[data-form=update]'),form);
     assert.deepEqual([form.elements.status.value,form.elements.comment.value,form.dataset.attachmentCount],original);
     assert.ok(!calls.some(call=>call.route==='issues/3'));
+    await keyboard(ui)('j',{},find('#modal'));
+    assert.equal(prompts.length,2);
+    assert.equal(find('form[data-form=update]'),form);
     discard=true;
     find('[data-action=next-issue]').dispatchEvent(new window.KeyboardEvent('keydown',{
       key:'ArrowRight',bubbles:true,cancelable:true,
     }));
     await settle();
-    assert.equal(prompts.length,2);
+    assert.equal(prompts.length,3);
     assert.equal(find('.details h3').textContent,'Issue 1');
     await action('previous-issue');
-    assert.equal(prompts.length,2);
+    assert.equal(prompts.length,3);
     assert.equal(find('.details h3').textContent,'Issue 2');
     assert.equal(find('[name=comment]').value,'');
     assert.ok(!calls.some(call=>call.method!=='GET'));

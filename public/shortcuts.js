@@ -17,7 +17,8 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     status:['Update status','S'],
     priority:['Priority','P'],
     'copy-issue-link':['Copy link','Y'],
-    arrows:['Previous / Next','← ↑ / → ↓'],
+    previousIssue:['Previous issue','K / ← / ↑'],
+    nextIssue:['Next issue','J / → / ↓'],
     submit:['Submit issue or feedback form',`${mod}+Enter`],
     dismiss:['Close','Esc'],
     shortcuts:['Keyboard shortcuts','?'],
@@ -93,7 +94,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
         if(status){event.preventDefault();status.focus();}
         return;
       }
-      const action={e:'triage',a:'triage',p:'triage',c:'comment',y:'share-issue'}[key];
+      const action={j:'next-issue',k:'previous-issue',e:'triage',a:'triage',p:'triage',c:'comment',y:'share-issue'}[key];
       if(!action)return;
       const button=dialog.querySelector(`[data-action="${action}"]:enabled`);
       if(button){
