@@ -46,7 +46,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal(tokenResponse.status,201);
   const exportToken=await tokenResponse.json();
   const admin=await login(lead), reporter=await login(member);
-  const mode=(status,actor,expected=200)=>json('PATCH',path+'/lifecycle',{status},actor,expected);
+  // Each change names the workspace incarnation it was read from.
+  const mode=async(status,actor,expected=200)=>json('PATCH',path+'/lifecycle',{status,lifecycleId:(await row())?.id},actor,expected);
   const row=()=>db.prepare('SELECT * FROM workspace_lifecycle WHERE workspace=?').bind(project).first();
   const exported=actor=>call(path+'/export',{headers:{Authorization:'Bearer '+actor}});
   assert.equal((await exported(reporter)).status,403);
@@ -146,6 +147,13 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await login(member);
   await mode('Archive',admin);
   assert.ok(Math.abs((await row()).delete_at-threeMonthsAfter(Date.now()))<5000);
+  // Archiving the same workspace again succeeds and keeps its deadline and reminder schedule.
+  const archivedRow=await row();
+  await mode('Archive',admin);
+  assert.deepEqual(await row(),archivedRow);
+  assert.equal((await json('PATCH',path+'/lifecycle',{status:'Active'},admin,400)).error,
+    'Provide the lifecycleId from the project settings or workspace list.');
+  assert.equal((await row()).delete_at,archivedRow.delete_at);
   await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
   await json('GET','issues/'+issue.id,undefined,archivedAdmin,401);
   await mode('Active',admin,401);

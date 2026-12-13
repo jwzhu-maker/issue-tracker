@@ -60,9 +60,12 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
   document.addEventListener('keydown',event=>{
     const key=event.key?.toLowerCase();
     const prefix=Date.now()<prefixUntil;
+    // Keyboard layouts differ on which symbols need Shift. German types / as Shift+7, for
+    // example, so allow Shift with a typed symbol and keep it off letters and named keys.
+    const symbol=key?.length===1&&!/[\p{L}\p{N}\s]/u.test(key);
     reset();
     if(!key||event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
-      (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&key!=='?')||isBusy()||
+      (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol)||isBusy()||
       root.querySelector('.shortcut-help[open],.attachment-viewer[open],#workspace-navigation.shown'))return;
     const dialog=root.querySelector('#modal[open]');
     const modified=event.ctrlKey||event.metaKey;
