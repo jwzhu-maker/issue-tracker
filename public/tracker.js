@@ -46,7 +46,7 @@ function setWorkspaceCode(code){
   if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
   history.replaceState(state,'',url);
 }
-let workspaceMissing = false, workspaceDeleteAt=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
+let workspaceMissing = false, workspaceDeleteAt=null, workspaceLifecycleId=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
@@ -595,6 +595,7 @@ async function refresh(includeFixSummary=false){
   setWorkspaceCode(session.workspace?.code);
   const resolvedWorkspaceName=session.workspace?.name||workspaceCode;
   workspaceDeleteAt=session.workspace?.deleteAt??null;
+  workspaceLifecycleId=session.workspace?.lifecycleId??null;
   if(workspaceDeleteAt){
     clearAccount();
     me=session.user;
@@ -647,7 +648,7 @@ function render(){
     const expired=workspaceDeleteAt<=Date.now();
     root.innerHTML=`<main class="workspace-missing panel"><h1 data-no-i18n>${esc(displayWorkspaceName())}</h1>
       <h2>Archived project</h2>${archiveDeadline(workspaceDeleteAt)}
-      <div class="actions">${expired?'':me?projectLifecycleControls(workspaceCode,{status:'Archive'}):action('admin','Administrator sign in','primary')}
+      <div class="actions" data-lifecycle-id="${esc(workspaceLifecycleId??'')}">${expired?'':me?projectLifecycleControls(workspaceCode,{status:'Archive'}):action('admin','Administrator sign in','primary')}
       ${me?action('account-security','Account security','outline')+action('archived-tokens','Your API access tokens','outline')+action('logout','Sign out','outline'):''}</div></main>${dialogAndToast}`;
     translateTree(root);return;
   }

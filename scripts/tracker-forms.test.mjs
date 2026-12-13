@@ -3534,7 +3534,7 @@ test('a project administrator can export, confirm archiving and explicitly react
   const admin={...tester,role:'admin'};
   let deleteAt=null,tokens=[{id:3,name:'Archived integration',created:Date.now(),expires:Date.now()+86400000}];
   const {find,action,submit,calls}=await app(t,'/projects/mobile/admin',admin,(route,method,body)=>{
-    if(route==='session')return {user:admin,workspace:{code:'mobile',name:'Mobile QA',deleteAt}};
+    if(route==='session')return {user:admin,workspace:{code:'mobile',name:'Mobile QA',deleteAt,...(deleteAt?{lifecycleId:82}:{})}};
     if(route==='tokens')return tokens;
     if(route==='tokens/3' && method==='DELETE'){tokens=[];return {ok:true};}
     if(route==='workspaces/mobile/settings')return {name:'Mobile QA',lifecycle:{id:82,status:'Active',protected:false}};
@@ -3565,7 +3565,7 @@ test('a project administrator can export, confirm archiving and explicitly react
   // sign-in reminders start again.
   const reactivated=calls.findIndex(c=>c.method==='PATCH' && JSON.parse(c.body).status==='Active');
   assert.ok(calls.slice(reactivated).some(c=>c.route==='session' && c.search.includes('includeFixSummary=1')));
-  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{status:'Archive',lifecycleId:82},{status:'Active'}]);
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{status:'Archive',lifecycleId:82},{status:'Active',lifecycleId:82}]);
 });
 
 const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
@@ -4055,6 +4055,12 @@ test('issue shortcuts use the displayed list and leave typing and dialogs alone'
   for(const options of [{altKey:true},{metaKey:true},{shiftKey:true},{isComposing:true}]){
     assert.equal(await press('r',options),false);
   }
+  // Layouts such as German type / with Shift, and Shift still leaves letter shortcuts alone.
+  assert.equal(await press('/',{shiftKey:true}),true);
+  assert.equal(document.activeElement,find('#query'));
+  find('#query').blur();
+  assert.equal(await press('R',{shiftKey:true}),false);
+  assert.equal(await press('Enter',{shiftKey:true}),false);
   for(const key of ['r','n'])for(const ctrlKey of [false,true]){
     assert.equal(await press(key,{ctrlKey}),true);
     assert.ok(find('dialog[open] form[data-form="new"]'));
