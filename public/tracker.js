@@ -8,7 +8,7 @@ import {handoffMessages, handoffRefusal} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
-import {attachmentField, enableAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
+import {attachmentField, enableAttachments, stagedAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
@@ -269,14 +269,16 @@ async function refreshDashboard(load){
   try{
     const snapshot=await api('dashboard?today='+today,{isCurrent});
     if(!isCurrent())return;
-    // Preserve already-open editors on subsequent due pages when a change refreshes the overview.
+    // Replay the pages the user opened against the new cursor chain. Reusing
+    // old rows or the old end cursor can leave gaps after edits on other tabs.
     const old=load.overview;
-    if(old?.due.expanded&&old.today===today&&snapshot.due.next){
-      const present=new Set(snapshot.due.items.map(i=>i.id));
-      const boundary=snapshot.due.items.at(-1);
-      const extra=old.due.items.filter(i=>!present.has(i.id)&&compareDue(i,boundary)>0);
-      snapshot.due.items.push(...extra);
-      if(extra.length){snapshot.due.next=old.due.next;snapshot.due.expanded=true;}
+    snapshot.due.pages=1;
+    // Count an in-flight Show more request as well, even if this refresh wins the race.
+    const requestedPages=()=>old.due.pages+(old.due.loading?1:0);
+    while(old?.today===today&&snapshot.due.next&&snapshot.due.pages<requestedPages()){
+      const page=await readDuePage(snapshot.due,today,isCurrent);
+      if(!isCurrent())return;
+      appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
     load.issues='ready';
@@ -287,6 +289,15 @@ async function refreshDashboard(load){
   updateWorkspacePanels();
   maybeShowLoginAlert();
 }
+function readDuePage(due,today,isCurrent){
+  return api('issue-due?'+new URLSearchParams({today,after:due.next}),{isCurrent});
+}
+function appendDuePage(due,page){
+  const seen=new Set(due.items.map(i=>i.id));
+  due.items.push(...page.items.filter(i=>!seen.has(i.id)));
+  due.next=page.next;
+  due.pages++;
+}
 async function moreDueIssues(){
   const overview=workspaceLoad?.overview, due=overview?.due;
   if(!due?.next||due.loading)return;
@@ -295,11 +306,10 @@ async function moreDueIssues(){
   const section=root.querySelector('[data-due-issues]');
   if(section)refreshDueSection(section);
   try{
-    const next=await api('issue-due?'+new URLSearchParams({today:overview.today,after:due.next}),{isCurrent});
+    const next=await readDuePage(due,overview.today,isCurrent);
     if(!isCurrent())return;
-    const seen=new Set(due.items.map(i=>i.id));
-    due.items.push(...next.items.filter(i=>!seen.has(i.id)));
-    due.next=next.next;due.expanded=true;dueExpanded=true;
+    appendDuePage(due,next);
+    dueExpanded=true;
   }catch{if(isCurrent())due.failed=true;}
   if(isCurrent()){
     due.loading=false;
@@ -391,8 +401,23 @@ function dueListNotice(count) {
 function dueSection() {
   const today=localDateValue(Date.now()), rows=dueIssues(today);
   return `<div class="panel-head"><h2 tabindex="-1" id="due-issues-title">Due issues</h2></div>
-    <div data-due-feedback role="status"></div><div class="due-scroll${dueExpanded?' expanded':''}">${dueList(rows,today,true)}</div>
+    <div data-due-feedback role="status"></div><div data-due-drafts></div><div class="due-scroll${dueExpanded?' expanded':''}">${dueList(rows,today,true)}</div>
     <div data-due-notice>${dueListNotice(rows.length)}</div>`;
+}
+// An unrelated save can remove another editor's row from the due list.
+const recoveredDrafts=new WeakMap();
+function recoverDueDraft(section,form,id){
+  const draft={status:form.elements.status.value,comment:form.elements.comment.value,files:stagedAttachments(form)};
+  const panel=document.createElement('div');
+  panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(t(draft.status))}<textarea readonly></textarea></label>
+    <span data-no-i18n>${draft.files.map(file=>esc(file.name)).join(', ')}</span>
+    <button type="button" class="outline">${esc(t('Update status'))}</button>`;
+  panel.querySelector('textarea').value=draft.comment;
+  panel.querySelector('button').addEventListener('click',()=>{
+    if(!busy)openIssue(id,[],false,null,draft);
+  });
+  section.querySelector('[data-due-drafts]').append(panel);
+  recoveredDrafts.set(form,panel);
 }
 function refreshDueSection(section) {
   const list=section.querySelector('.due-list'), today=localDateValue(Date.now()), rows=dueIssues(today);
@@ -401,7 +426,11 @@ function refreshDueSection(section) {
   const focused=notice.contains(document.activeElement)?document.activeElement:null, before=new Set(list.children);
   const existing=new Map([...list.children].map(row=>[Number(row.dataset.dueId),row]));
   const wanted=new Set(rows.map(issue=>issue.id));
-  for(const [id,row] of existing)if(!wanted.has(id))row.remove();
+  for(const [id,row] of existing)if(!wanted.has(id)){
+    const form=row.querySelector('form');
+    if(statusDraftChanged(form))recoverDueDraft(section,form,id);
+    row.remove();
+  }
   // Keep existing editors and file selections when issues arrive or another row is saved.
   for(const [index,issue] of rows.entries()){
     const row=existing.get(issue.id), next=list.children[index];
@@ -452,6 +481,10 @@ function finishDueUpdate(form,issue,conflict) {
   const section=form.closest('[data-due-issues]');
   const active=form.isConnected, focused=active&&form.contains(document.activeElement);
   const editor=form.closest('[data-due-editor]');
+  if(!conflict){
+    recoveredDrafts.get(form)?.remove();
+    form.remove();
+  }
   updateWorkspacePanels();
   if(!active)return;
   const feedback=section.querySelector('[data-due-feedback]');
@@ -462,13 +495,7 @@ function finishDueUpdate(form,issue,conflict) {
     refreshStatusRule(form,issue);
     syncStatusFields(form);
   }else{
-    if(conflict&&form.elements.comment.value.trim()){
-      const label=document.createElement('label'), draft=document.createElement('textarea');
-      label.textContent=t('Unsent comment')+' · '+code(issue.id);
-      draft.readOnly=true;draft.value=form.elements.comment.value;
-      label.append(draft);feedback.after(label);
-    }
-    editor.open=false;form.remove();
+    editor.open=false;
     if(focused)(editor.isConnected?editor.querySelector('summary'):section.querySelector('h2')).focus();
   }
 }
@@ -1309,16 +1336,14 @@ function confirmHousekeeping(project,step){
 
 async function downloadHousekeepingArchive(project){
   const isCurrent=currentDialog();
+  if(!Number.isSafeInteger(project.lifecycleId))throw Error('The workspace changed. Reload Site management.');
   const filename=project.code+'-project.tar';
   const handle=window.showSaveFilePicker?await window.showSaveFilePicker({suggestedName:filename}):null;
   if(!isCurrent())return;
   // Archive first. Members can no longer sign in or make changes, so the download matches the
   // workspace when deletion is confirmed, and their activity cannot invalidate it.
   if(!project.deleteAt && !project.archivedForDeletion){
-    try{await send('workspaces/'+project.code+'/lifecycle',{status:'Archive'},'PATCH');}
-    // A workspace archived elsewhere since Site management loaded is already ready. Any other
-    // change makes the deletion refuse, so nothing is lost.
-    catch(error){if(error.status!==409)throw error;}
+    await send('workspaces/'+project.code+'/lifecycle',{status:'Archive',lifecycleId:project.lifecycleId},'PATCH');
     project.archivedForDeletion=true;
     if(!isCurrent())return;
   }
@@ -1387,7 +1412,7 @@ function showWorkspaceSettings(project,settings){
   const canRenameProject=settings.code || (fullAccess && !isDefaultProject(project));
   const lifecycle=settings.lifecycle;
   const archiveControls=lifecycle?`<section class="details"><h3>Project status</h3><p>${esc(lifecycle.status)}</p>
-    ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
+    ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions" data-lifecycle-id="${esc(lifecycle.id??'')}">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
   if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
   // The site owner sees usage beside the quota field. A project administrator sees it read-only here.
   const usageSection=fullAccess?'':`<section class="details"><h3>Storage usage</h3>
@@ -1672,7 +1697,7 @@ function attachmentView(file) {
   const video=['video/mp4','video/webm'].includes(file.type);
   if(image||video){
     const thumbnail=image?`<img alt="" data-original="${url}" src="${esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
-    return `<button type="button" class="attachment-preview" data-action="preview-attachment" aria-haspopup="dialog">${thumbnail}<span data-no-i18n>${name}</span></button>`;
+    return `<button type="button" class="attachment-preview" data-file-id="${esc(file.id)}" data-action="preview-attachment" aria-haspopup="dialog">${thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
 }
@@ -1690,52 +1715,76 @@ function openAttachmentPreview(trigger){
   if(media.localName==='video'){media.controls=true;media.playsInline=true;}
   else media.alt=name;
   viewer.append(media);
+  const saved=trigger.closest('[data-issue-files]');
+  const group=saved||trigger.closest('.attachment-list');
+  let current=trigger;
+  const imageButtons=()=>[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
+  let refreshImages;
   if(thumbnail.localName==='img'){
-    const group=trigger.closest('.media,.attachment-list');
-    const images=[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
-    if(images.length>1){
-      let index=images.indexOf(trigger);
-      const title=viewer.querySelector('h2');
-      const controls=document.createElement('div');
-      controls.className='attachment-navigation';
-      controls.innerHTML=`<button type="button" class="outline" title="←" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
-        <span class="attachment-position" data-no-i18n></span>
-        <button type="button" class="outline" title="→" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
-      const [previous,position,next]=controls.children;
-      // Navigation stops at the first and last image instead of wrapping around.
-      function sync(){
-        position.textContent=`${index+1} / ${images.length}`;
-        const focused=controls.contains(document.activeElement)&&document.activeElement;
-        previous.disabled=index===0;
-        next.disabled=index===images.length-1;
-        // A button disabled while focused would drop focus out of the dialog, so hand it to the other one.
-        if(focused?.disabled)(focused===previous?next:previous).focus();
+    let images=imageButtons(),index=images.indexOf(current);
+    const title=viewer.querySelector('h2');
+    const controls=document.createElement('div');
+    controls.className='attachment-navigation';
+    controls.innerHTML=`<button type="button" class="outline" title="←" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
+      <span class="attachment-position" data-no-i18n></span>
+      <button type="button" class="outline" title="→" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
+    const [previous,position,next]=controls.children;
+    // Navigation stops at the first and last image instead of wrapping around.
+    function sync(){
+      if(images.length<2){
+        if(controls.contains(document.activeElement))viewer.querySelector('button').focus();
+        controls.remove();
+        return;
       }
-      function move(step){
-        const target=index+step;
-        if(target<0||target>=images.length)return;
-        index=target;
-        const button=images[index];
-        const image=button.querySelector('img');
-        media.src=image.dataset.original || image.src;
-        media.alt=filename(button);
-        title.textContent=media.alt;
-        sync();
-      }
-      previous.addEventListener('click',()=>move(-1));
-      next.addEventListener('click',()=>move(1));
-      sync();
-      viewer.append(controls);
-      viewer.addEventListener('keydown',event=>{
-        if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
-        if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
-        event.preventDefault();
-        event.stopPropagation();
-        move(event.key==='ArrowLeft'?-1:1);
-      });
+      if(!controls.parentNode)viewer.append(controls);
+      position.textContent=`${index+1} / ${images.length}`;
+      const focused=controls.contains(document.activeElement)&&document.activeElement;
+      previous.disabled=index===0;
+      next.disabled=index===images.length-1;
+      // A button disabled while focused would drop focus out of the dialog, so hand it to the other one.
+      if(focused?.disabled)(focused===previous?next:previous).focus();
     }
+    function move(step){
+      const target=index+step;
+      if(target<0||target>=images.length)return;
+      index=target;
+      current=images[index];
+      const image=current.querySelector('img');
+      media.src=image.dataset.original || image.src;
+      media.alt=filename(current);
+      title.textContent=media.alt;
+      sync();
+    }
+    previous.addEventListener('click',()=>move(-1));
+    next.addEventListener('click',()=>move(1));
+    sync();
+    viewer.addEventListener('keydown',event=>{
+      if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
+      if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+      event.preventDefault();
+      event.stopPropagation();
+      move(event.key==='ArrowLeft'?-1:1);
+    });
+    refreshImages=()=>{
+      images=imageButtons();
+      index=images.indexOf(current);
+      sync();
+    };
   }
+  // Saved thumbnails can be replaced while the viewer stays open. Rebind
+  // both the image being displayed and the original keyboard focus target.
+  function refresh(){
+    const buttons=[...saved.querySelectorAll('.attachment-preview')];
+    const replacement=button=>buttons.find(item=>item.dataset.fileId===button.dataset.fileId);
+    const updated=replacement(current);
+    trigger=replacement(trigger)??updated??buttons[0]??saved.closest('dialog').querySelector('.iconbtn');
+    if(!updated)return close();
+    current=updated;
+    refreshImages?.();
+  }
+  saved?.addEventListener('attachments-refreshed',refresh);
   function close(){
+    saved?.removeEventListener('attachments-refreshed',refresh);
     viewer.close();
     viewer.remove();
     trigger.focus({preventScroll:true});
@@ -1849,9 +1898,15 @@ function issueNavigation(id){
 }
 // Notes and files can still be staged even after changing the status back.
 function issueDraftChanged(container){
-  const form=container?.querySelector('form[data-form="update"]');
+  return statusDraftChanged(container?.querySelector('form[data-form="update"]'));
+}
+function statusDraftChanged(form){
   return Boolean(form&&(form.elements.status.value!==form.dataset.currentStatus||
     form.elements.comment.value!==''||Number(form.dataset.attachmentCount)>0));
+}
+// Ask before closing or replacing a status editor, including after a failed save.
+function mayLeaveIssue(dialog){
+  return !issueDraftChanged(dialog)||window.confirm(t('Discard unsaved changes and close this issue?'));
 }
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
 const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"]';
@@ -1893,7 +1948,7 @@ async function moveIssue(direction){
   dialog.scrollTop=0;
   (dialog.querySelector(`[data-action="${direction}"]:enabled`)||dialog.querySelector('.issue-navigation button:enabled'))?.focus();
 }
-function openIssue(id,sequence=[],keepOpen=false,source=null){
+function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
   issueSequence=sequence;issueSequenceSource=source;
   const summary=findIssue(id);
   if(!me){
@@ -1903,9 +1958,9 @@ function openIssue(id,sequence=[],keepOpen=false,source=null){
   }
   detail=null;
   modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`,'issue-detail-modal',keepOpen);
-  void loadIssueDetail(id,currentDialog());
+  void loadIssueDetail(id,currentDialog(),draft);
 }
-async function loadIssueDetail(id,isCurrent){
+async function loadIssueDetail(id,isCurrent,draft){
   let fresh;
   try{
     fresh=await api('issues/'+id,{isCurrent});
@@ -1921,7 +1976,7 @@ async function loadIssueDetail(id,isCurrent){
   const issue=normalizeIssue(fresh), body=root.querySelector('#modal .details');
   body.innerHTML=issueDetailContents(issue);
   translateTree(body);
-  bindIssueDetail(issue);
+  bindIssueDetail(issue,draft);
 }
 function showIssueDetail(i,keepOpen=false){
   modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'issue-detail-modal',keepOpen);
@@ -1942,11 +1997,18 @@ function issueDetailContents(i){
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>
     ${me?(i.awaitingVersion?'':statusForm(i.status,null,i)):'<p class="help">This issue is part of the sample workspace.</p>'}`;
 }
-function bindIssueDetail(i){
+function bindIssueDetail(i,draft){
   detail=i;
   if(me&&!i.awaitingVersion){
     const form=root.querySelector('#modal form[data-form="update"]');
-    enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
+    const addFiles=enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
+    if(draft){
+      if([...form.elements.status.options].some(option=>option.value===draft.status&&!option.disabled))
+        form.elements.status.value=draft.status;
+      form.elements.comment.value=draft.comment;
+      syncStatusFields(form);
+      addFiles(draft.files);
+    }
   }
 }
 async function reconcileIssueDetail(display,epoch,hasSummary){
@@ -1978,8 +2040,11 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
       const files=root.querySelector('[data-issue-files]');
       files.innerHTML=issueFiles(display.files);
       translateTree(files);
+      files.dispatchEvent(new window.Event('attachments-refreshed'));
       history.innerHTML=display.history.map(event=>historyEntry(event,display.files)).join('');
-      if(!canDelete(display))root.querySelector('.issue-actions [data-action="delete-issue"]')?.remove();
+      const actions=root.querySelector('.issue-actions'), remove=actions?.querySelector('[data-action="delete-issue"]');
+      if(!canDelete(display))remove?.remove();
+      else if(actions&&!remove)actions.insertAdjacentHTML('beforeend',action('delete-issue',t('Delete issue'),'outline'));
     }
   }else{
     display.historyPending=false;display.historyFailed=true;
@@ -2021,7 +2086,7 @@ function recordNavigation(view){
 // The close button, Escape and native cancellation all protect the same drafts.
 function dismissDialog(dialog){
   if(dialog.matches('.issue-detail-modal')){
-    if(issueDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this issue?')))return;
+    if(!mayLeaveIssue(dialog))return;
   }else if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   recordDialogDismissal();
   modalRevision++;
@@ -2199,7 +2264,8 @@ if(a==='retry-navigation'&&pageLoad?.error){
 if(a.startsWith('archive-project:') || a.startsWith('activate-project:')){
   const [operation,project]=a.split(':');
   const archive=operation==='archive-project';
-  modal(archive?'Archive project?':'Reactivate project?',`<form data-form="project-lifecycle" data-project="${esc(project)}" data-status="${archive?'Archive':'Active'}">
+  const lifecycleId=trigger.closest('[data-lifecycle-id]')?.dataset.lifecycleId;
+  modal(archive?'Archive project?':'Reactivate project?',`<form data-form="project-lifecycle" data-lifecycle-id="${esc(lifecycleId??'')}" data-project="${esc(project)}" data-status="${archive?'Archive':'Active'}">
     <b data-no-i18n>${esc(project)}</b><p>${archive?'Only project administrators can sign in after archiving. The project, its issues and its files will be permanently deleted in three months unless you reactivate it.':'Members can sign in again. Reactivating cancels scheduled deletion.'}</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">${archive?'Archive project':'Reactivate project'}</button></div></form>`);
   return;
@@ -2260,6 +2326,7 @@ if(a==='previous-issue'||a==='next-issue')return moveIssue(a);
 if(a.startsWith('issue-')){
   // Back from Add comment or Edit issue returns to the issue, so it asks first like closing does.
   const dialog=trigger.closest('#modal');
+  if(!mayLeaveIssue(dialog))return;
   if(dialog&&formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   const list=trigger.closest('.issue-table,.due-list');
   const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
@@ -2437,8 +2504,7 @@ if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
     if(!trigger.closest('dialog[open]')||!trigger.isConnected)return;
   }
 }
-if(['comment','triage','share-issue'].includes(a)&&issueDraftChanged(trigger.closest('dialog'))&&
-  !window.confirm(t('Discard unsaved changes and close this issue?')))return;
+if(['share-issue','delete-issue','comment'].includes(a)&&!mayLeaveIssue(trigger.closest('#modal')))return;
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal(esc(tf('Share {issue}',{issue:code(detail.id)})),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(displayWorkspaceName())} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
@@ -2459,6 +2525,7 @@ if(a==='triage' && detail && me && !detail.awaitingVersion){
   const epoch=accountEpoch, revision=modalRevision, selected=detail;
   const {assignees,workAreas}=await loadIssueChoices();
   if(epoch!==accountEpoch||revision!==modalRevision||detail!==selected)return;
+  if(!mayLeaveIssue(trigger.closest('#modal')))return;
   const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
   const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
@@ -2872,7 +2939,7 @@ try{
      const display={...previous,...(hasSummary?fields:{}),historyFailed:false,historyPending:false,awaitingVersion:false};
      if(complete&&historyEntry){
        display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
-       display.files=[...previous.files,...addedFiles];
+       display.files=fields.files??[...previous.files,...addedFiles];
      }
      if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
      showIssueDetail(display,true);
@@ -2969,8 +3036,8 @@ try{
  }else if(mode==='housekeeping-delete'){
    await deleteAfterBackup(form.dataset.project,b.archive,currentDialog());
  }else if(mode==='project-lifecycle'){
-   const {project,status}=form.dataset;
-   await send('workspaces/'+project+'/lifecycle',{status},'PATCH');
+   const {project,status,lifecycleId}=form.dataset;
+   await send('workspaces/'+project+'/lifecycle',{status,lifecycleId:lifecycleId?Number(lifecycleId):undefined},'PATCH');
    // Reactivating the open project restores what a sign-in shows, including its reminders.
    if(project===workspaceCode){const fixes=await refresh(true);render();startLoginReminders(fixes);}
    else {await navigate('workspaces');workspaceSettings(project);}
