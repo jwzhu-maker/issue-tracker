@@ -457,7 +457,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   }
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
-    const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
+    const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
     const settings=await limitsFor(scope);
     const handoffRule=Boolean(user && record) && await handoffRuleOn(scope);
     const fixes=user && !authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1'
@@ -933,12 +933,16 @@ The project administrator reviews the request after you confirm. If you did not 
     if(section==='lifecycle' && !fileId && method==='PATCH'){
       if(project===defaultWorkspace)fail(403,'The site-owner workspace is protected.');
       const {status,lifecycleId}=await readJSON(req);
-      if(lifecycleId!==undefined && (lifecycleId!==workspace.lifecycleId || targetCode!==workspace.code))
-        fail(409,'The workspace changed. Reload Site management.');
       if(!['Active','Archive'].includes(status))fail(400,'Choose Active or Archive.');
+      // Name the workspace incarnation, so a reused or renamed code never changes another project's status.
+      if(!Number.isSafeInteger(lifecycleId))fail(400,'Provide the lifecycleId from the project settings or workspace list.');
+      if(lifecycleId!==workspace.lifecycleId || targetCode!==workspace.code)
+        fail(409,'The workspace changed. Reload Site management.');
       const changedAt=Date.now(),deadline=threeMonthsAfter(changedAt);
       const transition=status==='Archive'
-        ? 'SET delete_at=?1,check_at=?1 WHERE delete_at IS NULL'
+        // Archiving again keeps the original deadline and reminders, so a deletion that
+        // started after someone else archived the same workspace can continue.
+        ? 'SET delete_at=COALESCE(delete_at,?1),check_at=CASE WHEN delete_at IS NULL THEN ?1 ELSE check_at END WHERE (delete_at IS NULL OR delete_at>?2)'
         : 'SET delete_at=NULL,warned_at=NULL,activity_at=?2,check_at=?1 WHERE delete_at>?2';
       // Recheck the actor and workspace incarnation inside the status change.
       const result=await sql(`UPDATE workspace_lifecycle ${transition} AND id=?3
@@ -1807,6 +1811,10 @@ Sign in with ${reporter.email} after verification.`},
           note=field(b.comment,'comment',4000);
           update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
         }else if(operation==='delete'){
+          // Name the reason for a repeat request. The update below still guards a concurrent one.
+          const latest=await sql(`SELECT kind FROM events WHERE issue_id=? AND kind IN ('status','deletion')
+            ORDER BY version DESC LIMIT 1`,id).first('kind');
+          if(latest==='deletion')fail(409,'This issue is already deleted.');
           // Nothing is erased. The issue is closed with an automatic comment, and the event records who did it.
           note='This issue does not need a fix because it was deleted by '+user.name+'.';
           // Comments, triage and evidence do not end a deletion. Check the latest

@@ -121,10 +121,11 @@ export async function verifyAdminMfa({db,call,json,owner,password,encryptionKey}
     method:'POST',headers:{cookie:active,'sec-fetch-site':'same-origin'},body:JSON.stringify(body)}),{});
   const pendingToken=paused('tokens','INSERT INTO api_tokens',{name:'Concurrent archive',validity_days:1});
   await pendingToken.ready;
-  try{await json('PATCH','workspaces/'+project+'/lifecycle',{status:'Archive'},owner);}
+  const lifecycleId=await db.prepare('SELECT l.id FROM workspace_lifecycle l JOIN workspaces w ON w.code=l.workspace WHERE COALESCE(w.current_code,w.code)=?').bind(project).first('id');
+  try{await json('PATCH','workspaces/'+project+'/lifecycle',{status:'Archive',lifecycleId},owner);}
   finally{pendingToken.resume();}
   assert.equal((await pendingToken.response).status,403);
-  await json('PATCH','workspaces/'+project+'/lifecycle',{status:'Active'},owner);
+  await json('PATCH','workspaces/'+project+'/lifecycle',{status:'Active',lifecycleId},owner);
   const setVerification=value=>json('PATCH','workspaces/'+project+'/settings',{requireReporterVerification:value},owner);
   await setVerification(false);
   const pendingReporter=paused('users','INSERT INTO users',{name:'Pending policy change',email:'race@example.invalid',password});

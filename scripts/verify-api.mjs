@@ -812,6 +812,10 @@ try {
   const pendingZip=await detailedExport();
   assert.equal(pendingZip.status,200);
   assert.equal(await openSnapshots(),1);
+  // Small records share one packed row instead of one row each.
+  const packedIssueRows=()=>db.prepare(`SELECT COUNT(*) AS n FROM project_export_rows r JOIN project_export_runs run ON run.id=r.run_id
+    WHERE run.workspace LIKE ':statistics:%' AND r.section='issues'`).first('n');
+  assert.equal(await packedIssueRows(),1);
   const editRecords=(title,context)=>db.batch([
     db.prepare("UPDATE issues SET title=? WHERE id=17 AND workspace='uat'").bind(title),
     db.prepare('UPDATE project_reviews SET context=? WHERE id=?').bind(context,firstReview.id),
@@ -823,6 +827,19 @@ try {
     assert.match(tables['reviews.csv'],/Retail checkout UAT/);
     assert.doesNotMatch(Object.values(tables).join(''),/during download/);
   }finally{await editRecords('Existing UAT ticket',firstReview.context);}
+  assert.equal(await openSnapshots(),0);
+  // Large records span several packed rows and still come out complete and in order.
+  const {results:uatIssues}=await db.prepare("SELECT id,description FROM issues WHERE workspace='uat' ORDER BY id").all();
+  assert.ok(uatIssues.length>=2);
+  const restoreDescriptions=()=>db.batch(uatIssues.map(({id,description})=>
+    db.prepare('UPDATE issues SET description=? WHERE id=?').bind(description,id)));
+  try{
+    await db.batch(uatIssues.map(({id})=>db.prepare('UPDATE issues SET description=? WHERE id=?').bind('large '+id+' '+'x'.repeat(1_000_000),id)));
+    const largeZip=await detailedExport();
+    assert.equal(await packedIssueRows(),uatIssues.length);
+    const order=[...(await csvZip(largeZip))['issues.csv'].matchAll(/"large (\d+) /g)].map(match=>Number(match[1]));
+    assert.deepEqual(order,uatIssues.map(({id})=>id));
+  }finally{await restoreDescriptions();}
   assert.equal(await openSnapshots(),0);
   const cancelled=await detailedExport();
   await cancelled.body.cancel();
@@ -2027,7 +2044,7 @@ try {
   assert.equal(trail.history[0].comment,'This issue does not need a fix because it was deleted by '+returned.user.name+'.');
   assert.equal((await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0),resolutionsBefore);
   await json('POST',deletePath,{version:1},returned.access_token,409);
-  await json('POST',deletePath,{version:2},admin,409);
+  assert.equal((await json('POST',deletePath,{version:2},admin,409)).error,'This issue is already deleted.');
   // A deleted issue is already resolved, so moving it from Closed to Fixed is not a new resolution.
   // Reopening it and fixing it again is.
   const resolutionTotal=async()=>(await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0);
