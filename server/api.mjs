@@ -1800,7 +1800,11 @@ Sign in with ${reporter.email} after verification.`},
         }else if(operation==='delete'){
           // Nothing is erased. The issue is closed with an automatic comment, and the event records who did it.
           note='This issue does not need a fix because it was deleted by '+user.name+'.';
-          update=sql(`UPDATE issues SET status='Closed',updated=?,version=version+1 ${guard}`,now,...args);
+          // Comments, triage and evidence do not end a deletion. Check the latest
+          // status transition in the same write that advances the version.
+          update=sql(`UPDATE issues SET status='Closed',updated=?,version=version+1 ${guard}
+            AND (SELECT kind FROM events WHERE issue_id=issues.id AND kind IN ('status','deletion')
+              ORDER BY version DESC LIMIT 1) IS NOT 'deletion'`,now,...args);
         }else{
           const title=Object.hasOwn(b,'title')?field(b.title,'title',160):i.title;
           const description=Object.hasOwn(b,'description')?field(b.description,'description',12000):i.description;

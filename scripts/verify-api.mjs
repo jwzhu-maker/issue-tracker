@@ -1969,6 +1969,7 @@ try {
   assert.equal(trail.history[0].comment,'This issue does not need a fix because it was deleted by '+returned.user.name+'.');
   assert.equal((await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0),resolutionsBefore);
   await json('POST',deletePath,{version:1},returned.access_token,409);
+  await json('POST',deletePath,{version:2},admin,409);
   // A deleted issue is already resolved, so moving it from Closed to Fixed is not a new resolution.
   // Reopening it and fixing it again is.
   const resolutionTotal=async()=>(await json('GET','activity?days=30',undefined,admin)).reduce((n,day)=>n+day.resolutions,0);
@@ -1981,6 +1982,15 @@ try {
   const another=await json('POST','issues',{title:'Obsolete request',description:'Cancelled'},bystander,201);
   assert.equal((await json('POST','issues/'+another.id+'/delete',{version:1},admin)).status,'Closed');
   assert.match((await json('GET','issues/'+another.id,undefined,admin)).history[0].comment,/deleted by QA administrator\./);
+  const anotherPath='issues/'+another.id;
+  await json('POST',anotherPath+'/comments',{version:2,comment:'Still obsolete'},bystander);
+  await json('PATCH',anotherPath+'/triage',{version:3,area:'Archive'},admin);
+  await json('POST',anotherPath+'/delete',{version:4},bystander,409);
+  const afterDuplicate=await json('GET',anotherPath,undefined,admin);
+  assert.equal(afterDuplicate.version,4);
+  assert.deepEqual(afterDuplicate.history.map(e=>e.kind),['triage','comment','deletion','status']);
+  await json('PATCH',anotherPath,{version:4,status:'Open'},admin);
+  assert.equal((await json('POST',anotherPath+'/delete',{version:5},admin)).version,6);
   const changeAccess=(workspace,id,previousAccessStatus,accessStatus,actor=admin,status=200)=>
     json('PATCH','workspaces/'+workspace+'/members/'+id,{previousAccessStatus,accessStatus},actor,status);
   await changeAccess('uat',deleter.id,'active','inactive',subAdmin,403);
