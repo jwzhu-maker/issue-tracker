@@ -366,6 +366,15 @@ test('issue searches page on demand and discard responses from a previous filter
   await action('more-issues');
   assert.equal(requests[2].get('after'),'[1,7]');
   assert.match(find('#results').textContent,/First match[\s\S]*Second match/);
+  find('#status-filter').click();
+  find('#status-options input[value="Open"]').click();await settle();
+  const statuses=['Open','Fixed','Closed'];
+  assert.deepEqual(requests.at(-1).getAll('status'),statuses);
+  assert.equal(requests.at(-1).get('assignment'),'mine');
+  assert.equal(requests.at(-1).has('after'),false);
+  await action('more-issues');
+  assert.deepEqual(requests.at(-1).getAll('status'),statuses);
+  assert.equal(requests.at(-1).get('after'),'[1,7]');
   const select=find('#work-area-filter');
   select.selectedIndex=select.options.length-1;select.dispatchEvent(new window.Event('change',{bubbles:true}));await settle();
   assert.deepEqual([...select.options].map(o=>o.value),['','UI','Web']);
@@ -591,7 +600,8 @@ test('My reports combines reporter, search, priority, work area and status filte
   query.value='BILLING';query.dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.match(find('#results').textContent,/Layout/);assert.doesNotMatch(find('#results').textContent,/Save failed/);
   change(find('#priority-filter'),'High');assert.match(find('#results').textContent,/No issues found/);
-  change(find('#priority-filter'),'Low');change(find('#status-filter'),'Fixed');
+  change(find('#priority-filter'),'Low');
+  find('#status-filter').click();find('#status-options input[value="Fixed"]').click();
   assert.match(find('#results').textContent,/MOBILE-003/);
   change(area,'UI');assert.match(find('#results').textContent,/Adjust the search or filters/);
   change(area,'');assert.match(find('#results').textContent,/Layout/);
@@ -599,6 +609,39 @@ test('My reports combines reporter, search, priority, work area and status filte
   await action('nav-issues');assert.equal(find('#query').value,'');
   assert.equal(find('#work-area-filter').value,'');
   assert.equal(find('#results').querySelectorAll('tbody tr').length,3);
+});
+
+test('status checkboxes combine matches and support Resolved, All statuses and keyboard dismissal',async t=>{
+  const issues=['New','In progress','Fixed','Closed'].map((status,i)=>({...ticket,id:i+1,status}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
+  const {action,find,document}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  const toggle=find('#status-filter'), options=find('#status-options');
+  const box=value=>options.querySelector(`input[value="${value}"]`);
+  const ids=()=>[...find('#results').querySelectorAll('.issue-link')].map(link=>link.dataset.action);
+  toggle.click();
+  assert.equal(box('').checked,true);
+  box('Open').click();box('In progress').click();
+  assert.deepEqual(ids(),['issue-2','issue-1']);
+  assert.equal(toggle.textContent,'Open, In progress');
+  assert.equal(options.hidden,false);
+  box('Open').click();box('Resolved').click();
+  assert.deepEqual(ids(),['issue-4','issue-3','issue-2']);
+  assert.ok(box('Fixed').checked&&box('Closed').checked);
+  box('Closed').click();
+  assert.equal(box('Resolved').checked,false);
+  assert.deepEqual(ids(),['issue-3','issue-2']);
+  await press('Escape',{},box('Closed'));
+  assert.equal(options.hidden,true);
+  assert.equal(document.activeElement,toggle);
+  await press('ArrowDown');
+  assert.equal(document.activeElement,box(''));
+  box('').click();
+  assert.equal(ids().length,4);
+  assert.equal(toggle.textContent,'All statuses');
+  assert.equal(options.querySelectorAll(':checked').length,1);
+  find('h1').click();
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
 });
 
 test('Open includes legacy New issues in dashboard totals, filters and issue details',async t=>{

@@ -1933,6 +1933,12 @@ try {
   await bulkRead(overviewPath+'&workspace=uat',403);
   await bulkRead('dashboard?today=2020-02-31',400);
   await bulkRead('issue-due?today='+browseDay+'&after=broken',400);
+  const combined=await bulkRead('issue-search?status=Open&status=Closed');
+  assert.equal(combined.total,1205);
+  assert.deepEqual(combined.items.slice(0,2).map(i=>i.id),[1205,1204]);
+  const grouped=await bulkRead('issue-search?status=Resolved&status=Open&status=Fixed');
+  assert.equal(grouped.total,combined.total);
+  await bulkRead('issue-search?status=Open&status=Invalid',400);
   const browseFiltered='issue-search?mine=1&status=Resolved&priority=Low&assignment=none&order=updated';
   const browseFirst=await bulkRead(browseFiltered+'&areas=1');
   assert.equal(browseFirst.items.length,50);assert.equal(browseFirst.items[0].id,1204);
