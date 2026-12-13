@@ -132,7 +132,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       assert.equal(owner.status,200);
       const cookie=owner.headers.get('Set-Cookie').split(';')[0];
       if(archived){
-        const reactivate=await call('workspaces/recovery-demo/lifecycle','PATCH',{status:'Active'},{Cookie:cookie});
+        const lifecycleId=await restoredDb.prepare(`SELECT l.id FROM workspace_lifecycle l JOIN workspaces w ON w.code=l.workspace
+          WHERE COALESCE(w.current_code,w.code)='recovery-demo'`).first('id');
+        const reactivate=await call('workspaces/recovery-demo/lifecycle','PATCH',{status:'Active',lifecycleId},{Cookie:cookie});
         assert.equal(reactivate.status,200);
       }
       const reset=await call('workspaces/recovery-demo/admins/1','PATCH',{password},{Cookie:cookie});
