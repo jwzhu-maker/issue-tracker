@@ -3839,6 +3839,117 @@ test('an edit refresh keeps the rows shown beyond the twenty pages it reads agai
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
+function keyboard(ui){
+  return async (key,options={},target=ui.document.activeElement)=>{
+    const event=new ui.window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options});
+    target.dispatchEvent(event);
+    await settle();
+    return event.defaultPrevented;
+  };
+}
+
+test('keyboard navigation follows visible rows, sequences and search controls',async t=>{
+  const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  const {find,document}=ui,press=keyboard(ui);
+  await press('g');await press('m');
+  assert.ok(find('[aria-current="page"][data-action="nav-mine"]'));
+  await press('g');await press('o');
+  assert.ok(find('[aria-current="page"][data-action="nav-overview"]'));
+  await press('/');
+  assert.equal(document.activeElement.id,'query');
+  assert.equal(await press('?',{shiftKey:true}),false);
+  document.activeElement.blur();
+  await press('f');
+  assert.equal(document.activeElement.id,'status-filter');
+  document.activeElement.blur();
+  await press('g');await press('i');
+  assert.ok(find('[aria-current="page"][data-action="nav-issues"]'));
+  await press('j');
+  assert.equal(document.activeElement.dataset.action,'issue-2');
+  await press('j');await press('j');
+  assert.equal(document.activeElement.dataset.action,'issue-1');
+  await press('k');await press('Enter');
+  assert.equal(find('.details h3').textContent,'Issue 2');
+  await press('?',{shiftKey:true},find('#modal'));
+  assert.match(find('.shortcut-help[open]').textContent,/G → O/);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(find('.issue-detail-modal[open]'));
+  assert.equal(find('.shortcut-help'),null);
+});
+
+test('issue keys focus permitted fields, protect drafts and submit a valid comment',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  const {find,action,document,window}=ui,press=keyboard(ui);
+  await action('issue-1');
+  const command=key=>press(key,{},find('#modal'));
+  for(const [key,field] of [['a','assignee_id'],['p','priority'],['e',null]]){
+    await command(key);
+    assert.ok(find('[data-form="triage"]'));
+    if(field)assert.equal(document.activeElement.name,field);
+    await action('issue-1');
+  }
+  await command('s');
+  assert.equal(document.activeElement.name,'status');
+  assert.equal(await press('Enter',{ctrlKey:true}),false);
+  let copied;
+  window.navigator.clipboard={writeText:async value=>{copied=value;}};
+  await command('y');
+  assert.equal(new URL(copied).searchParams.get('issue'),'1');
+  const select=find('[name=status]');
+  select.value='In progress';
+  window.confirm=()=>false;
+  await command('c');
+  assert.ok(find('.issue-detail-modal[open]'));
+  select.value=ticket.status;
+  await command('c');
+  assert.equal(document.activeElement.name,'comment');
+  const form=find('[data-form="comment"]');
+  let submissions=0;
+  form.addEventListener('submit',event=>{event.preventDefault();event.stopPropagation();submissions++;});
+  await press('Enter',{ctrlKey:true});
+  assert.equal(submissions,0);
+  document.activeElement.value='Confirmed';
+  await press('Enter',{ctrlKey:true});
+  assert.equal(submissions,1);
+});
+
+test('sample visitors cannot invoke issue changes or copy private links',async t=>{
+  const ui=await app(t,'/?workspace=uat',null);
+  await ui.action('nav-issues');
+  await ui.action('issue-56');
+  const press=keyboard(ui);
+  for(const key of ['a','c','e','p','s','y']){
+    assert.equal(await press(key,{},ui.find('#modal')),false);
+  }
+  assert.ok(ui.find('.issue-detail-modal[open]'));
+  assert.equal(ui.find('#modal form'),null);
+});
+
+test('Mac shortcuts use Command for reporting, opening and submitting',async t=>{
+  const ui=browser(t);
+  Object.defineProperty(ui.window.navigator,'platform',{value:'MacIntel'});
+  const {trackerShortcuts}=await import('../public/shortcuts.js');
+  const root=ui.find('#tracker');
+  const {hint}=trackerShortcuts(root,{isBusy:()=>false});
+  root.innerHTML=`<main class="shell"><button data-action="new"${hint('new')}></button>
+    <button class="issue-link"${hint('open')}></button>
+    <form><textarea></textarea><button${hint('submit')}>Submit</button></form></main>`;
+  const press=keyboard(ui);
+  assert.match(ui.find('button').title,/Cmd\+R/);
+  for(const key of ['n','r','i'])assert.equal(await press(key,{metaKey:true}),true);
+  let submitted=false;
+  ui.find('form').onsubmit=event=>{event.preventDefault();submitted=true;};
+  await press('Enter',{metaKey:true},ui.find('textarea'));
+  assert.equal(submitted,true);
+});
+
 test('issue shortcuts use the displayed list and leave typing and dialogs alone',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
   const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
@@ -3866,7 +3977,7 @@ test('issue shortcuts use the displayed list and leave typing and dialogs alone'
     assert.equal(await press('i'),false);
     await action('dismiss');
   }
-  assert.equal(find('.issue-link').title,'I / Ctrl+I');
+  assert.equal(find('.issue-link').title,'I / Ctrl+I / Enter · J / K');
   assert.equal(await press('i'),true);
   assert.equal(find('.details h3').textContent,'Issue 2');
   await press('Escape',{},find('dialog'));

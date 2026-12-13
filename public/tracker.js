@@ -1,3 +1,4 @@
+import {trackerShortcuts} from './shortcuts.js';
 import {sha256} from './vendor/sha256.js';
 import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
@@ -117,9 +118,10 @@ let pendingFixSummary=[], dueAlertPending=false, healthReminder=null, sessionExp
 const frontendBuild=pageBuild();
 let backendBuild=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, modalRevision=0;
-const openIssueKeys='title="I / Ctrl+I" aria-keyshortcuts="i Control+i"';
-const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new" title="R / N / Ctrl+R / Ctrl+N" aria-keyshortcuts="r n Control+r Control+n">${ic('plus',mobile?15:18)}Report issue</button>`;
-const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}">${icon?ic(icon):''}${label}</button>`;
+const {hint,help}=trackerShortcuts(root,{isBusy:()=>busy,runAction,translate:translateTree});
+const openIssueKeys=hint('open');
+const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new"${hint('new')}>${ic('plus',mobile?15:18)}Report issue</button>`;
+const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}"${hint(a)}>${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
   const epoch=accountEpoch;
@@ -359,7 +361,7 @@ function dueIssues(today=localDateValue(Date.now())) {
 }
 function dueSummary(issue,today,onHome) {
   const title=`<small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b>`;
-  return `${onHome?`<button type="button" class="issue-link" ${openIssueKeys} data-action="issue-${issue.id}">${title}</button>`:`<div class="due-title">${title}</div>`}
+  return `${onHome?`<button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">${title}</button>`:`<div class="due-title">${title}</div>`}
     <div class="due-meta"><span>${issue.due_date===today?'Due today':'Overdue'}</span>
     <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>`;
 }
@@ -538,7 +540,7 @@ function healthView(){
     if(issue.inactiveAssignee)warnings.push(t('The assignee cannot sign in to work on this issue.'));
     if(issue.inactiveReporter)warnings.push(t('The reporter cannot sign in to verify and close this issue.'));
     if(issue.unresolvedAgeDays!==null)warnings.push(tf('Unresolved for {days} days',{days:issue.unresolvedAgeDays}));
-    return `<li class="due-row"><div><button type="button" class="issue-link" ${openIssueKeys} data-action="issue-${issue.id}">
+    return `<li class="due-row"><div><button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">
       <small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b></button>
       <div class="due-meta">${status(issue.status)}</div><ul>${warnings.map(w=>'<li>'+esc(w)+'</li>').join('')}</ul></div></li>`;
   });
@@ -598,7 +600,7 @@ async function refresh(includeFixSummary=false){
   sessionError='';
   if(includeFixSummary && session.user)return {reporterId:session.user.id,days:session.fixSummary??[]};
 }
-function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}" ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issueCount())+'</small>':''}</button>`;}
+function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}"${hint('nav-'+id)} ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issueCount())+'</small>':''}</button>`;}
 const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="status"></div>';
 function render(){
   modalRevision++;
@@ -629,7 +631,7 @@ function render(){
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
 root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
-${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${reportButton(true)}<span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
+${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);document.title=t('Issue tracker');watchMoreIssues();}
 function buildFooter(){
   const label=buildLabel(frontendBuild,backendBuild);
@@ -704,7 +706,7 @@ return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewB
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
-const issueRow=i=>`<tr><td><button class="issue-link" ${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
+const issueRow=i=>`<tr><td><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
 function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||filter||priority||workAreaFilter||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
@@ -719,7 +721,7 @@ function workAreaFilterOptions(){
   const more=workspaceLoad?.areas?.[page]?.next?'<option value="" data-more-areas>'+esc(t('Show more work areas'))+'</option>':'';
   return `<option value="">${esc(t('All work areas'))}</option>`+options.join('')+more;
 }
-function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query" maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter" aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}<option value="Resolved" ${filter==='Resolved'?'selected':''}>Resolved (Fixed and Closed)</option></select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="work-area-filter" aria-label="Filter by work area">${workAreaFilterOptions()}</select><select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
+function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label><select id="status-filter"${hint('filter')} aria-label="Filter by status"><option value="">All statuses</option>${states.map(s=>option(s,filter)).join('')}<option value="Resolved" ${filter==='Resolved'?'selected':''}>Resolved (Fixed and Closed)</option></select><select id="priority-filter" aria-label="Filter by priority"><option value="">All priorities</option>${['High','Medium','Low'].map(s=>option(s,priority)).join('')}</select>${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}<select id="work-area-filter" aria-label="Filter by work area">${workAreaFilterOptions()}</select><select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
 async function moreIssueAreas(select){
   const load=workspaceLoad, view=page, areas=load?.areas?.[view];
   select.value=workAreaFilter;
@@ -1050,7 +1052,7 @@ async function resumeAfterLapse(){
   if(workspaceDeleteAt)return;
   try{await navigate('overview',null,true);}finally{startLoginReminders(fixes);}
 }
-function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss">${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
+function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
 function syncExportControls(feedback, preparing, preserveResult=false){
   if(!feedback)return;
   for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
@@ -1601,7 +1603,7 @@ function newIssue(){
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31"></label>
       <label>Due by time <small>Optional</small><input type="time" name="due_time"></label>
     </div>
-    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary" ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
+    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
@@ -1682,7 +1684,7 @@ function openAttachmentPreview(trigger){
   viewer.className='attachment-viewer';
   viewer.setAttribute('aria-labelledby','attachment-viewer-title');
   viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
-    <button type="button" class="iconbtn" autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
+    <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const media=document.createElement(thumbnail.localName);
   media.src=thumbnail.dataset.original || thumbnail.src;
   if(media.localName==='video'){media.controls=true;media.playsInline=true;}
@@ -1696,9 +1698,9 @@ function openAttachmentPreview(trigger){
       const title=viewer.querySelector('h2');
       const controls=document.createElement('div');
       controls.className='attachment-navigation';
-      controls.innerHTML=`<button type="button" class="outline" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
+      controls.innerHTML=`<button type="button" class="outline" title="←" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
         <span class="attachment-position" data-no-i18n></span>
-        <button type="button" class="outline" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
+        <button type="button" class="outline" title="→" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
       const [previous,position,next]=controls.children;
       // Navigation stops at the first and last image instead of wrapping around.
       function sync(){
@@ -1776,13 +1778,13 @@ function statusRule(currentStatus,subject) {
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
-    <label>Update status<select name="status"${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
+    <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
     <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
     <div data-evidence ${['Fixed','Closed'].includes(currentStatus)?'':'hidden'}>${attachmentField(videoMiB,issue?`due-attachment-help-${issue.id}`:'attachment-help')}</div>
-    ${err}<button class="primary" disabled>Save status</button>
+    ${err}<button class="primary"${hint('submit')} disabled>Save status</button>
   </form>`;
 }
 // After a conflict the issue may have a new status, assignee or reporter-side state.
@@ -1836,7 +1838,7 @@ function issueNavigation(id){
   const source=issueSequenceSource, total=Math.max(issueSequence.length,source?.total??0);
   const last=index===issueSequence.length-1&&!source?.next;
   const control=(step,label,shortcut,keys,disabled)=>`<div class="issue-nav-control">
-    <button type="button" class="outline" data-action="${step}" aria-keyshortcuts="${keys}" ${disabled?'disabled':''}>${label}</button>
+    <button type="button" class="outline" data-action="${step}" title="${shortcut}" aria-keyshortcuts="${keys}" ${disabled?'disabled':''}>${label}</button>
     <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
   </div>`;
   return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
@@ -1939,7 +1941,7 @@ function issueDetailContents(i){
   return `${issueSummary(i)}
     ${i.files.length?'<h4>Attachments</h4><div class="media">'+i.files.map(attachmentView).join('')+'</div>':''}
     ${me&&!i.awaitingVersion?`<div class="actions issue-actions">
-      ${action('share-issue','Share issue','outline')}${action('comment','Add comment','outline')}
+      ${action('share-issue','Share issue','outline')}<small role="status"></small>${action('comment','Add comment','outline')}
       ${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
     </div>`:''}
     <h4 id="activity-history-title">Activity history</h4>
@@ -2158,7 +2160,7 @@ function openMenuDialog(a){
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
       <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
-      ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Submit</button></div></form>`);
+      ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
     return true;
   }
   if(a==='workspace-settings' && isWorkspaceAdmin(me)){workspaceSettings(workspaceCode);return true;}
@@ -2180,7 +2182,8 @@ function openMenuDialog(a){
   }
   return false;
 }
-async function click(a,trigger){
+async function click(a,trigger,shortcut){
+if(a==='shortcuts')return help();
 if(a==='preview-attachment')return openAttachmentPreview(trigger);
 if(a==='retry-navigation'&&pageLoad?.error){
   pageLoad={target:pageLoad.target,project:pageLoad.project};
@@ -2417,6 +2420,23 @@ if(a==='confirm-logout-all'&&me){
   modal('Sign out everywhere',`<form data-form="logout-all"><p>Revoke all browser sessions and API tokens for ${esc(me.email)} in ${esc(displayWorkspaceName())}?</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Sign out everywhere</button></div></form>`);return;
 }
+if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
+  const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
+  try{
+    await window.navigator.clipboard.writeText(url);
+    const notice=trigger.closest('.issue-actions')?.querySelector('[role="status"]');
+    if(notice){
+      notice.textContent=t('Issue link copied');
+      setTimeout(()=>{notice.textContent='';},3200);
+    }
+    return;
+  }catch{
+    // Offer a selectable link only if the original issue is still open.
+    if(!trigger.closest('dialog[open]')||!trigger.isConnected)return;
+  }
+}
+if(['comment','triage','share-issue'].includes(a)&&issueDraftChanged(trigger.closest('dialog'))&&
+  !window.confirm(t('Discard unsaved changes and close this issue?')))return;
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal(esc(tf('Share {issue}',{issue:code(detail.id)})),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(displayWorkspaceName())} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
@@ -2429,7 +2449,9 @@ if(a==='delete-issue' && detail && canDelete(detail)){
 }
 if(a==='comment' && detail && me){
   modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
-    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary">Post comment</button></div></form>`);return;
+    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`);
+  if(shortcut==='comment')root.querySelector('[data-form="comment"] textarea').focus();
+  return;
 }
 if(a==='triage' && detail && me && !detail.awaitingVersion){
   const epoch=accountEpoch, revision=modalRevision, selected=detail;
@@ -2452,12 +2474,13 @@ if(a==='triage' && detail && me && !detail.awaitingVersion){
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31" value="${esc(selected.due_date??'')}"></label>
       <label>Due by time <small>Optional</small><input type="time" name="due_time" value="${esc(selected.due_time??'')}"></label>
     </div>
-    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('issue-'+selected.id,'Back','outline')}<button class="primary">Save changes</button></div></form>`);
+    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('issue-'+selected.id,'Back','outline')}<button class="primary"${hint('submit')}>Save changes</button></div></form>`);
   const form=root.querySelector('[data-form="triage"]');
   form.elements.area.value=selected.area;
   form.elements.assignee_id.value=selected.assignee_id??'';
   form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));
   enableAttachments(form,videoMiB);
+  if(shortcut)form.elements[shortcut].focus();
   return;
 }
 if(a==='retry')return boot();
@@ -2647,15 +2670,18 @@ root.addEventListener('click',async e=>{
   if(!btn||busy)return;
   const fromMenu=menuOpen?.contains(btn);
   if(fromMenu)setMobileMenu(false);
+  await runAction(btn);
+  if(fromMenu && document.activeElement===document.body)root.querySelector('[data-action="menu"]')?.focus();
+});
+async function runAction(btn,shortcut){
   // Downloads have their own in-flight lock. Let Close, Escape, and
   // navigation remain available while a report is being prepared.
   const locksUi=!['download-csv','download-xlsx'].includes(btn.dataset.action);
   if(locksUi)busy=true;
   try{
-    await click(btn.dataset.action,btn);
-    if(fromMenu && document.activeElement===document.body)root.querySelector('[data-action="menu"]')?.focus();
+    await click(btn.dataset.action,btn,shortcut);
   }catch(error){toast(error.message);}finally{if(locksUi)busy=false;}
-});
+}
 root.addEventListener('cancel',event=>{
   // Escape dismisses a dialog the same way its close button does, including any pending destination.
   if(event.target.matches('#modal')){recordDialogDismissal();destination=null;void resumeAfterLapse();}
@@ -2678,23 +2704,6 @@ root.addEventListener('focusout',event=>{
   const wrap=event.target.closest('.chart-wrap,.donut-wrap');
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
-// Listen on the document so shortcuts also work before anything has focus.
-document.addEventListener('keydown',event=>{
-  if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.metaKey||event.shiftKey)return;
-  const key=event.key?.toLowerCase();
-  if(!['r','n','i'].includes(key)||busy||root.querySelector('dialog[open],#workspace-navigation.shown')||
-    event.target.closest?.('input,textarea,select,[contenteditable],audio,video'))return;
-
-  const button=key==='i'
-    ? root.querySelector('main .issue-link:focus')||
-      root.querySelector('main .issue-table tr:hover .issue-link,main .due-row:hover .issue-link')||
-      root.querySelector('main .issue-table .issue-link,main .due-row:not([hidden]) .issue-link')
-    : root.querySelector('[data-action="new"]');
-  if(!button||button.disabled)return;
-  event.preventDefault();
-  if(!event.repeat)button.click();
-});
-
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
   if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing){
