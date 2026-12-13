@@ -450,21 +450,22 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     passwordRequireNumber:0, passwordRequireSymbol:0};
   const limitsFor=async project=>limitsFrom(await limitsStatement(project).first());
   const passwordPolicyFor=async project=>passwordPolicyFromSettings(await limitsFor(project));
-  async function readIssueBody() {
+  async function readIssueBody(project=scope) {
     const videoMiB = req.headers.get('content-type')?.startsWith('multipart/form-data')
-      ? (await limitsFor(scope)).videoMiB : defaultVideoMiB;
+      ? (await limitsFor(project)).videoMiB : defaultVideoMiB;
     return issueBody(req, videoMiB);
   }
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
     const settings=await limitsFor(scope);
+    const feedbackVideoMiB=user && scope!==defaultWorkspace ? (await limitsFor(defaultWorkspace)).videoMiB : undefined;
     const handoffRule=Boolean(user && record) && await handoffRuleOn(scope);
     const fixes=user && !authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1'
       ? (await sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id).all()).results : [];
     return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
-      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
+      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
       // Public: tells the access-request form whether the password is chosen after email verification.
       requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings),build:buildInfo});
   }
@@ -1610,14 +1611,14 @@ Sign in with ${reporter.email} after verification.`},
   const activeCredential = `EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users u ON u.id=s.user_id
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
-  async function commitIssueChange(commands,files,ref,version) {
+  async function commitIssueChange(commands,files,ref,version,project=scope) {
     const ids=files.map(()=>crypto.randomUUID());
     if(files.length) await limit('upload:'+user.id,128*1024*1024,3600000,files.reduce((sum,f)=>sum+f.size,0));
     try {
       if(ids.length){
         const reserved=await sql(`INSERT INTO pending_uploads(id,workspace,expires)
           SELECT value,?,? FROM json_each(?) WHERE ${activeCredential}`,
-          scope,Date.now()+uploadLeaseMs,JSON.stringify(ids),key,user.id).run();
+          project,Date.now()+uploadLeaseMs,JSON.stringify(ids),key,user.id).run();
         if(reserved.meta.changes!==ids.length) fail(409,'Your account or project changed. Reopen the issue.');
       }
       for(const [index,file] of files.entries()){
@@ -1633,7 +1634,7 @@ Sign in with ${reporter.email} after verification.`},
         commands.push(sql(`INSERT INTO files(id,issue_id,name,type,size,event_version,bmp_scan_at)
           SELECT (SELECT id FROM pending_uploads WHERE id=? AND expires>unixepoch('subsec')*1000),id,?,?,?,?,NULL
           FROM issues WHERE workspace=? AND ref=? AND changes()=1`,
-          id,name,type,jpeg?.length??file.size,version,scope,ref));
+          id,name,type,jpeg?.length??file.size,version,project,ref));
       }
       const result=await db.batch(commands);
       if(!result[0].meta.changes) fail(409,'This issue or your access changed. Reopen it to get the latest version.');
@@ -1731,7 +1732,7 @@ Sign in with ${reporter.email} after verification.`},
       project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee,dueDate,dueTime,webCommit,apiCommit,
       key,user.id,assignee,project,assignee,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,'Open',?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
-    try { await commitIssueChange(commands,files,ref,1); }
+    try { await commitIssueChange(commands,files,ref,1,project); }
     catch(error){
       if(submissionKey){
         const existing=await submissionResult();
@@ -1749,22 +1750,24 @@ Sign in with ${reporter.email} after verification.`},
   }
   if(p==='/api/feedback' && method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
-    const b=await readJSON(req,80000);
-    const title=field(b.title,'title',160), description=field(b.description,'description',12000);
-    if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
-    const webCommit=reportedWebCommit(b.web_commit);
-    await limit('feedback-user:'+user.id,5,DAY,1,'Your daily feedback limit has been reached. Try again later.');
-    await limit('feedback-project:'+scope,20,DAY,1,'This project has reached its daily feedback limit. Try again later.');
-    await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
-    let reporterId=user.id;
-    if(scope!==defaultWorkspace){
-      // A source project's users can be purged. Keep external reports under one
-      // blocked identity outside the namespace of valid workspace codes.
-      reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
-        VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
-        ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
-    }
-    return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit},[]);
+    return withUploadBudget(req,async()=>{
+      const {b,files}=await readIssueBody(defaultWorkspace);
+      const title=field(b.title,'title',160), description=field(b.description,'description',12000);
+      if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
+      const webCommit=reportedWebCommit(b.web_commit);
+      await limit('feedback-user:'+user.id,5,DAY,1,'Your daily feedback limit has been reached. Try again later.');
+      await limit('feedback-project:'+scope,20,DAY,1,'This project has reached its daily feedback limit. Try again later.');
+      await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
+      let reporterId=user.id;
+      if(scope!==defaultWorkspace){
+        // A source project's users can be purged. Keep external reports under one
+        // blocked identity outside the namespace of valid workspace codes.
+        reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
+          VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
+          ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
+      }
+      return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit},files);
+    });
   }
   if(p==='/api/issues'&&method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
