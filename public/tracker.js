@@ -1870,7 +1870,7 @@ function issueSummary(i){
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
 // holds the total number of matches and the cursor for the next page.
-let issueSequence=[], issueSequenceSource=null;
+let issueSequence=[], issueSequenceSource=null, issueListSelector=null;
 // Rows that reach the source list after the issue opened (a page read that was still running,
 // the next page, or a refresh after an edit) continue the sequence. The captured order is kept,
 // so the open issue keeps its place even when an edit took it out of the filtered results.
@@ -2090,7 +2090,18 @@ function dismissDialog(dialog){
   }else if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   recordDialogDismissal();
   modalRevision++;
+  const current=dialog.querySelector('.issue-navigation')?.dataset.current;
   dialog.close();
+  // Override the browser's return to the opener only after a confirmed dismissal.
+  if(current&&issueListSelector){
+    const selector=`main ${issueListSelector} .issue-link[data-action="issue-${current}"]`;
+    const collapsed=root.querySelector(selector)?.closest('.due-row[hidden]')?.closest('[data-due-issues]');
+    if(collapsed){
+      dueExpanded=true;
+      refreshDueSection(collapsed);
+    }
+    root.querySelector(selector)?.focus();
+  }
   destination=null;
   void resumeAfterLapse();
 }
@@ -2329,6 +2340,8 @@ if(a.startsWith('issue-')){
   if(!mayLeaveIssue(dialog))return;
   if(dialog&&formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   const list=trigger.closest('.issue-table,.due-list');
+  // An issue can appear in both Due and Recent. The list may be rebuilt while the dialog is open.
+  if(list)issueListSelector=list.matches('.due-list')?'.due-list':'.issue-table';
   const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];
   const source=list&&workspaceLoad?.paged&&list.closest('#results')?workspaceLoad.list:trigger.closest('#modal')?issueSequenceSource:null;

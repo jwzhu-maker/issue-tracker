@@ -283,7 +283,7 @@ test('issue navigation keeps reading pages after an edit refreshes the list',asy
   const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
   const searches=[];
   let version=1;
-  const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
+  const {action,find,submit,document}=await app(t,'/?workspace=mobile',tester,(route,_method,body,url)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
     if(route==='dashboard')return {counts:{Open:120},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-areas')return {areas:[],nextArea:null};
@@ -309,6 +309,8 @@ test('issue navigation keeps reading pages after an edit refreshes the list',asy
   await settle();await settle();
   assert.equal(searches.at(-1).get('after'),'[1,71]');
   assert.equal(nav().dataset.current,'70');
+  await action('dismiss');
+  assert.equal(document.activeElement,find('#results [data-action="issue-70"]'));
 });
 
 test('scrolling near Show more issues loads the next page without a click',async t=>{
@@ -3977,6 +3979,54 @@ test('keyboard navigation follows visible rows, sequences and search controls',a
   await press('Escape',{repeat:true},find('#modal'));
   assert.ok(find('.issue-detail-modal[open]'));
   assert.equal(find('.shortcut-help'),null);
+});
+
+test('closing issue details resumes list navigation from the last viewed issue',async t=>{
+  const rows=[1,2,3,4].map(id=>({...ticket,id,title:'Issue '+id}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  const {action,document,find}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  const link=id=>find(`#results [data-action="issue-${id}"]`);
+  link(4).focus();
+  await press('Enter');
+  await press('j',{},find('#modal'));
+  await press('Escape');
+  assert.equal(document.activeElement,link(3));
+  await press('j');
+  assert.equal(document.activeElement,link(2));
+  await press('Enter');
+  await action('previous-issue');
+  await action('dismiss');
+  assert.equal(document.activeElement,link(3));
+  await press('k');
+  assert.equal(document.activeElement,link(4));
+});
+
+test('focus returns to the originating overview list and reveals a collapsed due row',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due=Array.from({length:6},(_,k)=>({...ticket,id:k+1,title:'Due '+(k+1),due_date:today}));
+  const {find,action,document,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:6},recent:due.slice(4),reported:[],due:{items:due,next:null}};
+    const issue=due.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  await action('go-to-due-issues');
+  const recent=find('[data-recent-issues] [data-action="issue-5"]');
+  recent.click();await settle();
+  await action('next-issue');
+  find('#modal').dispatchEvent(new window.Event('cancel',{cancelable:true}));
+  assert.equal(document.activeElement,find('[data-recent-issues] [data-action="issue-6"]'));
+  find('[data-due-id="5"] .issue-link').click();await settle();
+  await action('next-issue');
+  await action('dismiss');
+  const last=find('[data-due-id="6"]');
+  assert.equal(last.hidden,false);
+  assert.equal(document.activeElement,last.querySelector('.issue-link'));
 });
 
 test('issue keys focus permitted fields, protect drafts and submit a valid comment',async t=>{
