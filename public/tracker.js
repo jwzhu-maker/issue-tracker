@@ -1891,9 +1891,9 @@ function issueNavigation(id){
     <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
   </div>`;
   return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
-    ${control('previous-issue','&lt; '+esc(t('Previous')),'← / ↑','ArrowLeft ArrowUp',index===0)}
+    ${control('previous-issue','&lt; '+esc(t('Previous')),'K / ← / ↑','k ArrowLeft ArrowUp',index===0)}
     <span aria-live="polite">${index+1} / ${total}</span>
-    ${control('next-issue',esc(t('Next'))+' &gt;','→ / ↓','ArrowRight ArrowDown',last)}
+    ${control('next-issue',esc(t('Next'))+' &gt;','J / → / ↓','j ArrowRight ArrowDown',last)}
   </nav>`;
 }
 // Notes and files can still be staged even after changing the status back.
