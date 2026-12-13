@@ -63,7 +63,7 @@ function paxPath(data){
 }
 
 async function makeWorkspace(db,project){
-  if(![1,2,3,4,5].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
   // The empty migrated bindings contain a placeholder UAT project and its alias.
@@ -98,6 +98,10 @@ function recordStatement(db,section,row,project){
   if(project.formatVersion<5 && section==='workAreas'){
     if(Object.hasOwn(row,'handoff_rule'))throw Error('Unexpected record fields in workAreas');
     row={...row,handoff_rule:0};
+  }
+  if(project.formatVersion<6 && section==='files'){
+    if(Object.hasOwn(row,'bmp_source_id'))throw Error('Unexpected record fields in files');
+    row={...row,bmp_source_id:null};
   }
   const fields=projectArchiveFields[section], names=[...fields];
   if(!row || fields.some(key=>!Object.hasOwn(row,key)) || Object.keys(row).some(key=>!fields.includes(key)))

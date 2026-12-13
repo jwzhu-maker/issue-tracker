@@ -1,7 +1,8 @@
 import { MiB, batchMiB, defaultVideoMiB } from './upload-limits.js';
 import { t, tf } from './i18n.js';
 
-const addFilesByForm = new WeakMap();
+const attachmentsByForm = new WeakMap();
+export const stagedAttachments = form => [...(attachmentsByForm.get(form)?.files??[])];
 
 // Fields where a paste inserts text, so copied text is not replaced by an image the clipboard also holds.
 const textEntry = target => target?.closest?.('textarea, [contenteditable]:not([contenteditable="false"]), input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="tel"], input[type="number"], input[type="password"]');
@@ -19,9 +20,10 @@ export function pasteAttachments(event) {
   if (!picker || picker.disabled || picker.closest('[hidden]')) return;
   const incoming = event.clipboardData.files?.length ? event.clipboardData.files :
     Array.from(event.clipboardData.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
-  if (!incoming.length || !addFilesByForm.has(form)) return;
+  const selection=attachmentsByForm.get(form);
+  if (!incoming.length || !selection) return;
   event.preventDefault();
-  addFilesByForm.get(form)(incoming);
+  selection.addFiles(incoming);
 }
 
 const videoTypes = ['video/mp4', 'video/webm'];
@@ -117,7 +119,7 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
     updateCount();
   }
 
-  addFilesByForm.set(form, addFiles);
+  attachmentsByForm.set(form,{files,addFiles});
   picker.addEventListener('change', () => {
     addFiles(picker.files);
     picker.value = '';
@@ -142,6 +144,7 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
     if (!zone.closest('[hidden]')) for (const file of files) event.formData.append('files', file);
   });
   onChange(0);
+  return addFiles;
 }
 
 // XMLHttpRequest exposes byte progress for the complete multipart request.
