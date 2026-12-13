@@ -343,6 +343,13 @@ async function verifyTrackerFeedback(db,owner){
   await json('POST',endpoint,{...draft,type:'Other'},member,400);
   await json('POST',endpoint,{...draft,title:' '},member,400);
   const before=(await json('GET','issues',undefined,member)).items;
+  const sourceAccount=(await json('GET','session?workspace='+project,undefined,member)).user;
+  assert.equal(sourceAccount.email,fictional.email);
+  // This upload should be accepted as the user's 30th report and the project's 120th.
+  const userBucket=createHash('sha256').update('feedback-user:'+sourceAccount.id).digest('hex');
+  const projectBucket=createHash('sha256').update('feedback-project:'+project).digest('hex');
+  await db.prepare('INSERT INTO attempts(bucket,total,expires) VALUES(?,29,?),(?,119,?)')
+    .bind(userBucket,Date.now()+86400000,projectBucket,Date.now()+86400000).run();
   const form=new FormData();
   for(const [name,value] of Object.entries({...draft,workspace:project,status:'Closed',assignee_id:1}))form.set(name,value);
   const png=await readFile('public/apple-touch-icon.png');
@@ -381,12 +388,10 @@ async function verifyTrackerFeedback(db,owner){
   assert.notEqual(local.reporter_id,saved.reporter_id);
   assert.equal(Math.abs(local.id-saved.id),1);
   await json('GET','issues/'+saved.id+'?workspace=operations',undefined,member,403);
-  const sourceAccount=(await json('GET','session?workspace='+project,undefined,member)).user;
-  assert.equal(sourceAccount.email,fictional.email);
-  const feedbackBucket=createHash('sha256').update('feedback-project:'+project).digest('hex');
-  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)').bind(feedbackBucket,20,Date.now()+86400000).run();
-  await json('POST',endpoint,draft,member,429);
-  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(feedbackBucket).run();
+  assert.match((await json('POST',endpoint,draft,member,429)).error,/Your daily feedback limit/);
+  await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(userBucket).run();
+  assert.match((await json('POST',endpoint,draft,member,429)).error,/project has reached its daily feedback limit/);
+  await db.prepare('DELETE FROM attempts WHERE bucket IN (?,?)').bind(userBucket,projectBucket).run();
   const download=await call('workspaces/operations/export',{headers:{Authorization:'Bearer '+owner}});
   assert.equal(download.status,200);
   const archive=readTar(Buffer.from(await download.arrayBuffer()));
