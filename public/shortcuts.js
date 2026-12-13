@@ -48,7 +48,6 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     root.append(dialog);
     const close=()=>{dialog.close();dialog.remove();};
     dialog.querySelector('button').onclick=close;
-    dialog.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}};
     dialog.oncancel=event=>{event.preventDefault();close();};
     dialog.showModal();
   }
