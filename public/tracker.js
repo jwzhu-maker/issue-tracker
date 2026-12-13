@@ -1891,9 +1891,9 @@ function issueNavigation(id){
     <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
   </div>`;
   return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
-    ${control('previous-issue','&lt; '+esc(t('Previous')),'K / ← / ↑','k ArrowLeft ArrowUp',index===0)}
+    ${control('previous-issue','&lt; '+esc(t('Previous')),'←','ArrowLeft',index===0)}
     <span aria-live="polite">${index+1} / ${total}</span>
-    ${control('next-issue',esc(t('Next'))+' &gt;','J / → / ↓','j ArrowRight ArrowDown',last)}
+    ${control('next-issue',esc(t('Next'))+' &gt;','→','ArrowRight',last)}
   </nav>`;
 }
 // Notes and files can still be staged even after changing the status back.
@@ -2799,13 +2799,19 @@ document.addEventListener('keydown',event=>{
 });
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
-  const direction={ArrowLeft:'previous-issue',ArrowUp:'previous-issue',ArrowRight:'next-issue',ArrowDown:'next-issue'}[event.key];
-  if(direction&&!busy&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
-    event.target.closest('#modal[open]')?.querySelector('.issue-navigation')&&
+  const dialog=event.target.closest('#modal.issue-detail-modal[open]');
+  if(dialog&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
     !event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
-    event.preventDefault();
-    moveIssue(direction);
-    return;
+    if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+      event.preventDefault();
+      dialog.scrollTop+=event.key==='ArrowUp'?-40:40;
+      return;
+    }
+    if((event.key==='ArrowLeft'||event.key==='ArrowRight')&&!busy&&dialog.querySelector('.issue-navigation')){
+      event.preventDefault();
+      moveIssue(event.key==='ArrowLeft'?'previous-issue':'next-issue');
+      return;
+    }
   }
   if(event.key==='Escape' && root.querySelector('#workspace-navigation.shown') && !root.querySelector('dialog[open]')){
     event.preventDefault();

@@ -3993,7 +3993,7 @@ test('closing issue details resumes list navigation from the last viewed issue',
   const link=id=>find(`#results [data-action="issue-${id}"]`);
   link(4).focus();
   await press('Enter');
-  await press('j',{},find('#modal'));
+  await press('ArrowRight',{},find('#modal'));
   await press('Escape');
   assert.equal(document.activeElement,link(3));
   await press('j');
@@ -4176,37 +4176,38 @@ test('issue dialog follows the displayed list and respects its ends and form con
     element.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
     await settle();
   };
-  for(const [action,label,shortcut] of [
-    ['previous-issue','< Previous','K / ← / ↑'],['next-issue','Next >','J / → / ↓'],
+  for(const [action,label,shortcut,aria] of [
+    ['previous-issue','< Previous','←','ArrowLeft'],['next-issue','Next >','→','ArrowRight'],
   ]){
     const button=find(`[data-action="${action}"]`);
     assert.equal(button.textContent,label);
     assert.equal(button.nextElementSibling.textContent,shortcut);
     assert.equal(button.title,shortcut);
-    assert.ok(button.getAttribute('aria-keyshortcuts').split(' ').includes(shortcut[0].toLowerCase()));
+    assert.equal(button.getAttribute('aria-keyshortcuts'),aria);
   }
   const position=()=>find('.issue-navigation span').textContent;
   assert.equal(position(),'2 / 3');
-  await key('j',find('dialog select'));
-  assert.equal(position(),'2 / 3');
-  await key('k',find('dialog textarea'));
-  assert.equal(position(),'2 / 3');
+  const dialog=find('dialog');
   await key('j');
-  assert.equal(position(),'3 / 3');
-  await key('j');
-  assert.equal(position(),'3 / 3');
+  assert.equal(position(),'2 / 3');
   await key('k');
   assert.equal(position(),'2 / 3');
   await key('ArrowDown',find('dialog select'));
+  await key('ArrowRight',find('dialog textarea'));
+  assert.equal(dialog.scrollTop,0);
+  assert.equal(position(),'2 / 3');
+  await key('ArrowDown',find('[data-action="next-issue"]'));
+  assert.ok(dialog.scrollTop>0);
+  assert.equal(position(),'2 / 3');
+  await key('ArrowUp');
+  assert.equal(dialog.scrollTop,0);
   assert.equal(position(),'2 / 3');
   await key('ArrowLeft');
   assert.equal(find('.details h3').textContent,rows[2].title);
   assert.ok(find('[data-action="previous-issue"]').disabled);
-  await key('k');
+  await key('ArrowLeft');
   assert.equal(position(),'1 / 3');
-  await key('ArrowUp');
-  assert.equal(position(),'1 / 3');
-  await action('next-issue');await key('ArrowDown');
+  await action('next-issue');await key('ArrowRight');
   assert.equal(find('.details h3').textContent,rows[0].title);
   assert.ok(find('[data-action="next-issue"]').disabled);
   await key('ArrowRight');
@@ -4451,7 +4452,9 @@ for(const [scenario,draft] of [
     assert.equal(find('form[data-form=update]'),form);
     assert.deepEqual([form.elements.status.value,form.elements.comment.value,form.dataset.attachmentCount],original);
     assert.ok(!calls.some(call=>call.route==='issues/3'));
-    await keyboard(ui)('j',{},find('#modal'));
+    await keyboard(ui)('ArrowDown',{},find('#modal'));
+    assert.equal(prompts.length,1);
+    await keyboard(ui)('ArrowRight',{},find('#modal'));
     assert.equal(prompts.length,2);
     assert.equal(find('form[data-form=update]'),form);
     discard=true;
