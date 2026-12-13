@@ -1755,8 +1755,8 @@ Sign in with ${reporter.email} after verification.`},
       const title=field(b.title,'title',160), description=field(b.description,'description',12000);
       if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
       const webCommit=reportedWebCommit(b.web_commit);
-      await limit('feedback-user:'+user.id,5,DAY,1,'Your daily feedback limit has been reached. Try again later.');
-      await limit('feedback-project:'+scope,20,DAY,1,'This project has reached its daily feedback limit. Try again later.');
+      await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
+      await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
       await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
       let reporterId=user.id;
       if(scope!==defaultWorkspace){
