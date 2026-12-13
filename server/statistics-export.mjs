@@ -140,7 +140,10 @@ export function statisticsRecords(sql,workspace,now) {
         WHERE run_id=? AND section=? AND sequence>? ORDER BY sequence LIMIT 1`,id,section,after).first();
       if(!row)return;
       // json_group_array does not promise an order within a chunk.
-      for(const {position,...record} of JSON.parse(row.payload).sort((a,b)=>a.position-b.position))yield record;
+      for(const record of JSON.parse(row.payload).sort((a,b)=>a.position-b.position)){
+        delete record.position;
+        yield record;
+      }
       after=row.sequence;
     }
   }
