@@ -1870,7 +1870,7 @@ function issueSummary(i){
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
 // holds the total number of matches and the cursor for the next page.
-let issueSequence=[], issueSequenceSource=null;
+let issueSequence=[], issueSequenceSource=null, issueListSelector=null;
 // Rows that reach the source list after the issue opened (a page read that was still running,
 // the next page, or a refresh after an edit) continue the sequence. The captured order is kept,
 // so the open issue keeps its place even when an edit took it out of the filtered results.
@@ -1891,9 +1891,9 @@ function issueNavigation(id){
     <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
   </div>`;
   return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
-    ${control('previous-issue','&lt; '+esc(t('Previous')),'← / ↑','ArrowLeft ArrowUp',index===0)}
+    ${control('previous-issue','&lt; '+esc(t('Previous')),'H / ←','h ArrowLeft',index===0)}
     <span aria-live="polite">${index+1} / ${total}</span>
-    ${control('next-issue',esc(t('Next'))+' &gt;','→ / ↓','ArrowRight ArrowDown',last)}
+    ${control('next-issue',esc(t('Next'))+' &gt;','L / →','l ArrowRight',last)}
   </nav>`;
 }
 // Notes and files can still be staged even after changing the status back.
@@ -1907,10 +1907,6 @@ function statusDraftChanged(form){
 // Ask before closing or replacing a status editor, including after a failed save.
 function mayLeaveIssue(dialog){
   return !issueDraftChanged(dialog)||window.confirm(t('Discard unsaved changes and close this issue?'));
-}
-function closeIssueDialog(dialog){
-  if(!mayLeaveIssue(dialog))return;
-  dismissDialog(dialog);
 }
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
 const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"]';
@@ -1927,11 +1923,6 @@ root.addEventListener('focusin',event=>{
   const field=event.target;
   if(field.matches('select')&&!field.hasAttribute('data-initial-value')&&field.closest(draftForms))field.dataset.initialValue=field.value;
 });
-// Escape, the close button and Cancel ask first when one of those forms holds a draft.
-function closeFormDialog(dialog){
-  if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
-  dismissDialog(dialog);
-}
 async function moveIssue(direction){
   const nav=root.querySelector('#modal[open] .issue-navigation');
   const button=nav?.querySelector(`[data-action="${direction}"]`);
@@ -2092,10 +2083,25 @@ function recordNavigation(view){
   if(view.project && previous.target==='workspaces' && !previous.dialog)view.fromDirectory=true;
   history.pushState({...history.state,trackerView:view},'');
 }
+// The close button, Escape and native cancellation all protect the same drafts.
 function dismissDialog(dialog){
+  if(dialog.matches('.issue-detail-modal')){
+    if(!mayLeaveIssue(dialog))return;
+  }else if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   recordDialogDismissal();
   modalRevision++;
+  const current=dialog.querySelector('.issue-navigation')?.dataset.current;
   dialog.close();
+  // Override the browser's return to the opener only after a confirmed dismissal.
+  if(current&&issueListSelector){
+    const selector=`main ${issueListSelector} .issue-link[data-action="issue-${current}"]`;
+    const collapsed=root.querySelector(selector)?.closest('.due-row[hidden]')?.closest('[data-due-issues]');
+    if(collapsed){
+      dueExpanded=true;
+      refreshDueSection(collapsed);
+    }
+    root.querySelector(selector)?.focus();
+  }
   destination=null;
   void resumeAfterLapse();
 }
@@ -2334,6 +2340,8 @@ if(a.startsWith('issue-')){
   if(!mayLeaveIssue(dialog))return;
   if(dialog&&formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   const list=trigger.closest('.issue-table,.due-list');
+  // An issue can appear in both Due and Recent. The list may be rebuilt while the dialog is open.
+  if(list)issueListSelector=list.matches('.due-list')?'.due-list':'.issue-table';
   const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];
   const source=list&&workspaceLoad?.paged&&list.closest('#results')?workspaceLoad.list:trigger.closest('#modal')?issueSequenceSource:null;
@@ -2466,10 +2474,7 @@ if(a.startsWith('reject-')){
 if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
 if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary${u.blocked?'':' danger'}">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
-if(a==='dismiss'){
-  const dialog=document.getElementById('modal');
-  return dialog.matches('.issue-detail-modal')?closeIssueDialog(dialog):closeFormDialog(dialog);
-}
+if(a==='dismiss')return dismissDialog(document.getElementById('modal'));
 if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');return;}
 if(a==='new')return newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
@@ -2760,8 +2765,9 @@ async function runAction(btn,shortcut){
   }catch(error){toast(error.message);}finally{if(locksUi)busy=false;}
 }
 root.addEventListener('cancel',event=>{
-  // Escape dismisses a dialog the same way its close button does, including any pending destination.
-  if(event.target.matches('#modal')){recordDialogDismissal();destination=null;void resumeAfterLapse();}
+  if(event.defaultPrevented||!event.target.matches('#modal[open]'))return;
+  event.preventDefault();
+  dismissDialog(event.target);
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -2781,30 +2787,32 @@ root.addEventListener('focusout',event=>{
   const wrap=event.target.closest('.chart-wrap,.donut-wrap');
   if(wrap&&!wrap.contains(event.relatedTarget))hideGraphTooltip(wrap);
 });
+// Focus can fall back to the document when a dialog replaces its contents.
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return;
+  const dialog=root.querySelector('.attachment-viewer[open],.shortcut-help[open]')||root.querySelector('#modal[open]');
+  if(!dialog)return;
+  event.preventDefault();
+  if(event.repeat)return;
+  if(dialog.id==='modal')dismissDialog(dialog);
+  else dialog.querySelector('.dialog-head button').click();
+});
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
-  if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing){
-    const dialog=event.target.closest('dialog[open]');
-    if(dialog?.matches('.issue-detail-modal')){
-      event.preventDefault();
-      event.stopPropagation();
-      closeIssueDialog(dialog);
-      return;
-    }
-    if(dialog&&formDraftChanged(dialog)){
-      event.preventDefault();
-      event.stopPropagation();
-      closeFormDialog(dialog);
-      return;
-    }
-  }
-  const direction={ArrowLeft:'previous-issue',ArrowUp:'previous-issue',ArrowRight:'next-issue',ArrowDown:'next-issue'}[event.key];
-  if(direction&&!busy&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
-    event.target.closest('#modal[open]')?.querySelector('.issue-navigation')&&
+  const dialog=event.target.closest('#modal.issue-detail-modal[open]');
+  if(dialog&&event.keyCode!==229&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
     !event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
-    event.preventDefault();
-    moveIssue(direction);
-    return;
+    const key={h:'ArrowLeft',j:'ArrowDown',k:'ArrowUp',l:'ArrowRight'}[event.key?.toLowerCase()]??event.key;
+    if(key==='ArrowUp'||key==='ArrowDown'){
+      event.preventDefault();
+      dialog.scrollTop+=key==='ArrowUp'?-40:40;
+      return;
+    }
+    if((key==='ArrowLeft'||key==='ArrowRight')&&!busy&&dialog.querySelector('.issue-navigation')){
+      event.preventDefault();
+      moveIssue(key==='ArrowLeft'?'previous-issue':'next-issue');
+      return;
+    }
   }
   if(event.key==='Escape' && root.querySelector('#workspace-navigation.shown') && !root.querySelector('dialog[open]')){
     event.preventDefault();
