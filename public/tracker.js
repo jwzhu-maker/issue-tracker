@@ -1891,9 +1891,9 @@ function issueNavigation(id){
     <kbd aria-hidden="true" dir="ltr">${shortcut}</kbd>
   </div>`;
   return `<nav class="issue-navigation" data-current="${id}" aria-label="${esc(t('All issues'))}">
-    ${control('previous-issue','&lt; '+esc(t('Previous')),'←','ArrowLeft',index===0)}
+    ${control('previous-issue','&lt; '+esc(t('Previous')),'H / ←','h ArrowLeft',index===0)}
     <span aria-live="polite">${index+1} / ${total}</span>
-    ${control('next-issue',esc(t('Next'))+' &gt;','→','ArrowRight',last)}
+    ${control('next-issue',esc(t('Next'))+' &gt;','L / →','l ArrowRight',last)}
   </nav>`;
 }
 // Notes and files can still be staged even after changing the status back.
@@ -2800,16 +2800,17 @@ document.addEventListener('keydown',event=>{
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
   const dialog=event.target.closest('#modal.issue-detail-modal[open]');
-  if(dialog&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
+  if(dialog&&event.keyCode!==229&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
     !event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
-    if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+    const key={h:'ArrowLeft',j:'ArrowDown',k:'ArrowUp',l:'ArrowRight'}[event.key?.toLowerCase()]??event.key;
+    if(key==='ArrowUp'||key==='ArrowDown'){
       event.preventDefault();
-      dialog.scrollTop+=event.key==='ArrowUp'?-40:40;
+      dialog.scrollTop+=key==='ArrowUp'?-40:40;
       return;
     }
-    if((event.key==='ArrowLeft'||event.key==='ArrowRight')&&!busy&&dialog.querySelector('.issue-navigation')){
+    if((key==='ArrowLeft'||key==='ArrowRight')&&!busy&&dialog.querySelector('.issue-navigation')){
       event.preventDefault();
-      moveIssue(event.key==='ArrowLeft'?'previous-issue':'next-issue');
+      moveIssue(key==='ArrowLeft'?'previous-issue':'next-issue');
       return;
     }
   }
