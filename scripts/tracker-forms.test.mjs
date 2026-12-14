@@ -4218,7 +4218,7 @@ test('sample visitors cannot invoke issue changes or copy private links',async t
   assert.equal(ui.find('#modal form'),null);
 });
 
-test('Mac shortcuts use Command for reporting, opening and submitting',async t=>{
+test('Mac shortcuts leave Command+R and Command+N to the browser',async t=>{
   const ui=browser(t);
   Object.defineProperty(ui.window.navigator,'platform',{value:'MacIntel'});
   const {trackerShortcuts}=await import('../public/shortcuts.js');
@@ -4228,12 +4228,32 @@ test('Mac shortcuts use Command for reporting, opening and submitting',async t=>
     <button class="issue-link"${hint('open')}></button>
     <form><textarea></textarea><button${hint('submit')}>Submit</button></form></main>`;
   const press=keyboard(ui);
-  assert.match(ui.find('button').title,/Cmd\+R/);
-  for(const key of ['n','r','i'])assert.equal(await press(key,{metaKey:true}),true);
+  const report=ui.find('[data-action="new"]');
+
+  assert.equal(report.title,'R / N');
+  assert.equal(report.getAttribute('aria-keyshortcuts'),'r n');
+
+  let reported=0;
+  report.onclick=()=>{reported++;};
+
+  for(const key of ['n','r']){
+    assert.equal(await press(key,{metaKey:true}),false);
+    assert.equal(await press(key,{metaKey:true,repeat:true}),false);
+    assert.equal(reported,0);
+  }
+
+  for(const key of ['n','r']){
+    assert.equal(await press(key),true);
+  }
+  assert.equal(reported,2);
+
+  assert.equal(await press('i',{metaKey:true}),true);
+
   let submitted=false;
   ui.find('form').onsubmit=event=>{event.preventDefault();submitted=true;};
   await press('Enter',{metaKey:true},ui.find('textarea'));
   assert.equal(submitted,true);
+
 });
 
 test('issue shortcuts use the displayed list and leave typing and dialogs alone',async t=>{
@@ -4251,7 +4271,9 @@ test('issue shortcuts use the displayed list and leave typing and dialogs alone'
     return event.defaultPrevented;
   }
   for(const button of document.querySelectorAll('[data-action="new"]')){
-    assert.equal(button.title,'R / N / Ctrl+R / Ctrl+N');
+    assert.equal(button.title,'R / N');
+    assert.equal(button.getAttribute('aria-keyshortcuts'),'r n');
+
   }
   for(const key of ['r','n','i'])assert.equal(await press(key,{},find('#query')),false);
   for(const options of [{altKey:true},{metaKey:true},{shiftKey:true},{isComposing:true}]){
@@ -4263,11 +4285,16 @@ test('issue shortcuts use the displayed list and leave typing and dialogs alone'
   find('#query').blur();
   assert.equal(await press('R',{shiftKey:true}),false);
   assert.equal(await press('Enter',{shiftKey:true}),false);
-  for(const key of ['r','n'])for(const ctrlKey of [false,true]){
-    assert.equal(await press(key,{ctrlKey}),true);
+  for(const key of ['r','n']){
+    assert.equal(await press(key,{ctrlKey:true}),false);
+    assert.equal(await press(key,{ctrlKey:true,repeat:true}),false);
+    assert.equal(find('dialog[open] form[data-form="new"]'),null);
+
+    assert.equal(await press(key),true);
     assert.ok(find('dialog[open] form[data-form="new"]'));
     assert.equal(await press('i'),false);
     await action('dismiss');
+
   }
   assert.equal(find('.issue-link').title,'I / Ctrl+I / Enter · J / K');
   assert.equal(await press('i'),true);
