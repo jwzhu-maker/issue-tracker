@@ -63,7 +63,7 @@ function paxPath(data){
 }
 
 async function makeWorkspace(db,project){
-  if(![1,2,3,4,5,6].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
   // The empty migrated bindings contain a placeholder UAT project and its alias.
@@ -93,6 +93,10 @@ function recordStatement(db,section,row,project){
   if(project.formatVersion<4 && section==='issues'){
     if(['web_commit','api_commit'].some(key=>Object.hasOwn(row,key)))throw Error('Unexpected record fields in issues');
     row={...row,web_commit:null,api_commit:null};
+  }
+  if(project.formatVersion<7 && section==='issues'){
+    if(Object.hasOwn(row,'build_version'))throw Error('Unexpected record fields in issues');
+    row={...row,build_version:null};
   }
   // The issue workflow rule was added in version 5. Earlier archives restore with it off, as the project had it.
   if(project.formatVersion<5 && section==='workAreas'){
