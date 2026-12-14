@@ -3775,6 +3775,27 @@ test('reporter fix summary waits for due issues, acknowledges displayed counts a
   assert.equal(ui.find('main h1').textContent,'My reports');
 });
 
+test('feedback submits pasted screenshots and dropped files together',async t=>{
+  const {action,find,window,drag,submit,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='feedback')return {ok:true};
+  });
+  await action('feedback');
+  const {elements}=find('dialog form');
+  elements.title.value='Menu';
+  elements.description.value='Tab skips the menu.';
+  const paste=new window.Event('paste',{bubbles:true,cancelable:true});
+  paste.clipboardData={files:[new window.File(['image'],'menu.png',{type:'image/png'})]};
+  elements.description.dispatchEvent(paste);
+  assert.ok(paste.defaultPrevented);
+  drag(find('.attachment-drop'),'drop',[new window.File(['log'],'details.txt')]);
+  await submit();
+  const {body}=calls.find(call=>call.route==='feedback');
+  assert.equal(body.get('type'),'Feature request');
+  assert.equal(body.get('description'),'Tab skips the menu.');
+  assert.deepEqual(body.getAll('files').map(file=>file.name),['menu.png','details.txt']);
+  assert.equal(find('dialog h2').textContent,'Thank you for improving the Issue-tracker.');
+});
+
 test('feedback above the profile keeps the draft on failure and dismisses only its own confirmation',async t=>{
   let reject=true;
   const {action,find,submit,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
