@@ -24,9 +24,11 @@ export async function verifyIssueBuilds({db,call,apiCommit}) {
     return value;
   };
   const webCommit='fedcba9876543210fedcba9876543210fedcba98';
-  const report={title:'Build recorded',description:'Seen on this build.',web_commit:webCommit,idempotency_key:'build-commit'};
+  const report={title:'Build recorded',description:'Seen on this build.',web_commit:webCommit,build_version:'  v2.1  ',idempotency_key:'build-commit'};
 
   const created=await send('issues','POST',report,201);
+  assert.equal(created.build_version,'v2.1');
+  await send('issues','POST',{...report,build_version:'v2.2'},409);
   assert.equal(created.web_commit,webCommit);
   assert.equal(created.api_commit,apiCommit);
   // A retry from a reloaded page carries another page build, but it is the same report.
@@ -34,15 +36,21 @@ export async function verifyIssueBuilds({db,call,apiCommit}) {
   // Later edits leave the recorded builds alone.
   await send('issues/'+created.id,'PATCH',{status:'In progress',version:1},200);
   const detail=await send('issues/'+created.id,'GET',undefined,200);
+  assert.equal(detail.build_version,'v2.1');
   assert.deepEqual([detail.web_commit,detail.api_commit],[webCommit,apiCommit]);
   assert.deepEqual((await send('issues','GET',undefined,200)).items.map(i=>[i.id,i.web_commit,i.api_commit]),
     [[created.id,webCommit,apiCommit]]);
 
   const scripted=await send('issues','POST',{title:'No page build',description:'Sent by a script.',web_commit:''},201);
   assert.deepEqual([scripted.web_commit,scripted.api_commit],[null,apiCommit]);
+  assert.equal(scripted.build_version,null);
+  for(const build_version of [42,'x'.repeat(101)])
+    await send('issues','POST',{...report,build_version},400);
   const form=new FormData();
+  form.set('build_version','1.5 (37)');
   form.set('title','Multipart report'); form.set('description','Sent with the upload form.'); form.set('web_commit',webCommit);
   const uploaded=await send('issues','POST',form,201);
+  assert.equal(uploaded.build_version,'1.5 (37)');
   assert.deepEqual([uploaded.web_commit,uploaded.api_commit],[webCommit,apiCommit]);
 
   const count=await sql('SELECT COUNT(*) AS n FROM issues WHERE workspace=?',workspace).first('n');
