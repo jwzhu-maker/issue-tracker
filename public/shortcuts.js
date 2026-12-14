@@ -3,7 +3,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
   const mac=/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
   const mod=mac?'Cmd':'Ctrl';
   const shortcuts={
-    new:['Report issue',`R / N / ${mod}+R / ${mod}+N`],
+    new:['Report issue','R / N'],
     open:['Open issue',`I / ${mod}+I / Enter`],
     rows:['Select next / previous issue','J / K'],
     search:['Search issues','/'],
@@ -81,7 +81,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       return;
     }
     if(event.target.closest?.('input,textarea,select,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]'))return;
-    if(modified&&!['r','n','i'].includes(key))return;
+    if(modified&&key!=='i')return;
     if(event.repeat&&!['j','k'].includes(key)){
       if(modified&&!dialog)event.preventDefault();
       return;
