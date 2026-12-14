@@ -11,7 +11,7 @@ import {storagePanel, updateEstimate, size} from './storage.js';
 import {attachmentField, enableAttachments, stagedAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
-let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, passwordPolicy={...defaultPasswordPolicy};
+let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, feedbackVideoMiB, passwordPolicy={...defaultPasswordPolicy};
 // Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
 let handoffRule=false;
 import {ic,brand,artwork} from './visuals.js';
@@ -610,6 +610,7 @@ async function refresh(includeFixSummary=false){
     me=session.user;sessionExpires=session.sessionExpires;
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
+    feedbackVideoMiB=session.workspace?.feedbackVideoMiB;
     handoffRule=session.workspace?.handoffRule===true;
     workspaceName=resolvedWorkspaceName;
     issues=first?(first.legacy?first.items:sortIssues(first.items)):[];
@@ -2353,12 +2354,14 @@ async function refreshStorageSummary(){
 }
 function openMenuDialog(a){
   if(a==='feedback' && me){
+    const limit=feedbackVideoMiB??videoMiB;
     modal('Improve Issue-tracker',`<form data-form="feedback">
       <p class="form-intro">Submit a feature request or bug report to the Issue tracker workspace.</p>
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
       <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
-      ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
+      ${attachmentField(limit)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
+    enableAttachments(root.querySelector('form[data-form="feedback"]'),limit);
     return true;
   }
   if(a==='workspace-settings' && isWorkspaceAdmin(me)){workspaceSettings(workspaceCode);return true;}
@@ -3245,7 +3248,10 @@ try{
    location.assign(workspaceUrl('/login',code));
  }else if(mode==='feedback'){
    const isCurrent=currentDialog(), epoch=accountEpoch;
-   const result=await send('feedback',{...b,...(frontendBuild.commit?{web_commit:frontendBuild.commit}:{})});
+   if(frontendBuild.commit)data.set('web_commit',frontendBuild.commit);
+   const result=data.has('files')
+     ? await api('feedback',{method:'POST',body:data,uploadForm:form})
+     : await send('feedback',Object.fromEntries(data));
    if(epoch!==accountEpoch)return;
    if(isDefaultProject(workspaceCode)){
      rememberIssue(normalizeIssue(result));
