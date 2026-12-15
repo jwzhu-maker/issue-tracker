@@ -28,7 +28,7 @@ function handler({session=user, read, rows, write, batch, bucket, env={}, ctx}={
   const calls=[];
   function execute(kind, query, args, answer) {
     calls.push({kind,query,args});
-    if(kind==='first' && query.includes('FROM sessions s JOIN users u ON u.id=s.user_id'))return session;
+    if(kind==='first' && query.startsWith('SELECT ') && query.includes('FROM sessions s JOIN users u ON u.id=s.user_id'))return session;
     if(kind==='first' && query.startsWith('INSERT INTO attempts')) return answer?.(query,args) ?? {total:1,expires:Date.now()+600000};
     return answer?.(query,args);
   }
@@ -79,6 +79,34 @@ test('anonymous sessions return public workspace metadata and password policy; b
   assert.equal(calls.length,2);
   assert.equal((await request('issues?workspace=other')).status,403);
   assert.equal(calls.length,3);
+});
+
+test('a signed-in project page loads settings and unread fixes in one batch without credential material',async()=>{
+  const summary=[{day:'2026-11-02',count:2}];
+  const {raw,calls}=handler({
+    read:q=>q.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile-qa',name:'Mobile QA'}:null,
+    batch:()=>[{results:[{videoMiB:12,requireReporterVerification:1}]},{results:[{handoff_rule:1}]},
+      {results:[{video_mib:24}]},{results:summary}],
+  });
+  const response=await raw('session?workspace=mobile-qa&includeFixSummary=1',{headers:{cookie:'it_session_mobile='+token}});
+  const session=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(session.user.email,user.email);
+  assert.deepEqual(session.workspace,{code:'mobile-qa',name:'Mobile QA',videoMiB:12,feedbackVideoMiB:24,handoffRule:true});
+  assert.deepEqual(session.fixSummary,summary);
+  assert.deepEqual(calls.map(c=>c.kind),['first','first','batch']);
+  assert.doesNotMatch(calls[1].query,/u\.(?:\*|password|salt|verification_hash)/);
+  assert.doesNotMatch(calls[1].query,/api_tokens/);
+  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],['uat'],[user.id]]);
+});
+
+test('one bearer lookup checks both stores without reading email or credential secrets',async()=>{
+  const {request,calls}=handler({session:{...user,namedToken:1}});
+  assert.equal((await request('assignees')).status,200);
+  const credentials=calls.filter(call=>call.kind==='first');
+  assert.equal(credentials.length,1);
+  assert.match(credentials[0].query,/FROM sessions .*UNION ALL .*FROM api_tokens /s);
+  assert.doesNotMatch(credentials[0].query,/u\.(?:\*|password|salt|verification_hash|email)/);
 });
 
 test('draft analysis uses the configured project work areas for both the schema and the response',async t=>{
@@ -211,6 +239,8 @@ test('named API access tokens are created only from a browser session and store 
   assert.ok(body.expires>=body.created+30*86400000-10 && body.expires<=body.created+30*86400000+10);
   const insert=calls.find(call=>call.query?.startsWith('INSERT INTO api_tokens'));
   assert.match(insert.query,/kind='browser'/);
+  assert.match(insert.query,/expires>unixepoch\('subsec'\)\*1000/);
+  assert.match(insert.query,/blocked=0 AND .*pending=0/);
   assert.deepEqual(insert.args.slice(0,2),[user.id,'Release assistant']);
   assert.equal(insert.args[2],digest(body.access_token));assert.notEqual(insert.args[2],body.access_token);
   assert.equal(insert.args.at(-1),20);
@@ -436,6 +466,17 @@ test('when a project requires verified email, a self-service request must confir
   assert.ok(!invalid.calls.some(c=>c.query?.startsWith('INSERT INTO attempts')&&c.args[0]===digest('reporter-request-mailbox:qa@example.invalid')));
 });
 
+test('an invalid access-request proof does not spend any password hashing work',async t=>{
+  const derive=t.mock.method(crypto.subtle,'deriveBits');
+  const {request,calls}=handler({read:query=>query.startsWith('INSERT INTO attempts')?{total:1}:null,write:()=>0});
+  const response=await request('register/verify?workspace=mobile',{method:'POST',authenticated:false,
+    body:{request:'v1.41.'+'a'.repeat(64),password}});
+  assert.equal(response.status,400);
+  assert.match((await response.json()).error,/invalid or expired/);
+  assert.equal(derive.mock.callCount(),0);
+  assert.ok(!calls.some(call=>call.query?.startsWith('UPDATE users')));
+});
+
 test('workspace provisioning requires valid first-admin details, reserves UAT and maps a competing creation to 409',async()=>{
   const {request,calls}=handler({session:{...user,workspace:'uat'},batch:()=>{throw Error('UNIQUE constraint failed');}});
   const create=body=>request('workspaces',{method:'POST',body});
@@ -462,7 +503,7 @@ test('a project-admin cannot manage peers through owner routes and owner changes
 });
 
 test('a same-status resolution is a no-op, and a racing status save returns a conflict',async()=>{
-  const {request,calls}=handler({read:q=>q.startsWith('SELECT i.id,i.ref')?{id:19,ref:'ticket'}:{...ticket,status:'Fixed'},
+  const {request,calls}=handler({read:()=>({...ticket,internalId:19,ref:'ticket',status:'Fixed'}),
     batch:()=>[{meta:{changes:0}},{meta:{changes:0}}]});
   const update=status=>request('issues/3',{method:'PATCH',body:{version:4,status}});
   assert.equal((await update('Fixed')).status,200);
@@ -556,7 +597,7 @@ test('invalid reports cannot allocate an issue number or store evidence',async()
 });
 
 test('stale, invalid, unchanged and unexplained status updates do not append history',async()=>{
-  const {request,calls}=handler({read:q=>q.startsWith('SELECT i.id,i.ref')?{id:19,ref:'ticket'}:ticket});
+  const {request,calls}=handler({read:()=>({...ticket,internalId:19,ref:'ticket'})});
   for(const [status,version,expected] of [['Closed',3,409],['Missing',4,400],['Closed','4',400],['Fixed',4,400],['Open',4,200]]){
     const response=await request('issues/3',{method:'PATCH',body:{status,version}});
     assert.equal(response.status,expected);
@@ -616,17 +657,17 @@ test('guesses are counted per identity and client, plus a looser ceiling for the
   const refused=await ceiling.request('login?workspace=mobile',{method:'POST',body:{...credentials,password:'wrong'},authenticated:false,headers});
   assert.equal(refused.status,429);assert.ok(!ceiling.calls.some(c=>c.query?.startsWith('INSERT INTO sessions')));
   // A correct password from a browser this account has not seen gets the same answer as a wrong guess.
-  const saturated=(known)=>handler({read:(query,args)=>query.startsWith('INSERT INTO attempts')?{total:args[0]===shared?101:1,expires:Date.now()+600000}
-    :query.startsWith('SELECT total FROM attempts')?{total:101}
+  const saturated=(known,total=101)=>handler({read:(query,args)=>query.startsWith('INSERT INTO attempts')?{total:args[0]===shared?101:1,expires:Date.now()+600000}
+    :query.startsWith('SELECT total FROM attempts')?{total}
     :query.startsWith('SELECT 1 FROM attempts')?(known.includes(args[0])?{present:1}:null):user});
-  const unknownBrowser=saturated([]);
+  const unknownBrowser=saturated([],100);
   const unknown=await unknownBrowser.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers});
   // The refusal writes the shared counter exactly as a wrong guess does.
   assert.ok(unknownBrowser.calls.some(c=>c.query?.startsWith('INSERT INTO attempts')&&c.args[0]===shared));
   const tooMany={error:'Too many attempts. Try again in ten minutes.'};
   assert.equal(unknown.status,429);assert.deepEqual(await unknown.json(),tooMany);assert.deepEqual(await refused.json(),tooMany);
   assert.ok(Number(unknown.headers.get('Retry-After'))>0);assert.deepEqual(unknown.headers.getSetCookie(),[]);
-  const device='d'.repeat(64), trusted=saturated([digest('auth-device:7:'+device)]);
+  const device='d'.repeat(64), trusted=saturated([digest('auth-device:7:'+device)],100);
   const known=await trusted.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false,headers:{...headers,cookie:'it_device='+device,'sec-fetch-site':'same-origin'}});
   assert.equal(known.status,200);
   // A successful sign-in leaves the shared failure count to expire.
@@ -673,10 +714,10 @@ test('the first sign-in of a window clears expired access requests, and a failin
   const earliest=Date.now()-30*86400000;
   assert.equal((await request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
   const expiry=calls.filter(c=>c.kind==='batch').flatMap(c=>c.commands).find(c=>c.query.startsWith('DELETE FROM users'));
-  assert.match(expiry.query,/blocked=0 AND role='reporter'\s+AND \(\(pending=1 AND created<\?\) OR \(pending=\? AND created<\?\)\)/);
+  assert.match(expiry.query,/blocked=0 AND role='reporter'\s+AND \(\(pending=1 AND created<=\?\) OR \(pending=3 AND created<=\?\)\)/);
   assert.ok(expiry.args[0]>=earliest && expiry.args[0]<=Date.now()-30*86400000);
   // Requests that never confirmed their mailbox expire with their 24-hour link.
-  assert.equal(expiry.args[1],3);assert.ok(expiry.args[2]>=earliest+29*86400000 && expiry.args[2]<=Date.now()-86400000);
+  assert.ok(expiry.args[1]>=earliest+29*86400000 && expiry.args[1]<=Date.now()-86400000);
   const quiet=test.mock.method(console,'error',()=>{});
   const busy=handler({read:query=>query.includes('attempts')?{total:1}:user,batch:commands=>{
     if(commands[0].query.startsWith('DELETE FROM users')) throw Error('database busy');
@@ -727,7 +768,7 @@ test('statistics skip rows with a status or priority this version does not defin
 });
 
 test('a comment sent with an unchanged status is refused instead of dropped',async()=>{
-  const {request,calls}=handler({read:q=>q.startsWith('SELECT i.id,i.ref')?{id:19,ref:'ticket'}:{...ticket,status:'Fixed'}});
+  const {request,calls}=handler({read:()=>({...ticket,internalId:19,ref:'ticket',status:'Fixed'})});
   const refused=await request('issues/3',{method:'PATCH',body:{version:4,status:'Fixed',comment:'Lost words'}});
   assert.equal(refused.status,400);assert.match((await refused.json()).error,/comments/);
   assert.equal((await request('issues/3',{method:'PATCH',body:{version:4,status:'Fixed',comment:'  '}})).status,200);
@@ -751,7 +792,7 @@ test('overlapping large uploads wait their turn instead of exhausting memory',as
 });
 
 test('deleting closes the issue with an automatic comment naming the person, for its reporter or an administrator only',async()=>{
-  const read=q=>q.startsWith('SELECT i.id,i.ref')?{id:19,ref:'ticket'}:{...ticket,reporter_id:7,priority:'High'};
+  const read=()=>({...ticket,internalId:19,ref:'ticket',reporter_id:7,priority:'High'});
   const reporter={...user,id:7,role:'reporter',name:'Lee'};
   const remove=(account,version=4)=>{
     const {request,calls}=handler({session:account,read});
@@ -780,6 +821,24 @@ test('outgoing email drops control, invisible and direction-changing characters 
   const {deliverTrackerEmail}=await import('../server/email.mjs');
   await deliverTrackerEmail({RESEND_API_KEY:'k',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'},{to:['a@example.invalid'],subject:'A\u202EB',text:'C\u202ED\nE'});
   assert.deepEqual([sent[0].subject,sent[0].text],['AB','CD\nE']);
+});
+
+test('account creation and outgoing mail require a single mailbox per recipient',async t=>{
+  const {deliverTrackerEmail}=await import('../server/email.mjs');
+  const send=t.mock.method(globalThis,'fetch',async()=>Response.json({id:'fixture'}));
+  const mail={RESEND_API_KEY:'k',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'};
+  for(const email of ['one@example.invalid,two@example.invalid','qa\u202e@example.invalid','qa@example.invalid;other']){
+    const {request,calls}=handler({read:q=>q.includes('FROM workspace_limits')?{requireReporterVerification:0}:undefined});
+    const response=await request('users',{method:'POST',body:{name:'New member',email,password}});
+    assert.equal(response.status,400);
+    assert.ok(!calls.some(call=>call.query?.startsWith('INSERT INTO users')));
+    const message={to:[email],subject:'Project',text:'Update'};
+    assert.equal(await deliverTrackerEmail(mail,message),'rejected');
+    assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],cc:[email]}),'rejected');
+  }
+  assert.equal(send.mock.callCount(),0);
+  assert.equal(await deliverTrackerEmail(mail,{to:['qa+notify@example.invalid'],cc:[user.email],subject:'Project',text:'Update'}),'sent');
+  assert.equal(send.mock.callCount(),1);
 });
 
 test('a repeated or stale unblock changes nothing and never signs an active account out',async()=>{
