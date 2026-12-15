@@ -1548,7 +1548,7 @@ test('User management, storage and password reset render fully localized copy',a
   assert.match(find('.page-heading p').textContent,/UAT परीक्षण कार्यस्थान/);
   assert.match(find('.page-heading p').textContent,/पहुँच स्वीकृत करें/);
   assert.deepEqual([...document.querySelectorAll('.page-heading .actions button')].map(button=>button.textContent.trim()),
-    ['आँकड़े निर्यात करें','रिपोर्टरों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
+    ['आँकड़े निर्यात करें','टीम के सदस्यों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
   assert.equal(find('.admin-seat-count').textContent,'5 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
     ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
