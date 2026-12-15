@@ -10,7 +10,7 @@ const issueFields = {
   id:publicNumber, title:'i.title', description:'i.description', priority:'i.priority', area:'i.area',
   status:issueStatus, reporter_id:'i.reporter_id', created:'i.created', updated:'i.updated',
   version:'i.version', reporter:'u.name', assignee_id:'i.assignee_id', assignee:'a.name',
-  due_date:'i.due_date', due_time:'i.due_time', build_version:'i.build_version',
+  due_date:'i.due_date', due_time:'i.due_time', build_version:'i.build_version', fixed_in_build_version:'i.fixed_in_build_version',
   // The page the reporter used and the API that received the report, each a full commit SHA or null.
   web_commit:'i.web_commit', api_commit:'i.api_commit',
 };
@@ -112,7 +112,7 @@ const detailQuery=`, target AS (
       'size',f.size,'event_version',f.event_version) FROM files f WHERE f.issue_id=(SELECT id FROM target)
     UNION ALL
     SELECT 'event',0,-e.id,json_object('issue_id',?6,'actor_id',e.actor_id,'status',
-      CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END,'kind',e.kind,'comment',e.comment,
+      CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END,'kind',e.kind,'comment',e.comment,'fixed_in_build_version',e.fixed_in_build_version,
       'created',e.created,'version',e.version,'actor',u.name)
       FROM events e JOIN users u ON u.id=e.actor_id WHERE e.issue_id=(SELECT id FROM target)
   ) SELECT accessStatus,activityDue,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;

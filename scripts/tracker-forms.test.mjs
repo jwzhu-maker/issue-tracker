@@ -2830,6 +2830,9 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(save.disabled,false);
   await submit();assert.equal(calls.filter(c=>c.method==='PATCH').length,0);
   note.value='   ';await submit();assert.match(find('.form-error').textContent,/Explain/);
+  const fixBuild=find('[name=fixed_in_build_version]');
+  assert.ok(!fixBuild.disabled&&!fixBuild.required);
+  fixBuild.value='2.1 (25)';
   note.value='Corrected validation';
   drag(find('.attachment-drop'),'drop',[new window.File(['trace'],'trace.log')]);
   change(select,'Open');assert.ok(panel.hidden && note.disabled);
@@ -2837,6 +2840,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   change(select,'Fixed');await submit();
   const request=calls.find(c=>c.method==='PATCH');
   assert.equal(request.workspace,'mobile');assert.equal(request.body.get('version'),'1');
+  assert.equal(request.body.get('fixed_in_build_version'),'2.1 (25)');
   assert.equal(request.body.get('comment'),'Corrected validation');
   assert.equal(request.body.get('files').name,'trace.log');assert.match(find('.form-error').textContent,/Try again/);
   saved=true;await submit();assert.match(find('.toast').textContent,/Status saved/);
@@ -4881,4 +4885,23 @@ test('saving one due issue keeps a displaced draft and restores its note and sta
   assert.equal(form.elements.status.value,'Fixed');
   assert.equal(form.elements.comment.value,'Fix note to preserve');
   assert.equal(new FormData(form).get('files').name,'report.txt');
+});
+
+test('a Fixed issue allows a build correction without another fix comment',async t=>{
+  const {action,find,window,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route!=='issues/1')return;
+    if(method==='PATCH')return {ok:true};
+    return {...ticket,status:'Fixed',version:2,fixed_in_build_version:'v2 <beta>',files:[],
+      history:[{version:2,actor:'Dev',status:'Fixed',created:2,fixed_in_build_version:'v2 <beta>'}]};
+  });
+  await action('issue-1');
+  const build=find('[name=fixed_in_build_version]'), save=find('form[data-form=update] button.primary');
+  assert.equal(build.value,'v2 <beta>');
+  assert.equal(find('.history .issue-build-version').textContent,build.value);
+  assert.ok(save.disabled && find('[name=comment]').disabled);
+  build.value=' v2.1 ';
+  build.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(save.disabled,false);
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
 });
