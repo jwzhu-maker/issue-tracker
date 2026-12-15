@@ -2,29 +2,43 @@
 export function trackerShortcuts(root,{isBusy,runAction,translate}) {
   const mac=/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
   const mod=mac?'Cmd':'Ctrl';
-  const shortcuts={
-    new:['Report issue','R / N'],
+  const list={
+    nextRow:['Select next issue','J'],
+    previousRow:['Select previous issue','K'],
     open:['Open issue',`I / ${mod}+I / Enter`],
-    rows:['Select next / previous issue','J / K'],
     search:['Search issues','/'],
     filter:['Filter by status','F'],
-    'nav-overview':['Overview','G → O'],
-    'nav-issues':['All issues','G → I'],
-    'nav-mine':['My reports','G → M'],
+  };
+  const issue={
+    scrollDown:['Scroll issue down','J / ↓'],
+    scrollUp:['Scroll issue up','K / ↑'],
+    previousIssue:['Previous issue','H / ←'],
+    nextIssue:['Next issue','L / →'],
     triage:['Edit issue','E'],
     comment:['Add comment','C'],
     assignee_id:['Assigned to','A'],
     status:['Update status','S'],
     priority:['Priority','P'],
     'copy-issue-link':['Copy link','Y'],
-    previousIssue:['Previous issue','H / ←'],
-    nextIssue:['Next issue','L / →'],
-    scrollUp:['Scroll issue up','K / ↑'],
-    scrollDown:['Scroll issue down','J / ↓'],
+  };
+  const images={
+    previousImage:['Previous image','H / ←'],
+    nextImage:['Next image','L / →'],
+    imageDown:['Scroll image down','J / ↓'],
+    imageUp:['Scroll image up','K / ↑'],
+  };
+  const workspace={
+    new:['Report issue','R / N'],
+    'nav-overview':['Overview','G → O'],
+    'nav-issues':['All issues','G → I'],
+    'nav-mine':['My reports','G → M'],
+  };
+  const forms={
     submit:['Submit issue or feedback form',`${mod}+Enter`],
     dismiss:['Close','Esc'],
     shortcuts:['Keyboard shortcuts','?'],
   };
+  const shortcuts={...list,...issue,...workspace,...forms};
   function hint(action){
     if(action==='share-issue')return ' title="Y" aria-keyshortcuts="y"';
     if(action==='triage')return ' title="E · A · P" aria-keyshortcuts="e a p"';
@@ -43,10 +57,21 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const dialog=document.createElement('dialog');
     dialog.className='shortcut-help';
     dialog.setAttribute('aria-labelledby','shortcut-title');
+    const groups=[['Issue list',list],['Issue dialog',issue]];
+    if(root.querySelector('#modal.issue-detail-modal[open]'))groups.reverse();
+    const preview=['Image preview',images];
+    if(root.querySelector('.attachment-viewer[open] img'))groups.unshift(preview);
+    else groups.push(preview);
+    groups.push(['Workspace',workspace],['Forms and help',forms]);
+    const row=([label,keys])=>
+      `<div><dt>${label}</dt><dd><kbd dir="ltr" data-no-i18n>${keys}</kbd></dd></div>`;
     dialog.innerHTML=`<div class="dialog-head"><h2 id="shortcut-title">Keyboard shortcuts</h2>
       <button class="iconbtn" aria-label="Close"${hint('dismiss')}>×</button></div>
-      <dl>${Object.values(shortcuts).map(([label,keys])=>
-        `<div><dt>${label}</dt><dd><kbd dir="ltr" data-no-i18n>${keys}</kbd></dd></div>`).join('')}</dl>`;
+      ${groups.map(([title,actions],index)=>`
+        <section aria-labelledby="shortcut-group-${index}">
+          <h3 id="shortcut-group-${index}">${title}</h3>
+          <dl>${Object.values(actions).map(row).join('')}</dl>
+        </section>`).join('')}`;
     translate(dialog);
     root.append(dialog);
     const close=()=>{dialog.close();dialog.remove();};
@@ -68,7 +93,9 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     reset();
     if(!key||event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
       (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol)||isBusy()||
-      root.querySelector('.shortcut-help[open],.attachment-viewer[open],#workspace-navigation.shown'))return;
+      root.querySelector('.shortcut-help[open],#workspace-navigation.shown'))return;
+    const viewer=root.querySelector('.attachment-viewer[open]');
+    if(viewer&&(key!=='?'||!viewer.querySelector('img')))return;
     const dialog=root.querySelector('#modal[open]');
     const modified=event.ctrlKey||event.metaKey;
     if(modified&&key==='enter'){
