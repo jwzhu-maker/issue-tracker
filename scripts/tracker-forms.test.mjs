@@ -1943,8 +1943,10 @@ test('Vim keys move and scroll images without moving the issue underneath',async
   assert.deepEqual([...help.querySelectorAll('kbd')].map(el=>el.textContent),['H / ←','L / →','J / ↓','K / ↑']);
   await press('Escape',{},find('.shortcut-help button'));
   assert.ok(viewer.open);
+  await key('l');
   await key('Escape');
   assert.equal(find('.attachment-viewer'),null);
+  assert.equal(ui.document.activeElement,find('.media [data-file-id="b"]'));
   assert.equal(find('#modal[open] .issue-navigation').dataset.current,'2');
   assert.equal(find('#modal').scrollTop,0);
 });
@@ -4865,7 +4867,7 @@ test('an open preview follows refreshed attachments and restores focus to the re
   find('.attachment-navigation [aria-keyshortcuts="l ArrowRight"]').click();
   assert.equal(find('.attachment-viewer h2').textContent,'2.png');
   find('.attachment-viewer .iconbtn').click();
-  assert.equal(document.activeElement,find('.media [data-file-id="img"]'));
+  assert.equal(document.activeElement,find('.media [data-file-id="img2"]'));
 });
 
 test('posting a comment after site cleanup clears deleted links and attachment counts without a reload',async t=>{
