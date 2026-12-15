@@ -332,12 +332,14 @@ test('a delegated UAT administrator cannot reset the site owner, while the owner
   assert.match(owner.calls.find(c=>c.kind==='batch').commands[0].query,/AND 1=1 AND blocked!=3 AND EXISTS/);
 });
 
-test('ordinary users cannot export statistics, manage users, or see storage totals',async()=>{
+test('reporters can read the directory but cannot export statistics, administer accounts, or see storage totals',async()=>{
   const {request,calls}=handler({session:{...user,role:'reporter'}});
-  for(const path of ['statistics','users','admin/storage','workspaces/mobile/admins'])
+  for(const path of ['statistics','workspaces/mobile/members','admin/storage','workspaces/mobile/admins'])
     assert.equal((await request(path)).status,403);
   assert.equal((await request('users/8',{method:'PATCH',body:{password:'replacement-password'}})).status,403);
   assert.ok(calls.every(c=>c.kind==='first'));
+  assert.equal((await request('users')).status,200);
+  assert.match(calls.at(-1).query,/SELECT id,name,role FROM users WHERE workspace=\? AND pending=0 AND blocked=0/);
 });
 
 test('invalid reporter details and duplicate names or emails are reported without revealing the conflicting record',async()=>{

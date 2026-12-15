@@ -2030,6 +2030,45 @@ test('a project administrator can set the deadline, password policy and email ve
   assert.equal(find('[name=password]').minLength,12);assert.equal(find('.password-help').textContent,'密码规则：至少 12 个字符, 大写字母, 数字, 符号');
 });
 
+test('reporters see a limited directory and can send reset links and verified invitations',async t=>{
+  const {find,action,submit,calls}=await app(t,'/projects/mobile',tester,(route,method)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true,requireReporterVerification:false};
+    if(route==='users')return method==='GET'?[tester,{id:2,name:'Sam',role:'admin'}]:{pending:true};
+    if(route==='users/2/password-reset')return {ok:true};
+  });
+  await action('nav-users');
+  assert.match(find('tbody').textContent,/Sam.*project-admin/s);
+  assert.ok(find('tbody [data-action="account-security"]'));
+  for(const prefix of ['transfer-','promote-','demote-','block-','member-access-','member-password-','approve-','export-stats']){
+    assert.equal(find('[data-action^="'+prefix+'"]'),null);
+  }
+  await action('email-reset-2');
+  assert.equal(find('dialog input'),null);
+  await submit();
+  assert.equal(calls.find(c=>c.route==='users/2/password-reset').body,'{}');
+  await action('invite-reporters');
+  assert.match(find('dialog input').value,/projects\/mobile\/login/);
+  await action('add-member');
+  assert.equal(find('dialog [name=password]'),null);
+  find('[name=name]').value='Peer';find('[name=email]').value='peer@example.invalid';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.route==='users'&&c.method==='POST').body),{name:'Peer',email:'peer@example.invalid'});
+});
+
+test('reset email links hide the secret and require an explicit password submission',async t=>{
+  const {find,submit,calls,window}=await app(t,'/projects/mobile/login#reset-password=2.secret',null,route=>{
+    if(route==='password-reset')return {ok:true,admin:true};
+  });
+  assert.equal(window.location.hash,'');
+  assert.ok(!calls.some(c=>c.method==='POST'));
+  find('form[data-form="reset-password"] [name=password]').value='Fresh-password1!';
+  await submit();
+  const reset=calls.find(c=>c.route==='password-reset');
+  assert.equal(reset.workspace,'mobile');
+  assert.deepEqual(JSON.parse(reset.body),{token:'2.secret',password:'Fresh-password1!'});
+  assert.ok(find('form[data-form="admin"]'));
+});
+
 test('adding a reporter with email verification asks only for their name and address',async t=>{
   const admin={...tester,role:'admin'};
   const {find,action,submit,calls}=await app(t,'/projects/mobile',admin,(route,method)=>{
@@ -2722,7 +2761,7 @@ test('an additional project admin can transfer their role to an active reporter'
   await action('transfer-6');await submit();
   assert.ok(!calls.some(c=>c.route.endsWith('/transfer')));
   assert.match(find('dialog').textContent,/Mobile <QA>.*Taylor/);
-  assert.match(find('dialog').textContent,/Clicking “Transfer my admin role” will log you out immediately.*sign in again.*no longer see User management for this project/);
+  assert.match(find('dialog').textContent,/Clicking “Transfer my admin role” will log you out immediately.*sign in again.*still have access to User management.*no longer have administrator privileges/);
   assert.equal(find('form[data-form="transfer"] .primary').textContent,'Transfer my admin role');
   await action('dismiss');
   assert.ok(!calls.some(c=>c.route.endsWith('/transfer')));

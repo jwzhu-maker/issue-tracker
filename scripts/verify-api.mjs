@@ -68,6 +68,7 @@ const bundle=await build({
   conditions:['workerd'],external:['*.wasm'],plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',define:buildDefines(testBuild),
 });
 const outbox=[];
+const resetKeys=[];
 const confirmationAttempts=[];
 const deadlineAttempts=[];
 const fixEmailAttempts=[];
@@ -131,6 +132,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       confirmationAttempts.push(request.headers.get('Idempotency-Key'));
       if(confirmationAttempts.length===1) return new Response(null,{status:503});
     }
+    if(mail.subject==='Reset your issue tracker password')resetKeys.push(request.headers.get('Idempotency-Key'));
     outbox.push(mail);
     return Response.json({id:'fixture'});
   },
@@ -714,7 +716,7 @@ try {
   assert.deepEqual((await (await call('tokens',{headers:{cookie:browserCookie}})).json()).map(({name})=>name),['Verification agent']);
   await json('GET','tokens',undefined,token,403);
   assert.ok(Array.isArray((await json('GET','issues',undefined,named.access_token)).items));
-  await json('GET','users',undefined,token,403);
+  await json('GET','users',undefined,token);
   await json('GET','admin/storage',undefined,token,403);
   const emptyStorage = await json('GET','admin/storage',undefined,admin);
   assert.ok(emptyStorage.databaseBytes > 0);
@@ -1731,7 +1733,7 @@ try {
   await json('GET','issues',undefined,restoredToken);
   const restoredReporter=await signInWeb(robin);
   assert.equal(restoredReporter.user.id,robin.id);assert.equal(restoredReporter.user.role,'reporter');
-  await json('GET','users',undefined,restoredReporter.access_token,403);
+  await json('GET','users',undefined,restoredReporter.access_token);
   const mixed=await Promise.all([post(webDirectory,extraAdmin,admin),post(promotePath(waiting.id),{},webAdmin)]);
   assert.equal(mixed.filter(response=>response.ok).length,1);
   assert.equal(mixed.filter(response=>response.status===409).length,1);
@@ -1789,7 +1791,7 @@ try {
   await json('GET','users',undefined,delegated,401);
   const returned=await json('POST','login',{identity:account.email,password,api:true});
   assert.equal(returned.user.role,'reporter');
-  await json('GET','users',undefined,returned.access_token,403);
+  await json('GET','users',undefined,returned.access_token);
   await json('POST',promotePath(uatFinalSlot[0].ok?7:created.id),{},admin);
   await json('GET','workspaces',undefined,admin);
   const settingsPath='workspaces/web/settings', fileList='workspaces/web/attachments';
@@ -1860,6 +1862,57 @@ try {
   assert.equal(immediate.pending,false);
   assert.equal(outbox.length,beforeInvite);
   await invitedReporterLogin({identity:immediate.email,password:'Aa1!password'},'web',200);
+  {
+    // A reporter always sends an invitation, even when an admin can create an account directly.
+    const peer=restoredReporter.access_token;
+    const invite=await json('POST','users',{name:'Peer invite',email:'peer-invite@example.invalid',role:'admin',password:'Ignored123!'},peer,201);
+    assert.equal(invite.pending,true);
+    assert.equal(invite.role,'reporter');
+    assert.ok(!(await json('GET','users',undefined,peer)).some(u=>u.id===invite.id));
+    await json('POST','users/'+invite.id+'/approve-invitation',{password},peer,403);
+    await json('POST','users/'+invite.id+'/password-reset',{},peer,404);
+    await json('POST','reporter-verification'+webParam,reporterInvitation(invite.email,'web','Peer-password1!'));
+    const directory=await json('GET','users',undefined,peer);
+    assert.deepEqual(directory.find(u=>u.id===invite.id),{name:invite.name,id:invite.id,role:'reporter'});
+    assert.ok(directory.every(u=>Object.keys(u).sort().join(',')==='id,name,role'));
+    assert.ok(directory.some(u=>u.id===firstWeb.id && u.role==='admin'));
+    await json('POST','users/'+reporter.id+'/password-reset',{},peer,404);
+    await json('PATCH','users/'+invite.id,{password},peer,403);
+    await json('PATCH','users/'+invite.id,{blocked:true},peer,403);
+    await json('PATCH','users/'+firstWeb.id,{role:'reporter'},peer,403);
+    await json('POST',transferPath(invite.id),{},peer,403);
+    await json('GET','statistics?format=csv',undefined,peer,403);
+    const signedIn=await json('POST','login'+webParam,{identity:invite.email,password:'Peer-password1!',api:true});
+    const resetPath='users/'+invite.id+'/password-reset';
+    const requestReset=async()=>{
+      const result=await json('POST',resetPath,{email:robin.email},peer);
+      assert.deepEqual(result,{ok:true,deliveryUncertain:false});
+      const mail=outbox.at(-1);
+      assert.deepEqual(mail.to,[invite.email]);
+      assert.equal(mail.subject,'Reset your issue tracker password');
+      const link=new URL(mail.text.match(/https?:\/\/[^\s]+/)[0]);
+      assert.equal(link.pathname,'/projects/web/login');
+      return new URLSearchParams(link.hash.slice(1)).get('reset-password');
+    };
+    const reset={token:await requestReset(),password:'Fresh-password1!'};
+    await json('POST','password-reset',reset,null,400);
+    await json('POST','password-reset'+webParam,{...reset,password:'weak'},null,400);
+    await json('GET','users',undefined,signedIn.access_token);
+    const otherLink=await requestReset();
+    const resets=await Promise.all([reset,reset].map(body=>call('v2/password-reset'+webParam,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    })));
+    assert.deepEqual(resets.map(r=>r.status).sort(),[200,400]);
+    await json('GET','users',undefined,signedIn.access_token,401);
+    await json('POST','password-reset'+webParam,{...reset,token:otherLink},null,400);
+    await invitedReporterLogin({identity:invite.email,password:reset.password},'web',200);
+    const expired=await requestReset();
+    await json('POST',resetPath,{},peer,429);
+    assert.equal(resetKeys.length,3);
+    const expiry=await db.prepare('UPDATE attempts SET expires=0 WHERE bucket=?').bind(resetKeys.at(-1).slice('password-reset/'.length)).run();
+    assert.equal(expiry.meta.changes,1);
+    await json('POST','password-reset'+webParam,{token:expired,password:'Expired-password1!'},null,400);
+  }
   await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
   await json('POST','reporter-verification'+webParam,pendingWebInvitation);
   // Invitations are mail from the site's sender. Each mailbox, whatever its case or +tag, and

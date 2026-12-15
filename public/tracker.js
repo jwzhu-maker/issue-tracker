@@ -1112,7 +1112,17 @@ function updateAccessForm(form){
   submit.disabled=!value;
   submit.textContent=t(value==='deleted'?'Delete member':'Save changes');
 }
+function reporterDirectoryView(){
+  return `<div class="page-heading"><div><h1>User management</h1><p data-no-i18n>${esc(rosterName())}</p></div>
+    <div class="actions">${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div>
+    <section class="panel table-scroll member-list"><table role="table"><thead><tr><th>Name</th><th>Role</th><th>Actions</th></tr></thead>
+    <tbody>${members.map(u=>`<tr><td class="member-name" data-no-i18n>${esc(u.name)}</td>
+      <td data-label="${esc(t('Role'))}">${esc(roleLabel(u.role,rosterCode()))}</td>
+      <td class="member-actions">${u.id===me.id?action('account-security','Change password','outline'):''}
+        ${action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
+}
 function usersView(){
+  if(!isWorkspaceAdmin(me))return reporterDirectoryView();
   const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
   const managesRoles = isDefaultProject(rosterCode()) ? owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
@@ -1202,7 +1212,7 @@ function transferDialog(id,final=false){
   modal(final?'Confirm admin transfer':'Transfer my admin role',`<form data-form="${final?'transfer':'review-transfer'}" data-id="${member.id}">
     <p data-no-i18n><b>${esc(question)}</b></p>
     <p>${final
-      ? esc(tf('Clicking “{action}” will log you out immediately. When you sign in again, you will no longer see User management for this project.',{action:t('Transfer my admin role')}))
+      ? esc(tf('Clicking “{action}” will log you out immediately. When you sign in again, you will still have access to User management, but you will no longer have administrator privileges for this project.',{action:t('Transfer my admin role')}))
       : 'You will become a reporter. Both of you will need to sign in again.'}</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="${final?'primary danger':'primary'}">${final?'Transfer my admin role':'Continue'}</button></div></form>`);
 }
@@ -2274,7 +2284,7 @@ function navigate(target,project=null,restoringHistory=false,statusFilter=''){
   if(target==='health'&&!me){destination='health';auth();return;}
   if(target==='reviews'&&!publicSample()&&!me){destination='reviews';auth();return;}
   if((target==='workspaces'||project)&&!owner())throw Error('Site owner access required.');
-  if(target==='users'&&!isWorkspaceAdmin(me)){destination='users';auth('admin');return;}
+  if(target==='users'&&!me){destination='users';auth('admin');return;}
   if(target==='mine'&&!me){destination='mine';auth();return;}
 
   if(!restoringHistory)recordNavigation(trackerView(target,project));
@@ -2514,10 +2524,19 @@ if(a==='add-project-admin')return adminAccountForm('add');
 if(a.startsWith('admin-access-'))return adminAccountForm('access',a.slice(13));
 if(a.startsWith('admin-demote-'))return adminAccountForm('demote',a.slice('admin-demote-'.length));
 if(a.startsWith('admin-password-'))return adminAccountForm('password',a.slice(15));
-if(a==='invite-reporters'&&isWorkspaceAdmin(me)){
+if(a.startsWith('email-reset-') && me){
+  const member=members.find(u=>u.id===Number(a.slice('email-reset-'.length)));
+  if(!member)throw Error('Refresh User management and choose a project member.');
+  modal('Send password reset email',`<form data-form="email-reset" data-id="${member.id}">
+    <p data-no-i18n>${esc(member.name)} · ${esc(rosterName())}</p>
+    <p>The link goes to the member’s registered email address and expires in 30 minutes.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Send password reset email</button></div></form>`);
+  return;
+}
+if(a==='invite-reporters'&&me){
   const url=new URL(workspaceUrl('/login',rosterCode()),location.origin).href;
   modal('Invite reporters',`<div class="details share-dialog"><p class="share-intro">Share this link with the ${esc(rosterName())} team. Reporters you have added can sign in, while others can request access.</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
-    ${action('copy-project-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
+    ${action('copy-project-link','Copy link','primary','copy')}</div>${isWorkspaceAdmin(me)?'':action('add-member','Add reporter','outline')}</div>`,'share-modal');return;
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');
@@ -2809,7 +2828,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
   return;
 }
 if(a==='add-member'){
-  const verify=rosterProject?rosterProject.policy?.requireReporterVerification:requireReporterVerification;
+  const verify=!isWorkspaceAdmin(me) || (rosterProject?rosterProject.policy?.requireReporterVerification:requireReporterVerification);
   if(verify && !reporterPasswordSetup){toast('Reporter invitations are temporarily unavailable. Reload and try again shortly.');return;}
   const credentials=verify?`<p class="help">Invited reporters receive a single-use link by email to choose their password.</p>`:
     inp('Initial password','password','password',newPasswordAttrs(rosterPolicy()))+`<p class="password-help">${passwordHelp(rosterPolicy())}</p>`;
@@ -2992,7 +3011,16 @@ const request=navigationRequest;
 submittingForm=true;
 let submissionFailed=false;
 try{
- if(mode==='verify-request'){
+ if(mode==='email-reset'){
+   const result=await send('users/'+form.dataset.id+'/password-reset',{});
+   if(form.isConnected){form.closest('dialog').close();toast(result.deliveryUncertain?'Email delivery is uncertain.':'Password reset email sent.');}
+ }else if(mode==='reset-password'){
+   if(verificationLink?.kind!=='reset-password')throw Error('This password reset link is invalid or expired.');
+   const result=await send('password-reset',{token:verificationLink.token,password:b.password});
+   verificationLink=null;
+   clearAccount();render();auth(result.admin?'admin':'login');
+   document.querySelector('.form-intro').textContent=t('Password reset. Sign in with the new password.');
+ }else if(mode==='verify-request'){
    if(verificationLink?.kind!=='verify-request')throw Error('This verification link is invalid or expired. Request access again.');
    await send('register/verify',{request:verificationLink.token,password:b.password});
    verificationLink=null;
@@ -3416,7 +3444,7 @@ let verificationLink=null;
 const currentRoute=()=>projectRoute?'/'+projectRoute[2]:location.pathname;
 function readVerificationLink(){
   const params=new URLSearchParams(location.hash.slice(1));
-  const kind=['verify-request','verify-reporter'].find(name=>params.has(name));
+  const kind=['verify-request','verify-reporter','reset-password'].find(name=>params.has(name));
   return kind?{kind,token:params.get(kind)}:null;
 }
 function showVerificationLink(link){
@@ -3428,7 +3456,11 @@ function showVerificationLink(link){
   verificationLink=link;
   window.history.replaceState(null,'',location.pathname+location.search);
   const password=inp('New password','password','password',newPasswordAttrs())+`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`;
-  if(link.kind==='verify-request'){
+  if(link.kind==='reset-password'){
+    modal('Reset password',`<form data-form="reset-password"><p data-no-i18n>${esc(displayWorkspaceName())}</p>${password}
+      <p>Changing your password signs out all browsers and API clients for this workspace account.</p>
+      ${err}<button class="primary">Reset password</button></form>`);
+  }else if(link.kind==='verify-request'){
     // Confirm only on a click, so a mail scanner that opens the link cannot confirm the request.
     modal('Verify email',`<form data-form="verify-request"><p data-no-i18n>${esc(displayWorkspaceName())}</p><p>Confirm your email address to request access to this project.</p>${password}${err}<button class="primary">Verify email</button></form>`);
   }else{
