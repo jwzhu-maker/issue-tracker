@@ -1818,6 +1818,12 @@ function attachmentView(file) {
   }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
 }
+// Use the same unmodified Vim and arrow keys in both viewers.
+function navigationKey(event){
+  if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
+    event.isComposing||event.keyCode===229)return;
+  return {h:'ArrowLeft',j:'ArrowDown',k:'ArrowUp',l:'ArrowRight'}[event.key?.toLowerCase()]??event.key;
+}
 function openAttachmentPreview(trigger){
   const thumbnail=trigger.querySelector('img,video');
   const filename=button=>button.getAttribute('aria-label')??button.querySelector('span').textContent;
@@ -1829,22 +1835,29 @@ function openAttachmentPreview(trigger){
     <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const media=document.createElement(thumbnail.localName);
   media.src=thumbnail.dataset.original || thumbnail.src;
-  if(media.localName==='video'){media.controls=true;media.playsInline=true;}
-  else media.alt=name;
-  viewer.append(media);
+  if(media.localName==='video'){
+    media.controls=true;
+    media.playsInline=true;
+    viewer.append(media);
+  }
   const saved=trigger.closest('[data-issue-files]');
   const group=saved||trigger.closest('.attachment-list');
   let current=trigger;
   const imageButtons=()=>[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
   let refreshImages;
   if(thumbnail.localName==='img'){
+    media.alt=name;
+    const viewport=document.createElement('div');
+    viewport.className='attachment-scroll';
+    viewport.append(media);
+    viewer.append(viewport);
     let images=imageButtons(),index=images.indexOf(current);
     const title=viewer.querySelector('h2');
     const controls=document.createElement('div');
     controls.className='attachment-navigation';
-    controls.innerHTML=`<button type="button" class="outline" title="←" aria-keyshortcuts="ArrowLeft">← ${esc(t('Previous'))}</button>
+    controls.innerHTML=`<button type="button" class="outline" title="H / ←" aria-keyshortcuts="h ArrowLeft">← ${esc(t('Previous'))}</button>
       <span class="attachment-position" data-no-i18n></span>
-      <button type="button" class="outline" title="→" aria-keyshortcuts="ArrowRight">${esc(t('Next'))} →</button>`;
+      <button type="button" class="outline" title="L / →" aria-keyshortcuts="l ArrowRight">${esc(t('Next'))} →</button>`;
     const [previous,position,next]=controls.children;
     // Navigation stops at the first and last image instead of wrapping around.
     function sync(){
@@ -1870,17 +1883,21 @@ function openAttachmentPreview(trigger){
       media.src=image.dataset.original || image.src;
       media.alt=filename(current);
       title.textContent=media.alt;
+      viewport.scrollTop=0;
       sync();
     }
     previous.addEventListener('click',()=>move(-1));
     next.addEventListener('click',()=>move(1));
     sync();
     viewer.addEventListener('keydown',event=>{
-      if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
-      if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
-      event.preventDefault();
-      event.stopPropagation();
-      move(event.key==='ArrowLeft'?-1:1);
+      const key=navigationKey(event);
+      if(key==='ArrowUp'||key==='ArrowDown'){
+        event.preventDefault();
+        viewport.scrollTop+=key==='ArrowUp'?-40:40;
+      }else if(key==='ArrowLeft'||key==='ArrowRight'){
+        event.preventDefault();
+        move(key==='ArrowLeft'?-1:1);
+      }
     });
     refreshImages=()=>{
       images=imageButtons();
@@ -2913,7 +2930,7 @@ root.addEventListener('focusout',event=>{
 // Focus can fall back to the document when a dialog replaces its contents.
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return;
-  const dialog=root.querySelector('.attachment-viewer[open],.shortcut-help[open]')||root.querySelector('#modal[open]');
+  const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.attachment-viewer[open]')||root.querySelector('#modal[open]');
   if(!dialog)return;
   event.preventDefault();
   if(event.repeat)return;
@@ -2923,9 +2940,8 @@ document.addEventListener('keydown',event=>{
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
   const dialog=event.target.closest('#modal.issue-detail-modal[open]');
-  if(dialog&&event.keyCode!==229&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.isComposing&&
-    !event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
-    const key={h:'ArrowLeft',j:'ArrowDown',k:'ArrowUp',l:'ArrowRight'}[event.key?.toLowerCase()]??event.key;
+  if(dialog&&!event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
+    const key=navigationKey(event);
     if(key==='ArrowUp'||key==='ArrowDown'){
       event.preventDefault();
       dialog.scrollTop+=key==='ArrowUp'?-40:40;

@@ -21,6 +21,12 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     priority:['Priority','P'],
     'copy-issue-link':['Copy link','Y'],
   };
+  const images={
+    previousImage:['Previous image','H / ←'],
+    nextImage:['Next image','L / →'],
+    imageDown:['Scroll image down','J / ↓'],
+    imageUp:['Scroll image up','K / ↑'],
+  };
   const workspace={
     new:['Report issue','R / N'],
     'nav-overview':['Overview','G → O'],
@@ -53,6 +59,9 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     dialog.setAttribute('aria-labelledby','shortcut-title');
     const groups=[['Issue list',list],['Issue dialog',issue]];
     if(root.querySelector('#modal.issue-detail-modal[open]'))groups.reverse();
+    const preview=['Image preview',images];
+    if(root.querySelector('.attachment-viewer[open] img'))groups.unshift(preview);
+    else groups.push(preview);
     groups.push(['Workspace',workspace],['Forms and help',forms]);
     const row=([label,keys])=>
       `<div><dt>${label}</dt><dd><kbd dir="ltr" data-no-i18n>${keys}</kbd></dd></div>`;
@@ -84,7 +93,9 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     reset();
     if(!key||event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
       (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol)||isBusy()||
-      root.querySelector('.shortcut-help[open],.attachment-viewer[open],#workspace-navigation.shown'))return;
+      root.querySelector('.shortcut-help[open],#workspace-navigation.shown'))return;
+    const viewer=root.querySelector('.attachment-viewer[open]');
+    if(viewer&&(key!=='?'||!viewer.querySelector('img')))return;
     const dialog=root.querySelector('#modal[open]');
     const modified=event.ctrlKey||event.metaKey;
     if(modified&&key==='enter'){
