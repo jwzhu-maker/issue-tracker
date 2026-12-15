@@ -1548,7 +1548,7 @@ test('User management, storage and password reset render fully localized copy',a
   assert.match(find('.page-heading p').textContent,/UAT परीक्षण कार्यस्थान/);
   assert.match(find('.page-heading p').textContent,/पहुँच स्वीकृत करें/);
   assert.deepEqual([...document.querySelectorAll('.page-heading .actions button')].map(button=>button.textContent.trim()),
-    ['आँकड़े निर्यात करें','रिपोर्टरों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
+    ['आँकड़े निर्यात करें','टीम के सदस्यों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
   assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
     ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
@@ -1680,7 +1680,10 @@ for(const available of [true,false]){
       if(!available)throw Error('Clipboard unavailable');
       written.push(text);
     }}}));
+    assert.equal(find('[data-action="invite-reporters"]').textContent,'Invite team members');
     await action('invite-reporters');
+    assert.equal(find('#dialog-title').textContent,'Invite team members');
+    assert.match(find('.share-intro').textContent,/sign in to Mobile <QA> or request access/);
     assert.ok(find('dialog').classList.contains('share-modal'));
     assert.ok(find('.share-link-row'));
     await action('copy-project-link');
@@ -2046,7 +2049,9 @@ test('reporters see a limited directory and can send reset links and verified in
   assert.equal(find('dialog input'),null);
   await submit();
   assert.equal(calls.find(c=>c.route==='users/2/password-reset').body,'{}');
+  assert.equal(find('[data-action="invite-reporters"]').textContent,'Invite team members');
   await action('invite-reporters');
+  assert.equal(find('#dialog-title').textContent,'Invite team members');
   assert.match(find('dialog input').value,/projects\/mobile\/login/);
   await action('add-member');
   assert.equal(find('dialog [name=password]'),null);
