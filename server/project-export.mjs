@@ -48,8 +48,8 @@ const sources=[
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
   ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
-  ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time web_commit api_commit build_version created updated version','r.workspace='+projectScope],
-  ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind',issueScope],
+  ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time web_commit api_commit build_version fixed_in_build_version created updated version','r.workspace='+projectScope],
+  ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind fixed_in_build_version',issueScope],
   ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version bmp_source_id',issueScope],
   ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
   ['fixDays','reporter_fix_days r JOIN users u ON u.id=r.reporter_id','reporter_id day fixed_count seen_count retry_at',memberScope('u')],
@@ -123,7 +123,8 @@ export const attachmentFallback=(id,path)=>{
 // Version 5 adds each project's issue workflow rule (workAreas handoff_rule).
 // Version 6 preserves old attachment links after a BMP conversion.
 // Version 7 adds the build version entered by the reporter.
-const projectArchiveVersion=7;
+// Version 8 adds fix builds to issues and their history.
+const projectArchiveVersion=8;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

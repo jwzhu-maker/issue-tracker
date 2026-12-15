@@ -407,7 +407,7 @@ function dueSection() {
 // An unrelated save can remove another editor's row from the due list.
 const recoveredDrafts=new WeakMap();
 function recoverDueDraft(section,form,id){
-  const draft={status:form.elements.status.value,comment:form.elements.comment.value,files:stagedAttachments(form)};
+  const draft={status:form.elements.status.value,comment:form.elements.comment.value,build:fixBuildChanged(form)?form.elements.fixed_in_build_version.value:null,files:stagedAttachments(form)};
   const panel=document.createElement('div');
   panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(t(draft.status))}<textarea readonly></textarea></label>
     <span data-no-i18n>${draft.files.map(file=>esc(file.name)).join(', ')}</span>
@@ -1761,7 +1761,7 @@ function newIssue(){
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
-    <label>Build version <small>Optional</small><input type="text" name="build_version" maxlength="100" placeholder="2.4.1 (123)"></label>
+    <label>Reported in build version <small>Optional</small><input type="text" name="build_version" maxlength="100" placeholder="2.4.1 (123)"></label>
     <label>Assigned to <small>Optional</small><select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees):loadingOption()}</select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31"></label>
@@ -1958,13 +1958,14 @@ const canDelete=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.rep
 // Only the reporter or an administrator may change an issue's title and description. The server enforces this.
 const canEditText=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id);
 function historyEntry(event,files) {
-  const message = event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
+  const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
   return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
     <span class="history-action"><b data-no-i18n>${esc(event.actor)}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
+    ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
     ${note}${attachments}</div>`;
 }
 // With the project's handoff rule on, a status the member may not set stays listed but disabled, and
@@ -1987,6 +1988,9 @@ function statusForm(currentStatus,issue=null,subject=issue) {
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
     <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
     <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
+    <div data-fix-build ${currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
+      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"`:'disabled'}>
+    </label></div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
@@ -1996,6 +2000,9 @@ function statusForm(currentStatus,issue=null,subject=issue) {
 }
 // After a conflict the issue may have a new status, assignee or reporter-side state.
 function refreshStatusRule(form,issue) {
+  const build=form.elements.fixed_in_build_version, edited=fixBuildChanged(form);
+  build.defaultValue=issue.status==='Fixed'?issue.fixed_in_build_version??'':'';
+  if(!edited)build.value=build.defaultValue;
   const select=form.elements.status, chosen=select.value, rule=statusRule(issue.status,issue);
   select.innerHTML=rule.options;
   if([...select.options].some(o=>o.value===chosen&&!o.disabled))select.value=chosen;
@@ -2005,11 +2012,15 @@ function refreshStatusRule(form,issue) {
   if(rule.help){help.id=helpId;select.setAttribute('aria-describedby',helpId);}else{help.removeAttribute('id');select.removeAttribute('aria-describedby');}
   translateTree(select);translateTree(help);
 }
+function fixBuildChanged(form){
+  const build=form.elements.fixed_in_build_version;
+  return build.value.trim()!==build.defaultValue;
+}
 function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCount||0)) {
   form.dataset.attachmentCount=attachmentCount;
   const statusChanged=form.elements.status.value!==form.dataset.currentStatus;
   const visibleEvidence=form.querySelector('[data-evidence]')?.hidden===false && attachmentCount>0;
-  form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence;
+  form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence&&!(form.elements.status.value==='Fixed'&&fixBuildChanged(form));
 }
 const issueDialogTitle=id=>esc(code(id))+' · '+esc(displayWorkspaceName());
 function issueSummary(i){
@@ -2023,7 +2034,8 @@ function issueSummary(i){
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
-      ${i.build_version?`<div><small>Build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
+      ${i.fixed_in_build_version?`<div><small>Fixed in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
+      ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
       ${build?`<div><small>Tracker build</small><span class="issue-build" data-no-i18n title="${esc(build.title)}">${esc(build.text)}</span></div>`:''}
     </div>`;
 }
@@ -2061,7 +2073,7 @@ function issueDraftChanged(container){
 }
 function statusDraftChanged(form){
   return Boolean(form&&(form.elements.status.value!==form.dataset.currentStatus||
-    form.elements.comment.value!==''||Number(form.dataset.attachmentCount)>0));
+    fixBuildChanged(form)||form.elements.comment.value!==''||Number(form.dataset.attachmentCount)>0));
 }
 // Ask before closing or replacing a status editor, including after a failed save.
 function mayLeaveIssue(dialog){
@@ -2165,6 +2177,7 @@ function bindIssueDetail(i,draft){
       if([...form.elements.status.options].some(option=>option.value===draft.status&&!option.disabled))
         form.elements.status.value=draft.status;
       form.elements.comment.value=draft.comment;
+      if(draft.build!=null)form.elements.fixed_in_build_version.value=draft.build;
       syncStatusFields(form);
       addFiles(draft.files);
     }
@@ -3001,8 +3014,12 @@ root.addEventListener('change', e => {
   if (!e.target.matches('form[data-form="update"] select[name="status"], form[data-form="due-update"] select[name="status"]')) return;
   syncStatusFields(e.target.form);
 });
+root.addEventListener('input',e=>{
+  if(e.target.name==='fixed_in_build_version')syncStatusSubmit(e.target.form);
+});
 function syncStatusFields(form) {
   const selected=form.elements.status.value;
+  form.querySelector('[data-fix-build]').hidden=form.elements.fixed_in_build_version.disabled=selected!=='Fixed';
   const fixing=selected==='Fixed' && form.dataset.currentStatus!=='Fixed';
   form.querySelector('[data-evidence]').hidden = !['Fixed','Closed'].includes(selected);
   const closing=selected==='Closed' && form.dataset.currentStatus!=='Closed';
@@ -3338,8 +3355,11 @@ try{
     ? {id:Number(form.dataset.id),version:Number(form.dataset.version),status:form.dataset.currentStatus}
     : detail;
   const epoch=accountEpoch;
-  if(b.status===currentStatus&&!data.has('files'))return;
+  const saveBuild=b.status==='Fixed' && fixBuildChanged(form);
+  if(b.status===currentStatus&&!data.has('files')&&!saveBuild)return;
   const update = {status:b.status, version};
+  if(saveBuild)update.fixed_in_build_version=b.fixed_in_build_version.trim();
+  else data.delete('fixed_in_build_version');
   const comment=b.comment?.trim();
   if(b.status==='Fixed' && currentStatus!=='Fixed' && !comment)throw Error('Explain how the issue was fixed or what caused it.');
   if(comment){update.comment=comment;data.set('comment',comment);}else data.delete('comment');

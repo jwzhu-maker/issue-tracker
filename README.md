@@ -154,7 +154,8 @@ Every build records the commit it came from and when it was built. Vercel reads 
 - `GET /api/version` (also `/api/v2/version`) returns `{commit, builtAt}` for the Worker serving the API. It needs no sign-in or database. The session response carries the same object as `build`.
 - The page writes its own commit into the `build-commit` and `build-time` meta tags.
 - The bottom of the sidebar shows the short SHA, such as `Build 753df42`. Hover over it for the full SHA and build times. Vercel publishes the frontend on every push, and Sites publishes the backend at the next hourly release. Until both have the same commit, the label shows `Web 1a2b3c4 · API 5d6e7f8` in amber.
-- In **Report an issue**, use **Build version** for the software you tested (for example, `2.4.1 (123)`). The optional `build_version` field on POST `/api/issues` accepts up to 100 characters.
+- In **Report an issue**, use **Reported in build version** for the software you tested (for example, `2.4.1 (123)`). The optional `build_version` field on POST `/api/issues` accepts up to 100 characters.
+- When marking an issue **Fixed**, optionally enter **Fixed in build version** (up to 100 characters). PATCH `/api/issues/{id}` accepts `fixed_in_build_version` with the required fix comment. While Fixed, send the same status and current issue version to add, correct or clear the build without another comment. Omit the field to keep it or send an empty string to clear it. Reopening preserves the last build. A new fix starts with a blank field, and earlier builds remain in activity history.
 - Each new issue and feedback report records the page's commit (`web_commit`) and the API's (`api_commit`). The issue details show them under **Tracker build**, as a single short SHA when they match. Issues reported before migration 0030, or from a build without a commit, show none.
 
 ### Hourly backend release
