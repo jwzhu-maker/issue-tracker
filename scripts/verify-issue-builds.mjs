@@ -41,6 +41,22 @@ export async function verifyIssueBuilds({db,call,apiCommit}) {
   assert.deepEqual((await send('issues','GET',undefined,200)).items.map(i=>[i.id,i.web_commit,i.api_commit]),
     [[created.id,webCommit,apiCommit]]);
 
+  const path='issues/'+created.id;
+  const fix={status:'Fixed',version:2,comment:'Repaired'};
+  for(const fixed_in_build_version of [42,'x'.repeat(101)])
+    await send(path,'PATCH',{...fix,fixed_in_build_version},400);
+  await send(path,'PATCH',{...fix,fixed_in_build_version:' v3 '},200);
+  const correction=new FormData();
+  correction.set('status','Fixed'); correction.set('version','3'); correction.set('fixed_in_build_version','v3.1');
+  await send(path,'PATCH',correction,200);
+  assert.equal((await send(path,'PATCH',{status:'Open',version:4},200)).fixed_in_build_version,'v3.1');
+  await send(path,'PATCH',{...fix,version:5},200);
+  const refixed=await send(path,'GET',undefined,200);
+  assert.equal(refixed.build_version,'v2.1');
+  assert.equal(refixed.fixed_in_build_version,null);
+  assert.deepEqual(refixed.history.slice(0,4).map(e=>[e.kind,e.fixed_in_build_version]),
+    [['status',null],['status',null],['build','v3.1'],['status','v3']]);
+
   const scripted=await send('issues','POST',{title:'No page build',description:'Sent by a script.',web_commit:''},201);
   assert.deepEqual([scripted.web_commit,scripted.api_commit],[null,apiCommit]);
   assert.equal(scripted.build_version,null);

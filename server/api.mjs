@@ -170,6 +170,9 @@ function field(value,label,max=200) {
   if(typeof value!=='string'||!value.trim()||value.trim().length>max) fail(400,'Enter a valid '+label+' (up to '+max+' characters).');
   return value.trim();
 }
+function optionalBuild(value) {
+  return value==null || (typeof value==='string' && !value.trim()) ? null : field(value,'build version',100);
+}
 async function payload(req,limit) {
   if(Number(req.headers.get('content-length'))>limit) fail(413,'Upload exceeds the size limit.');
   const reader=req.body?.getReader(), chunks=[]; let size=0;
@@ -1672,7 +1675,7 @@ ${link.href}`
     const r=await db.batch(writes);
     if(!r[0].meta.changes) fail(404,'Reporter not found.');
     return json({ok:true});}
-  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.created,e.version,u.name AS actor
+  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.fixed_in_build_version,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
     if(url.searchParams.has('days')){
@@ -1866,8 +1869,7 @@ ${link.href}`
       }
       const {dueDate,dueTime}=issueDeadline(b);
       const webCommit=reportedWebCommit(b.web_commit);
-      const buildVersion=b.build_version==null || (typeof b.build_version==='string' && !b.build_version.trim())
-        ? null : field(b.build_version,'build version',100);
+      const buildVersion=optionalBuild(b.build_version);
       const submissionKey=req.headers.get('Idempotency-Key')??b.idempotency_key;
       if(submissionKey!==undefined && (typeof submissionKey!=='string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(submissionKey)))
         fail(400,'Use an idempotency key of 1 to 128 letters, digits, dots, colons, underscores or hyphens.');
@@ -1960,7 +1962,7 @@ ${link.href}`
         const stored=saved.results[0];
         const addedFiles=files.length?attachments.filter(file=>file.event_version===version):null;
         return json({...stored,files:attachments,...(addedFiles?{addedFiles}:{}),historyEntry:{
-          issue_id:number,actor_id:user.id,status,kind,comment:note,created:now,version,actor:user.name,
+          issue_id:number,actor_id:user.id,status,kind,comment:note,fixed_in_build_version:null,created:now,version,actor:user.name,
         }});
       });
     }
@@ -1973,7 +1975,13 @@ ${link.href}`
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
         if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
         const sameStatus=status===i.status;
-        if(sameStatus && !files.length) {
+        const hasBuild=Object.hasOwn(b,'fixed_in_build_version');
+        if(hasBuild && status!=='Fixed') fail(400,'Only specify a fix build for Fixed issues.');
+        // An evidence upload preserves the current build. Each new fix starts independently.
+        const build=status==='Fixed' && (!sameStatus || hasBuild)
+          ? optionalBuild(b.fixed_in_build_version) : i.fixed_in_build_version;
+        const buildChanged=build!==i.fixed_in_build_version;
+        if(sameStatus && !files.length && !buildChanged) {
           // A comment sent with an unchanged status would otherwise be dropped without a word.
           if(typeof b.comment==='string' && b.comment.trim()) fail(400,'The issue already has that status. Add the comment with POST /api/issues/{id}/comments, or change the status.');
           return json(i);
@@ -1986,9 +1994,11 @@ ${link.href}`
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;
-        const commands=[sql('UPDATE issues SET status=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+ruleGuard,
-            status,now,id,scope,b.version,key,user.id,...(refusal?[scope]:[])),
-          sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind) SELECT ?,?,?,?,?,?,? WHERE changes()=1',id,user.id,status,now,b.version+1,comment,sameStatus?'evidence':'status')];
+        const kind=!sameStatus?'status':buildChanged?'build':'evidence';
+        const commands=[sql('UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+ruleGuard,
+            status,build,now,id,scope,b.version,key,user.id,...(refusal?[scope]:[])),
+          sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1',
+            id,user.id,status,now,b.version+1,comment,kind,status==='Fixed' && kind!=='evidence'?build:null)];
         await commitIssueChange(commands,files,row.ref,b.version+1);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
       });
