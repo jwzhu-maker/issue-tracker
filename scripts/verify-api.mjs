@@ -70,6 +70,7 @@ const bundle=await build({
 const outbox=[];
 const resetKeys=[];
 const confirmationAttempts=[];
+const transferAttempts=[];
 const deadlineAttempts=[];
 const fixEmailAttempts=[];
 const reviewInputs=[];
@@ -128,6 +129,11 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
     // The provider refuses an undeliverable recipient permanently.
     if(mail.to[0].startsWith('rejected-')) return Response.json({name:'validation_error'},{status:422});
+    if(mail.subject==='You have been appointed a project administrator'){
+      transferAttempts.push(request.headers.get('Idempotency-Key'));
+      if(transferAttempts.length===1) return new Response(null,{status:503});
+      if(transferAttempts.length===3) return new Response(null,{status:422});
+    }
     if(mail.subject==='Your issue tracker workspace is ready'){
       confirmationAttempts.push(request.headers.get('Idempotency-Key'));
       if(confirmationAttempts.length===1) return new Response(null,{status:503});
@@ -1652,6 +1658,10 @@ try {
   await json('GET','users',undefined,promotedToken);
   await json('GET','users',undefined,promoted);
   const post=(path,body,token)=>call(path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  // Fill four slots before two promotions compete for the fifth.
+  for(const name of ['Morgan','Taylor']){
+    await json('POST',webDirectory,{name,email:name+'@example.invalid',password},admin,201);
+  }
   const raced=await Promise.all([kim,ari].map(u=>post(promotePath(u.id),{},webAdmin)));
   assert.deepEqual(raced.map(r=>r.status).sort(),[200,409]);
   const additional=raced[0].ok?kim:ari;
@@ -1669,14 +1679,30 @@ try {
     VALUES(0,'web','Early reporter','early-reporter@example.invalid','','','reporter',?)`).bind(Date.now()).run();
   await json('POST',transferPath(0),{},outgoingToken,409);
   await db.prepare('DELETE FROM users WHERE id=0').run();
+  assert.equal(transferAttempts.length,0);
+  const beforeTransfer=outbox.length;
   await json('POST',transferPath(waiting.id),{},outgoingToken);
+  for(let wait=0;outbox.length===beforeTransfer && wait<200;wait++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(outbox.length,beforeTransfer+1);
+  const notice=outbox.at(-1);
+  assert.deepEqual(notice.to,[waiting.email]);
+  assert.equal(notice.cc,undefined);
+  assert.match(notice.text,/appointed a project administrator for “Web project”/);
+  assert.ok(notice.text.includes('http://localhost/projects/web/admin'));
+  assert.equal(transferAttempts.length,2);
+  assert.ok(transferAttempts[0]);
+  assert.equal(transferAttempts[1],transferAttempts[0]);
   await json('GET','users',undefined,outgoingToken,401);
   await json('GET','users',undefined,recipientToken,401);
   const afterTransfer=await json('GET','users',undefined,webAdmin);
-  assert.equal(afterTransfer.filter(u=>u.role==='admin').length,3);
+  assert.equal(afterTransfer.filter(u=>u.role==='admin').length,5);
   assert.equal(afterTransfer.find(u=>u.id===additional.id).role,'reporter');
   const successor=(await signInWeb(waiting,true)).access_token;
+  // The provider rejects the second transfer notification. The new admin can still sign in.
   await json('POST',transferPath(additional.id),{},successor);
+  for(let wait=0;transferAttempts.length<3 && wait<200;wait++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(transferAttempts.length,3);
+  assert.notEqual(transferAttempts[2],transferAttempts[0]);
   const additionalSession=(await signInWeb(additional,true)).access_token;
   const peerPassword='peer-'+password;
   await json('PATCH','v2/users/'+additional.id,{password:peerPassword},webAdmin);
@@ -1695,7 +1721,7 @@ try {
   assert.match((await json('PATCH','v2/users/'+firstWeb.id,{password:'takeover-'+password},promoted,403)).error,/first project administrator/i);
   assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=?').bind(firstWeb.id).first(),firstWebCredential);
   await json('GET','users',undefined,webAdmin);
-  assert.equal((await json('GET',webDirectory,undefined,admin)).length,3);
+  assert.equal((await json('GET',webDirectory,undefined,admin)).length,5);
   const extraAdmin={name:'Extra lead',email:'extra-lead@example.invalid',password};
   await json('POST',webDirectory,extraAdmin,admin,409);
   await json('PATCH',webDirectory+'/'+firstWeb.id,{role:'reporter'},admin,409);
@@ -1737,7 +1763,7 @@ try {
   const mixed=await Promise.all([post(webDirectory,extraAdmin,admin),post(promotePath(waiting.id),{},webAdmin)]);
   assert.equal(mixed.filter(response=>response.ok).length,1);
   assert.equal(mixed.filter(response=>response.status===409).length,1);
-  assert.equal((await json('GET',webDirectory,undefined,admin)).length,3);
+  assert.equal((await json('GET',webDirectory,undefined,admin)).length,5);
   // A reporter can predate the UAT owner. Promoting that account must never transfer ownership.
   const uatOwner=(await json('GET','session',undefined,admin)).user;
   assert.ok(reporter.id < uatOwner.id);
@@ -1775,11 +1801,16 @@ try {
   assert.ok(delegatedCopy.filter(member=>member.id!==uatOwner.id && member.workspace==='uat').every(member=>member.email.includes('@')));
   assert.equal((await exportedMembers(admin)).find(member=>member.id===uatOwner.id).email,uatOwner.email);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},admin,409);
+  for(const name of ['Casey','Jordan']){
+    const member=await json('POST','users',{name,email:name+'@example.invalid',password},admin,201);
+    await json('POST','reporter-verification',reporterInvitation(member.email));
+    await json('POST',promotePath(member.id),{},admin);
+  }
   const uatFinalSlot=await Promise.all([created.id,7].map(id=>post(promotePath(id),{},admin)));
   assert.deepEqual(uatFinalSlot.map(r=>r.status).sort(),[200,409]);
   const uatUsers=await json('GET','users',undefined,admin);
   assert.equal(uatUsers.filter(u=>u.role==='admin').length,1);
-  assert.equal(uatUsers.filter(u=>u.role==='project-admin').length,2);
+  assert.equal(uatUsers.filter(u=>u.role==='project-admin').length,4);
   const uatAdmins='workspaces/uat/admins';
   const delegatedAdmins=await json('GET',uatAdmins,undefined,admin);
   assert.ok(delegatedAdmins.some(u=>u.id===reporter.id));
@@ -2187,8 +2218,10 @@ try {
   await changeAccess('bulk',retiredBulkAdmin.id,'active','deleted');
   assert.ok(!(await json('GET',bulkAdmins,undefined,admin)).some(u=>u.id===retiredBulkAdmin.id));
   await json('PATCH',bulkAdmins+'/'+retiredBulkAdmin.id,{blocked:false},admin,404);
-  await json('POST',bulkAdmins,{name:'Second lead',email:'second-lead@example.invalid',password},admin,201);
-  await json('POST',bulkAdmins,{name:'Third lead',email:'third-lead@example.invalid',password},admin,201);
+  // A deleted administrator no longer counts toward the five slots.
+  for(const rank of ['Second','Third','Fourth','Fifth']){
+    await json('POST',bulkAdmins,{name:rank+' lead',email:rank.toLowerCase()+'-lead@example.invalid',password},admin,201);
+  }
   // Rejecting an access request deletes it, so the name and email are free for the real person.
   await json('DELETE','users/'+applicant.id,undefined,returned.access_token,403);
   await json('DELETE','users/'+applicant.id,undefined,admin,404);
@@ -2222,7 +2255,7 @@ try {
   await json('GET','workspaces',undefined,ownerAgain.access_token);
   const {access_token:mobileAdmin}=await json('POST','login'+param,{identity:otherOwner.email,password,admin:true,api:true});
   console.log('Passed: UAT owner plus two workspace-only project-admins, role changes and independent site-owner permissions.');
-  console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent three-slot enforcement.');
+  console.log('Passed: scoped reporter promotions, first-administrator authority, role-change revocation and concurrent five-slot enforcement.');
   console.log('Passed: triage permissions, assignment eligibility, comment history, optimistic versions, origin checks, scoped password rotation, session revocation and quotas.');
   console.log('Passed: legacy migration, project provisioning, approvals, scoped sessions and tokens, per-project numbering, statistics, uploads, concurrent resolution updates, attachment cleanup, download permissions and revocation.');
   await verifyBmpAttachments({db,bucket,call,token:ownerAgain.access_token});
