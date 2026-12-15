@@ -1114,7 +1114,7 @@ function updateAccessForm(form){
 }
 function reporterDirectoryView(){
   return `<div class="page-heading"><div><h1>User management</h1><p data-no-i18n>${esc(rosterName())}</p></div>
-    <div class="actions">${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div>
+    <div class="actions">${action('invite-reporters','Invite team members','outline')}${action('add-member','Add user','primary','plus')}</div></div>
     <section class="panel table-scroll member-list"><table role="table"><thead><tr><th>Name</th><th>Role</th><th>Actions</th></tr></thead>
     <tbody>${members.map(u=>`<tr><td class="member-name" data-no-i18n>${esc(u.name)}</td>
       <td data-label="${esc(t('Role'))}">${esc(roleLabel(u.role,rosterCode()))}</td>
@@ -1130,7 +1130,7 @@ function usersView(){
   // administrator. In the built-in workspace only the site owner assigns project-admin roles.
   const canTransfer = !rosterProject && isWorkspaceAdmin(me) && !owner() && !isDefaultProject(rosterCode()) && me.id!==firstAdminId(admins);
   const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
-  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite reporters','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
+  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite team members','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table role="table"><thead role="rowgroup"><tr role="row">
     ${['Name','Email','Role','Assignment roles','Access','Actions'].map(label=>`<th scope="col" role="columnheader">${label}</th>`).join('')}
@@ -2535,8 +2535,8 @@ if(a.startsWith('email-reset-') && me){
 }
 if(a==='invite-reporters'&&me){
   const url=new URL(workspaceUrl('/login',rosterCode()),location.origin).href;
-  modal('Invite reporters',`<div class="details share-dialog"><p class="share-intro">Share this link with the ${esc(rosterName())} team. Reporters you have added can sign in, while others can request access.</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
-    ${action('copy-project-link','Copy link','primary','copy')}</div>${isWorkspaceAdmin(me)?'':action('add-member','Add reporter','outline')}</div>`,'share-modal');return;
+  modal('Invite team members',`<div class="details share-dialog"><p class="share-intro">${esc(tf('Share this link with your team so they can sign in to {workspace} or request access.',{workspace:rosterName()}))}</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
+    ${action('copy-project-link','Copy link','primary','copy')}</div>${isWorkspaceAdmin(me)?'':action('add-member','Add user','outline')}</div>`,'share-modal');return;
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');
