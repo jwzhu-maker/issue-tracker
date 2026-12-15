@@ -6,7 +6,7 @@ import {cancelPendingUploads,legacyAttachmentInventory,reclaimPendingUploads,upl
 import {deadlineNotice} from './project-deadlines.mjs';
 import {purgeProject, recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
 import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
-import {deliverTrackerEmail, sendTrackerEmail} from './email.mjs';
+import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
 import {handoffRefusal} from '../public/issue-workflow.js';
@@ -23,7 +23,7 @@ import {buildInfo, isCommit} from './build-info.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-import {canonicalStatus, credentialUserSelect, issueStatus, projection, publicNumber, readIssues, statuses} from './issue-reads.mjs';
+import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, statuses} from './issue-reads.mjs';
 export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
@@ -39,7 +39,6 @@ const enc = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const digest = async s => hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
-const singleMailbox=/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/;
 const reporterProofHash=(proof,versioned)=>digest(versioned?'reporter-invite-v2:'+proof:proof);
 // A distinct prefix keeps an invitation link and an access-request link from redeeming each other.
 const requestProofHash=proof=>digest('reporter-request-v1:'+proof);
@@ -357,13 +356,13 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const token=authorization !== null ? /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1] :
     (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
   const key=token?.length===64?await digest(token):'';
-  let credentialTable='sessions';
-  let user=key?await sql(credentialUserSelect('sessions','?','?',!authorization,
-    'u.*,l.delete_at,s.expires AS sessionExpires'),key,now).first():null;
-  if(!user && key && authorization){
-    user=await sql(credentialUserSelect('api_tokens','?','?',false),key,now).first();
-    if(user) credentialTable='api_tokens';
-  }
+  // Routine requests never need password hashes, salts or email verification proofs.
+  const needsPassword=method==='POST' && (p==='/api/account/password'||p.startsWith('/api/account/mfa/'));
+  const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
+    +(p==='/api/session'||p==='/api/account/settings'?',u.email':'')
+    +(needsPassword?',u.password,u.salt':'');
+  let user=key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
+  const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
   const scope=user?.workspace||selected;
@@ -440,7 +439,8 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       handoffRule:row?.handoff_rule===1};
   }
   // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
-  const handoffRuleOn=async project=>await sql('SELECT handoff_rule FROM workspace_work_areas WHERE workspace=?',project).first('handoff_rule')===1;
+  const handoffStatement=project=>sql('SELECT handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
+  const handoffRuleOn=async project=>await handoffStatement(project).first('handoff_rule')===1;
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
   const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
@@ -462,11 +462,21 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
-    const settings=await limitsFor(scope);
-    const feedbackVideoMiB=user && scope!==defaultWorkspace ? (await limitsFor(defaultWorkspace)).videoMiB : undefined;
-    const handoffRule=Boolean(user && record) && await handoffRuleOn(scope);
-    const fixes=user && !authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1'
-      ? (await sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id).all()).results : [];
+    let settings,feedbackVideoMiB,handoffRule=false,fixes=[];
+    if(user){
+      // Load the signed-in page's settings and optional notifications in one D1 round trip.
+      const feedback=scope!==defaultWorkspace;
+      const summary=!authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1';
+      const [limits,rule,...optional]=await db.batch([
+        limitsStatement(scope),handoffStatement(scope),
+        ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace)]:[]),
+        ...(summary?[sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id)]:[]),
+      ]);
+      settings=limitsFrom(limits.results[0]);
+      handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
+      if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
+      if(summary)fixes=optional.shift().results;
+    }else settings=await limitsFor(scope);
     return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
@@ -483,20 +493,26 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       await db.batch([sql('DELETE FROM attempts WHERE expires<=?',now),sql('DELETE FROM sessions WHERE expires<=?',now),sql('DELETE FROM api_tokens WHERE expires<=?',now)]);
       // Unanswered access requests expire, which also releases any name or email they were holding.
       // An access request whose mailbox was never confirmed expires with its link.
+      // Keep the two pending states literal so SQLite can use the partial expiry index.
       try { await db.batch([sql(`DELETE FROM users WHERE blocked=0 AND role='reporter'
-        AND ((pending=1 AND created<?) OR (pending=? AND created<?))`,now-PENDING_REQUEST_LIFETIME,awaitingRequestEmail,now-REQUEST_VERIFICATION_LIFETIME)]); }
+        AND ((pending=1 AND created<=?) OR (pending=${awaitingRequestEmail} AND created<=?))`,now-PENDING_REQUEST_LIFETIME,now-REQUEST_VERIFICATION_LIFETIME)]); }
       catch { console.error('Expired access requests could not be removed'); }
     }
     const b=await readJSON(req);
     if(p==='/api/login') {
       const identity=field(b.identity,'name or email',254), pw=passwordInput(b.password);
-      const u=await sql('SELECT * FROM users LEFT JOIN (SELECT user_id,secret AS mfaSecret FROM admin_mfa) ON user_id=users.id WHERE workspace=? AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)',selected,identity,identity).first();
       // Limits count the name or email as typed, whether or not it names an account. Counting by
       // account would let a client learn that an identity exists, or that a name and an email
       // belong to the same person, from which bucket fills up.
       const identityKey='identity:'+selected+':'+identity.toLowerCase();
       // Count attempts by identity and client so one visitor cannot lock out everyone else.
       const clientLimit = await limit('auth-account:'+identityKey+':'+ip,20,600000);
+      // Independent lookups use the matching workspace/name and workspace/email indexes.
+      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.locale,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
+        FROM users u LEFT JOIN admin_mfa m ON m.user_id=u.id WHERE u.id=(
+          SELECT id FROM users WHERE workspace=?1 AND name=?2 COLLATE NOCASE
+          UNION ALL SELECT id FROM users WHERE workspace=?1 AND email=?2 COLLATE NOCASE LIMIT 1
+        )`,selected,identity).first();
       const salt=u?.salt||'v3:invalid-account';
       const hash=await passwordHash(pw,salt);
       // An older hash is replaced by v3 at a successful sign-in. Its salt is derived from the old one,
@@ -510,19 +526,19 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       if(!upgradeSalt) await passwordDelay(PASSWORD_ROUNDS+1-passwordRounds(salt));
       const sharedKey='auth-account-all:'+identityKey;
       const shared=await sql('SELECT total FROM attempts WHERE bucket=? AND expires>?',await digest(sharedKey),now).first();
-      if(!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) {
-        await limit(sharedKey,accountCeiling,600000);
-        fail(401,'Check your credentials and workspace access.');
-      }
       // Failures from every client share one ceiling. Once it is exhausted, a correct password from a
       // browser that has not signed in to this account before gets the same answer as a wrong guess,
       // through the same counter write, so guessing spread across many addresses cannot confirm a
       // password. A browser that signed in within DEVICE_TRUST_LIFETIME is still admitted, so the
       // attack cannot lock its owner out.
       const deviceToken=(req.headers.get('cookie')||'').match(/(?:^|;\s*)it_device=([a-f0-9]{64})(?:;|$)/)?.[1];
-      const deviceBucket=token=>digest('auth-device:'+u.id+':'+token);
-      if(shared?.total>accountCeiling && !(deviceToken && await sql('SELECT 1 FROM attempts WHERE bucket=? AND expires>?',await deviceBucket(deviceToken),now).first()))
+      const deviceBucket=token=>digest('auth-device:'+(u?.id??0)+':'+token);
+      const restricted=shared?.total>=accountCeiling && !(deviceToken &&
+        await sql('SELECT 1 FROM attempts WHERE bucket=? AND expires>?',await deviceBucket(deviceToken),now).first());
+      if(restricted||!u||hash!==u.password||u.blocked||(b.admin&&!isWorkspaceAdmin(u))) {
         await limit(sharedKey,accountCeiling,600000);
+        fail(401,'Check your credentials and workspace access.');
+      }
       if(unverifiedEmail(u.pending)) fail(403,'Open the verification email before signing in.');
       if(u.pending) fail(403,'Your request is awaiting approval from this workspace’s administrator.');
       let claim=null,factorBuckets=[null,null];
@@ -584,7 +600,6 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
     // Invalid details are refused before they spend the address's or the project's allowance.
     const {email}=memberIdentity(b);
-    if(!singleMailbox.test(email)) fail(400,'Enter a single email address.');
     // Requests have their own mailbox allowance, so a stranger cannot use up the invitations an administrator sends.
     await limit('reporter-request-mailbox:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
     await limit('reporter-request-project:'+selected,100,DAY,1,'This project cannot accept more access requests today. Try again tomorrow.');
@@ -615,7 +630,7 @@ The project administrator reviews the request after you confirm. If you did not 
   }
   function memberIdentity(b) {
     const name=field(b.name,'name',60), email=field(b.email,'email',254).toLowerCase();
-    if(name.includes('@')||!/^\S+@\S+\.\S+$/.test(email)) fail(400,'Use a name without @ and a valid email.');
+    if(name.includes('@')||!isMailbox(email)) fail(400,'Use a name without @ and a valid email.');
     memberName(name);
     return {name,email};
   }
@@ -711,14 +726,18 @@ The project administrator reviews the request after you confirm. If you did not 
     const match=typeof request==='string' && /^v1\.(\d{1,16})\.([0-9a-f]{64})$/.exec(request);
     const invalid='This verification link is invalid or expired. Request access again.';
     if(!match) fail(400,invalid);
+    // Reject unusable proofs before hashing. Recheck the same conditions in the write,
+    // since a request can expire, be cancelled or be confirmed while hashing.
+    const target=`id=? AND workspace=? AND pending=? AND blocked=0
+      AND role='reporter' AND verification_hash=? AND created>unixepoch('subsec')*1000-?
+      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=users.workspace AND delete_at IS NOT NULL)`;
+    const args=[match[1],selected,awaitingRequestEmail,await requestProofHash(match[2]),REQUEST_VERIFICATION_LIFETIME];
+    if(!await sql('SELECT 1 FROM users WHERE '+target,...args).first())fail(400,invalid);
     const chosen=enforcePasswordPolicy(passwordInput(password,'new password'),await passwordPolicyFor(selected));
     const salt=passwordSalt(), hash=await passwordHash(chosen,salt);
     // The mailbox owner sets the password here. Confirming only queues the request: an
     // administrator still approves it.
-    const changed=await sql(`UPDATE users SET password=?,salt=?,pending=1,verification_hash=NULL WHERE id=? AND workspace=? AND pending=? AND blocked=0
-      AND role='reporter' AND verification_hash=? AND created>unixepoch('subsec')*1000-?
-      AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=users.workspace AND delete_at IS NOT NULL)`,
-      hash,salt,match[1],selected,awaitingRequestEmail,await requestProofHash(match[2]),REQUEST_VERIFICATION_LIFETIME).run();
+    const changed=await sql('UPDATE users SET password=?,salt=?,pending=1,verification_hash=NULL WHERE '+target,hash,salt,...args).run();
     if(!changed.meta.changes) fail(400,invalid);
     return json({ok:true});
   }
@@ -727,7 +746,7 @@ The project administrator reviews the request after you confirm. If you did not 
     await limit('workspace-signup:'+ip,20,600000);
     const b=await readJSON(req), code=workspaceCode(b.code);
     const name=projectLabel(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
-    if (!/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(email)) fail(400,'Enter a valid email address.');
+    if (!isMailbox(email)) fail(400,'Enter a valid email address.');
     if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
     const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
     await limit('workspace-signup-email:'+mailbox(email),3,600000);
@@ -786,7 +805,7 @@ The project administrator reviews the request after you confirm. If you did not 
       const adminUrl=new URL('/projects/'+code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
       const confirmation={to:[pending.email],subject:'Your issue tracker workspace is ready',
         text:`The “${code}” workspace has been created. Its first administrator is ${pending.email}. Administrator sign-in: ${adminUrl.href}`};
-      if (ownerEmail && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
+      if (isMailbox(ownerEmail) && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
       const sent=await sendTrackerEmail(env,confirmation,'workspace-created/'+code);
       if (!sent) console.error('Workspace creation confirmation could not be delivered',code);
     } catch {
@@ -841,14 +860,19 @@ The project administrator reviews the request after you confirm. If you did not 
         expires=parsed;
       }
       const raw=random(), hashed=await digest(raw);
+      // The session can expire while the request body is in flight. Check the live
+      // browser and its owner at the instant this longer-lived credential is issued.
+      const liveBrowser=`SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+        WHERE s.token=? AND s.user_id=? AND s.kind='browser' AND s.expires>unixepoch('subsec')*1000
+        AND u.blocked=0 AND u.pending=0`;
       const created=await sql(`INSERT INTO api_tokens(user_id,name,token,created,expires)
-        SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>? AND kind='browser')
+        SELECT ?,?,?,?,? WHERE EXISTS (${liveBrowser})
         AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)
-        AND (SELECT COUNT(*) FROM api_tokens WHERE user_id=? AND expires>?)<? RETURNING id`,
-        user.id,name,hashed,now,expires,key,user.id,now,scope,user.id,now,MAX_API_TOKENS).first();
+        AND (SELECT COUNT(*) FROM api_tokens WHERE user_id=? AND expires>unixepoch('subsec')*1000)<? RETURNING id`,
+        user.id,name,hashed,now,expires,key,user.id,scope,user.id,MAX_API_TOKENS).first();
       if(!created && (await sql('SELECT delete_at FROM workspace_lifecycle WHERE workspace=?',scope).first())?.delete_at)
         fail(403,'Reactivate this archived project before making changes.');
-      if(!created && !await sql("SELECT 1 FROM sessions WHERE token=? AND user_id=? AND expires>? AND kind='browser'",key,user.id,now).first())
+      if(!created && !await sql(liveBrowser,key,user.id).first())
         fail(409,'Your account changed. Sign in again.');
       if(!created) fail(409,`You can keep up to ${MAX_API_TOKENS} active API access tokens. Revoke one or wait for it to expire.`);
       return json({id:created.id,name,created:now,expires,access_token:raw},201);
@@ -1038,15 +1062,15 @@ The project administrator reviews the request after you confirm. If you did not 
     if(section==='settings' && !fileId) {
       if(method==='GET') {
         const view=url.searchParams.get('view');
-        const usageStatement=()=>sql('SELECT COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes '+scopedFiles,project);
+        const usageTotals='COUNT(*) AS fileCount, COALESCE(SUM(f.size),0) AS usedBytes';
         // The site owner and the project's own administrators see its attachment usage against its quota.
         if(view==='usage'){
-          const [usage,limits,types]=await db.batch([usageStatement(),limitsStatement(project),sql(`SELECT
+          return json(await sql(`SELECT ${usageTotals},
+              (SELECT storage_mib FROM workspace_limits WHERE workspace=?) AS storageMiB,
               COALESCE(SUM(CASE WHEN f.type LIKE 'image/%' THEN f.size END),0) AS imageBytes,
               COALESCE(SUM(CASE WHEN f.type LIKE 'video/%' THEN f.size END),0) AS videoBytes,
               COALESCE(SUM(CASE WHEN f.type NOT LIKE 'image/%' AND f.type NOT LIKE 'video/%' THEN f.size END),0) AS otherBytes
-              `+scopedFiles,project)]);
-          return json({...usage.results[0],...types.results[0],storageMiB:limitsFrom(limits.results[0]).storageMiB??null});
+              ${scopedFiles}`,project,project).first());
         }
         if(view==='policy' || view==='invitation'){
           const settings=await limitsFor(project);
@@ -1058,7 +1082,7 @@ The project administrator reviews the request after you confirm. If you did not 
           limitsStatement(project),
           sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? AND blocked!=? ORDER BY name COLLATE NOCASE',project,deletedAccess),
           workAreaStatement(project),
-          ...(includeUsage?[usageStatement()]:[]),
+          ...(includeUsage?[sql('SELECT '+usageTotals+' '+scopedFiles,project)]:[]),
         ]);
         const settings=limitsFrom(limits.results[0]);
         return json({settingsVersion:2,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
@@ -1426,7 +1450,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const recipient=await sql(`SELECT id,workspace,email,role,password FROM users
       WHERE id=? AND workspace=? AND blocked=0 AND pending=0`,resetRequest[1],scope).first();
     if(!recipient)fail(404,'Project member not found.');
-    if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !singleMailbox.test(recipient.email))
+    if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !isMailbox(recipient.email))
       fail(503,'Password reset email is unavailable. Please try again later.');
     await limit('reset-sender:'+user.id,10,600000);
     await limit('reset-mailbox:'+mailbox(recipient.email),3,600000);
@@ -1478,7 +1502,7 @@ If you did not ask for this, ignore this email. Your password will stay the same
         return json(publicUser(await createUser(b,'reporter',memberWorkspace,false,null,true),memberCode),201);
       if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
       const email=field(b.email,'email',254);
-      if(!singleMailbox.test(email)) fail(400,'Enter a single email address.');
+      if(!isMailbox(email)) fail(400,'Enter a single email address.');
       // Every invitation is mail from the site's sender. Bound it per recipient mailbox and per
       // project, so cancelling and re-inviting cannot flood an address or exhaust the provider.
       await limit('reporter-invite-mailbox:'+mailbox(email),5,DAY,1,'This address has received several invitations today. Try again tomorrow.');
@@ -1519,9 +1543,10 @@ Sign in with ${reporter.email} after verification.`},
     const password=enforcePasswordPolicy(passwordInput(b.password,'new password'),await passwordPolicyFor(memberWorkspace));
     const salt=passwordSalt(), hash=await passwordHash(password,salt);
     const r=await sql(`UPDATE users SET password=?,salt=?,pending=0,verification_hash=NULL
-      WHERE id=? AND workspace=? AND role='reporter' AND pending IN (?,?) AND blocked=0 AND ${currentCredential}
+      WHERE id=? AND workspace=? AND role='reporter'
+      AND (pending=? OR (pending=? AND created>unixepoch('subsec')*1000-?)) AND blocked=0 AND ${currentCredential}
       AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
-      hash,salt,memberId,memberWorkspace,awaitingEmail,awaitingRequestEmail,...actorArgs,memberWorkspace).run();
+      hash,salt,memberId,memberWorkspace,awaitingEmail,awaitingRequestEmail,REQUEST_VERIFICATION_LIFETIME,...actorArgs,memberWorkspace).run();
     if(!r.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
   }
@@ -1548,7 +1573,7 @@ Sign in with ${reporter.email} after verification.`},
     // The role change has committed. Keep mail delivery independent of the outgoing admin's logout.
     const notify=async()=>{
       const email=incoming.results[0].email;
-      if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) return false;
+      if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !isMailbox(email)) return false;
       const project=await projectRecord(scope);
       const link=new URL('/projects/'+project.code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
       return sendTrackerEmail(env,{
@@ -1657,8 +1682,10 @@ ${link.href}`
       return returnToReporter(memberId,memberWorkspace);
     }
     if(b.approve===true){
-      const r=await sql(`UPDATE users SET pending=0 WHERE id=? AND workspace=? AND pending=1 AND blocked=0 AND ${currentCredential}
-        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,...actorArgs,memberWorkspace).run();
+      // The cleanup sweep may not have run yet. Enforce the deadline in the approval itself.
+      const r=await sql(`UPDATE users SET pending=0 WHERE id=? AND workspace=? AND pending=1 AND blocked=0
+        AND created>unixepoch('subsec')*1000-? AND ${currentCredential}
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,memberId,memberWorkspace,PENDING_REQUEST_LIFETIME,...actorArgs,memberWorkspace).run();
       if(!r.meta.changes) fail(404,'Pending request not found.');return json({ok:true});
     }
     if(typeof b.blocked!=='boolean') fail(400,'Select an account state.');
@@ -1880,11 +1907,10 @@ ${link.href}`
   if(ticket){
     const number=Number(ticket[1]), operation=ticket[2];
     if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
-    const row=await sql(`SELECT i.id,i.ref FROM issues i WHERE i.id=?2 AND i.number IS NULL AND i.workspace=?1
-      UNION ALL SELECT i.id,i.ref FROM issues i WHERE i.workspace=?1 AND i.number=?2 LIMIT 1`,scope,number).first();
+    const row=await sql(issueForUpdate,scope,number).first();
     if(!row) fail(404,'Issue not found.');
-    const id=row.id;
-    const i=await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first();
+    // No-op updates return i to the caller. Keep storage identifiers private.
+    const {internalId:id,ref,...i}=row;
     if(operation==='delete' && !(isWorkspaceAdmin(user) || user.id===i.reporter_id)) fail(403,'Only an administrator or the person who reported this issue can delete it.');
     if(operation) {
       // Site cleanup can remove attachments independently of the issue version.
@@ -1955,7 +1981,7 @@ ${link.href}`
         const version=i.version+1;
         const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
           SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
-        await commitIssueChange([update,event],files,row.ref,version);
+        await commitIssueChange([update,event],files,ref,version);
         const summary=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
         if(operation==='delete')return json(await summary.first());
         const [saved,{results:attachments}]=await db.batch([summary,currentFiles()]);
@@ -1999,7 +2025,7 @@ ${link.href}`
             status,build,now,id,scope,b.version,key,user.id,...(refusal?[scope]:[])),
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1',
             id,user.id,status,now,b.version+1,comment,kind,status==='Fixed' && kind!=='evidence'?build:null)];
-        await commitIssueChange(commands,files,row.ref,b.version+1);
+        await commitIssueChange(commands,files,ref,b.version+1);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
       });
     }
