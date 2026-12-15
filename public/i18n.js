@@ -3647,6 +3647,31 @@ for(const [code,values] of Object.entries(reviewFixTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(reviewFixKeys.map((key,index)=>[key,values[index]])));
 }
 
+const transferKeys = [
+  'Transfer my admin role',
+  'Transfer your administrator role in {project} to {name}?',
+  'You will become a reporter. Both of you will need to sign in again.',
+  'Confirm admin transfer',
+  'Clicking “{action}” will log you out immediately. When you sign in again, you will no longer see User management for this project.',
+];
+const transferTranslations = {
+  'zh-CN':['转让我的管理员角色','将你在「{project}」中的管理员角色转让给「{name}」吗？','你将成为报告人。双方都需要重新登录。','确认转让管理员角色','点击“{action}”后，你将立即退出登录。再次登录时，你将无法再看到此项目的“用户管理”。'],
+  'zh-TW':['轉讓我的管理員角色','要將你在「{project}」的管理員角色轉讓給「{name}」嗎？','你將成為回報者。雙方都需要重新登入。','確認轉讓管理員角色','點選「{action}」後，你將立即登出。再次登入時，你將無法再看到此專案的「使用者管理」。'],
+  de:['Meine Adminrolle übertragen','Deine Adminrolle in „{project}“ an „{name}“ übertragen?','Du wirst zum Melder. Ihr müsst euch beide erneut anmelden.','Übertragung der Adminrolle bestätigen','Wenn du auf „{action}“ klickst, wirst du sofort abgemeldet. Nach der nächsten Anmeldung siehst du die Benutzerverwaltung für dieses Projekt nicht mehr.'],
+  fr:['Transférer mon rôle d’administrateur','Transférer votre rôle d’administrateur du projet « {project} » à « {name} » ?','Vous deviendrez rapporteur. Vous devrez tous les deux vous reconnecter.','Confirmer le transfert du rôle','En cliquant sur « {action} », vous serez immédiatement déconnecté. À la prochaine connexion, vous ne verrez plus la rubrique Gestion des utilisateurs de ce projet.'],
+  es:['Transferir mi rol de administrador','¿Transferir tu rol de administrador de «{project}» a «{name}»?','Pasarás a ser informante. Ambos tendréis que volver a iniciar sesión.','Confirmar la transferencia del rol','Al hacer clic en «{action}», se cerrará tu sesión de inmediato. Cuando vuelvas a iniciar sesión, ya no verás Gestión de usuarios para este proyecto.'],
+  ms:['Pindahkan peranan pentadbir saya','Pindahkan peranan pentadbir anda dalam “{project}” kepada “{name}”?','Anda akan menjadi pelapor. Anda berdua perlu log masuk semula.','Sahkan pemindahan peranan pentadbir','Apabila anda mengklik “{action}”, anda akan dilog keluar serta-merta. Apabila anda log masuk semula, anda tidak lagi akan melihat Pengurusan pengguna untuk projek ini.'],
+  ja:['管理者権限を譲渡','「{project}」の管理者権限を「{name}」に譲渡しますか？','あなたは報告者になります。双方とも再ログインが必要です。','管理者権限の譲渡を確認','「{action}」をクリックすると、すぐにログアウトします。次回ログイン時には、このプロジェクトの「ユーザー管理」は表示されません。'],
+  ko:['내 관리자 역할 이전','“{project}”의 관리자 역할을 “{name}” 님에게 이전하시겠습니까?','회원님의 역할이 보고자로 변경됩니다. 두 사람 모두 다시 로그인해야 합니다.','관리자 역할 이전 확인','“{action}”을 클릭하면 즉시 로그아웃됩니다. 다시 로그인하면 이 프로젝트의 사용자 관리가 더 이상 표시되지 않습니다.'],
+  pt:['Transferir a minha função de administrador','Transferir a sua função de administrador em «{project}» para «{name}»?','Passará a ser relator. Ambos terão de iniciar sessão novamente.','Confirmar transferência da função','Ao clicar em «{action}», a sua sessão será encerrada imediatamente. Quando voltar a iniciar sessão, deixará de ver Gestão de usuários neste projeto.'],
+  ar:['نقل دوري كمسؤول','هل تريد نقل دورك كمسؤول في «{project}» إلى «{name}»؟','ستصبح مبلّغًا. سيتعين على كليكما تسجيل الدخول مجددًا.','تأكيد نقل دور المسؤول','عند النقر على «{action}»، سيتم تسجيل خروجك فورًا. عند تسجيل الدخول مجددًا، لن تظهر لك إدارة المستخدمين لهذا المشروع.'],
+  hi:['मेरी एडमिन भूमिका सौंपें','क्या आप “{project}” में अपनी एडमिन भूमिका “{name}” को सौंपना चाहते हैं?','आप रिपोर्टर बन जाएँगे। आप दोनों को फिर से साइन इन करना होगा।','एडमिन भूमिका सौंपने की पुष्टि करें','“{action}” पर क्लिक करते ही आप लॉग आउट हो जाएँगे। दोबारा साइन इन करने पर आपको इस प्रोजेक्ट के लिए उपयोगकर्ता प्रबंधन दिखाई नहीं देगा।'],
+};
+for(const [code,values] of Object.entries(transferTranslations)){
+  if(values.length!==transferKeys.length) throw Error(code+' transfer translations are incomplete');
+  Object.assign(dictionaries[code],Object.fromEntries(transferKeys.map((key,index)=>[key,values[index]])));
+}
+
 // Site owner workspace deletion (Site management → Delete workspace).
 const housekeepingKeys = [
   "Delete workspace",
