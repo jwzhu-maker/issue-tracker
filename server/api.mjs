@@ -1469,16 +1469,35 @@ Sign in with ${reporter.email} after verification.`},
     // on the demotion, including when a concurrent transfer already revoked this session.
     // The first administrator is the lowest-numbered admin account, so the write also refuses an
     // outgoing first administrator and a recipient who would become the first administrator.
-    const [outgoing]=await db.batch([
+    const [outgoing,incoming]=await db.batch([
       sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${currentCredential}
         AND id<>${firstProjectAdmin} AND ?>${firstProjectAdmin}
         AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0)
         AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
         user.id,scope,...actorArgs,scope,Number(memberId),scope,memberId,scope,scope),
-      sql('UPDATE users SET role=? WHERE id=? AND workspace=? AND changes()=1',
+      sql('UPDATE users SET role=? WHERE id=? AND workspace=? AND changes()=1 RETURNING email',
         scope===defaultWorkspace?'project-admin':'admin',memberId,scope),
     ]);
     if(!outgoing.meta.changes) fail(409,'Transfer unavailable. Refresh User management and choose an active reporter.');
+    // The role change has committed. Keep mail delivery independent of the outgoing admin's logout.
+    const notify=async()=>{
+      const email=incoming.results[0].email;
+      if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) return false;
+      const project=await projectRecord(scope);
+      const link=new URL('/projects/'+project.code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+      return sendTrackerEmail(env,{
+        to:[email],subject:'You have been appointed a project administrator',
+        text:`You have been appointed a project administrator for “${project.name}” (${project.code}).
+
+Your previous session has ended. Sign in again with your existing account to manage the project:
+${link.href}`
+      },'admin-transfer/'+random());
+    };
+    const delivery=notify().catch(()=>false).then(sent=>{
+      if(!sent) console.error('Project administrator transfer email could not be delivered',scope,memberId);
+    });
+    if(ctx?.waitUntil) ctx.waitUntil(delivery);
+    else await delivery;
     return json({ok:true},200,clearCookie);
   }
   if(memberAction==='promote' && method==='POST'){
