@@ -22,12 +22,17 @@ const issueColumns=columns(Object.entries(issueFields));
 export const summaryProjection='SELECT '+columns(Object.entries(issueFields).filter(([name])=>name!=='description'))+' '+issueJoins;
 export const projection = 'SELECT '+issueColumns+' '+issueJoins;
 
-export function credentialUserSelect(table, key, now, browserOnly, fields='u.*,l.delete_at') {
-  const alias=table==='sessions'?'s':'t';
-  return `SELECT ${fields},l.id AS lifecycleId,l.activity_at AS activityAt FROM ${table} ${alias} JOIN users u ON u.id=${alias}.user_id
+// Use the same credential precedence for issue reads and the rest of the API. A
+// cookie can only use a browser session. A bearer lookup checks both stores in
+// one snapshot and prefers a session, even when its workspace is archived.
+export function credentialUserSelect(key, now, bearer, fields) {
+  const select=(table,alias,named)=>`SELECT ${fields},l.id AS lifecycleId,l.activity_at AS activityAt,
+    ${alias}.expires AS sessionExpires,${named} AS namedToken FROM ${table} ${alias} JOIN users u ON u.id=${alias}.user_id
     LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace
-    WHERE ${alias}.token=${key} AND ${alias}.expires>${now} AND u.blocked=0 AND u.pending=0`+
-    (browserOnly?" AND s.kind='browser'":'');
+    WHERE ${alias}.token=${key} AND ${alias}.expires>${now} AND u.blocked=0 AND u.pending=0`;
+  const session=select('sessions','s',0);
+  if(!bearer)return session+" AND s.kind='browser'";
+  return session+' UNION ALL '+select('api_tokens','t',1)+' ORDER BY namedToken LIMIT 1';
 }
 
 async function credentialKeys(headers, digest, requested) {
@@ -53,9 +58,6 @@ const pageLimit=500;
 const scope='(SELECT workspace FROM access WHERE accessStatus=200)';
 
 function accessQuery(bearer) {
-  // Prefer a valid session over a named API token, including when it belongs to an archived account.
-  const session=credentialUserSelect('sessions',tokenKey,'?5',!bearer,actorFields+',0 AS priority');
-  const named=credentialUserSelect('api_tokens',tokenKey,'?5',false,actorFields+',1 AS priority');
   return `WITH selected AS (
       SELECT COALESCE((SELECT workspace FROM workspace_codes WHERE code=?1),?1,?2) AS workspace
     ), credential AS (
@@ -63,7 +65,7 @@ function accessQuery(bearer) {
         WHERE key=CASE WHEN selected.workspace=?2 THEN 'it_session' ELSE 'it_session_'||selected.workspace END)) AS token
       FROM selected
     ), actor AS (
-      ${session} ${bearer?'UNION ALL '+named:''} ORDER BY priority LIMIT 1
+      ${credentialUserSelect(tokenKey,'?5',bearer,actorFields)}
     ), access AS (
       SELECT actor.workspace,CASE WHEN actor.delete_at IS NULL AND actor.activityAt<=?5-86400000 THEN actor.lifecycleId END AS activityDue,CASE
         WHEN actor.workspace IS NULL OR (actor.delete_at AND
@@ -99,12 +101,17 @@ function listQuery(params) {
   ) SELECT accessStatus,activityDue,${Object.keys(issueFields).join(',')} FROM access LEFT JOIN page ON true ORDER BY sortNumber DESC`};
 }
 
-// Separate rows keep large histories within D1's per-row size limit. Ordering matches the API.
-const detailQuery=`, target AS (
-    SELECT id FROM issues WHERE id=?6 AND number IS NULL AND workspace=${scope}
+// Detail reads and edits resolve legacy row IDs and workspace numbers the same way.
+const issueTarget=(workspace,number)=>`
+    SELECT id FROM issues WHERE id=${number} AND number IS NULL AND workspace=${workspace}
     UNION ALL
-    SELECT id FROM issues WHERE workspace=${scope} AND number=?6 LIMIT 1
-  ), parts(kind,ordinal,sequence,payload) AS (
+    SELECT id FROM issues WHERE workspace=${workspace} AND number=${number} LIMIT 1`;
+
+export const issueForUpdate=`SELECT i.id AS internalId,i.ref,${issueColumns} ${issueJoins}
+  WHERE i.workspace=?1 AND i.id=(${issueTarget('?1','?2')})`;
+
+// Separate rows keep large histories within D1's per-row size limit. Ordering matches the API.
+const detailQuery=`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,sequence,payload) AS (
     SELECT 'issue',0,0,json_object(${Object.entries(issueFields).map(([k,v])=>"'"+k+"',"+v).join(',')})
       ${issueJoins} WHERE i.id=(SELECT id FROM target)
     UNION ALL

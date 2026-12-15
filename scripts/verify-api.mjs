@@ -516,7 +516,8 @@ try {
   const lifecycleSnapshot=JSON.parse(await readFile('drizzle/meta/0018_snapshot.json','utf8'));
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
-    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version'];
+    '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
+    '0038_account_lookups'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -632,7 +633,7 @@ try {
   const upgraded=await db.prepare("SELECT warned_at,check_at FROM workspace_lifecycle WHERE workspace='migration-check'").first();
   assert.equal(upgraded.warned_at,null);assert.ok(upgraded.check_at>Date.now()+60*86400000);
   const oldLoginResponse=await call('login?workspace=migration-check',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.217'},
-    body:JSON.stringify({identity:'earlier@example.invalid',password:oldPassword,api:true})});
+    body:JSON.stringify({identity:'Earlier@EXAMPLE.invalid',password:oldPassword,api:true})});
   assert.equal(oldLoginResponse.status,200);
   // A hash from before v2 trimmed the password. Signing in with a password that has no surrounding
   // spaces replaces it with v3, whose salt derives from the old one.
@@ -714,6 +715,19 @@ try {
   const browserSecret=randomBytes(32).toString('hex');
   await db.prepare('INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,?)').bind(createHash('sha256').update(browserSecret).digest('hex'),reporter.id,Date.now()+600000,'browser').run();
   const browserCookie='it_session='+browserSecret;
+  // Simulate an account changing after the initial session lookup but before the
+  // token request finishes uploading. Only this disposable database is affected.
+  const interrupted=await api(new Request('http://localhost/api/tokens',{
+    method:'POST',duplex:'half',headers:{cookie:browserCookie,origin:'http://localhost','Content-Type':'application/json'},
+    body:new ReadableStream({async pull(controller){
+      await db.prepare('UPDATE users SET blocked=1 WHERE id=?').bind(reporter.id).run();
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({name:'Interrupted',validity_days:30})));
+      controller.close();
+    }},{highWaterMark:0}),
+  }),{DB:db});
+  assert.equal(interrupted.status,409);
+  assert.equal(await db.prepare('SELECT id FROM api_tokens WHERE user_id=?').bind(reporter.id).first(),null);
+  await db.prepare('UPDATE users SET blocked=0 WHERE id=?').bind(reporter.id).run();
   const namedResponse=await call('tokens',{method:'POST',headers:{cookie:browserCookie,origin:'http://localhost','Content-Type':'application/json'},
     body:JSON.stringify({name:'Verification agent',validity_days:30})});
   const named=await namedResponse.json();assert.equal(namedResponse.status,201,named.error);
@@ -1600,7 +1614,8 @@ try {
   // Once failures from every client exhaust the shared ceiling, a correct password from an unknown
   // browser is answered exactly like a wrong guess. A browser that signed in before still gets in.
   await seedLimit('auth-account-all:'+identityKey(account.name),100);
-  const wrong=await guessFrom('203.0.113.11'), unknownBrowser=await signInFrom('203.0.113.12');
+  // Check the very first sign-in at the limit, before another failure can increment the counter.
+  const unknownBrowser=await signInFrom('203.0.113.12'), wrong=await guessFrom('203.0.113.11');
   assert.equal(wrong.status,429);assert.equal(unknownBrowser.status,429);
   assert.deepEqual(await unknownBrowser.json(),await wrong.json());
   assert.equal(unknownBrowser.headers.get('Retry-After'),wrong.headers.get('Retry-After'));
@@ -2233,10 +2248,29 @@ try {
   assert.ok((await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email&&u.pending));
   // Requests nobody answers expire after 30 days and release their name and email.
   const staleCreated=Date.now()-31*86400000;
-  await db.prepare('UPDATE users SET created=? WHERE email=? AND workspace=?').bind(staleCreated,pending.email,project).run();
-  // The sweep runs with the first sign-in attempt from an address, so use one that has not been seen.
-  await call('login'+param,{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':'192.0.2.50'},body:JSON.stringify({identity:'nobody',password})});
+  const staleId=await db.prepare('UPDATE users SET created=? WHERE email=? AND workspace=? RETURNING id').bind(staleCreated,pending.email,project).first('id');
+  // An expired request cannot be approved even if no sign-in has triggered cleanup yet.
+  await json('PATCH','users/'+staleId,{approve:true},subAdmin,404);
+  const unconfirmedId=await db.prepare(`INSERT INTO users(workspace,name,email,password,salt,role,created,pending)
+    VALUES(?,'Stale request','stale-request@example.invalid','','','reporter',?,3) RETURNING id`)
+    .bind(project,Date.now()-2*86400000).first('id');
+  await json('POST','users/'+unconfirmedId+'/approve-invitation',{password},subAdmin,404);
+  // Measure the cleanup batch on a first sign-in from a new address. The bulk workspace
+  // already has hundreds of issues. No foreign key check should scan them on each deletion.
+  let sweep;
+  const measuredDB={prepare:q=>db.prepare(q),async batch(commands){
+    const results=await db.batch(commands);
+    if(commands.length===1)sweep=results[0].meta;
+    return results;
+  }};
+  const cleanup=await api(new Request('http://localhost/api/login'+param,{method:'POST',
+    headers:{'Content-Type':'application/json','cf-connecting-ip':'192.0.2.50'},
+    body:JSON.stringify({identity:'nobody',password})}),{DB:measuredDB});
+  assert.equal(cleanup.status,401);
+  assert.ok(sweep.changes>=2);
+  assert.ok(sweep.rows_read<50,'Expired requests should use indexed account and foreign key lookups');
   assert.ok(!(await json('GET','users',undefined,subAdmin)).some(u=>u.email===pending.email));
+  assert.equal(await db.prepare('SELECT 1 FROM users WHERE id=?').bind(unconfirmedId).first(),null);
   // The setup key restores the site owner's access, and nothing else can.
   scenarioAddress='192.0.2.181';
   const recovered='recovered-'+password;

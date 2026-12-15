@@ -16,7 +16,13 @@ export const workspaceCodes = sqliteTable('workspace_codes', {
 });
 export const users = sqliteTable('users', {
   id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
-},t=>[uniqueIndex('workspace_users_name').on(t.workspace,sql`${t.name} COLLATE NOCASE`),uniqueIndex('workspace_users_email').on(t.workspace,t.email)]);
+},t=>[
+  uniqueIndex('workspace_users_name').on(t.workspace,sql`${t.name} COLLATE NOCASE`),
+  uniqueIndex('workspace_users_email').on(t.workspace,t.email),
+  // Preserve the existing uniqueness rule while indexing case-insensitive sign-ins.
+  index('workspace_users_email_nocase').on(t.workspace,sql`${t.email} COLLATE NOCASE`),
+  index('pending_request_expiry').on(t.pending,t.created).where(sql`pending=1 OR pending=3`),
+]);
 export const adminMfa=sqliteTable('admin_mfa',{
   userId:integer('user_id').primaryKey().notNull().references(()=>users.id,{onDelete:'cascade'}),
   secret:text('secret').notNull(), lastStep:integer('last_step').notNull(),
@@ -45,8 +51,12 @@ export const attempts=sqliteTable('attempts',{bucket:text('bucket').primaryKey()
 export const issues=sqliteTable('issues',{id:id(),workspace:workspace(),number:integer('number'),assignee_id:integer('assignee_id').references(()=>users.id),due_date:text('due_date'),due_time:text('due_time'),web_commit:text('web_commit'),api_commit:text('api_commit'),fixed_in_build_version:text('fixed_in_build_version'),build_version:text('build_version'),ref:text('ref').notNull().unique(),requestHash:text('request_hash'),title:text('title').notNull(),description:text('description').notNull(),priority:text('priority').notNull(),area:text('area').notNull(),status:text('status').notNull(),reporter_id:integer('reporter_id').notNull().references(()=>users.id),created:integer('created').notNull(),updated:integer('updated').notNull(),version:integer('version').notNull()},t=>[uniqueIndex('workspace_issue_number').on(t.workspace,t.number),
   index('workspace_issue_created').on(t.workspace,t.created),index('workspace_issue_updated').on(t.workspace,t.updated),
   index('workspace_issue_due').on(t.workspace,t.due_date),index('workspace_issue_status').on(t.workspace,t.status),
-  index('workspace_issue_area').on(t.workspace,t.area)]);
-export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),fixed_in_build_version:text('fixed_in_build_version'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[index('events_issue').on(t.issue_id,t.version)]);
+  index('workspace_issue_area').on(t.workspace,t.area),
+  // Expiring a pending account checks all user references, including issue history.
+  index('issues_reporter').on(t.reporter_id),
+  index('issues_assignee').on(t.assignee_id).where(sql`assignee_id IS NOT NULL`)]);
+export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),fixed_in_build_version:text('fixed_in_build_version'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[
+  index('events_issue').on(t.issue_id,t.version),index('events_actor').on(t.actor_id)]);
 export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull(),bmp_scan_at:integer('bmp_scan_at').default(0),bmp_source_id:text('bmp_source_id')},t=>[index('files_issue').on(t.issue_id),
   index('files_bmp_scan').on(t.bmp_scan_at).where(sql`bmp_scan_at IS NOT NULL AND type NOT IN ('image/jpeg','image/png','image/webp','video/mp4','video/webm')`),
   uniqueIndex('files_bmp_source').on(t.bmp_source_id).where(sql`bmp_source_id IS NOT NULL`)]);
