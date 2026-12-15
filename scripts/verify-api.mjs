@@ -69,6 +69,7 @@ const bundle=await build({
 });
 const outbox=[];
 const confirmationAttempts=[];
+const transferAttempts=[];
 const deadlineAttempts=[];
 const fixEmailAttempts=[];
 const reviewInputs=[];
@@ -127,6 +128,11 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
     // The provider refuses an undeliverable recipient permanently.
     if(mail.to[0].startsWith('rejected-')) return Response.json({name:'validation_error'},{status:422});
+    if(mail.subject==='You have been appointed a project administrator'){
+      transferAttempts.push(request.headers.get('Idempotency-Key'));
+      if(transferAttempts.length===1) return new Response(null,{status:503});
+      if(transferAttempts.length===3) return new Response(null,{status:422});
+    }
     if(mail.subject==='Your issue tracker workspace is ready'){
       confirmationAttempts.push(request.headers.get('Idempotency-Key'));
       if(confirmationAttempts.length===1) return new Response(null,{status:503});
@@ -1667,14 +1673,30 @@ try {
     VALUES(0,'web','Early reporter','early-reporter@example.invalid','','','reporter',?)`).bind(Date.now()).run();
   await json('POST',transferPath(0),{},outgoingToken,409);
   await db.prepare('DELETE FROM users WHERE id=0').run();
+  assert.equal(transferAttempts.length,0);
+  const beforeTransfer=outbox.length;
   await json('POST',transferPath(waiting.id),{},outgoingToken);
+  for(let wait=0;outbox.length===beforeTransfer && wait<200;wait++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(outbox.length,beforeTransfer+1);
+  const notice=outbox.at(-1);
+  assert.deepEqual(notice.to,[waiting.email]);
+  assert.equal(notice.cc,undefined);
+  assert.match(notice.text,/appointed a project administrator for “Web project”/);
+  assert.ok(notice.text.includes('http://localhost/projects/web/admin'));
+  assert.equal(transferAttempts.length,2);
+  assert.ok(transferAttempts[0]);
+  assert.equal(transferAttempts[1],transferAttempts[0]);
   await json('GET','users',undefined,outgoingToken,401);
   await json('GET','users',undefined,recipientToken,401);
   const afterTransfer=await json('GET','users',undefined,webAdmin);
   assert.equal(afterTransfer.filter(u=>u.role==='admin').length,3);
   assert.equal(afterTransfer.find(u=>u.id===additional.id).role,'reporter');
   const successor=(await signInWeb(waiting,true)).access_token;
+  // The provider rejects the second transfer notification. The new admin can still sign in.
   await json('POST',transferPath(additional.id),{},successor);
+  for(let wait=0;transferAttempts.length<3 && wait<200;wait++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(transferAttempts.length,3);
+  assert.notEqual(transferAttempts[2],transferAttempts[0]);
   const additionalSession=(await signInWeb(additional,true)).access_token;
   const peerPassword='peer-'+password;
   await json('PATCH','v2/users/'+additional.id,{password:peerPassword},webAdmin);
