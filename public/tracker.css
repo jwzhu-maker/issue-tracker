@@ -632,6 +632,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .issue-build, .issue-build-version { font-family: Consolas, monospace; overflow-wrap: anywhere; }
 
 .attachment-preview {
+  scroll-margin-block: 5rem 6px; /* Clear the sticky dialog header and focus outline. */
   display: grid;
   justify-items: start;
   align-content: start;
@@ -645,6 +646,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   text-decoration: underline;
   overflow-wrap: anywhere;
 }
+.attachment-preview:focus { outline: 2px solid var(--purple); outline-offset: 3px; }
 dialog.attachment-viewer[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);

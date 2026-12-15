@@ -1906,7 +1906,7 @@ function openAttachmentPreview(trigger){
     };
   }
   // Saved thumbnails can be replaced while the viewer stays open. Rebind
-  // both the image being displayed and the original keyboard focus target.
+  // the displayed thumbnail and the opener as a fallback if it disappears.
   function refresh(){
     const buttons=[...saved.querySelectorAll('.attachment-preview')];
     const replacement=button=>buttons.find(item=>item.dataset.fileId===button.dataset.fileId);
@@ -1921,7 +1921,9 @@ function openAttachmentPreview(trigger){
     saved?.removeEventListener('attachments-refreshed',refresh);
     viewer.close();
     viewer.remove();
-    trigger.focus({preventScroll:true});
+    const target=current.isConnected?current:trigger;
+    target.focus({preventScroll:true});
+    if(target!==trigger)target.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   viewer.querySelector('button').addEventListener('click',close);
   viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
