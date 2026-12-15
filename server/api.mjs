@@ -39,6 +39,7 @@ const enc = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const digest = async s => hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
+const singleMailbox=/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/;
 const reporterProofHash=(proof,versioned)=>digest(versioned?'reporter-invite-v2:'+proof:proof);
 // A distinct prefix keeps an invitation link and an access-request link from redeeming each other.
 const requestProofHash=proof=>digest('reporter-request-v1:'+proof);
@@ -580,7 +581,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
     // Invalid details are refused before they spend the address's or the project's allowance.
     const {email}=memberIdentity(b);
-    if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
+    if(!singleMailbox.test(email)) fail(400,'Enter a single email address.');
     // Requests have their own mailbox allowance, so a stranger cannot use up the invitations an administrator sends.
     await limit('reporter-request-mailbox:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
     await limit('reporter-request-project:'+selected,100,DAY,1,'This project cannot accept more access requests today. Try again tomorrow.');
@@ -627,7 +628,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(managed){
       guards.push(currentCredential,'NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)');
       guardArgs.push(...actorArgs,workspace);
-      if(role==='reporter'){
+      if(role==='reporter' && user.role!=='reporter'){
         guards.push('coalesce((SELECT require_reporter_verification FROM workspace_limits WHERE workspace=?),1)=?');
         guardArgs.push(workspace,Number(pending===awaitingEmail));
       }
@@ -645,6 +646,36 @@ The project administrator reviews the request after you confirm. If you did not 
       if(!u) fail(409,workspace === defaultWorkspace ? 'The administrator account has already been set up.' : adminLimitMessage);
       return u;
     }catch(e){if(/unique/i.test(e.message)) fail(409,'This name or email is already in use.');throw e;}
+  }
+  // Use the expiring credential store for reset links. Changing the password, address or
+  // role invalidates all outstanding proofs, including two links redeemed concurrently.
+  const resetBucket=(account,proof)=>digest(JSON.stringify(['password-reset',account.workspace,
+    account.id,account.email,account.role,account.password,proof]));
+  if(p==='/api/password-reset' && method==='POST'){
+    await limit('password-reset:'+ip,30,600000);
+    const {token,password}=await readJSON(req);
+    const invalid='This password reset link is invalid or expired.';
+    const match=typeof token==='string' && /^(\d{1,16})\.([a-f0-9]{64})$/.exec(token);
+    if(!match || requestedRecord?.delete_at)fail(400,invalid);
+    const account=await sql('SELECT id,workspace,email,role,password,salt FROM users WHERE id=? AND workspace=? AND pending=0 AND blocked=0',
+      match[1],selected).first();
+    if(!account)fail(400,invalid);
+    const bucket=await resetBucket(account,match[2]);
+    if(!await sql('SELECT 1 FROM attempts WHERE bucket=? AND expires>?',bucket,now).first())fail(400,invalid);
+    const chosen=enforcePasswordPolicy(passwordInput(password,'new password'),await passwordPolicyFor(selected));
+    if(await passwordHash(chosen,account.salt)===account.password)fail(400,'Choose a different password.');
+    const salt=passwordSalt(), hash=await passwordHash(chosen,salt);
+    const [changed]=await db.batch([
+      sql(`UPDATE users SET password=?,salt=? WHERE id=? AND workspace=? AND password=? AND email=? AND role=? AND blocked=0 AND pending=0
+        AND EXISTS (SELECT 1 FROM attempts WHERE bucket=? AND expires>unixepoch('subsec')*1000)
+        AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=users.workspace AND delete_at IS NOT NULL)`,
+        hash,salt,account.id,selected,account.password,account.email,account.role,bucket),
+      sql('DELETE FROM sessions WHERE user_id=? AND changes()=1',account.id),
+      sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',account.id,account.id,hash),
+      sql('DELETE FROM attempts WHERE bucket=?',bucket)
+    ]);
+    if(!changed.meta.changes)fail(400,invalid);
+    return json({ok:true,admin:isWorkspaceAdmin(account)});
   }
   if ((p === '/api/reporter-verification' || p === '/api/reporter-verification/set-password') && method === 'POST') {
     await limit('reporter-verification:'+ip,60,600000);
@@ -1387,11 +1418,39 @@ The project administrator reviews the request after you confirm. If you did not 
     const {results}=await sql('SELECT id,name,assignment_roles '+activeMembers+' ORDER BY name COLLATE NOCASE',scope).all();
     return json(results.map(withAssignmentRoles));
   }
+  const resetRequest=p.match(/^\/api\/users\/(\d+)\/password-reset$/);
+  if(resetRequest && method==='POST'){
+    const recipient=await sql(`SELECT id,workspace,email,role,password FROM users
+      WHERE id=? AND workspace=? AND blocked=0 AND pending=0`,resetRequest[1],scope).first();
+    if(!recipient)fail(404,'Project member not found.');
+    if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !singleMailbox.test(recipient.email))
+      fail(503,'Password reset email is unavailable. Please try again later.');
+    await limit('reset-sender:'+user.id,10,600000);
+    await limit('reset-mailbox:'+mailbox(recipient.email),3,600000);
+    await limit('reset-project:'+scope,100,DAY,1,'Too many password reset requests. Try again later.');
+    const project=await projectRecord(scope);
+    const link=new URL('/projects/'+project.code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+    const proof=random(), bucket=await resetBucket(recipient,proof);
+    link.hash='reset-password='+recipient.id+'.'+proof;
+    await sql('INSERT INTO attempts(bucket,total,expires) VALUES(?,1,?)',bucket,now+30*60000).run();
+    const outcome=await deliverTrackerEmail(env,{to:[recipient.email],subject:'Reset your issue tracker password',
+      text:`A project member requested a password reset for your account in “${project.name}” (${project.code}).
+To choose a new password, open this single-use link within 30 minutes:
+${link.href}
+
+If you did not ask for this, ignore this email. Your password will stay the same.`},'password-reset/'+bucket);
+    if(outcome==='failed'||outcome==='rejected'){
+      await sql('DELETE FROM attempts WHERE bucket=?',bucket).run();
+      fail(503,'Password reset email is unavailable. Please try again later.');
+    }
+    return json({ok:true,deliveryUncertain:outcome==='unknown'});
+  }
   const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
+  const reporterDirectory=user.role==='reporter' && p==='/api/users' && (method==='GET'||method==='POST');
   if(memberRoute){
-    admin();
+    if(!reporterDirectory)admin();
     if(ownerProject){
       if(!isSiteOwner(user)) fail(403,'Site owner access required.');
       const project=await projectRecord(ownerProject);
@@ -1402,17 +1461,21 @@ The project administrator reviews the request after you confirm. If you did not 
   }
   if(memberRoute && !memberId){
     if(method==='GET') {
+      if(reporterDirectory){
+        const {results}=await sql('SELECT id,name,role FROM users WHERE workspace=? AND pending=0 AND blocked=0 ORDER BY name',scope).all();
+        return json(results.map(u=>({...u,role:canonicalRole(u.role)})));
+      }
       const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',memberWorkspace).all();
       return json(results.map(u=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),awaitingVerification:unverifiedEmail(u.pending)})));
     }
     if(method==='POST') {
       const b=await readJSON(req);
       memberCode??=(await projectRecord(memberWorkspace))?.code??memberWorkspace;
-      if((await limitsFor(memberWorkspace)).requireReporterVerification===0)
+      if(!reporterDirectory && (await limitsFor(memberWorkspace)).requireReporterVerification===0)
         return json(publicUser(await createUser(b,'reporter',memberWorkspace,false,null,true),memberCode),201);
       if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
       const email=field(b.email,'email',254);
-      if(!/^[^\s@,;<>:"\\]+@[^\s@,;<>:"\\]+\.[^\s@,;<>:"\\]+$/.test(email)) fail(400,'Enter a single email address.');
+      if(!singleMailbox.test(email)) fail(400,'Enter a single email address.');
       // Every invitation is mail from the site's sender. Bound it per recipient mailbox and per
       // project, so cancelling and re-inviting cannot flood an address or exhaust the provider.
       await limit('reporter-invite-mailbox:'+mailbox(email),5,DAY,1,'This address has received several invitations today. Try again tomorrow.');
