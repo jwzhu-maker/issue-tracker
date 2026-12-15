@@ -4059,6 +4059,33 @@ test('Escape closes untouched forms and native cancellation respects a draft',as
   assert.equal(find('#modal[open] [name=title]').value,'Keep this draft');
 });
 
+test('shortcut help explains J and K separately for the list and the open issue',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  const {action,find}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  await action('shortcuts');
+  const sections=()=>[...find('.shortcut-help[open]').querySelectorAll('section')];
+  const headings=()=>sections().map(section=>section.querySelector('h3').textContent);
+  const bindings=section=>Object.fromEntries([...section.querySelectorAll('dt')].map(term=>
+    [term.textContent,term.nextElementSibling.textContent]));
+  assert.deepEqual(headings(),['Issue list','Issue dialog','Workspace','Forms and help']);
+  const list=bindings(sections()[0]);
+  assert.equal(list['Select next issue'],'J');
+  assert.equal(list['Select previous issue'],'K');
+  await press('Escape',{},find('.shortcut-help button'));
+  await action('issue-1');
+  await press('?',{shiftKey:true},find('#modal'));
+  assert.deepEqual(headings(),['Issue dialog','Issue list','Workspace','Forms and help']);
+  const issue=bindings(sections()[0]);
+  assert.equal(issue['Scroll issue down'],'J / ↓');
+  assert.equal(issue['Scroll issue up'],'K / ↑');
+  assert.equal(issue['Previous issue'],'H / ←');
+  assert.equal(issue['Next issue'],'L / →');
+  assert.deepEqual(bindings(sections()[1]),list);
+});
+
 test('keyboard navigation follows visible rows, sequences and search controls',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
