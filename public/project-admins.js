@@ -1,4 +1,4 @@
-export const projectAdminLimit = 3;
+export const projectAdminLimit = 5;
 
 export function canonicalRole(role) {
   return role === 'sub-admin' ? 'project-admin' : role;
