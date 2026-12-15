@@ -1906,6 +1906,51 @@ test('a saved image whose preview fails to load shows the original once',async t
   assert.match(find('.attachment-viewer img').src,/files\/big\?workspace=mobile$/);
 });
 
+test('Vim keys move and scroll images without moving the issue underneath',async t=>{
+  const files=['a','b'].map(id=>({id,name:id+'.png',type:'image/png',event_version:1}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket,{...ticket,id:2}];
+    if(route==='issues/2')return {...ticket,id:2,files,history:[]};
+  });
+  const {find,action}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  await action('issue-2');
+  await action('preview-attachment');
+  const viewer=find('.attachment-viewer'),viewport=viewer.querySelector('.attachment-scroll');
+  const key=(value,options={})=>press(value,options,viewer.querySelector('.iconbtn'));
+  const position=()=>viewer.querySelector('.attachment-position').textContent;
+  assert.equal(position(),'1 / 2');
+  await key('h');
+  await key('l',{ctrlKey:true});
+  await key('l',{isComposing:true});
+  assert.equal(position(),'1 / 2');
+  await key('j');
+  assert.ok(viewport.scrollTop>0);
+  await key('k');
+  assert.equal(viewport.scrollTop,0);
+  await key('ArrowDown');
+  assert.ok(viewport.scrollTop>0);
+  await key('l');
+  assert.equal(viewport.scrollTop,0);
+  assert.equal(position(),'2 / 2');
+  await key('l');
+  assert.equal(position(),'2 / 2');
+  await key('h');
+  assert.equal(position(),'1 / 2');
+  await key('?',{shiftKey:true});
+  assert.equal(find('.shortcut-help h3').textContent,'Image preview');
+  const help=find('.shortcut-help section');
+  assert.deepEqual([...help.querySelectorAll('kbd')].map(el=>el.textContent),['H / ←','L / →','J / ↓','K / ↑']);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(viewer.open);
+  await key('l');
+  await key('Escape');
+  assert.equal(find('.attachment-viewer'),null);
+  assert.equal(ui.document.activeElement,find('.media [data-file-id="b"]'));
+  assert.equal(find('#modal[open] .issue-navigation').dataset.current,'2');
+  assert.equal(find('#modal').scrollTop,0);
+});
+
 test('saved image previews navigate within the issue with buttons and arrow keys, stopping at either end',async t=>{
   const files=[['a','image/png'],['b','video/mp4'],['c','image/jpeg'],['d','text/plain'],['e','image/webp']]
     .map(([name,type])=>({id:name,name,type,event_version:1}));
@@ -1916,8 +1961,8 @@ test('saved image previews navigate within the issue with buttons and arrow keys
   opener.click();
   const viewer=find('.attachment-viewer');
   assert.match(viewer.querySelector('img').src,/files\/c\?workspace=mobile$/);
-  const previous=viewer.querySelector('[aria-keyshortcuts="ArrowLeft"]');
-  const next=viewer.querySelector('[aria-keyshortcuts="ArrowRight"]');
+  const previous=viewer.querySelector('[aria-keyshortcuts="h ArrowLeft"]');
+  const next=viewer.querySelector('[aria-keyshortcuts="l ArrowRight"]');
   const current=()=>[viewer.querySelector('h2').textContent,viewer.querySelector('img').alt,
     viewer.querySelector('.attachment-position').textContent,previous.disabled,next.disabled];
   assert.deepEqual(current(),['c','c','2 / 3',false,false]);
@@ -4059,6 +4104,33 @@ test('Escape closes untouched forms and native cancellation respects a draft',as
   assert.equal(find('#modal[open] [name=title]').value,'Keep this draft');
 });
 
+test('shortcut help explains J and K separately for the list and the open issue',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  const {action,find}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  await action('shortcuts');
+  const sections=()=>[...find('.shortcut-help[open]').querySelectorAll('section')];
+  const headings=()=>sections().map(section=>section.querySelector('h3').textContent);
+  const bindings=section=>Object.fromEntries([...section.querySelectorAll('dt')].map(term=>
+    [term.textContent,term.nextElementSibling.textContent]));
+  assert.deepEqual(headings(),['Issue list','Issue dialog','Image preview','Workspace','Forms and help']);
+  const list=bindings(sections()[0]);
+  assert.equal(list['Select next issue'],'J');
+  assert.equal(list['Select previous issue'],'K');
+  await press('Escape',{},find('.shortcut-help button'));
+  await action('issue-1');
+  await press('?',{shiftKey:true},find('#modal'));
+  assert.deepEqual(headings(),['Issue dialog','Issue list','Image preview','Workspace','Forms and help']);
+  const issue=bindings(sections()[0]);
+  assert.equal(issue['Scroll issue down'],'J / ↓');
+  assert.equal(issue['Scroll issue up'],'K / ↑');
+  assert.equal(issue['Previous issue'],'H / ←');
+  assert.equal(issue['Next issue'],'L / →');
+  assert.deepEqual(bindings(sections()[1]),list);
+});
+
 test('keyboard navigation follows visible rows, sequences and search controls',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
@@ -4790,12 +4862,12 @@ test('an open preview follows refreshed attachments and restores focus to the re
   refresh.resolve(fresh);
   await settle();
   assert.equal(find('.attachment-position').textContent,'1 / 2');
-  assert.equal(find('.attachment-navigation [aria-keyshortcuts="ArrowLeft"]').title,'←');
-  assert.equal(find('.attachment-navigation [aria-keyshortcuts="ArrowRight"]').title,'→');
-  find('.attachment-navigation [aria-keyshortcuts="ArrowRight"]').click();
+  assert.equal(find('.attachment-navigation [aria-keyshortcuts="h ArrowLeft"]').title,'H / ←');
+  assert.equal(find('.attachment-navigation [aria-keyshortcuts="l ArrowRight"]').title,'L / →');
+  find('.attachment-navigation [aria-keyshortcuts="l ArrowRight"]').click();
   assert.equal(find('.attachment-viewer h2').textContent,'2.png');
   find('.attachment-viewer .iconbtn').click();
-  assert.equal(document.activeElement,find('.media [data-file-id="img"]'));
+  assert.equal(document.activeElement,find('.media [data-file-id="img2"]'));
 });
 
 test('posting a comment after site cleanup clears deleted links and attachment counts without a reload',async t=>{
