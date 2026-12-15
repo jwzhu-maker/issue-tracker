@@ -1195,6 +1195,18 @@ async function resumeAfterLapse(){
   if(workspaceDeleteAt)return;
   try{await navigate('overview',null,true);}finally{startLoginReminders(fixes);}
 }
+function transferDialog(id,final=false){
+  const member=members.find(u=>u.id===id);
+  if(!member) throw Error('Refresh User management and choose a reporter.');
+  const question=tf('Transfer your administrator role in {project} to {name}?',{project:rosterName(),name:member.name});
+  modal(final?'Confirm admin transfer':'Transfer my admin role',`<form data-form="${final?'transfer':'review-transfer'}" data-id="${member.id}">
+    <p data-no-i18n><b>${esc(question)}</b></p>
+    <p>${final
+      ? esc(tf('Clicking “{action}” will log you out immediately. When you sign in again, you will no longer see User management for this project.',{action:t('Transfer my admin role')}))
+      : 'You will become a reporter. Both of you will need to sign in again.'}</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="${final?'primary danger':'primary'}">${final?'Transfer my admin role':'Continue'}</button></div></form>`);
+}
+
 function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
 function syncExportControls(feedback, preparing, preserveResult=false){
   if(!feedback)return;
@@ -2546,12 +2558,7 @@ if(a==='free-signup')return freeWorkspaceForm(false,document.querySelector('dial
 if(a==='enter-verification')return freeWorkspaceForm(true,document.querySelector('dialog [name=code]').value);
 
 if(a.startsWith('transfer-')){
-  const member=members.find(u=>u.id===Number(a.slice('transfer-'.length)));
-  if(!member) throw Error('Refresh User management and choose a reporter.');
-  modal('Transfer my admin role',`<form data-form="transfer" data-id="${member.id}">
-    <p>Transfer your administrator role in <b data-no-i18n>${esc(rosterName())}</b> to <b data-no-i18n>${esc(member.name)}</b>?
-    You will become a reporter. Both of you will need to sign in again.</p>
-    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Transfer my admin role</button></div></form>`);
+  transferDialog(Number(a.slice('transfer-'.length)));
   return;
 }
 if(a.startsWith('promote-')){
@@ -3353,6 +3360,9 @@ try{
  else if(mode==='reject'){
    await api(rosterPath('/'+form.dataset.id),{method:'DELETE'});
    await refreshRoster(request);toast('Request rejected');
+ }
+ else if(mode==='review-transfer'){
+   transferDialog(Number(form.dataset.id),true);
  }
  else if(mode==='transfer'){
    await send(rosterPath('/'+form.dataset.id+'/transfer'),{});

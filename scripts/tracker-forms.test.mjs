@@ -2765,6 +2765,17 @@ test('an additional project admin can transfer their role to an active reporter'
   assert.match(find('dialog').textContent,/Mobile <QA>.*Taylor/);
   await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/transfer')));
   await action('transfer-6');await submit();
+  assert.ok(!calls.some(c=>c.route.endsWith('/transfer')));
+  assert.match(find('dialog').textContent,/Mobile <QA>.*Taylor/);
+  assert.match(find('dialog').textContent,/Clicking “Transfer my admin role” will log you out immediately.*sign in again.*no longer see User management for this project/);
+  assert.equal(find('form[data-form="transfer"] .primary').textContent,'Transfer my admin role');
+  await action('dismiss');
+  assert.ok(!calls.some(c=>c.route.endsWith('/transfer')));
+  await action('transfer-6');
+  assert.equal(find('form[data-form="review-transfer"] .primary').textContent,'Continue');
+  await submit();
+  await submit();
+  assert.equal(calls.filter(c=>c.route.endsWith('/transfer')).length,1);
   assert.ok(calls.some(c=>c.route==='users/6/transfer' && c.method==='POST' && c.workspace==='mobile'));
   assert.ok(find('form[data-form="login"]'));
 });
