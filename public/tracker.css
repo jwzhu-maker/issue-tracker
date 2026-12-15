@@ -632,6 +632,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .issue-build, .issue-build-version { font-family: Consolas, monospace; overflow-wrap: anywhere; }
 
 .attachment-preview {
+  scroll-margin-block: 5rem 6px; /* Clear the sticky dialog header and focus outline. */
   display: grid;
   justify-items: start;
   align-content: start;
@@ -645,6 +646,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   text-decoration: underline;
   overflow-wrap: anywhere;
 }
+.attachment-preview:focus { outline: 2px solid var(--purple); outline-offset: 3px; }
 dialog.attachment-viewer[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -659,7 +661,20 @@ dialog.attachment-viewer[open] {
   white-space: nowrap;
 }
 .attachment-viewer .iconbtn { flex: none; }
-.attachment-viewer > :is(img,video) {
+.attachment-scroll {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #201d23;
+}
+.attachment-scroll img {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 100%;
+  object-fit: contain;
+}
+.attachment-viewer > video {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -689,7 +704,11 @@ dialog.attachment-viewer[open] {
 }
 main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; }
 .shortcut-trigger { border: 1px solid var(--line); border-radius: 50%; font-weight: 650; }
-.shortcut-help dl { margin: 0; padding: 8px 22px 16px; }
+.shortcut-help h3 {
+  margin: 0; padding: 10px 22px; font-size: 14px; font-weight: 650;
+  color: #574069; background: #f6f2fa;
+}
+.shortcut-help dl { margin: 0; padding: 2px 22px 8px; }
 .shortcut-help dl > div {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding-block: 8px; font-size: 14px;

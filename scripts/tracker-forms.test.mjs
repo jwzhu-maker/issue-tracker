@@ -1548,8 +1548,8 @@ test('User management, storage and password reset render fully localized copy',a
   assert.match(find('.page-heading p').textContent,/UAT परीक्षण कार्यस्थान/);
   assert.match(find('.page-heading p').textContent,/पहुँच स्वीकृत करें/);
   assert.deepEqual([...document.querySelectorAll('.page-heading .actions button')].map(button=>button.textContent.trim()),
-    ['आँकड़े निर्यात करें','टीम के सदस्यों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
-  assert.equal(find('.admin-seat-count').textContent,'3 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
+    ['आँकड़े निर्यात करें','रिपोर्टरों को आमंत्रित करें','उपयोगकर्ता जोड़ें']);
+  assert.equal(find('.admin-seat-count').textContent,'5 में से 2 प्रोजेक्ट व्यवस्थापक स्थान उपयोग में हैं।');
   assert.deepEqual([...document.querySelectorAll('.member-list th')].map(cell=>cell.textContent),
     ['नाम','ईमेल','भूमिका','असाइनमेंट भूमिकाएँ','पहुँच','कार्रवाइयाँ']);
   assert.deepEqual([...document.querySelectorAll('.member-list tbody tr:first-child [data-label]')].map(cell=>cell.dataset.label),
@@ -1909,6 +1909,51 @@ test('a saved image whose preview fails to load shows the original once',async t
   assert.match(find('.attachment-viewer img').src,/files\/big\?workspace=mobile$/);
 });
 
+test('Vim keys move and scroll images without moving the issue underneath',async t=>{
+  const files=['a','b'].map(id=>({id,name:id+'.png',type:'image/png',event_version:1}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket,{...ticket,id:2}];
+    if(route==='issues/2')return {...ticket,id:2,files,history:[]};
+  });
+  const {find,action}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  await action('issue-2');
+  await action('preview-attachment');
+  const viewer=find('.attachment-viewer'),viewport=viewer.querySelector('.attachment-scroll');
+  const key=(value,options={})=>press(value,options,viewer.querySelector('.iconbtn'));
+  const position=()=>viewer.querySelector('.attachment-position').textContent;
+  assert.equal(position(),'1 / 2');
+  await key('h');
+  await key('l',{ctrlKey:true});
+  await key('l',{isComposing:true});
+  assert.equal(position(),'1 / 2');
+  await key('j');
+  assert.ok(viewport.scrollTop>0);
+  await key('k');
+  assert.equal(viewport.scrollTop,0);
+  await key('ArrowDown');
+  assert.ok(viewport.scrollTop>0);
+  await key('l');
+  assert.equal(viewport.scrollTop,0);
+  assert.equal(position(),'2 / 2');
+  await key('l');
+  assert.equal(position(),'2 / 2');
+  await key('h');
+  assert.equal(position(),'1 / 2');
+  await key('?',{shiftKey:true});
+  assert.equal(find('.shortcut-help h3').textContent,'Image preview');
+  const help=find('.shortcut-help section');
+  assert.deepEqual([...help.querySelectorAll('kbd')].map(el=>el.textContent),['H / ←','L / →','J / ↓','K / ↑']);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(viewer.open);
+  await key('l');
+  await key('Escape');
+  assert.equal(find('.attachment-viewer'),null);
+  assert.equal(ui.document.activeElement,find('.media [data-file-id="b"]'));
+  assert.equal(find('#modal[open] .issue-navigation').dataset.current,'2');
+  assert.equal(find('#modal').scrollTop,0);
+});
+
 test('saved image previews navigate within the issue with buttons and arrow keys, stopping at either end',async t=>{
   const files=[['a','image/png'],['b','video/mp4'],['c','image/jpeg'],['d','text/plain'],['e','image/webp']]
     .map(([name,type])=>({id:name,name,type,event_version:1}));
@@ -1919,8 +1964,8 @@ test('saved image previews navigate within the issue with buttons and arrow keys
   opener.click();
   const viewer=find('.attachment-viewer');
   assert.match(viewer.querySelector('img').src,/files\/c\?workspace=mobile$/);
-  const previous=viewer.querySelector('[aria-keyshortcuts="ArrowLeft"]');
-  const next=viewer.querySelector('[aria-keyshortcuts="ArrowRight"]');
+  const previous=viewer.querySelector('[aria-keyshortcuts="h ArrowLeft"]');
+  const next=viewer.querySelector('[aria-keyshortcuts="l ArrowRight"]');
   const current=()=>[viewer.querySelector('h2').textContent,viewer.querySelector('img').alt,
     viewer.querySelector('.attachment-position').textContent,previous.disabled,next.disabled];
   assert.deepEqual(current(),['c','c','2 / 3',false,false]);
@@ -2659,26 +2704,28 @@ test('the owner creation link prompts for the first administrator and proposes a
   assert.ok(!calls.some(c=>c.method==='POST'));
 });
 
-test('the first project admin can confirm promotions for two active reporters',async t=>{
+test('the first project admin can confirm promotions for four active reporters',async t=>{
   const lead={...tester,role:'admin'};
   const people=[lead,
     {id:2,name:'Morgan',role:'reporter'}, {id:3,name:'Sam',role:'reporter'},
     {id:4,name:'Pending tester',role:'reporter',pending:1},{id:5,name:'Blocked tester',role:'reporter',blocked:1},
-    {id:6,name:'Taylor',role:'reporter'}];
+    {id:6,name:'Taylor',role:'reporter'},{id:7,name:'Casey',role:'reporter'},{id:8,name:'Lee',role:'reporter'}];
   const {action,submit,find,calls}=await app(t,'/?workspace=mobile',lead,(route,method)=>{
     if(route==='users')return people;
     const promotion=route.match(/^users\/(\d+)\/promote$/);
     if(promotion && method==='POST'){people.find(u=>u.id===Number(promotion[1])).role='admin';return {ok:true};}
   });
-  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/1 of 3/);
+  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/1 of 5/);
   assert.equal(find('.profile small').textContent,'project-admin');
   assert.equal(find('tbody tr td:nth-child(3)').textContent,'project-admin');
   assert.equal(find('[data-action="promote-4"]'),null);assert.equal(find('[data-action="promote-5"]'),null);
   await action('promote-2');assert.match(find('dialog').textContent,/Morgan.*Mobile <QA>/);
   assert.equal(find('dialog button.primary').textContent,'Make project-admin');
   await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/promote')));
-  await action('promote-2');await submit();assert.match(find('.admin-seat-count').textContent,/2 of 3/);
-  await action('promote-3');await submit();assert.match(find('.admin-seat-count').textContent,/3 of 3/);
+  await action('promote-2');await submit();assert.match(find('.admin-seat-count').textContent,/2 of 5/);
+  await action('promote-3');await submit();assert.match(find('.admin-seat-count').textContent,/3 of 5/);
+  await action('promote-6');await submit();assert.match(find('.admin-seat-count').textContent,/4 of 5/);
+  await action('promote-7');await submit();assert.match(find('.admin-seat-count').textContent,/5 of 5/);
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
   // The first administrator keeps their role.
@@ -2696,17 +2743,17 @@ test('UAT /admin shows the slots and role actions for existing reporters',async 
   });
   assert.ok(find('[data-action="nav-workspaces"]'));
   assert.equal(find('main section'),find('.member-list'));
-  assert.match(find('.member-list').textContent,/1 of 3/);assert.match(find('.member-list').textContent,/Site owner/);
+  assert.match(find('.member-list').textContent,/1 of 5/);assert.match(find('.member-list').textContent,/Site owner/);
   assert.equal(find('[data-action="promote-2"]').textContent,'Make project-admin');assert.ok(find('[data-action="promote-16"]'));
   assert.ok(find('[data-action="member-password-2"]'));assert.ok(find('[data-action="member-password-16"]'));
   assert.equal(find('[data-action="member-password-15"]'),null);
   await action('promote-2');await submit();
-  assert.match(find('.member-list').textContent,/2 of 3/);
+  assert.match(find('.member-list').textContent,/2 of 5/);
   assert.equal(find('tbody tr td:nth-child(3)').textContent,'project-admin');
   assert.ok(find('[data-action="promote-16"]'));assert.equal(find('[data-action="demote-15"]'),null);
   await action('demote-2');await submit();
   assert.ok(calls.some(c=>c.route==='users/2'&&c.method==='PATCH'&&JSON.parse(c.body).role==='reporter'));
-  assert.match(find('.member-list').textContent,/1 of 3/);
+  assert.match(find('.member-list').textContent,/1 of 5/);
 });
 
 test('a UAT project-admin can open User management and export statistics without seeing owner controls',async t=>{
@@ -2722,7 +2769,7 @@ test('a UAT project-admin can open User management and export statistics without
   });
   assert.match(find('h1').textContent,/User management/);
   assert.equal(find('.profile small').textContent,'project-admin');
-  assert.match(find('.member-list').textContent,/3 of 3/);
+  assert.match(find('.member-list').textContent,/3 of 5/);
   assert.ok(find('[data-action="export-stats"]'));
   for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
     assert.equal(find(selector),null);
@@ -2743,7 +2790,7 @@ test('an additional project admin cannot offer promotion, or a password reset fo
   const second={...tester,id:2,role:'admin'};
   const {action,find}=await app(t,'/?workspace=mobile',second,route=>route==='users'
     ?[second,{id:1,role:'admin',name:'First'},{id:3,role:'reporter',name:'Reporter'},{id:4,role:'admin',name:'Peer'}]:undefined);
-  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/3 of 3/);
+  await action('nav-users');assert.match(find('.admin-seat-count').textContent,/3 of 5/);
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.equal(find('[data-action="member-password-1"]'),null);
   assert.ok(find('[data-action="member-password-3"]'));assert.ok(find('[data-action="member-password-4"]'));
@@ -2790,7 +2837,7 @@ test('a reporter who joined before the first administrator is not offered a tran
 
 test('the owner can return an additional admin to reporter to free a full slot',async t=>{
   const directory='workspaces/web/admins';
-  let admins=[{id:5,name:'Additional',blocked:true},{id:2,name:'First'},{id:9,name:'Third'}];
+  let admins=[{id:5,name:'Additional',blocked:true},{id:2,name:'First'},{id:9,name:'Third'},{id:10,name:'Fourth'},{id:11,name:'Fifth'}];
   const {action,submit,find,calls}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method)=>{
     if(route==='workspaces')return [{code:'web',name:'Web project'}];
     if(route==='workspaces/web/settings')return {minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
@@ -4114,6 +4161,33 @@ test('Escape closes untouched forms and native cancellation respects a draft',as
   assert.equal(find('#modal[open] [name=title]').value,'Keep this draft');
 });
 
+test('shortcut help explains J and K separately for the list and the open issue',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  const {action,find}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  await action('shortcuts');
+  const sections=()=>[...find('.shortcut-help[open]').querySelectorAll('section')];
+  const headings=()=>sections().map(section=>section.querySelector('h3').textContent);
+  const bindings=section=>Object.fromEntries([...section.querySelectorAll('dt')].map(term=>
+    [term.textContent,term.nextElementSibling.textContent]));
+  assert.deepEqual(headings(),['Issue list','Issue dialog','Image preview','Workspace','Forms and help']);
+  const list=bindings(sections()[0]);
+  assert.equal(list['Select next issue'],'J');
+  assert.equal(list['Select previous issue'],'K');
+  await press('Escape',{},find('.shortcut-help button'));
+  await action('issue-1');
+  await press('?',{shiftKey:true},find('#modal'));
+  assert.deepEqual(headings(),['Issue dialog','Issue list','Image preview','Workspace','Forms and help']);
+  const issue=bindings(sections()[0]);
+  assert.equal(issue['Scroll issue down'],'J / ↓');
+  assert.equal(issue['Scroll issue up'],'K / ↑');
+  assert.equal(issue['Previous issue'],'H / ←');
+  assert.equal(issue['Next issue'],'L / →');
+  assert.deepEqual(bindings(sections()[1]),list);
+});
+
 test('keyboard navigation follows visible rows, sequences and search controls',async t=>{
   const rows=[1,2].map(id=>({...ticket,id,title:'Issue '+id}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
@@ -4845,12 +4919,12 @@ test('an open preview follows refreshed attachments and restores focus to the re
   refresh.resolve(fresh);
   await settle();
   assert.equal(find('.attachment-position').textContent,'1 / 2');
-  assert.equal(find('.attachment-navigation [aria-keyshortcuts="ArrowLeft"]').title,'←');
-  assert.equal(find('.attachment-navigation [aria-keyshortcuts="ArrowRight"]').title,'→');
-  find('.attachment-navigation [aria-keyshortcuts="ArrowRight"]').click();
+  assert.equal(find('.attachment-navigation [aria-keyshortcuts="h ArrowLeft"]').title,'H / ←');
+  assert.equal(find('.attachment-navigation [aria-keyshortcuts="l ArrowRight"]').title,'L / →');
+  find('.attachment-navigation [aria-keyshortcuts="l ArrowRight"]').click();
   assert.equal(find('.attachment-viewer h2').textContent,'2.png');
   find('.attachment-viewer .iconbtn').click();
-  assert.equal(document.activeElement,find('.media [data-file-id="img"]'));
+  assert.equal(document.activeElement,find('.media [data-file-id="img2"]'));
 });
 
 test('posting a comment after site cleanup clears deleted links and attachment counts without a reload',async t=>{
