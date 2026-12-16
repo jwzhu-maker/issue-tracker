@@ -1531,14 +1531,14 @@ for(const [code,values] of Object.entries({
   if(values.length!==uxReviewKeys.length)throw Error('Incomplete review translations for '+code);
   Object.assign(dictionaries[code],Object.fromEntries(uxReviewKeys.map((key,index)=>[key,values[index]])));
 }
-const buildKeys=['Tracker build','Reported in build version','Fixed in build version','updated the fix build','cleared the fix build'];
+const buildKeys=['Reported in build version','Fixed in build version','updated the fix build','cleared the fix build'];
 for(const [code,values] of Object.entries({
-  'zh-CN':['跟踪器构建版本','报告时的构建版本','修复所在的构建版本','更新了修复版本','清除了修复版本'],'zh-TW':['追蹤器建置版本','回報時的建置版本','修復所在的建置版本','更新了修復版本','清除了修復版本'],
-  de:['Tracker-Build','Gemeldet in Build-Version','Behoben in Build-Version','hat die Fix-Version geändert','hat die Fix-Version entfernt'],fr:['Build du gestionnaire','Version signalée','Version corrigée','a modifié la version du correctif','a supprimé la version du correctif'],
-  es:['Compilación del rastreador','Versión reportada','Versión corregida','actualizó la versión de la corrección','eliminó la versión de la corrección'],ms:['Binaan penjejak','Versi binaan dilaporkan','Dibaiki dalam versi binaan','mengemas kini versi pembaikan','mengosongkan versi pembaikan'],
-  ja:['トラッカーのビルド','報告時のビルドバージョン','修正済みビルドバージョン','が修正バージョンを更新しました','が修正バージョンを削除しました'],ko:['트래커 빌드','보고된 빌드 버전','수정된 빌드 버전','님이 수정 버전을 변경했습니다','님이 수정 버전을 삭제했습니다'],
-  pt:['Compilação do rastreador','Versão relatada','Versão corrigida','atualizou a versão da correção','removeu a versão da correção'],ar:['إصدار المتتبع','إصدار البناء عند الإبلاغ','إصدار البناء الذي يتضمن الإصلاح','حدّث إصدار الإصلاح','أزال إصدار الإصلاح'],
-  hi:['ट्रैकर बिल्ड','रिपोर्ट किया गया बिल्ड संस्करण','जिस बिल्ड संस्करण में सुधार हुआ','ने सुधार का बिल्ड बदला','ने सुधार का बिल्ड हटाया'],
+  'zh-CN':['报告时的构建版本','修复所在的构建版本','更新了修复版本','清除了修复版本'],'zh-TW':['回報時的建置版本','修復所在的建置版本','更新了修復版本','清除了修復版本'],
+  de:['Gemeldet in Build-Version','Behoben in Build-Version','hat die Fix-Version geändert','hat die Fix-Version entfernt'],fr:['Version signalée','Version corrigée','a modifié la version du correctif','a supprimé la version du correctif'],
+  es:['Versión reportada','Versión corregida','actualizó la versión de la corrección','eliminó la versión de la corrección'],ms:['Versi binaan dilaporkan','Dibaiki dalam versi binaan','mengemas kini versi pembaikan','mengosongkan versi pembaikan'],
+  ja:['報告時のビルドバージョン','修正済みビルドバージョン','が修正バージョンを更新しました','が修正バージョンを削除しました'],ko:['보고된 빌드 버전','수정된 빌드 버전','님이 수정 버전을 변경했습니다','님이 수정 버전을 삭제했습니다'],
+  pt:['Versão relatada','Versão corrigida','atualizou a versão da correção','removeu a versão da correção'],ar:['إصدار البناء عند الإبلاغ','إصدار البناء الذي يتضمن الإصلاح','حدّث إصدار الإصلاح','أزال إصدار الإصلاح'],
+  hi:['रिपोर्ट किया गया बिल्ड संस्करण','जिस बिल्ड संस्करण में सुधार हुआ','ने सुधार का बिल्ड बदला','ने सुधार का बिल्ड हटाया'],
 })){
   if(values.length!==buildKeys.length)throw Error('Incomplete build translations for '+code);
   Object.assign(dictionaries[code],Object.fromEntries(buildKeys.map((key,index)=>[key,values[index]])));

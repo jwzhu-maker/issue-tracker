@@ -15,7 +15,7 @@ let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaul
 // Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
 let handoffRule=false;
 import {ic,brand,artwork} from './visuals.js';
-import {buildLabel, issueBuild, pageBuild} from './build-label.js';
+import {buildLabel, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
@@ -2024,7 +2024,6 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
 }
 const issueDialogTitle=id=>esc(code(id))+' · '+esc(displayWorkspaceName());
 function issueSummary(i){
-  const build=issueBuild(i);
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
     <p class="body-copy">${esc(issueText(i,'description'))}</p>
@@ -2036,7 +2035,6 @@ function issueSummary(i){
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
       ${i.fixed_in_build_version?`<div><small>Fixed in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
       ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
-      ${build?`<div><small>Tracker build</small><span class="issue-build" data-no-i18n title="${esc(build.title)}">${esc(build.text)}</span></div>`:''}
     </div>`;
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
