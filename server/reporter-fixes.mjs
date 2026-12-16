@@ -1,4 +1,4 @@
-import {sendTrackerEmail} from './email.mjs';
+import {deliverTrackerEmail,isMailbox,sendTrackerEmail} from './email.mjs';
 
 const eligible=`FROM reporter_fix_days d JOIN users u ON u.id=d.reporter_id
   JOIN workspaces w ON w.code=u.workspace JOIN workspace_limits s ON s.workspace=w.code
@@ -25,5 +25,38 @@ export async function sendReporterFixEmails(env,now=Date.now()){
       await db.prepare('UPDATE reporter_fix_days SET retry_at=NULL WHERE reporter_id=? AND day=? AND retry_at=?')
         .bind(reporter_id,day,leaseUntil).run();
     }else console.error('Reporter fix email will retry',reporter_id,day);
+  }
+}
+
+// Feedback contacts can be unrelated to the workspace account. Never include
+// user-authored content, internal notes or sign-in links in these messages.
+// Four notices plus eight digests fit the 50-subrequest budget even with retries.
+export async function sendFeedbackEmails(env,now=Date.now()){
+  if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM)return;
+  const db=env.DB, leaseUntil=now+10*60000;
+  const {results}=await db.prepare(`UPDATE issues SET feedback_retry_at=?2,
+    feedback_started=coalesce(feedback_started,?1) WHERE id IN (
+      SELECT id FROM issues WHERE feedback_retry_at>0 AND feedback_retry_at<=?1
+        AND workspace='uat' AND status IN ('Fixed','Closed')
+      ORDER BY feedback_retry_at,id LIMIT 4
+    ) RETURNING id,ref`).bind(now,leaseUntil).all();
+  for(const {id,ref} of results){
+    const row=await db.prepare(`SELECT feedback_contact,feedback_started,number,created
+      FROM issues WHERE id=? AND ref=? AND feedback_retry_at=?`).bind(id,ref,leaseUntil).first();
+    if(!row)continue;
+    // Keep retries inside the provider's 24-hour idempotency window.
+    if(now-row.feedback_started<23*3600000 && isMailbox(row.feedback_contact)){
+      const date=new Date(row.created).toISOString().slice(0,10);
+      const result=await deliverTrackerEmail(env,{
+        to:[row.feedback_contact],subject:`Issue-tracker feedback #${row.number} is complete`,
+        text:`The Issue-tracker team marked your feedback #${row.number}, submitted on ${date} (UTC), as fixed. Thank you for helping improve Issue-tracker!`,
+      },`feedback-complete/${ref}`);
+      if(result==='unknown' || result==='failed'){
+        console.error('Feedback email will retry',id);
+        continue;
+      }
+    }
+    await db.prepare('UPDATE issues SET feedback_retry_at=0 WHERE id=? AND ref=? AND feedback_retry_at=?')
+      .bind(id,ref,leaseUntil).run();
   }
 }

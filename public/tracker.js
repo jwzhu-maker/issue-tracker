@@ -2418,7 +2418,7 @@ function openMenuDialog(a){
       ${inp('Issue title','title','text','maxlength="160"')}
       <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
       <label>Contact for follow-up <small>Optional</small><input type="text" name="contact" maxlength="200" aria-describedby="feedback-contact-help"></label>
-      <small id="feedback-contact-help">Leave an email or handle so Issue-tracker admins can ask questions or let you know when the work is done.</small>
+      <small id="feedback-contact-help">Enter your email for an automatic update when the work is done. You can also leave a handle for questions.</small>
       ${attachmentField(limit)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
     enableAttachments(root.querySelector('form[data-form="feedback"]'),limit);
     return true;
