@@ -877,7 +877,7 @@ test('reports and feedback carry the page build while issue details show only sy
     if(route==='issues' && method==='POST'){reports.push([body.get('web_commit'),body.get('build_version')]);return ticket;}
     if(route==='issues')return [ticket,{...ticket,id:2},{...ticket,id:3}];
     if(route==='feedback'){feedback.push(JSON.parse(body));return {ok:true};}
-    if(route==='issues/1')return {...ticket,build_version:"2.0 <beta>",web_commit:web,api_commit:api,history:[],files:[]};
+    if(route==='issues/1')return {...ticket,feedback_contact:"Sam <sam@example.org>",build_version:"2.0 <beta>",web_commit:web,api_commit:api,history:[],files:[]};
     if(route==='issues/2')return {...ticket,id:2,web_commit:web,api_commit:web,history:[],files:[]};
     if(route==='issues/3')return {...ticket,id:3,history:[],files:[]};
   },{build:web});
@@ -898,6 +898,7 @@ test('reports and feedback carry the page build while issue details show only sy
 
   await action('nav-issues');
   await action('issue-1');
+  assert.equal(find('.details .feedback-contact').textContent,'Sam <sam@example.org>');
   const reported=find('.details .issue-build-version');
   assert.equal(reported.previousElementSibling.textContent,'Reported in build version');
   assert.equal(reported.textContent,'2.0 <beta>');
@@ -3919,6 +3920,8 @@ test('feedback above the profile keeps the draft on failure and dismisses only i
     await action('feedback');
     const {elements}=find('dialog form');
     elements.type.value='Bug report';
+    assert.equal(elements.contact.required,false);
+    elements.contact.value='@sam';
     elements.title.value='Keyboard navigation';
     elements.description.value='Tab skips the menu.';
   }
@@ -3931,7 +3934,7 @@ test('feedback above the profile keeps the draft on failure and dismisses only i
   await submit();
   const post=calls.filter(c=>c.route==='feedback').at(-1);
   assert.equal(post.workspace,'mobile');
-  assert.deepEqual(JSON.parse(post.body),{type:'Bug report',title:'Keyboard navigation',description:'Tab skips the menu.'});
+  assert.deepEqual(JSON.parse(post.body),{type:'Bug report',title:'Keyboard navigation',description:'Tab skips the menu.',contact:'@sam'});
   assert.equal(find('dialog h2').textContent,'Thank you for improving the Issue-tracker.');
   assert.equal(find('dialog .primary').textContent,'Close');
   assert.equal(find('[data-issue-total]').textContent,'1');

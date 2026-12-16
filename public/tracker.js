@@ -2035,6 +2035,7 @@ function issueSummary(i){
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
       ${i.fixed_in_build_version?`<div><small>Fixed in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
       ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
+      ${i.feedback_contact?`<div><small>Contact for follow-up</small><span class="feedback-contact" data-no-i18n>${esc(i.feedback_contact)}</span></div>`:''}
     </div>`;
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
@@ -2414,6 +2415,8 @@ function openMenuDialog(a){
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
       <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
+      <label>Contact for follow-up <small>Optional</small><input type="text" name="contact" maxlength="200" aria-describedby="feedback-contact-help"></label>
+      <small id="feedback-contact-help">Enter your email for an automatic update when the work is done. You can also leave a handle for questions.</small>
       ${attachmentField(limit)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
     enableAttachments(root.querySelector('form[data-form="feedback"]'),limit);
     return true;
