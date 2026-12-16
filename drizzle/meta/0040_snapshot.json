@@ -692,6 +692,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "feedback_uncertain": {
+          "name": "feedback_uncertain",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "web_commit": {
           "name": "web_commit",
           "type": "text",

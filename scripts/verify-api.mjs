@@ -74,6 +74,7 @@ const transferAttempts=[];
 const deadlineAttempts=[];
 const fixEmailAttempts=[];
 const feedbackAttempts=[];
+const restartAttempts=[];
 const reviewInputs=[];
 const outlookInputs=[];
 const aiRequests=[];
@@ -119,9 +120,13 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     assert.equal(request.url,'https://api.resend.com/emails');
     assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
     const mail=await request.json();
+    if(mail.to[0].startsWith('restart-')){
+      restartAttempts.push(mail.to[0]);
+      if(restartAttempts.length<=2)return new Response(null,{status:mail.to[0].includes('unknown')?503:403});
+    }
     if(mail.to[0]==='feedback-feature@example.invalid'){
       feedbackAttempts.push(request.headers.get('Idempotency-Key'));
-      if(feedbackAttempts.length<=2)return new Response(null,{status:503});
+      if(feedbackAttempts.length<=1)return new Response(null,{status:503});
     }
     if(mail.to[0]==='digest-alice@example.invalid'){
       fixEmailAttempts.push(request.headers.get('Idempotency-Key'));
@@ -458,15 +463,28 @@ async function verifyTrackerFeedback(db,owner){
   await change(bug,'Open',3);
   await change(bug,'Fixed',4);
   await tick(now+60000);
-  assert.equal(feedbackAttempts.length,2);
+  assert.equal(feedbackAttempts.length,1);
   await tick(now+2*60000);
-  assert.equal(feedbackAttempts.length,2);
+  assert.equal(feedbackAttempts.length,1);
   await tick(now+12*60000);
   await tick(now+24*60000);
-  assert.equal(feedbackAttempts.length,3);
+  assert.equal(feedbackAttempts.length,2);
   assert.equal(new Set(feedbackAttempts).size,1);
   assert.match(feedbackAttempts[0],/^feedback-complete\//);
   assert.deepEqual(outbox.slice(start).map(m=>m.to),[['feedback-bug@example.invalid'],['feedback-feature@example.invalid']]);
+  const refused=await feedback('restart-refused@example.invalid');
+  const uncertain=await feedback('restart-unknown@example.invalid');
+  for(const id of [refused,uncertain])await change(id,'Fixed',1);
+  await tick(now+30*60000);
+  assert.equal(restartAttempts.length,2);
+  for(const id of [refused,uncertain]){
+    await change(id,'Open',2);
+    await change(id,'Fixed',3);
+  }
+  await tick(now+2*86400000);
+  assert.deepEqual(restartAttempts.slice(2),['restart-refused@example.invalid']);
+  assert.deepEqual(outbox.at(-1).to,['restart-refused@example.invalid']);
+
 
 }
 

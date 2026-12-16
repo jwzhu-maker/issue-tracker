@@ -41,22 +41,27 @@ export async function sendFeedbackEmails(env,now=Date.now()){
       ORDER BY feedback_retry_at,id LIMIT 4
     ) RETURNING id,ref`).bind(now,leaseUntil).all();
   for(const {id,ref} of results){
-    const row=await db.prepare(`SELECT feedback_contact,feedback_started,number,created
-      FROM issues WHERE id=? AND ref=? AND feedback_retry_at=?`).bind(id,ref,leaseUntil).first();
+    // Preserve the earliest possibly accepted attempt across reopenings and crashes.
+    const row=await db.prepare(`UPDATE issues SET feedback_uncertain=coalesce(feedback_uncertain,?)
+      WHERE id=? AND ref=? AND feedback_retry_at=?
+      RETURNING feedback_contact,feedback_started,feedback_uncertain,number,created`).bind(now,id,ref,leaseUntil).first();
     if(!row)continue;
     // Keep retries inside the provider's 24-hour idempotency window.
+    let result='rejected';
     if(now-row.feedback_started<23*3600000 && isMailbox(row.feedback_contact)){
       const date=new Date(row.created).toISOString().slice(0,10);
-      const result=await deliverTrackerEmail(env,{
+      result=await deliverTrackerEmail(env,{
         to:[row.feedback_contact],subject:`Issue-tracker feedback #${row.number} is complete`,
         text:`The Issue-tracker team marked your feedback #${row.number}, submitted on ${date} (UTC), as fixed. Thank you for helping improve Issue-tracker!`,
-      },`feedback-complete/${ref}`);
-      if(result==='unknown' || result==='failed'){
-        console.error('Feedback email will retry',id);
-        continue;
-      }
+      },`feedback-complete/${ref}`,{retry:false});
+      if(result==='unknown' || result==='failed')console.error('Feedback email will retry',id);
     }
-    await db.prepare('UPDATE issues SET feedback_retry_at=0 WHERE id=? AND ref=? AND feedback_retry_at=?')
-      .bind(id,ref,leaseUntil).run();
+    if(result==='unknown')continue;
+    // Only a definite refusal with no earlier uncertain delivery can start over.
+    const unsent=result!=='sent' && row.feedback_uncertain===now;
+    const next=result==='failed'?leaseUntil:unsent?null:0;
+    await db.prepare(`UPDATE issues SET feedback_retry_at=?,feedback_uncertain=?
+      WHERE id=? AND ref=? AND feedback_retry_at=?`)
+      .bind(next,unsent?null:row.feedback_uncertain,id,ref,leaseUntil).run();
   }
 }
