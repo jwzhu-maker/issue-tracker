@@ -44,11 +44,11 @@ const issueScope='i.workspace='+projectScope;
 const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}='uat' AND ${user}.workspace=':feedback' AND ${user}.email='' AND ${user}.blocked=3
   AND EXISTS (SELECT 1 FROM issues i WHERE ${issueScope} AND i.reporter_id=${user}.id)))`;
 const sources=[
-  ['members','users r','id workspace name email role blocked pending assignment_roles locale created',memberScope('r')],
+  ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail digest_zone digest_hour digest_day digest_retry created',memberScope('r')],
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
   ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
-  ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id due_date due_time web_commit api_commit build_version fixed_in_build_version created updated version','r.workspace='+projectScope],
+  ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id assigned_at due_date due_time web_commit api_commit build_version fixed_in_build_version created updated version','r.workspace='+projectScope],
   ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind fixed_in_build_version',issueScope],
   ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version bmp_source_id',issueScope],
   ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
@@ -124,7 +124,8 @@ export const attachmentFallback=(id,path)=>{
 // Version 6 preserves old attachment links after a BMP conversion.
 // Version 7 adds the build version entered by the reporter.
 // Version 8 adds fix builds to issues and their history.
-const projectArchiveVersion=8;
+// Version 9 preserves personal email choices, delivery history and assignment dates.
+const projectArchiveVersion=9;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 
