@@ -1772,6 +1772,99 @@ function syncCustomWorkArea(form){
   form.elements.custom_area.disabled=!custom;
   if(custom) form.elements.custom_area.focus();
 }
+function enableMentions(field,loadPeople){
+  const list=document.createElement('div');
+  list.id='mention-options';
+  list.dataset.noI18n='';
+  list.setAttribute('role','listbox');
+  list.setAttribute('aria-label',t('Name'));
+  list.hidden=true;
+  field.closest('label').after(list);
+  field.setAttribute('aria-autocomplete','list');
+  field.setAttribute('aria-controls',list.id);
+  let people,loading=false,active=0,start=null,end;
+  const inserted=new window.Event('input',{bubbles:true});
+
+  function close(){
+    start=null;
+    list.hidden=true;
+    field.removeAttribute('aria-activedescendant');
+  }
+  function highlight(index){
+    list.children[active]?.setAttribute('aria-selected','false');
+    active=index;
+    const option=list.children[index];
+    option.setAttribute('aria-selected','true');
+    field.setAttribute('aria-activedescendant',option.id);
+    option.scrollIntoView({block:'nearest'});
+  }
+  function separator(){
+    return /^[\s.,!?;:)]/u.test(field.value.slice(end))?'':' ';
+  }
+  function choose(index){
+    if(start==null || field.selectionStart!==end || field.selectionEnd!==end)return close();
+    const name=list.children[index].dataset.name;
+    const mention='@'+name+separator();
+    field.setRangeText(mention,start,end,'end');
+    close();
+    field.focus();
+    field.dispatchEvent(inserted);
+  }
+  async function update(event){
+    if(event===inserted)return;
+    const caret=field.selectionStart;
+    const prefix=field.value.slice(0,caret);
+    const at=prefix.lastIndexOf('@');
+    if(event?.isComposing || caret!==field.selectionEnd || at<0 ||
+       (at>0 && !/[\s([{]/u.test(prefix[at-1])))return close();
+    const query=prefix.slice(at+1).toLowerCase();
+    if(/^\s|[\r\n]|\s$/u.test(query))return close();
+    start=at;
+    end=caret;
+    if(!people){
+      if(loading)return;
+      loading=true;
+      try{people=await loadPeople();}
+      catch{close();return;}
+      finally{loading=false;}
+      if(start!=null && field.isConnected)update();
+      return;
+    }
+    const available=field.maxLength-field.value.length+end-start-1-separator().length;
+    const matches=people.filter(person=>person.name.toLowerCase().includes(query) && person.name.length<=available);
+    if(!matches.length)return close();
+    list.innerHTML=matches.map((person,i)=>
+      `<div role="option" id="mention-${i}" data-name="${esc(person.name)}">@${esc(assigneeLabel(person))}</div>`
+    ).join('');
+    list.hidden=false;
+    highlight(0);
+  }
+  field.addEventListener('input',update);
+  field.addEventListener('compositionend',update);
+  field.addEventListener('blur',close);
+  field.addEventListener('click',close);
+  field.addEventListener('selectionchange',()=>{
+    if(field.selectionStart!==end || field.selectionEnd!==end)close();
+  });
+  list.addEventListener('mousedown',event=>event.preventDefault());
+  list.addEventListener('click',event=>{
+    if(event.target.matches('[role=option]'))choose([...list.children].indexOf(event.target));
+  });
+  field.addEventListener('keydown',event=>{
+    if(start==null || event.isComposing || event.keyCode===229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)return;
+    if(event.key==='Escape'){
+      event.preventDefault();
+      close();
+    }else if(!list.hidden && (event.key==='ArrowDown'||event.key==='ArrowUp')){
+      event.preventDefault();
+      const count=list.children.length;
+      highlight((active+count+(event.key==='ArrowDown'?1:-1))%count);
+    }else if(!list.hidden && event.key==='Enter'){
+      event.preventDefault();
+      choose(active);
+    }
+  });
+}
 function newIssue(){
   if(!me){destination='new';auth();return;}
   const cached=cachedIssueChoices(), request=loadIssueChoices();
@@ -1795,6 +1888,7 @@ function newIssue(){
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
+  enableMentions(fields.description,async()=>(await request).assignees);
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
   // Track the first load separately: an attachment upload also disables the controls.
   let shown=cached&&JSON.stringify(cached), loading=!cached;
@@ -2737,7 +2831,9 @@ if(a==='delete-issue' && detail && canDelete(detail)){
 if(a==='comment' && detail && me){
   modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`);
-  if(shortcut==='comment')root.querySelector('[data-form="comment"] textarea').focus();
+  const comment=root.querySelector('[data-form="comment"] textarea');
+  enableMentions(comment,()=>api('assignees'));
+  if(shortcut==='comment')comment.focus();
   return;
 }
 if(a==='triage' && detail && me && !detail.awaitingVersion){
