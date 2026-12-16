@@ -262,12 +262,14 @@ function activityPanel(){
   if(!workspaceLoad || (workspaceLoad.issues==='ready'&&workspaceLoad.activity==='ready')) return chart();
   return workspaceLoad.issues==='failed'&&workspaceLoad.activity!=='failed'?'':loadNotice('activity');
 }
-async function refreshDashboard(load){
+async function refreshDashboard(load,available){
+  load.summaryPending=true;
   const request=load.summaryRequest=(load.summaryRequest??0)+1;
-  const isCurrent=()=>workspaceLoad===load&&request===load.summaryRequest;
+  const isCurrent=()=>workspaceLoad===load&&request===load.summaryRequest&&(!available||available());
+  const signal=available?AbortSignal.timeout(10000):undefined;
   const today=localDateValue(Date.now());
   try{
-    const snapshot=await api('dashboard?today='+today,{isCurrent});
+    const snapshot=await api('dashboard?today='+today,{isCurrent,signal});
     if(!isCurrent())return;
     // Replay the pages the user opened against the new cursor chain. Reusing
     // old rows or the old end cursor can leave gaps after edits on other tabs.
@@ -276,21 +278,23 @@ async function refreshDashboard(load){
     // Count an in-flight Show more request as well, even if this refresh wins the race.
     const requestedPages=()=>old.due.pages+(old.due.loading?1:0);
     while(old?.today===today&&snapshot.due.next&&snapshot.due.pages<requestedPages()){
-      const page=await readDuePage(snapshot.due,today,isCurrent);
+      const page=await readDuePage(snapshot.due,today,isCurrent,signal);
       if(!isCurrent())return;
       appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
     load.issues='ready';
   }catch{
-    if(!isCurrent())return;
+    if(available||!isCurrent())return;
     load.issues='failed';
+  }finally{
+    if(request===load.summaryRequest)load.summaryPending=false;
   }
   updateWorkspacePanels();
   maybeShowLoginAlert();
 }
-function readDuePage(due,today,isCurrent){
-  return api('issue-due?'+new URLSearchParams({today,after:due.next}),{isCurrent});
+function readDuePage(due,today,isCurrent,signal){
+  return api('issue-due?'+new URLSearchParams({today,after:due.next}),{isCurrent,signal});
 }
 function appendDuePage(due,page){
   const seen=new Set(due.items.map(i=>i.id));
@@ -341,15 +345,15 @@ async function finishIssues(load) {
   updateWorkspacePanels();
   maybeShowLoginAlert();
 }
-async function refreshActivity(load=workspaceLoad){
+async function refreshActivity(load=workspaceLoad,available){
   if(!load)return;
   const request=++activityRequest;
   try {
-    const latest=await api('activity?days=30');
-    if(workspaceLoad!==load||request!==activityRequest)return;
+    const latest=await api('activity?days=30',available?{isCurrent:available,signal:AbortSignal.timeout(10000)}:undefined);
+    if(workspaceLoad!==load||request!==activityRequest||(available&&!available()))return;
     events=latest;load.activity='ready';
   }catch{
-    if(workspaceLoad!==load||request!==activityRequest)return;
+    if(available||workspaceLoad!==load||request!==activityRequest)return;
     load.activity='failed';
   }
   updateActivityPanel();
@@ -939,12 +943,22 @@ function rememberAreas(load,view,result){
 // A text search scans every candidate row and counts against the reader's search limit, so while one is
 // shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
 const textSearchCheckMs=10*60_000;
-async function checkNewIssues(){
+async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
+  const visible=()=>workspaceLoad===load && !document.hidden && !root.querySelector('dialog[open]');
+  if(page==='overview' && load?.paged){
+    // A status change affects the dashboard even when the latest issue number is unchanged.
+    const available=()=>visible() && page==='overview';
+    if(!available()||load.checkingOverview||load.summaryPending||load.activity==='loading')return;
+    load.checkingOverview=true;
+    try{
+      await Promise.all([refreshDashboard(load,available),refreshActivity(load,available)]);
+    }finally{load.checkingOverview=false;}
+    return;
+  }
   if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
   if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
-  const available=()=>!document.hidden && page==='issues' && workspaceLoad===load && load.list===list &&
-    !list.loading && !list.failed && !root.querySelector('dialog[open]');
+  const available=()=>visible() && page==='issues' && load.list===list && !list.loading && !list.failed;
   if(!available())return;
   const generation=load.refresh;
   const isCurrent=()=>available() && load.refresh===generation;
@@ -952,14 +966,16 @@ async function checkNewIssues(){
   try{
     const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
     if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
+      // The sidebar shows the workspace total even when the list is filtered.
+      if(!load.summaryPending)void refreshDashboard(load,()=>visible() && page==='issues');
       await refreshIssueSearch(load,available);
     }
   }catch{/* Keep the current rows and retry on the next tick. */}
   finally{list.checking=false;}
 }
-window.setInterval(checkNewIssues,30_000);
-document.addEventListener('visibilitychange',checkNewIssues);
-window.addEventListener('focus',checkNewIssues);
+window.setInterval(checkVisibleIssues,30_000);
+document.addEventListener('visibilitychange',checkVisibleIssues);
+window.addEventListener('focus',checkVisibleIssues);
 
 // After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.
