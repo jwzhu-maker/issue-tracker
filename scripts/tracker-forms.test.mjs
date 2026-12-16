@@ -870,7 +870,7 @@ test('retrying a report sends the same submission key and a new report gets anot
   assert.notEqual(keys[2],keys[0]);
 });
 
-test('reports and feedback carry the page build, and issue details show the builds they came from',async t=>{
+test('reports and feedback carry the page build while issue details show only system versions',async t=>{
   const web='a'.repeat(40), api='b'.repeat(40);
   const reports=[], feedback=[];
   const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
@@ -899,15 +899,14 @@ test('reports and feedback carry the page build, and issue details show the buil
   await action('nav-issues');
   await action('issue-1');
   assert.equal(find('.details .feedback-contact').textContent,'Sam <sam@example.org>');
-  const build=find('.details .issue-build');
-  assert.equal(build.textContent,'Web aaaaaaa · API bbbbbbb');
-  assert.equal(build.title,`Web ${web}\nAPI ${api}`);
-  assert.equal(build.previousElementSibling.textContent,'Tracker build');
-  assert.equal(find('.details .issue-build-version').textContent,'2.0 <beta>');
-  await action('dismiss');await action('issue-2');
-  assert.equal(find('.details .issue-build').textContent,'aaaaaaa');
-  await action('dismiss');await action('issue-3');
-  assert.equal(find('.details .issue-build'),null,'Reports from before the build was recorded show none');
+  const reported=find('.details .issue-build-version');
+  assert.equal(reported.previousElementSibling.textContent,'Reported in build version');
+  assert.equal(reported.textContent,'2.0 <beta>');
+  assert.doesNotMatch(find('.details .properties').textContent,/Tracker build|aaaaaaa|bbbbbbb/);
+  for(const id of [2,3]){
+    await action('dismiss');await action('issue-'+id);
+    assert.doesNotMatch(find('.details .properties').textContent,/build|aaaaaaa/i);
+  }
 });
 
 test('a page without a full build commit sends none',async t=>{
