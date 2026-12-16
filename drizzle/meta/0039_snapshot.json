@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b24c8187-d9bd-496f-bef7-0fa8dc55f840",
+  "id": "190cbee5-7dae-4eb5-be89-c37ea5ecc4e0",
   "prevId": "82a48a77-fdcf-472b-b3cf-e834dd415488",
   "tables": {
     "admin_mfa": {
@@ -635,13 +635,6 @@
           "notNull": true,
           "autoincrement": true
         },
-        "assigned_at": {
-          "name": "assigned_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "workspace": {
           "name": "workspace",
           "type": "text",
@@ -673,6 +666,13 @@
         },
         "due_time": {
           "name": "due_time",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "feedback_contact": {
+          "name": "feedback_contact",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1301,44 +1301,6 @@
     "users": {
       "name": "users",
       "columns": {
-        "issue_mail": {
-          "name": "issue_mail",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "digest_zone": {
-          "name": "digest_zone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'UTC'"
-        },
-        "digest_hour": {
-          "name": "digest_hour",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 9
-        },
-        "digest_day": {
-          "name": "digest_day",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "digest_retry": {
-          "name": "digest_retry",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
         "id": {
           "name": "id",
           "type": "integer",

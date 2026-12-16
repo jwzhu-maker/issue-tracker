@@ -54,9 +54,11 @@ const bundle=await build({
     import {backfillThumbnails} from './attachment-thumbnails.mjs';
     import {maintainProjects} from './project-lifecycle.mjs';
     import {sendDeadlineReminders} from './project-deadlines.mjs';
-    import {sendReporterFixEmails} from './reporter-fixes.mjs';
+    import {sendFeedbackEmails,sendReporterFixEmails} from './reporter-fixes.mjs';
     import {sendIssueDigests} from './issue-mail.mjs';
-    const jobs={'issue-mail':(env,now)=>sendIssueDigests({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},now),bmps:env=>backfillBmps(env,bmpToJpeg),thumbnails:env=>backfillThumbnails(env,renderThumbnail),'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
+    const jobs={feedback:sendFeedbackEmails,
+      'issue-mail':(env,now)=>sendIssueDigests({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},now),
+      bmps:env=>backfillBmps(env,bmpToJpeg),thumbnails:env=>backfillThumbnails(env,renderThumbnail),'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
     export default {async fetch(req,env,ctx){
       ${coverageDir?"if(req.url==='http://coverage.invalid/')return Response.json(globalThis.__coverage__);":''}
       if(new URL(req.url).pathname==='/api/test-maintenance'){
@@ -74,6 +76,8 @@ const confirmationAttempts=[];
 const transferAttempts=[];
 const deadlineAttempts=[];
 const fixEmailAttempts=[];
+const feedbackAttempts=[];
+const restartAttempts=[];
 const reviewInputs=[];
 const outlookInputs=[];
 const aiRequests=[];
@@ -119,6 +123,14 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     assert.equal(request.url,'https://api.resend.com/emails');
     assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
     const mail=await request.json();
+    if(mail.to[0].startsWith('restart-')){
+      restartAttempts.push(mail.to[0]);
+      if(restartAttempts.length<=2)return new Response(null,{status:mail.to[0].includes('unknown')?503:403});
+    }
+    if(mail.to[0]==='feedback-feature@example.invalid'){
+      feedbackAttempts.push(request.headers.get('Idempotency-Key'));
+      if(feedbackAttempts.length<=1)return new Response(null,{status:503});
+    }
     if(mail.to[0]==='digest-alice@example.invalid'){
       fixEmailAttempts.push(request.headers.get('Idempotency-Key'));
       if(fixEmailAttempts.length<=2)return new Response(null,{status:503});
@@ -351,6 +363,7 @@ async function verifyTrackerFeedback(db,owner){
   await json('POST',endpoint,draft,null,401);
   await json('POST',endpoint,{...draft,type:'Other'},member,400);
   await json('POST',endpoint,{...draft,title:' '},member,400);
+  for(const contact of [123,'x'.repeat(201)])await json('POST',endpoint,{...draft,contact},member,400);
   const before=(await json('GET','issues',undefined,member)).items;
   const sourceAccount=(await json('GET','session?workspace='+project,undefined,member)).user;
   assert.equal(sourceAccount.email,fictional.email);
@@ -360,7 +373,7 @@ async function verifyTrackerFeedback(db,owner){
   await db.prepare('INSERT INTO attempts(bucket,total,expires) VALUES(?,29,?),(?,119,?)')
     .bind(userBucket,Date.now()+86400000,projectBucket,Date.now()+86400000).run();
   const form=new FormData();
-  for(const [name,value] of Object.entries({...draft,workspace:project,status:'Closed',assignee_id:1}))form.set(name,value);
+  for(const [name,value] of Object.entries({...draft,contact:'  @follow-up  ',workspace:project,status:'Closed',assignee_id:1}))form.set(name,value);
   const png=await readFile('public/apple-touch-icon.png');
   form.append('files',new Blob([png],{type:'image/png'}),'menu.png');
   const upload=new Request('http://localhost/api/'+endpoint,{method:'POST',body:form});
@@ -383,6 +396,14 @@ async function verifyTrackerFeedback(db,owner){
   const health=await json('GET','project-health?workspace=operations',undefined,owner);
   assert.ok(!health.items.some(issue=>issue.id===saved.id),'the synthetic feedback reporter is intentional');
   const detail=await json('GET','issues/'+saved.id,undefined,owner);
+  assert.equal(detail.feedback_contact,'@follow-up');
+  assert.ok(!Object.hasOwn(saved,'feedback_contact'));
+  assert.ok(!Object.hasOwn(await json('GET','issues/'+local.id,undefined,owner),'feedback_contact'));
+  const viewer=randomBytes(32).toString('hex');
+  await db.prepare(`INSERT INTO sessions(token,user_id,expires,kind)
+    SELECT ?,id,?,'api' FROM users WHERE workspace='uat' AND role='reporter' AND blocked=0 AND pending=0 LIMIT 1`)
+    .bind(createHash('sha256').update(viewer).digest('hex'),Date.now()+600000).run();
+  assert.ok(!Object.hasOwn(await json('GET','issues/'+saved.id,undefined,viewer),'feedback_contact'));
   assert.equal(detail.history.length,1);
   assert.equal(detail.history[0].actor,saved.reporter);
   assert.deepEqual(detail.files.map(file=>file.name),['menu.png']);
@@ -409,6 +430,7 @@ async function verifyTrackerFeedback(db,owner){
   const exported=records('issues').find(issue=>issue.title===draft.title);
   const initialEvent=records('events').find(event=>event.issue_id===exported.id&&event.version===1);
   const members=records('members');
+  assert.ok(!Object.hasOwn(exported,'feedback_contact'));
   assert.equal(exported.reporter_id,saved.reporter_id);
   assert.equal(initialEvent.actor_id,saved.reporter_id);
   const attribution=members.find(account=>account.id===exported.reporter_id);
@@ -416,6 +438,56 @@ async function verifyTrackerFeedback(db,owner){
   assert.equal(attribution.email,'');
   assert.ok(!members.some(account=>account.id===sourceAccount.id||(sourceAccount.email&&account.email===sourceAccount.email)),
     'the source workspace account must not be exported');
+
+  const tick=async time=>{
+    const response=await call('test-maintenance',{headers:{'x-test-job':'feedback','x-test-time':String(time)}});
+    assert.equal(response.status,200,await response.text());
+  };
+  const change=(id,status,version)=>json('PATCH','issues/'+id,{status,version,comment:'Private resolution notes'},owner);
+  const feedback=async (contact,type='Bug report')=>{
+    await json('POST',endpoint,{...draft,title:contact,contact,type},member,201);
+    return (await json('GET','issues',undefined,owner)).items.find(i=>i.title===contact).id;
+  };
+  const bug=await feedback('feedback-bug@example.invalid');
+  const feature=await feedback('feedback-feature@example.invalid','Feature request');
+  const deleted=await feedback('feedback-deleted@example.invalid');
+  const multiple=await feedback('first@example.invalid,second@example.invalid');
+  const start=outbox.length;
+  for(const id of [saved.id,local.id,bug,feature,deleted,multiple])await change(id,'Fixed',1);
+  await change(bug,'Closed',2);
+  await change(feature,'Open',2);
+  await json('POST','issues/'+deleted+'/delete',{version:2},owner);
+  const now=Date.now()+1000;
+  await Promise.all([tick(now),tick(now)]);
+  assert.deepEqual(outbox.slice(start).map(m=>m.to),[['feedback-bug@example.invalid']]);
+  assert.match(outbox.at(-1).subject,new RegExp('#'+bug+' is complete'));
+  assert.doesNotMatch(outbox.at(-1).text,/Private|@|Tab skips/);
+  await change(feature,'Fixed',3);
+  await change(bug,'Open',3);
+  await change(bug,'Fixed',4);
+  await tick(now+60000);
+  assert.equal(feedbackAttempts.length,1);
+  await tick(now+2*60000);
+  assert.equal(feedbackAttempts.length,1);
+  await tick(now+12*60000);
+  await tick(now+24*60000);
+  assert.equal(feedbackAttempts.length,2);
+  assert.equal(new Set(feedbackAttempts).size,1);
+  assert.match(feedbackAttempts[0],/^feedback-complete\//);
+  assert.deepEqual(outbox.slice(start).map(m=>m.to),[['feedback-bug@example.invalid'],['feedback-feature@example.invalid']]);
+  const refused=await feedback('restart-refused@example.invalid');
+  const uncertain=await feedback('restart-unknown@example.invalid');
+  for(const id of [refused,uncertain])await change(id,'Fixed',1);
+  await tick(now+30*60000);
+  assert.equal(restartAttempts.length,2);
+  for(const id of [refused,uncertain]){
+    await change(id,'Open',2);
+    await change(id,'Fixed',3);
+  }
+  await tick(now+2*86400000);
+  assert.deepEqual(restartAttempts.slice(2),['restart-refused@example.invalid']);
+  assert.deepEqual(outbox.at(-1).to,['restart-refused@example.invalid']);
+
 
 }
 
@@ -518,7 +590,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_personal_issue_mail'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){

@@ -1818,7 +1818,7 @@ ${link.href}`
     return {dueDate,dueTime};
   }
   async function createIssue(project,reporterId,fields,files,submissionKey){
-    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null,webCommit=null,buildVersion=null}=fields;
+    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null,webCommit=null,buildVersion=null,feedbackContact=null}=fields;
     // The tracker build is recorded but left out of requestHash: a retry from a reloaded page is the same report.
     const apiCommit=buildInfo.commit;
     const ref=submissionKey ? await digest(JSON.stringify(['issue',project,reporterId,submissionKey])) : crypto.randomUUID();
@@ -1850,12 +1850,12 @@ ${link.href}`
     if(assignee!==null && !await sql(eligibleAssignee,project,assignee).first()) fail(400,'Choose an active workspace member.');
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
-    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assigned_at,assignee_id,due_date,due_time,web_commit,api_commit,build_version)
+    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assigned_at,assignee_id,due_date,due_time,web_commit,api_commit,build_version,feedback_contact)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
-        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?,?,?
+        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?,?,?,?
       WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
-      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,
+      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
       key,user.id,assignee,project,assignee,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,'Open',?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
     try { await commitIssueChange(commands,files,ref,1,project); }
@@ -1882,6 +1882,8 @@ ${link.href}`
       const title=field(b.title,'title',160), description=field(b.description,'description',12000);
       if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
       const webCommit=reportedWebCommit(b.web_commit);
+      const feedbackContact=b.contact==null || (typeof b.contact==='string' && !b.contact.trim())
+        ? null : field(b.contact,'contact',200);
       await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
       await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
       await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
@@ -1893,7 +1895,7 @@ ${link.href}`
           VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
           ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
       }
-      return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit},files);
+      return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit,feedbackContact},files);
     });
   }
   if(p==='/api/issues'&&method==='POST'){

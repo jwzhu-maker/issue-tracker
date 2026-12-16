@@ -870,14 +870,14 @@ test('retrying a report sends the same submission key and a new report gets anot
   assert.notEqual(keys[2],keys[0]);
 });
 
-test('reports and feedback carry the page build, and issue details show the builds they came from',async t=>{
+test('reports and feedback carry the page build while issue details show only system versions',async t=>{
   const web='a'.repeat(40), api='b'.repeat(40);
   const reports=[], feedback=[];
   const {action,find,submit}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
     if(route==='issues' && method==='POST'){reports.push([body.get('web_commit'),body.get('build_version')]);return ticket;}
     if(route==='issues')return [ticket,{...ticket,id:2},{...ticket,id:3}];
     if(route==='feedback'){feedback.push(JSON.parse(body));return {ok:true};}
-    if(route==='issues/1')return {...ticket,build_version:"2.0 <beta>",web_commit:web,api_commit:api,history:[],files:[]};
+    if(route==='issues/1')return {...ticket,feedback_contact:"Sam <sam@example.org>",build_version:"2.0 <beta>",web_commit:web,api_commit:api,history:[],files:[]};
     if(route==='issues/2')return {...ticket,id:2,web_commit:web,api_commit:web,history:[],files:[]};
     if(route==='issues/3')return {...ticket,id:3,history:[],files:[]};
   },{build:web});
@@ -898,15 +898,15 @@ test('reports and feedback carry the page build, and issue details show the buil
 
   await action('nav-issues');
   await action('issue-1');
-  const build=find('.details .issue-build');
-  assert.equal(build.textContent,'Web aaaaaaa · API bbbbbbb');
-  assert.equal(build.title,`Web ${web}\nAPI ${api}`);
-  assert.equal(build.previousElementSibling.textContent,'Tracker build');
-  assert.equal(find('.details .issue-build-version').textContent,'2.0 <beta>');
-  await action('dismiss');await action('issue-2');
-  assert.equal(find('.details .issue-build').textContent,'aaaaaaa');
-  await action('dismiss');await action('issue-3');
-  assert.equal(find('.details .issue-build'),null,'Reports from before the build was recorded show none');
+  assert.equal(find('.details .feedback-contact').textContent,'Sam <sam@example.org>');
+  const reported=find('.details .issue-build-version');
+  assert.equal(reported.previousElementSibling.textContent,'Reported in build version');
+  assert.equal(reported.textContent,'2.0 <beta>');
+  assert.doesNotMatch(find('.details .properties').textContent,/Tracker build|aaaaaaa|bbbbbbb/);
+  for(const id of [2,3]){
+    await action('dismiss');await action('issue-'+id);
+    assert.doesNotMatch(find('.details .properties').textContent,/build|aaaaaaa/i);
+  }
 });
 
 test('a page without a full build commit sends none',async t=>{
@@ -920,6 +920,57 @@ test('a page without a full build commit sends none',async t=>{
   await submit();
   assert.deepEqual(reports,[false]);
   assert.equal(find('.build-label'),null);
+});
+
+test('comments load active members on @, filter while loading and insert at the caret',async t=>{
+  const roster=deferred();
+  const {action,find,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='assignees')return roster.promise;
+  });
+  await action('comment');
+  const field=find('textarea[name=comment]');
+  field.focus();
+  const type=(text,pos=text.length)=>{
+    field.value=text;
+    field.setSelectionRange(pos,pos);
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  };
+  const key=key=>field.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  type('dev@example.org');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,0);
+  type('Ask @');
+  type('Ask @al, please',7);
+  roster.resolve([{name:'Dev'},{name:'Alice'},{name:'Alex <QA>'}]);
+  await settle();
+  const list=find('#mention-options');
+  assert.equal(list.children.length,2);
+  assert.equal(key('ArrowDown'),false);
+  assert.equal(key('Enter'),false);
+  assert.equal(field.value,'Ask @Alex <QA>, please');
+  assert.equal(field.selectionStart,14);
+  assert.ok(list.hidden);
+  type(field.value+' @');
+  assert.equal(list.children.length,3);
+  assert.equal(key('Escape'),false);
+  assert.ok(list.hidden && find('#modal').open);
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+});
+
+test('report description shares the assignment roster and supports clicking a mention without assigning',async t=>{
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='assignees')return [{id:2,name:'Lee Chen',assignment_roles:['Tester']}];
+  });
+  await action('new');
+  const field=find('textarea[name=description]');
+  field.focus();
+  field.value='Check with @che';
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await settle();
+  find('#mention-options [role=option]').click();
+  assert.equal(field.value,'Check with @Lee Chen ');
+  assert.equal(field.form.elements.assignee_id.value,'');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
 });
 
 test('report form submits preset and custom modules, project assignees and optional deadlines',async t=>{
@@ -3925,6 +3976,8 @@ test('feedback above the profile keeps the draft on failure and dismisses only i
     await action('feedback');
     const {elements}=find('dialog form');
     elements.type.value='Bug report';
+    assert.equal(elements.contact.required,false);
+    elements.contact.value='@sam';
     elements.title.value='Keyboard navigation';
     elements.description.value='Tab skips the menu.';
   }
@@ -3937,7 +3990,7 @@ test('feedback above the profile keeps the draft on failure and dismisses only i
   await submit();
   const post=calls.filter(c=>c.route==='feedback').at(-1);
   assert.equal(post.workspace,'mobile');
-  assert.deepEqual(JSON.parse(post.body),{type:'Bug report',title:'Keyboard navigation',description:'Tab skips the menu.'});
+  assert.deepEqual(JSON.parse(post.body),{type:'Bug report',title:'Keyboard navigation',description:'Tab skips the menu.',contact:'@sam'});
   assert.equal(find('dialog h2').textContent,'Thank you for improving the Issue-tracker.');
   assert.equal(find('dialog .primary').textContent,'Close');
   assert.equal(find('[data-issue-total]').textContent,'1');
@@ -4764,13 +4817,45 @@ for(const [scenario,draft] of [
   });
 }
 
+test('Overview refreshes counts, sidebar and activity without requiring a new issue',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let counts={Open:1}, failure=false;
+  const {find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return failure?{httpStatus:503,error:'Unavailable'}:{counts,recent:[],reported:[],due:{items:[],next:null}};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const reads=route=>calls.filter(c=>c.route===route).length;
+  const total=()=>find('[data-issue-total]').textContent;
+  counts={Open:2};
+  t.mock.timers.tick(29999);await settle();
+  assert.equal(total(),'1');
+  t.mock.timers.tick(1);await settle();
+  assert.equal(total(),'2');
+  assert.equal(find('[data-action="metric-all"]').textContent,'2');
+  assert.equal(reads('activity'),2);
+  counts={Open:1,Fixed:1};
+  Object.defineProperty(document,'hidden',{value:true});
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(reads('dashboard'),2);
+  Object.defineProperty(document,'hidden',{value:false});
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads('dashboard'),3);
+  assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
+  failure=true;
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(total(),'2');
+  assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
+});
+
 test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=0;
   const other={...ticket,reporter_id:2,reporter:'Another tester'};
   const {action,change,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {...pagedSession,user:tester};
-    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='dashboard')return {counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-search')return {items:latestNumber?[other]:[],latestNumber,next:null};
     if(route==='issue-latest')return {latestNumber};
   });
@@ -4789,6 +4874,7 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   latestNumber=1;
   t.mock.timers.tick(30000);await settle();
   assert.match(find('#results').textContent,/Another tester/);
+  assert.equal(find('[data-issue-total]').textContent,'1');
   const params=new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
   assert.equal(params.get('priority'),'High');
   assert.equal(params.get('order'),'priority');
@@ -4806,6 +4892,27 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   window.dispatchEvent(new window.Event('focus'));await settle();
   t.mock.timers.tick(30000);await settle();
   assert.equal(count('issue-latest'),4);
+});
+
+test('All issues retries a failed sidebar update even after the list caught up',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let latestNumber=1, fail=false;
+  const {action,document,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return fail?{httpStatus:503,error:'Unavailable'}:{counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[],latestNumber,next:null};
+    if(route==='issue-latest')return {latestNumber};
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  await action('nav-issues');
+  latestNumber=2;
+  fail=true;
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(find('[data-issue-total]').textContent,'1');
+  fail=false;
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(find('[data-issue-total]').textContent,'2');
+  assert.equal(calls.filter(c=>c.route==='issue-search').length,2);
 });
 
 test('a text search checks for new reports at most every 10 minutes',async t=>{
