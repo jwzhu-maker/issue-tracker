@@ -4836,6 +4836,27 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   assert.equal(count('issue-latest'),4);
 });
 
+test('All issues retries a failed sidebar update even after the list caught up',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let latestNumber=1, fail=false;
+  const {action,document,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return fail?{httpStatus:503,error:'Unavailable'}:{counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[],latestNumber,next:null};
+    if(route==='issue-latest')return {latestNumber};
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  await action('nav-issues');
+  latestNumber=2;
+  fail=true;
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(find('[data-issue-total]').textContent,'1');
+  fail=false;
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(find('[data-issue-total]').textContent,'2');
+  assert.equal(calls.filter(c=>c.route==='issue-search').length,2);
+});
+
 test('a text search checks for new reports at most every 10 minutes',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date']});
   let latestNumber=1;

@@ -264,6 +264,7 @@ function activityPanel(){
 }
 async function refreshDashboard(load,available){
   load.summaryPending=true;
+  const pendingTotal=load.pendingTotal;
   const request=load.summaryRequest=(load.summaryRequest??0)+1;
   const isCurrent=()=>workspaceLoad===load&&request===load.summaryRequest&&(!available||available());
   const signal=available?AbortSignal.timeout(10000):undefined;
@@ -283,6 +284,7 @@ async function refreshDashboard(load,available){
       appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
+    if(load.pendingTotal===pendingTotal)load.pendingTotal=null;
     load.issues='ready';
   }catch{
     if(available||!isCurrent())return;
@@ -956,6 +958,12 @@ async function checkVisibleIssues(){
     }finally{load.checkingOverview=false;}
     return;
   }
+  // Retry a failed total independently, even if a text search is still throttled.
+  const refreshTotal=()=>{
+    const available=()=>visible() && page==='issues';
+    if(load?.pendingTotal && !load.summaryPending && available())void refreshDashboard(load,available);
+  };
+  refreshTotal();
   if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
   if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
   const available=()=>visible() && page==='issues' && load.list===list && !list.loading && !list.failed;
@@ -967,7 +975,8 @@ async function checkVisibleIssues(){
     const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
     if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
       // The sidebar shows the workspace total even when the list is filtered.
-      if(!load.summaryPending)void refreshDashboard(load,()=>visible() && page==='issues');
+      load.pendingTotal={latestNumber};
+      refreshTotal();
       await refreshIssueSearch(load,available);
     }
   }catch{/* Keep the current rows and retry on the next tick. */}
