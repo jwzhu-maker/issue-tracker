@@ -753,3 +753,19 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
   .filter-toggle { max-width: none; }
   .filter-options label { min-height: 42px; }
 }
+
+@media (min-height: 800px) {
+  .report-issue-modal textarea[name="description"] { height: calc(7lh + 20px); }
+}
+#mention-options {
+  max-height: min(180px, 25dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: -6px 0 15px;
+  border: 1px solid #d8d1de;
+  border-radius: 7px;
+  font-size: 14px;
+}
+#mention-options [role="option"] { padding: 10px 12px; cursor: pointer; overflow-wrap: anywhere; }
+#mention-options [role="option"]:hover { background: #f5effa; }
+#mention-options [aria-selected="true"] { background: #eee5f7; color: #58337a; font-weight: 600; }
