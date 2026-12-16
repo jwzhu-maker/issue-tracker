@@ -2980,7 +2980,7 @@ document.addEventListener('keydown',event=>{
 });
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
-  const dialog=event.target.closest('#modal.issue-detail-modal[open]');
+  const dialog=event.target.closest('#modal.issue-detail-modal[open],.shortcut-help[open]');
   if(dialog&&!event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
     const key=navigationKey(event);
     if(key==='ArrowUp'||key==='ArrowDown'){
