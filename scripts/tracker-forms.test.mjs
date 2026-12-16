@@ -4248,6 +4248,16 @@ test('shortcut help explains J and K separately for the list and the open issue'
   assert.equal(issue['Previous issue'],'H / ←');
   assert.equal(issue['Next issue'],'L / →');
   assert.deepEqual(bindings(sections()[1]),list);
+
+  const help=find('.shortcut-help[open]');
+  const close=help.querySelector('button');
+  assert.equal(await press('j',{ctrlKey:true},close),false);
+  assert.equal(help.scrollTop,0);
+  assert.equal(await press('j',{},close),true);
+  assert.equal(help.scrollTop,40);
+  assert.equal(find('#modal').scrollTop,0);
+  assert.equal(await press('k',{},close),true);
+  assert.equal(help.scrollTop,0);
 });
 
 test('keyboard navigation follows visible rows, sequences and search controls',async t=>{
