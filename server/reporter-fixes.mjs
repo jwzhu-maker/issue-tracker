@@ -3,7 +3,7 @@ import {sendTrackerEmail} from './email.mjs';
 const eligible=`FROM reporter_fix_days d JOIN users u ON u.id=d.reporter_id
   JOIN workspaces w ON w.code=u.workspace JOIN workspace_limits s ON s.workspace=w.code
   LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
-  WHERE u.blocked=0 AND u.pending=0 AND l.delete_at IS NULL AND s.reporter_digest_hour>=0
+  WHERE u.issue_mail IS NULL AND u.blocked=0 AND u.pending=0 AND l.delete_at IS NULL AND s.reporter_digest_hour>=0
     AND unixepoch(d.day,'+1 day')*1000+s.reporter_digest_hour*3600000<=?1`;
 
 export async function sendReporterFixEmails(env,now=Date.now()){

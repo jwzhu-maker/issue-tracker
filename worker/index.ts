@@ -1,3 +1,4 @@
+import { sendIssueDigests } from '../server/issue-mail.mjs';
 import { backfillBmps } from '../server/bmp-attachments.mjs';
 import { runMaintenanceJobs } from '../server/scheduled-maintenance.mjs';
 import { backfillThumbnails } from '../server/attachment-thumbnails.mjs';
@@ -17,7 +18,7 @@ const shell = stampShell(shellTemplate, buildInfo);
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
     if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
-    else if (event.cron === "3-59/5 * * * *") await sendReporterFixEmails(env);
+    else if (event.cron === "3-59/5 * * * *") await Promise.all([sendReporterFixEmails(env),sendIssueDigests(env)]);
     else await runMaintenanceJobs({
       projects: () => maintainProjects(env),
       bmps: () => backfillBmps(env, bmpToJpeg),
