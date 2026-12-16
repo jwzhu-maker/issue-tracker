@@ -17,7 +17,7 @@ export const emailText = text => String(text).replace(hiddenCharactersGlobal, ch
 // configuration error; or 'unknown' when no answer arrived or the provider was overloaded (a timeout,
 // a network error, HTTP 429 or 5xx), so the message may still have been sent. A caller that keeps a
 // code or link for an 'unknown' outcome lets a message that does arrive still work.
-export async function deliverTrackerEmail(env, message, idempotencyKey) {
+export async function deliverTrackerEmail(env, message, idempotencyKey, {retry=true}={}) {
   // Check stored addresses too, including accounts created before mailbox validation.
   if(!message.to.every(isMailbox) || (message.cc && !message.cc.every(isMailbox)))return 'rejected';
   message = {...message, subject: emailSubject(message.subject), text: emailText(message.text)};
@@ -25,7 +25,7 @@ export async function deliverTrackerEmail(env, message, idempotencyKey) {
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   const body = JSON.stringify({from:env.WORKSPACE_EMAIL_FROM,...message});
   // A confirmation follows a committed signup. Retry a transient failure once with the same key.
-  const attempts = idempotencyKey ? 2 : 1;
+  const attempts = retry && idempotencyKey ? 2 : 1;
   for (let attempt=0; attempt<attempts; attempt++) {
     try {
       const response = await fetch('https://api.resend.com/emails',{method:'POST',headers,body,signal:AbortSignal.timeout(5000)});

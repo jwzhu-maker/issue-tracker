@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {buildInfo, normalizeBuild, stampShell} from '../server/build-info.mjs';
 import {buildDefines, readBuildInfo} from './build-info.mjs';
-import {buildLabel, issueBuild, pageBuild} from '../public/build-label.js';
+import {buildLabel, pageBuild} from '../public/build-label.js';
 import {compareBuild, deployedBuild} from './check-deployed-version.mjs';
 
 const sha = 'a'.repeat(40), other = 'b'.repeat(40);
@@ -59,14 +59,6 @@ test('the page reads its own build from the meta tags', () => {
     tags['build-commit'] = commit;
     assert.equal(pageBuild(doc).commit, null, commit);
   }
-});
-
-test('an issue shows the builds it was reported from', () => {
-  assert.equal(issueBuild({}), null);
-  assert.equal(issueBuild({web_commit: null, api_commit: 'not a commit'}), null);
-  assert.deepEqual(issueBuild({web_commit: sha, api_commit: sha}), {text: 'aaaaaaa', title: `Web ${sha}\nAPI ${sha}`});
-  assert.deepEqual(issueBuild({web_commit: sha, api_commit: other}), {text: 'Web aaaaaaa · API bbbbbbb', title: `Web ${sha}\nAPI ${other}`});
-  assert.deepEqual(issueBuild({web_commit: null, api_commit: other}), {text: 'Web ? · API bbbbbbb', title: `Web unknown\nAPI ${other}`});
 });
 
 test('the sidebar label shows one build, or both when they differ', () => {

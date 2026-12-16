@@ -15,7 +15,7 @@ let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaul
 // Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
 let handoffRule=false;
 import {ic,brand,artwork} from './visuals.js';
-import {buildLabel, issueBuild, pageBuild} from './build-label.js';
+import {buildLabel, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
@@ -262,12 +262,15 @@ function activityPanel(){
   if(!workspaceLoad || (workspaceLoad.issues==='ready'&&workspaceLoad.activity==='ready')) return chart();
   return workspaceLoad.issues==='failed'&&workspaceLoad.activity!=='failed'?'':loadNotice('activity');
 }
-async function refreshDashboard(load){
+async function refreshDashboard(load,available){
+  load.summaryPending=true;
+  const pendingTotal=load.pendingTotal;
   const request=load.summaryRequest=(load.summaryRequest??0)+1;
-  const isCurrent=()=>workspaceLoad===load&&request===load.summaryRequest;
+  const isCurrent=()=>workspaceLoad===load&&request===load.summaryRequest&&(!available||available());
+  const signal=available?AbortSignal.timeout(10000):undefined;
   const today=localDateValue(Date.now());
   try{
-    const snapshot=await api('dashboard?today='+today,{isCurrent});
+    const snapshot=await api('dashboard?today='+today,{isCurrent,signal});
     if(!isCurrent())return;
     // Replay the pages the user opened against the new cursor chain. Reusing
     // old rows or the old end cursor can leave gaps after edits on other tabs.
@@ -276,21 +279,24 @@ async function refreshDashboard(load){
     // Count an in-flight Show more request as well, even if this refresh wins the race.
     const requestedPages=()=>old.due.pages+(old.due.loading?1:0);
     while(old?.today===today&&snapshot.due.next&&snapshot.due.pages<requestedPages()){
-      const page=await readDuePage(snapshot.due,today,isCurrent);
+      const page=await readDuePage(snapshot.due,today,isCurrent,signal);
       if(!isCurrent())return;
       appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
+    if(load.pendingTotal===pendingTotal)load.pendingTotal=null;
     load.issues='ready';
   }catch{
-    if(!isCurrent())return;
+    if(available||!isCurrent())return;
     load.issues='failed';
+  }finally{
+    if(request===load.summaryRequest)load.summaryPending=false;
   }
   updateWorkspacePanels();
   maybeShowLoginAlert();
 }
-function readDuePage(due,today,isCurrent){
-  return api('issue-due?'+new URLSearchParams({today,after:due.next}),{isCurrent});
+function readDuePage(due,today,isCurrent,signal){
+  return api('issue-due?'+new URLSearchParams({today,after:due.next}),{isCurrent,signal});
 }
 function appendDuePage(due,page){
   const seen=new Set(due.items.map(i=>i.id));
@@ -341,15 +347,15 @@ async function finishIssues(load) {
   updateWorkspacePanels();
   maybeShowLoginAlert();
 }
-async function refreshActivity(load=workspaceLoad){
+async function refreshActivity(load=workspaceLoad,available){
   if(!load)return;
   const request=++activityRequest;
   try {
-    const latest=await api('activity?days=30');
-    if(workspaceLoad!==load||request!==activityRequest)return;
+    const latest=await api('activity?days=30',available?{isCurrent:available,signal:AbortSignal.timeout(10000)}:undefined);
+    if(workspaceLoad!==load||request!==activityRequest||(available&&!available()))return;
     events=latest;load.activity='ready';
   }catch{
-    if(workspaceLoad!==load||request!==activityRequest)return;
+    if(available||workspaceLoad!==load||request!==activityRequest)return;
     load.activity='failed';
   }
   updateActivityPanel();
@@ -939,12 +945,28 @@ function rememberAreas(load,view,result){
 // A text search scans every candidate row and counts against the reader's search limit, so while one is
 // shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
 const textSearchCheckMs=10*60_000;
-async function checkNewIssues(){
+async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
+  const visible=()=>workspaceLoad===load && !document.hidden && !root.querySelector('dialog[open]');
+  if(page==='overview' && load?.paged){
+    // A status change affects the dashboard even when the latest issue number is unchanged.
+    const available=()=>visible() && page==='overview';
+    if(!available()||load.checkingOverview||load.summaryPending||load.activity==='loading')return;
+    load.checkingOverview=true;
+    try{
+      await Promise.all([refreshDashboard(load,available),refreshActivity(load,available)]);
+    }finally{load.checkingOverview=false;}
+    return;
+  }
+  // Retry a failed total independently, even if a text search is still throttled.
+  const refreshTotal=()=>{
+    const available=()=>visible() && page==='issues';
+    if(load?.pendingTotal && !load.summaryPending && available())void refreshDashboard(load,available);
+  };
+  refreshTotal();
   if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
   if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
-  const available=()=>!document.hidden && page==='issues' && workspaceLoad===load && load.list===list &&
-    !list.loading && !list.failed && !root.querySelector('dialog[open]');
+  const available=()=>visible() && page==='issues' && load.list===list && !list.loading && !list.failed;
   if(!available())return;
   const generation=load.refresh;
   const isCurrent=()=>available() && load.refresh===generation;
@@ -952,14 +974,17 @@ async function checkNewIssues(){
   try{
     const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
     if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
+      // The sidebar shows the workspace total even when the list is filtered.
+      load.pendingTotal={latestNumber};
+      refreshTotal();
       await refreshIssueSearch(load,available);
     }
   }catch{/* Keep the current rows and retry on the next tick. */}
   finally{list.checking=false;}
 }
-window.setInterval(checkNewIssues,30_000);
-document.addEventListener('visibilitychange',checkNewIssues);
-window.addEventListener('focus',checkNewIssues);
+window.setInterval(checkVisibleIssues,30_000);
+document.addEventListener('visibilitychange',checkVisibleIssues);
+window.addEventListener('focus',checkVisibleIssues);
 
 // After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.
@@ -1747,6 +1772,99 @@ function syncCustomWorkArea(form){
   form.elements.custom_area.disabled=!custom;
   if(custom) form.elements.custom_area.focus();
 }
+function enableMentions(field,loadPeople){
+  const list=document.createElement('div');
+  list.id='mention-options';
+  list.dataset.noI18n='';
+  list.setAttribute('role','listbox');
+  list.setAttribute('aria-label',t('Name'));
+  list.hidden=true;
+  field.closest('label').after(list);
+  field.setAttribute('aria-autocomplete','list');
+  field.setAttribute('aria-controls',list.id);
+  let people,loading=false,active=0,start=null,end;
+  const inserted=new window.Event('input',{bubbles:true});
+
+  function close(){
+    start=null;
+    list.hidden=true;
+    field.removeAttribute('aria-activedescendant');
+  }
+  function highlight(index){
+    list.children[active]?.setAttribute('aria-selected','false');
+    active=index;
+    const option=list.children[index];
+    option.setAttribute('aria-selected','true');
+    field.setAttribute('aria-activedescendant',option.id);
+    option.scrollIntoView({block:'nearest'});
+  }
+  function separator(){
+    return /^[\s.,!?;:)]/u.test(field.value.slice(end))?'':' ';
+  }
+  function choose(index){
+    if(start==null || field.selectionStart!==end || field.selectionEnd!==end)return close();
+    const name=list.children[index].dataset.name;
+    const mention='@'+name+separator();
+    field.setRangeText(mention,start,end,'end');
+    close();
+    field.focus();
+    field.dispatchEvent(inserted);
+  }
+  async function update(event){
+    if(event===inserted)return;
+    const caret=field.selectionStart;
+    const prefix=field.value.slice(0,caret);
+    const at=prefix.lastIndexOf('@');
+    if(event?.isComposing || caret!==field.selectionEnd || at<0 ||
+       (at>0 && !/[\s([{]/u.test(prefix[at-1])))return close();
+    const query=prefix.slice(at+1).toLowerCase();
+    if(/^\s|[\r\n]|\s$/u.test(query))return close();
+    start=at;
+    end=caret;
+    if(!people){
+      if(loading)return;
+      loading=true;
+      try{people=await loadPeople();}
+      catch{close();return;}
+      finally{loading=false;}
+      if(start!=null && field.isConnected)update();
+      return;
+    }
+    const available=field.maxLength-field.value.length+end-start-1-separator().length;
+    const matches=people.filter(person=>person.name.toLowerCase().includes(query) && person.name.length<=available);
+    if(!matches.length)return close();
+    list.innerHTML=matches.map((person,i)=>
+      `<div role="option" id="mention-${i}" data-name="${esc(person.name)}">@${esc(assigneeLabel(person))}</div>`
+    ).join('');
+    list.hidden=false;
+    highlight(0);
+  }
+  field.addEventListener('input',update);
+  field.addEventListener('compositionend',update);
+  field.addEventListener('blur',close);
+  field.addEventListener('click',close);
+  field.addEventListener('selectionchange',()=>{
+    if(field.selectionStart!==end || field.selectionEnd!==end)close();
+  });
+  list.addEventListener('mousedown',event=>event.preventDefault());
+  list.addEventListener('click',event=>{
+    if(event.target.matches('[role=option]'))choose([...list.children].indexOf(event.target));
+  });
+  field.addEventListener('keydown',event=>{
+    if(start==null || event.isComposing || event.keyCode===229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)return;
+    if(event.key==='Escape'){
+      event.preventDefault();
+      close();
+    }else if(!list.hidden && (event.key==='ArrowDown'||event.key==='ArrowUp')){
+      event.preventDefault();
+      const count=list.children.length;
+      highlight((active+count+(event.key==='ArrowDown'?1:-1))%count);
+    }else if(!list.hidden && event.key==='Enter'){
+      event.preventDefault();
+      choose(active);
+    }
+  });
+}
 function newIssue(){
   if(!me){destination='new';auth();return;}
   const cached=cachedIssueChoices(), request=loadIssueChoices();
@@ -1770,6 +1888,7 @@ function newIssue(){
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
+  enableMentions(fields.description,async()=>(await request).assignees);
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
   // Track the first load separately: an attachment upload also disables the controls.
   let shown=cached&&JSON.stringify(cached), loading=!cached;
@@ -2024,7 +2143,6 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
 }
 const issueDialogTitle=id=>esc(code(id))+' · '+esc(displayWorkspaceName());
 function issueSummary(i){
-  const build=issueBuild(i);
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
     <p class="body-copy">${esc(issueText(i,'description'))}</p>
@@ -2036,7 +2154,7 @@ function issueSummary(i){
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
       ${i.fixed_in_build_version?`<div><small>Fixed in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
       ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
-      ${build?`<div><small>Tracker build</small><span class="issue-build" data-no-i18n title="${esc(build.title)}">${esc(build.text)}</span></div>`:''}
+      ${i.feedback_contact?`<div><small>Contact for follow-up</small><span class="feedback-contact" data-no-i18n>${esc(i.feedback_contact)}</span></div>`:''}
     </div>`;
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
@@ -2416,6 +2534,8 @@ function openMenuDialog(a){
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
       <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
+      <label>Contact for follow-up <small>Optional</small><input type="text" name="contact" maxlength="200" aria-describedby="feedback-contact-help"></label>
+      <small id="feedback-contact-help">Enter your email for an automatic update when the work is done. You can also leave a handle for questions.</small>
       ${attachmentField(limit)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
     enableAttachments(root.querySelector('form[data-form="feedback"]'),limit);
     return true;
@@ -2717,7 +2837,9 @@ if(a==='delete-issue' && detail && canDelete(detail)){
 if(a==='comment' && detail && me){
   modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`);
-  if(shortcut==='comment')root.querySelector('[data-form="comment"] textarea').focus();
+  const comment=root.querySelector('[data-form="comment"] textarea');
+  enableMentions(comment,()=>api('assignees'));
+  if(shortcut==='comment')comment.focus();
   return;
 }
 if(a==='triage' && detail && me && !detail.awaitingVersion){

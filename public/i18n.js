@@ -1375,19 +1375,19 @@ for(const [code,values] of Object.entries(fixSummaryTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(fixSummaryKeys.map((key,index)=>[key,values[index]])));
 }
 
-const feedbackKeys=['Improve Issue-tracker','Submit a feature request or bug report to the Issue tracker workspace.','Feedback type','Feature request','Bug report','Submit','Thank you for improving the Issue-tracker.','Choose a feedback type.'];
+const feedbackKeys=['Improve Issue-tracker','Submit a feature request or bug report to the Issue tracker workspace.','Feedback type','Feature request','Bug report','Submit','Thank you for improving the Issue-tracker.','Choose a feedback type.','Contact for follow-up','Enter your email for an automatic update when the work is done. You can also leave a handle for questions.'];
 const feedbackTranslations={
-  'zh-CN':['改进问题跟踪器','向 Issue tracker 工作区提交功能建议或错误报告。','反馈类型','功能建议','错误报告','提交','感谢您帮助改进问题跟踪器。','请选择反馈类型。'],
-  'zh-TW':['改善問題追蹤器','向 Issue tracker 工作區提交功能建議或錯誤回報。','回饋類型','功能建議','錯誤回報','送出','感謝您協助改善問題追蹤器。','請選擇回饋類型。'],
-  de:['Issue-Tracker verbessern','Senden Sie einen Funktionswunsch oder Fehlerbericht an den Issue tracker-Arbeitsbereich.','Art der Rückmeldung','Funktionswunsch','Fehlerbericht','Absenden','Vielen Dank für Ihren Beitrag zur Verbesserung des Issue-Trackers.','Wählen Sie die Art der Rückmeldung.'],
-  fr:['Améliorer le suivi des problèmes','Envoyez une demande de fonctionnalité ou un rapport de bogue à l’espace Issue tracker.','Type de retour','Demande de fonctionnalité','Rapport de bogue','Envoyer','Merci de contribuer à améliorer le suivi des problèmes.','Choisissez un type de retour.'],
-  es:['Mejorar el seguimiento de incidencias','Envía una solicitud de función o un informe de error al espacio de trabajo Issue tracker.','Tipo de comentario','Solicitud de función','Informe de error','Enviar','Gracias por ayudar a mejorar el seguimiento de incidencias.','Elige un tipo de comentario.'],
-  ms:['Tambah baik penjejak isu','Hantar permintaan ciri atau laporan pepijat ke ruang kerja Issue tracker.','Jenis maklum balas','Permintaan ciri','Laporan pepijat','Hantar','Terima kasih kerana membantu menambah baik penjejak isu.','Pilih jenis maklum balas.'],
-  ja:['課題トラッカーを改善','Issue tracker ワークスペースに機能要望や不具合報告を送信します。','フィードバックの種類','機能要望','不具合報告','送信','課題トラッカーの改善にご協力いただきありがとうございます。','フィードバックの種類を選択してください。'],
-  ko:['이슈 트래커 개선','Issue tracker 작업 공간에 기능 요청이나 버그 보고서를 제출하세요.','피드백 유형','기능 요청','버그 보고','제출','이슈 트래커 개선에 참여해 주셔서 감사합니다.','피드백 유형을 선택하세요.'],
-  pt:['Melhorar o rastreador de problemas','Envie uma sugestão de funcionalidade ou um relato de erro para o espaço de trabalho Issue tracker.','Tipo de feedback','Sugestão de funcionalidade','Relato de erro','Enviar','Agradecemos sua contribuição para melhorar o rastreador de problemas.','Escolha um tipo de feedback.'],
-  ar:['تحسين متتبع المشكلات','أرسل طلب ميزة أو بلاغًا عن خطأ إلى مساحة عمل Issue tracker.','نوع الملاحظات','طلب ميزة','بلاغ عن خطأ','إرسال','شكرًا لمساهمتك في تحسين متتبع المشكلات.','اختر نوع الملاحظات.'],
-  hi:['समस्या ट्रैकर को बेहतर बनाएँ','Issue tracker कार्यस्थान में किसी सुविधा का अनुरोध या बग रिपोर्ट भेजें।','प्रतिक्रिया का प्रकार','सुविधा का अनुरोध','बग रिपोर्ट','भेजें','समस्या ट्रैकर को बेहतर बनाने में मदद करने के लिए धन्यवाद।','प्रतिक्रिया का प्रकार चुनें।'],
+  'zh-CN':['改进问题跟踪器','向 Issue tracker 工作区提交功能建议或错误报告。','反馈类型','功能建议','错误报告','提交','感谢您帮助改进问题跟踪器。','请选择反馈类型。','联系方式','留下邮箱，处理完成后我们会自动发邮件通知你。也可以留下社交账号，方便我们联系你了解详情。'],
+  'zh-TW':['改善問題追蹤器','向 Issue tracker 工作區提交功能建議或錯誤回報。','回饋類型','功能建議','錯誤回報','送出','感謝您協助改善問題追蹤器。','請選擇回饋類型。','聯絡方式','留下電子郵件，處理完成後我們會自動寄信通知你。也可以留下社群帳號，方便我們聯絡你了解詳情。'],
+  de:['Issue-Tracker verbessern','Senden Sie einen Funktionswunsch oder Fehlerbericht an den Issue tracker-Arbeitsbereich.','Art der Rückmeldung','Funktionswunsch','Fehlerbericht','Absenden','Vielen Dank für Ihren Beitrag zur Verbesserung des Issue-Trackers.','Wählen Sie die Art der Rückmeldung.','Kontakt für Rückfragen','Gib deine E-Mail-Adresse ein, um bei Abschluss automatisch benachrichtigt zu werden. Für Rückfragen kannst du auch einen Benutzernamen angeben.'],
+  fr:['Améliorer le suivi des problèmes','Envoyez une demande de fonctionnalité ou un rapport de bogue à l’espace Issue tracker.','Type de retour','Demande de fonctionnalité','Rapport de bogue','Envoyer','Merci de contribuer à améliorer le suivi des problèmes.','Choisissez un type de retour.','Coordonnées de suivi','Indiquez votre adresse e-mail pour recevoir une notification automatique une fois le travail terminé. Vous pouvez aussi laisser un identifiant pour les questions.'],
+  es:['Mejorar el seguimiento de incidencias','Envía una solicitud de función o un informe de error al espacio de trabajo Issue tracker.','Tipo de comentario','Solicitud de función','Informe de error','Enviar','Gracias por ayudar a mejorar el seguimiento de incidencias.','Elige un tipo de comentario.','Contacto para seguimiento','Deja tu correo para recibir un aviso automático cuando terminemos. También puedes dejar tu nombre de usuario para consultas.'],
+  ms:['Tambah baik penjejak isu','Hantar permintaan ciri atau laporan pepijat ke ruang kerja Issue tracker.','Jenis maklum balas','Permintaan ciri','Laporan pepijat','Hantar','Terima kasih kerana membantu menambah baik penjejak isu.','Pilih jenis maklum balas.','Maklumat hubungan','Masukkan e-mel untuk menerima pemberitahuan automatik apabila kerja selesai. Anda juga boleh memberikan nama pengguna untuk pertanyaan.'],
+  ja:['課題トラッカーを改善','Issue tracker ワークスペースに機能要望や不具合報告を送信します。','フィードバックの種類','機能要望','不具合報告','送信','課題トラッカーの改善にご協力いただきありがとうございます。','フィードバックの種類を選択してください。','連絡先','メールアドレスを入力すると、対応完了時に自動で通知が届きます。確認のための連絡先としてアカウント名も指定できます。'],
+  ko:['이슈 트래커 개선','Issue tracker 작업 공간에 기능 요청이나 버그 보고서를 제출하세요.','피드백 유형','기능 요청','버그 보고','제출','이슈 트래커 개선에 참여해 주셔서 감사합니다.','피드백 유형을 선택하세요.','연락처','이메일 주소를 남기시면 처리가 완료될 때 자동으로 알려드립니다. 추가 질문을 받을 계정명을 남기셔도 됩니다.'],
+  pt:['Melhorar o rastreador de problemas','Envie uma sugestão de funcionalidade ou um relato de erro para o espaço de trabalho Issue tracker.','Tipo de feedback','Sugestão de funcionalidade','Relato de erro','Enviar','Agradecemos sua contribuição para melhorar o rastreador de problemas.','Escolha um tipo de feedback.','Contato para acompanhamento','Informe seu e-mail para receber um aviso automático quando o trabalho for concluído. Você também pode deixar um nome de usuário para dúvidas.'],
+  ar:['تحسين متتبع المشكلات','أرسل طلب ميزة أو بلاغًا عن خطأ إلى مساحة عمل Issue tracker.','نوع الملاحظات','طلب ميزة','بلاغ عن خطأ','إرسال','شكرًا لمساهمتك في تحسين متتبع المشكلات.','اختر نوع الملاحظات.','وسيلة التواصل للمتابعة','أدخل بريدك الإلكتروني لتلقي إشعار تلقائي عند اكتمال العمل. يمكنك أيضًا ترك اسم حسابك للاستفسارات.'],
+  hi:['समस्या ट्रैकर को बेहतर बनाएँ','Issue tracker कार्यस्थान में किसी सुविधा का अनुरोध या बग रिपोर्ट भेजें।','प्रतिक्रिया का प्रकार','सुविधा का अनुरोध','बग रिपोर्ट','भेजें','समस्या ट्रैकर को बेहतर बनाने में मदद करने के लिए धन्यवाद।','प्रतिक्रिया का प्रकार चुनें।','संपर्क विवरण','काम पूरा होने पर अपने आप सूचना पाने के लिए अपना ईमेल दें। सवालों के लिए आप अपना यूज़रनेम भी दे सकते हैं।'],
 };
 for(const [code,values] of Object.entries(feedbackTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(feedbackKeys.map((key,index)=>[key,values[index]])));
@@ -1531,14 +1531,14 @@ for(const [code,values] of Object.entries({
   if(values.length!==uxReviewKeys.length)throw Error('Incomplete review translations for '+code);
   Object.assign(dictionaries[code],Object.fromEntries(uxReviewKeys.map((key,index)=>[key,values[index]])));
 }
-const buildKeys=['Tracker build','Reported in build version','Fixed in build version','updated the fix build','cleared the fix build'];
+const buildKeys=['Reported in build version','Fixed in build version','updated the fix build','cleared the fix build'];
 for(const [code,values] of Object.entries({
-  'zh-CN':['跟踪器构建版本','报告时的构建版本','修复所在的构建版本','更新了修复版本','清除了修复版本'],'zh-TW':['追蹤器建置版本','回報時的建置版本','修復所在的建置版本','更新了修復版本','清除了修復版本'],
-  de:['Tracker-Build','Gemeldet in Build-Version','Behoben in Build-Version','hat die Fix-Version geändert','hat die Fix-Version entfernt'],fr:['Build du gestionnaire','Version signalée','Version corrigée','a modifié la version du correctif','a supprimé la version du correctif'],
-  es:['Compilación del rastreador','Versión reportada','Versión corregida','actualizó la versión de la corrección','eliminó la versión de la corrección'],ms:['Binaan penjejak','Versi binaan dilaporkan','Dibaiki dalam versi binaan','mengemas kini versi pembaikan','mengosongkan versi pembaikan'],
-  ja:['トラッカーのビルド','報告時のビルドバージョン','修正済みビルドバージョン','が修正バージョンを更新しました','が修正バージョンを削除しました'],ko:['트래커 빌드','보고된 빌드 버전','수정된 빌드 버전','님이 수정 버전을 변경했습니다','님이 수정 버전을 삭제했습니다'],
-  pt:['Compilação do rastreador','Versão relatada','Versão corrigida','atualizou a versão da correção','removeu a versão da correção'],ar:['إصدار المتتبع','إصدار البناء عند الإبلاغ','إصدار البناء الذي يتضمن الإصلاح','حدّث إصدار الإصلاح','أزال إصدار الإصلاح'],
-  hi:['ट्रैकर बिल्ड','रिपोर्ट किया गया बिल्ड संस्करण','जिस बिल्ड संस्करण में सुधार हुआ','ने सुधार का बिल्ड बदला','ने सुधार का बिल्ड हटाया'],
+  'zh-CN':['报告时的构建版本','修复所在的构建版本','更新了修复版本','清除了修复版本'],'zh-TW':['回報時的建置版本','修復所在的建置版本','更新了修復版本','清除了修復版本'],
+  de:['Gemeldet in Build-Version','Behoben in Build-Version','hat die Fix-Version geändert','hat die Fix-Version entfernt'],fr:['Version signalée','Version corrigée','a modifié la version du correctif','a supprimé la version du correctif'],
+  es:['Versión reportada','Versión corregida','actualizó la versión de la corrección','eliminó la versión de la corrección'],ms:['Versi binaan dilaporkan','Dibaiki dalam versi binaan','mengemas kini versi pembaikan','mengosongkan versi pembaikan'],
+  ja:['報告時のビルドバージョン','修正済みビルドバージョン','が修正バージョンを更新しました','が修正バージョンを削除しました'],ko:['보고된 빌드 버전','수정된 빌드 버전','님이 수정 버전을 변경했습니다','님이 수정 버전을 삭제했습니다'],
+  pt:['Versão relatada','Versão corrigida','atualizou a versão da correção','removeu a versão da correção'],ar:['إصدار البناء عند الإبلاغ','إصدار البناء الذي يتضمن الإصلاح','حدّث إصدار الإصلاح','أزال إصدار الإصلاح'],
+  hi:['रिपोर्ट किया गया बिल्ड संस्करण','जिस बिल्ड संस्करण में सुधार हुआ','ने सुधार का बिल्ड बदला','ने सुधार का बिल्ड हटाया'],
 })){
   if(values.length!==buildKeys.length)throw Error('Incomplete build translations for '+code);
   Object.assign(dictionaries[code],Object.fromEntries(buildKeys.map((key,index)=>[key,values[index]])));

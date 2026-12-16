@@ -115,6 +115,10 @@ const detailQuery=`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,
     SELECT 'issue',0,0,json_object(${Object.entries(issueFields).map(([k,v])=>"'"+k+"',"+v).join(',')})
       ${issueJoins} WHERE i.id=(SELECT id FROM target)
     UNION ALL
+    SELECT 'contact',0,0,i.feedback_contact FROM issues i
+      WHERE i.id=(SELECT id FROM target) AND i.workspace=?2 AND i.feedback_contact IS NOT NULL
+        AND (SELECT role FROM actor) IN ('admin','project-admin','sub-admin')
+    UNION ALL
     SELECT 'file',f.event_version,f.rowid,json_object('id',f.id,'issue_id',?6,'name',f.name,'type',f.type,
       'size',f.size,'event_version',f.event_version) FROM files f WHERE f.issue_id=(SELECT id FROM target)
     UNION ALL
@@ -151,5 +155,6 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
   const issue=results.find(row=>row.kind==='issue');
   if(!issue)fail(404,'Issue not found.');
   const children=kind=>results.filter(row=>row.kind===kind).map(row=>JSON.parse(row.payload));
-  return {...JSON.parse(issue.payload),files:children('file'),history:children('event')};
+  const contact=results.find(row=>row.kind==='contact');
+  return {...JSON.parse(issue.payload),...(contact?{feedback_contact:contact.payload}:{}),files:children('file'),history:children('event')};
 }
