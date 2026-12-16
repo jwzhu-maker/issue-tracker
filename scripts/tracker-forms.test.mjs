@@ -922,6 +922,57 @@ test('a page without a full build commit sends none',async t=>{
   assert.equal(find('.build-label'),null);
 });
 
+test('comments load active members on @, filter while loading and insert at the caret',async t=>{
+  const roster=deferred();
+  const {action,find,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='assignees')return roster.promise;
+  });
+  await action('comment');
+  const field=find('textarea[name=comment]');
+  field.focus();
+  const type=(text,pos=text.length)=>{
+    field.value=text;
+    field.setSelectionRange(pos,pos);
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  };
+  const key=key=>field.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  type('dev@example.org');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,0);
+  type('Ask @');
+  type('Ask @al, please',7);
+  roster.resolve([{name:'Dev'},{name:'Alice'},{name:'Alex <QA>'}]);
+  await settle();
+  const list=find('#mention-options');
+  assert.equal(list.children.length,2);
+  assert.equal(key('ArrowDown'),false);
+  assert.equal(key('Enter'),false);
+  assert.equal(field.value,'Ask @Alex <QA>, please');
+  assert.equal(field.selectionStart,14);
+  assert.ok(list.hidden);
+  type(field.value+' @');
+  assert.equal(list.children.length,3);
+  assert.equal(key('Escape'),false);
+  assert.ok(list.hidden && find('#modal').open);
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+});
+
+test('report description shares the assignment roster and supports clicking a mention without assigning',async t=>{
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='assignees')return [{id:2,name:'Lee Chen',assignment_roles:['Tester']}];
+  });
+  await action('new');
+  const field=find('textarea[name=description]');
+  field.focus();
+  field.value='Check with @che';
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await settle();
+  find('#mention-options [role=option]').click();
+  assert.equal(field.value,'Check with @Lee Chen ');
+  assert.equal(field.form.elements.assignee_id.value,'');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+});
+
 test('report form submits preset and custom modules, project assignees and optional deadlines',async t=>{
   const people=[{id:1,name:'Dev'},{id:2,name:'Lead <QA>'}];
   const {action,submit,find,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
