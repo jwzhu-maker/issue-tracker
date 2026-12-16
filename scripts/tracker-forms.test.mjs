@@ -4759,13 +4759,45 @@ for(const [scenario,draft] of [
   });
 }
 
+test('Overview refreshes counts, sidebar and activity without requiring a new issue',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let counts={Open:1}, failure=false;
+  const {find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return failure?{httpStatus:503,error:'Unavailable'}:{counts,recent:[],reported:[],due:{items:[],next:null}};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const reads=route=>calls.filter(c=>c.route===route).length;
+  const total=()=>find('[data-issue-total]').textContent;
+  counts={Open:2};
+  t.mock.timers.tick(29999);await settle();
+  assert.equal(total(),'1');
+  t.mock.timers.tick(1);await settle();
+  assert.equal(total(),'2');
+  assert.equal(find('[data-action="metric-all"]').textContent,'2');
+  assert.equal(reads('activity'),2);
+  counts={Open:1,Fixed:1};
+  Object.defineProperty(document,'hidden',{value:true});
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(reads('dashboard'),2);
+  Object.defineProperty(document,'hidden',{value:false});
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads('dashboard'),3);
+  assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
+  failure=true;
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(total(),'2');
+  assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
+});
+
 test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=0;
   const other={...ticket,reporter_id:2,reporter:'Another tester'};
   const {action,change,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {...pagedSession,user:tester};
-    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='dashboard')return {counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-search')return {items:latestNumber?[other]:[],latestNumber,next:null};
     if(route==='issue-latest')return {latestNumber};
   });
@@ -4784,6 +4816,7 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   latestNumber=1;
   t.mock.timers.tick(30000);await settle();
   assert.match(find('#results').textContent,/Another tester/);
+  assert.equal(find('[data-issue-total]').textContent,'1');
   const params=new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
   assert.equal(params.get('priority'),'High');
   assert.equal(params.get('order'),'priority');
