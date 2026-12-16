@@ -1,3 +1,4 @@
+import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
@@ -200,6 +201,7 @@ const publicUser = (u,code=u.workspace) => ({
   id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:code,
   ...(u.workspace===defaultWorkspace && code!==u.workspace ? {isDefaultWorkspace:true} : {}),
   blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null,
+  ...(u.digest_zone?{issueMail:{mode:u.issue_mail??'hybrid',hour:u.digest_hour,zone:u.digest_zone}}:{}),
 });
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
 // A multipart upload is buffered and then parsed, so one isolate could run out of memory when
@@ -359,7 +361,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   // Routine requests never need password hashes, salts or email verification proofs.
   const needsPassword=method==='POST' && (p==='/api/account/password'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
-    +(p==='/api/session'||p==='/api/account/settings'?',u.email':'')
+    +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.issue_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
   let user=key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
@@ -508,7 +510,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       // Count attempts by identity and client so one visitor cannot lock out everyone else.
       const clientLimit = await limit('auth-account:'+identityKey+':'+ip,20,600000);
       // Independent lookups use the matching workspace/name and workspace/email indexes.
-      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.locale,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
+      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
         FROM users u LEFT JOIN admin_mfa m ON m.user_id=u.id WHERE u.id=(
           SELECT id FROM users WHERE workspace=?1 AND name=?2 COLLATE NOCASE
           UNION ALL SELECT id FROM users WHERE workspace=?1 AND email=?2 COLLATE NOCASE LIMIT 1
@@ -900,9 +902,12 @@ The project administrator reviews the request after you confirm. If you did not 
     const b=await readJSON(req);
     const locale=b.locale===null?null:b.locale;
     if(locale!==null && !locales.includes(locale)) fail(400,'Choose a supported display language.');
-    const changed=await sql('UPDATE users SET locale=? WHERE id=? AND workspace=? AND blocked=0 AND pending=0',locale,user.id,scope).run();
+    const prefs=Object.hasOwn(b,'issueMail')?mailSettings(b.issueMail,fail):null;
+    const changed=await sql('UPDATE users SET locale=?'+(prefs?',issue_mail=?,digest_hour=?,digest_zone=?':'')+
+      ' WHERE id=? AND workspace=? AND blocked=0 AND pending=0',locale,
+      ...(prefs?[prefs.issue_mail,prefs.digest_hour,prefs.digest_zone]:[]),user.id,scope).run();
     if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
-    return json({user:publicUser({...user,locale},(await projectRecord(scope))?.code)});
+    return json({user:publicUser({...user,locale,...prefs},(await projectRecord(scope))?.code)});
   }
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
@@ -1723,6 +1728,12 @@ ${link.href}`
   const activeCredential = `EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users u ON u.id=s.user_id
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
+  function notifyAssignment(ref,version,assignee,reopened=false){
+    const delivery=alertAssignee(env,ref,version,assignee,reopened,url.origin)
+      .catch(()=>console.error('Issue notification failed',ref,version));
+    if(ctx?.waitUntil)ctx.waitUntil(delivery);
+    else return delivery;
+  }
   async function commitIssueChange(commands,files,ref,version,project=scope) {
     const ids=files.map(()=>crypto.randomUUID());
     if(files.length) await limit('upload:'+user.id,128*1024*1024,3600000,files.reduce((sum,f)=>sum+f.size,0));
@@ -1839,12 +1850,12 @@ ${link.href}`
     if(assignee!==null && !await sql(eligibleAssignee,project,assignee).first()) fail(400,'Choose an active workspace member.');
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
-    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assignee_id,due_date,due_time,web_commit,api_commit,build_version)
+    const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assigned_at,assignee_id,due_date,due_time,web_commit,api_commit,build_version)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
-        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?,?
+        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?,?,?
       WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
-      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,
+      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,
       key,user.id,assignee,project,assignee,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,'Open',?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
     try { await commitIssueChange(commands,files,ref,1,project); }
@@ -1855,6 +1866,7 @@ ${link.href}`
       }
       throw error;
     }
+    if(assignee)await notifyAssignment(ref,1,assignee);
     if(project!==scope)return json({ok:true},201);
     if(submissionKey){
       const created=await submissionResult(201);
@@ -1922,7 +1934,7 @@ ${link.href}`
         const {b,files}=operation==='triage'?await readIssueBody():{b:await readJSON(req),files:[]};
         if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
-        let update, note;
+        let update, note, newAssignee;
         const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
         const args=[id,scope,i.version,key,user.id];
         if(operation==='comments'){
@@ -1952,6 +1964,7 @@ ${link.href}`
           const validateAssignee=assignmentChanged && assigneeId!==null;
           const assignee=validateAssignee && Number.isSafeInteger(assigneeId)
             ? await sql(eligibleAssignee,scope,assigneeId).first() : null;
+          if(validateAssignee)newAssignee=assigneeId;
           if(validateAssignee && !assignee) fail(400,'Choose an active workspace member.');
           // Only the reporter or an administrator may rewrite the issue's text. Sending the current text unchanged
           // is allowed, so API clients can resend every field.
@@ -1972,8 +1985,8 @@ ${link.href}`
           if(description!==i.description) changes.push('Description changed. Previous description:\n'+i.description);
           if(!changes.length && !files.length) return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
           note=changes.join('\n')||null;
-          update=sql(`UPDATE issues SET title=?,description=?,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
-            AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
+          update=sql(`UPDATE issues SET title=?,description=?,assigned_at=CASE WHEN assignee_id IS NOT ? THEN ? ELSE assigned_at END,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
+            AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,assigneeId?now:null,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
             ...(editsAsAdmin?actorArgs:[]));
         }
         const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
@@ -1982,6 +1995,7 @@ ${link.href}`
         const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
           SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
         await commitIssueChange([update,event],files,ref,version);
+        if(newAssignee)await notifyAssignment(ref,version,newAssignee);
         const summary=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
         if(operation==='delete')return json(await summary.first());
         const [saved,{results:attachments}]=await db.batch([summary,currentFiles()]);
@@ -2026,6 +2040,8 @@ ${link.href}`
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1',
             id,user.id,status,now,b.version+1,comment,kind,status==='Fixed' && kind!=='evidence'?build:null)];
         await commitIssueChange(commands,files,ref,b.version+1);
+        if(['Fixed','Closed'].includes(i.status)&&['Open','In progress'].includes(status)&&i.assignee_id)
+          await notifyAssignment(ref,b.version+1,i.assignee_id,true);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
       });
     }

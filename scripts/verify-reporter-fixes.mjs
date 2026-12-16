@@ -83,4 +83,55 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   assert.deepEqual(await summary(alice),[{day:'2025-06-15',count:2}]);
   await configure(8);
   await tick(sendAt+86400000);assert.equal(mails().length,2);
+
+  const prefs=(mode,zone='Asia/Singapore',expected=200)=>json('PATCH','account/settings',
+    {locale:null,issueMail:{mode,hour:9,zone}},bob.token,expected);
+  await prefs('bad','UTC',400);
+  await prefs('daily','invalid',400);
+  const assigned=async (priority,key,expected=201)=>json('POST','issues',{title:'Mail test',description:'Only Bob',
+    priority,assignee_id:bob.id,idempotency_key:key},lead.token,expected);
+  const urgent=await assigned('High','urgent');
+  await assigned('High','urgent',200);
+  await assigned('Medium','normal');
+  const alerts=()=>outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Assigned to you'));
+  for(let n=0;n<100&&!alerts().length;n++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(alerts().length,1);
+  assert.match(alerts()[0].text,/Mail test/);
+  assert.deepEqual((await prefs('daily')).user.issueMail,{mode:'daily',hour:9,zone:'Asia/Singapore'});
+  await assigned('High','quiet');
+  await db.prepare("UPDATE issues SET assigned_at=?,due_date='2025-06-15' WHERE workspace=? AND number=?")
+    .bind(noon,project,urgent.id).run();
+  await db.prepare("UPDATE issues SET created=?,status='Fixed' WHERE id=?").bind(noon,third).run();
+  await db.prepare("UPDATE events SET actor_id=? WHERE issue_id=? AND status='Fixed'").bind(bob.id,third).run();
+  const digest=async time=>{
+    const response=await call('test-maintenance',{headers:{'x-test-job':'issue-mail','x-test-time':String(time)}});
+    assert.equal(response.status,200,await response.text());
+  };
+  const daily=()=>outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Daily issue summary'));
+  const morning=Date.parse('2025-06-15T01:00Z');
+  await digest(morning-1);
+  assert.equal(daily().length,0);
+  await Promise.all([digest(morning),digest(morning)]);
+  await digest(morning+600001);
+  assert.equal(daily().length,1);
+  for(const label of ['Outstanding assignments (3)','Due today (1)','Assigned yesterday (1)','Reported yesterday (1)',
+    'Fixed by you yesterday (1)','Awaiting your verification (1)','https://tracker.test/?issue='+urgent.id+'&workspace='+project])
+    assert.ok(daily()[0].text.includes(label),daily()[0].text);
+  assert.equal(alerts().length,1);
+  await prefs('hybrid');
+  await json('PATCH','issues/'+urgent.id,{version:1,status:'Fixed',comment:'Resolved'},lead.token);
+  await json('PATCH','issues/'+urgent.id,{version:2,status:'Open'},lead.token);
+  await prefs('instant');
+  const plain=await json('POST','issues',{title:'Later assignment',description:'Triage'},lead.token,201);
+  await json('PATCH','issues/'+plain.id+'/triage',{version:1,assignee_id:bob.id},lead.token);
+  await json('PATCH','issues/'+plain.id+'/triage',{version:2,priority:'Low'},lead.token);
+  for(let n=0;n<100&&alerts().length<2;n++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(alerts().length,2);
+  assert.equal(outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Issue reopened')).length,1);
+  await prefs('off');
+  await assigned('High','off');
+
+  await digest(morning+86400000);
+  assert.equal(alerts().length,2);
+  assert.equal(daily().length,1);
 }
