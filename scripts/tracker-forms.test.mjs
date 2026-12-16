@@ -1269,7 +1269,12 @@ test('browser language is detected for guests and a signed-in language preferenc
   assert.deepEqual([...document.querySelectorAll('tbody td:nth-child(5)')].map(cell=>cell.textContent),['Open','Non attribué']);
   await action('settings');
   assert.equal(find('[name=locale]').options.length,13);
+  assert.equal(find('[name=issueMail]').value,'hybrid');
+  change(find('[name=issueMail]'),'daily');
+  change(find('[name=digestHour]'),'7');
+  change(find('[name=digestZone]'),'Asia/Tokyo');
   change(find('[name=locale]'),'ja');await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.route==='account/settings').body).issueMail,{mode:'daily',hour:7,zone:'Asia/Tokyo'});
   assert.equal(selected,'ja');assert.equal(document.documentElement.lang,'ja');
   assert.match(find('[data-action="nav-overview"]').textContent,/概要/);
   assert.equal(JSON.parse(calls.find(c=>c.route==='account/settings').body).locale,'ja');

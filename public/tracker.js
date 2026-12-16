@@ -2544,9 +2544,15 @@ function openMenuDialog(a){
   if(a==='switch-workspace'){modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);return true;}
   if(a==='settings'&&me){
     const browser=languages.find(([code])=>code===browserLocale())?.[1]||'English';
+    const mail=me.issueMail??{mode:'hybrid',hour:9,zone:'UTC'};
+    const zones=new Set(['UTC',mail.zone,...(Intl.supportedValuesOf?.('timeZone')??[])]);
     modal('Settings',`<form data-form="settings"><p class="form-intro"><b>Language preference</b><br>Choose the language used for this issue tracker.</p>
       <label>Display language<select name="locale"><option value="auto" ${me.locale?'':'selected'}>Browser default</option>${languages.map(([code,name])=>`<option value="${code}" ${me.locale===code?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
-      <p class="help">Use browser language: ${esc(browser)}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);return true;
+      <p class="help">Use browser language: ${esc(browser)}</p>
+      <label>Issue emails<select name="issueMail">${[['hybrid','Daily digest + urgent alerts'],['daily','Daily digest only'],['instant','Immediate assignments and reopens only'],['off','Off']].map(([value,label])=>`<option value="${value}" ${mail.mode===value?'selected':''}>${label}</option>`).join('')}</select></label>
+      <p class="help">Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.</p>
+      <label>Daily digest hour<select name="digestHour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${mail.hour===h?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></label>
+      <label>Time zone<select name="digestZone">${[...zones].map(z=>`<option value="${esc(z)}" ${mail.zone===z?'selected':''}>${esc(z)}</option>`).join('')}</select></label>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);return true;
   }
   if(a==='account-security'&&me){
     modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>
@@ -3284,7 +3290,7 @@ try{
    toast(mode==='comment'?'Comment posted':'Issue updated');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
-   const response=await send('account/settings',{locale:preference},'PATCH');
+   const response=await send('account/settings',{locale:preference,issueMail:{mode:b.issueMail,hour:Number(b.digestHour),zone:b.digestZone}},'PATCH');
    me=response.user;setLocale(me.locale);
    if(request===navigationRequest && form.isConnected){recordDialogDismissal();render();}
    toast('Settings saved');

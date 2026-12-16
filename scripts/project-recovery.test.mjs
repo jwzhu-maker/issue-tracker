@@ -30,9 +30,11 @@ function legacyArchive(entries,{keepBuilds=false}={}){
     if(name.endsWith('.json')){
       const value=JSON.parse(original);
       if(name==='project.json'){delete value.workspace;value.formatVersion=1;value.deleteAt=1;}
-      if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;}
+      if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;
+        for(const key of ['issue_mail','digest_zone','digest_hour','digest_day','digest_retry'])delete row[key];
+      }
       if(/^(issues|events)\//.test(name))for(const row of value)delete row.fixed_in_build_version;
-      if(name.startsWith('issues/'))for(const row of value){delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
+      if(name.startsWith('issues/'))for(const row of value){delete row.assigned_at;delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
       if(name.startsWith('files/'))for(const row of value){delete row.path;delete row.bmp_source_id;}
       // The issue workflow rule was added after version 1.
       if(name.startsWith('workAreas/'))for(const row of value)delete row.handoff_rule;
@@ -86,6 +88,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('source-session',1,?,'api')").bind(Date.now()+60000),
     db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision,handoff_rule) VALUES('fixture','Construction','[\"General\",\"Boring\"]',3,1)"),
     db.prepare(issueInsert(1)),db.prepare(eventInsert(1)),
+    db.prepare("UPDATE users SET issue_mail='off',digest_zone='Asia/Tokyo',digest_hour=7,digest_day='2026-06-18',digest_retry=123 WHERE id=1"),
+    db.prepare("UPDATE issues SET assigned_at=42 WHERE id=1"),
     db.prepare("INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,'bytes.bin','application/octet-stream',?)").bind(key,bytes.length),
     ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
     db.prepare('UPDATE files SET bmp_source_id=? WHERE id=?').bind(originalBmp,extra[1][0]),
@@ -103,7 +107,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,8);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,9);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
@@ -125,6 +129,11 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       const restoredDb=await restored.getD1Database('DB'),restoredBucket=await restored.getR2Bucket('BUCKET');
       const copy=await restoredDb.prepare('SELECT title,description,status,assignee_id,version,web_commit,api_commit,build_version FROM issues').first();
       assert.deepEqual(copy,{title:'Issue 1',description:'Description',status:'Open',assignee_id:1,version:1,...builds});
+      const mail=await restoredDb.prepare('SELECT issue_mail,digest_zone,digest_hour,digest_day,digest_retry FROM users WHERE id=1').first();
+      assert.deepEqual(mail,path===dest?
+        {issue_mail:'off',digest_zone:'Asia/Tokyo',digest_hour:7,digest_day:'2026-06-18',digest_retry:123}:
+        {issue_mail:null,digest_zone:'UTC',digest_hour:9,digest_day:null,digest_retry:0});
+      assert.equal(await restoredDb.prepare('SELECT assigned_at FROM issues WHERE id=1').first('assigned_at'),path===dest?42:null);
       assert.equal(await restoredDb.prepare('SELECT password FROM users WHERE id=1').first('password'),'!unusable');
       assert.deepEqual(new Uint8Array(await (await restoredBucket.get(key)).arrayBuffer()),bytes);
       const call=(path,method='GET',body,headers={})=>restored.dispatchFetch('http://local.test/api/'+path,
