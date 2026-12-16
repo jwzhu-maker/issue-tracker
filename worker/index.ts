@@ -1,3 +1,4 @@
+import { sendIssueDigests } from '../server/issue-mail.mjs';
 import { backfillBmps } from '../server/bmp-attachments.mjs';
 import { runMaintenanceJobs } from '../server/scheduled-maintenance.mjs';
 import { backfillThumbnails } from '../server/attachment-thumbnails.mjs';
@@ -20,6 +21,7 @@ const worker = {
     else if (event.cron === "3-59/5 * * * *") await runMaintenanceJobs({
       feedback: () => sendFeedbackEmails(env),
       digests: () => sendReporterFixEmails(env),
+      issueDigests: () => sendIssueDigests(env),
     });
     else await runMaintenanceJobs({
       projects: () => maintainProjects(env),
