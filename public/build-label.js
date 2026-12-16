@@ -10,16 +10,6 @@ export function pageBuild(doc=globalThis.document){
   return {commit:commitPattern.test(commit??'')?commit:null,builtAt:read('build-time')};
 }
 
-// The builds an issue was reported from: its web page and the API that stored it.
-export function issueBuild(issue){
-  const web=short(issue?.web_commit), api=short(issue?.api_commit);
-  if(!web && !api) return null;
-  return {
-    text:web===api?web:`Web ${web??'?'} · API ${api??'?'}`,
-    title:[`Web ${issue.web_commit??'unknown'}`,`API ${issue.api_commit??'unknown'}`].join('\n'),
-  };
-}
-
 export function buildLabel(frontend,backend){
   const web=short(frontend?.commit), api=short(backend?.commit);
   if(!web && !api) return null;
