@@ -1460,7 +1460,12 @@ async function loadProjectSettings(project,isCurrent){
       ${action('retry-project-settings:'+esc(project),'Retry','outline')}</div>`,'',true);
     return;
   }
-  if(isCurrent())showWorkspaceSettings(project,settings);
+  if(!isCurrent())return;
+  showWorkspaceSettings(project,settings);
+  // Replacing the loading dialog removes its focused close button.
+  if(!root.querySelector('.shortcut-help[open]')){
+    root.querySelector('#modal .dialog-head button').focus({preventScroll:true});
+  }
 }
 function projectUsageMarkup(usage){
   const total=`<strong>${size(usage.usedBytes)}</strong> · ${esc(tf(usage.fileCount===1?'{count} attachment':'{count} attachments',{count:usage.fileCount}))}`;
@@ -1959,7 +1964,7 @@ function attachmentView(file) {
   }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
 }
-// Use the same unmodified Vim and arrow keys in both viewers.
+// Use the same unmodified Vim and arrow keys across dialogs.
 function navigationKey(event){
   if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
     event.isComposing||event.keyCode===229)return;
@@ -3108,12 +3113,23 @@ document.addEventListener('keydown',event=>{
 });
 root.addEventListener('keydown', event => {
   if(event.target.closest('.attachment-viewer'))return;
-  const dialog=event.target.closest('#modal.issue-detail-modal[open],.shortcut-help[open]');
+  const dialog=event.target.closest('#modal.issue-detail-modal[open],#modal.project-settings-modal[open],.shortcut-help[open]');
   if(dialog&&!event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
     const key=navigationKey(event);
     if(key==='ArrowUp'||key==='ArrowDown'){
       event.preventDefault();
       dialog.scrollTop+=key==='ArrowUp'?-40:40;
+      return;
+    }
+    if(dialog.matches('.project-settings-modal')&&(key==='ArrowLeft'||key==='ArrowRight')){
+      event.preventDefault();
+      const forward=key==='ArrowRight';
+      const summary=event.target.closest('.assignment-settings > summary');
+      if(summary)summary.parentElement.open=forward;
+      else{
+        const page=Math.max(40,dialog.clientHeight-dialog.querySelector('.dialog-head').offsetHeight-40);
+        dialog.scrollTop+=forward?page:-page;
+      }
       return;
     }
     if((key==='ArrowLeft'||key==='ArrowRight')&&!busy&&dialog.querySelector('.issue-navigation')){
