@@ -119,13 +119,19 @@ test('the overview gets totals, recent issues and due pages without requesting t
 test('long due lists show five issues, expand into a scrolling area and collapse again',async t=>{
   const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
   const due=Array.from({length:7},(_,k)=>({...ticket,id:k+1,title:'Due '+(k+1),due_date:today}));
-  const {action,find,document}=await app(t,'/?workspace=mobile',tester,route=>{
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
     if(route==='dashboard')return {counts:{Open:7},recent:[],reported:[],due:{items:due,next:null}};
   });
+  const {action,find,document}=ui,press=keyboard(ui);
   const ids=selector=>[...find(selector).querySelectorAll('[data-due-id]')].filter(row=>!row.hidden).map(row=>Number(row.dataset.dueId));
   // The sign-in reminder lists the first five and points to the rest.
   assert.deepEqual(ids('dialog'),[1,2,3,4,5]);
+  await press('j');
+  assert.equal(find('.due-modal .due-list').scrollTop,40);
+  assert.equal(find('.due-modal').scrollTop,0);
+  await press('ArrowUp');
+  assert.equal(find('.due-modal .due-list').scrollTop,0);
   assert.match(find('dialog .due-modal-more').textContent,/2 more due issues are listed under Due issues/);
   await action('go-to-due-issues');
   assert.deepEqual(ids('[data-due-issues]'),[1,2,3,4,5]);
@@ -1534,23 +1540,25 @@ test('the owner manages the selected workspace and can return to the directory',
 });
 
 test('the owner can page through numbered issues from another workspace',async t=>{
-  const {action,find}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,_method,_body,url)=>{
+  const ui=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,_method,_body,url)=>{
     if(route==='workspaces')return [{code:'mobile',name:'Mobile app',issueCount:21}];
     if(route==='workspaces/mobile/issues'){
       const first=url.searchParams.get('offset')==='0';
       return {items:[{number:first?21:1,title:'<Issue title>',status:'Open'}],hasMore:first};
     }
   });
+  const {action,find}=ui,press=keyboard(ui);
   await action('nav-workspaces');
   assert.equal(find('[data-action="workspace-issues:mobile:0"] .count').textContent,'21');
   await action('workspace-issues:mobile:0');
   assert.match(find('dialog .details').textContent,/Mobile app/);
   assert.equal(find('dialog .workspace-issue small').textContent,'MOBILE-021');
   assert.equal(find('dialog .workspace-issue b').textContent,'<Issue title>');
-  await action('workspace-issues:mobile:20');
+  await press('l',{repeat:true});
+  assert.equal(find('dialog .workspace-issue small').textContent,'MOBILE-021');
+  await press('ArrowRight');
   assert.equal(find('dialog .workspace-issue small').textContent,'MOBILE-001');
-  find('dialog [data-action="workspace-issues:mobile:0"]').click();
-  await settle();
+  await press('h');
   assert.equal(find('dialog .workspace-issue small').textContent,'MOBILE-021');
 });
 
@@ -1857,6 +1865,36 @@ test('Project settings opens before its read, ignores a closed dialog reply and 
   assert.match(usage,/Screenshots and images 2 MiB · Videos 1 MiB · Other files 0 B/);
   assert.equal(find('[data-project-usage] meter').value,3*1024*1024);
   assert.equal(calls.filter(c=>c.route==='workspaces/mobile/settings'&&c.search.includes('view=editor')).length,3);
+});
+
+test('project settings shortcuts scroll, toggle focused sections and leave fields alone',async t=>{
+  const ui=await app(t,'/?workspace=uat',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces/uat/settings')return {name:'UAT',usedBytes:0,videoMiB:20,minLength:10,
+      members:[{id:'1',name:'Tester',assignment_roles:[]}]};
+  });
+  const {action,find}=ui,press=keyboard(ui);
+  await action('workspace-settings');
+  const dialog=find('#modal'),summary=find('.assignment-settings summary');
+  assert.equal(ui.document.activeElement,find('#modal .dialog-head button'));
+  Object.defineProperty(dialog,'clientHeight',{value:500});
+  Object.defineProperty(find('#modal .dialog-head'),'offsetHeight',{value:60});
+  for(const [key,top] of [['j',40],['ArrowDown',80],['k',40],['ArrowUp',0],
+    ['l',400],['ArrowRight',800],['h',400],['ArrowLeft',0]]){
+    assert.equal(await press(key),true);
+    assert.equal(dialog.scrollTop,top);
+  }
+  for(const key of ['l','ArrowLeft','ArrowRight','h']){
+    assert.equal(await press(key,{},summary),true);
+    assert.equal(summary.parentElement.open,key==='l'||key==='ArrowRight');
+    assert.equal(dialog.scrollTop,0);
+  }
+  for(const target of [find('[name=storageMiB]'),find('select[name=member]')]){
+    for(const key of ['j','ArrowRight'])assert.equal(await press(key,{},target),false);
+  }
+  for(const options of [{ctrlKey:true},{shiftKey:true},{isComposing:true}]){
+    assert.equal(await press('j',options),false);
+  }
+  assert.equal(dialog.scrollTop,0);
 });
 
 test('site owner can edit project settings while optional attachment usage is delayed',async t=>{
@@ -4223,6 +4261,76 @@ test('Escape closes untouched forms and native cancellation respects a draft',as
   assert.equal(find('#modal[open] [name=title]').value,'Keep this draft');
 });
 
+test('navigation scrolls the active page, sidebar, form and help independently',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester);
+  const {find,action,document}=ui,press=keyboard(ui);
+  await action('nav-api');
+  const page=document.documentElement,sidebar=find('.sidebar');
+  Object.defineProperty(page,'clientHeight',{value:640});
+  await press('j');
+  await press('ArrowRight');
+  assert.equal(page.scrollTop,640);
+  await press('h');
+  await press('ArrowUp');
+  assert.equal(page.scrollTop,0);
+  const summary=find('main details summary');
+  await press('l',{},summary);
+  assert.ok(summary.parentElement.open);
+  await press('ArrowLeft',{},summary);
+  assert.equal(summary.parentElement.open,false);
+  await press('ArrowDown',{},sidebar.querySelector('button'));
+  assert.equal(sidebar.scrollTop,40);
+  assert.equal(page.scrollTop,0);
+  await action('new');
+  const dialog=find('#modal');
+  await press('j',{},document.body);
+  assert.equal(dialog.scrollTop,40);
+  assert.equal(page.scrollTop,0);
+  for(const key of ['h','j','k','l','ArrowLeft','ArrowDown','ArrowUp','ArrowRight']){
+    assert.equal(await press(key,{},dialog.querySelector('textarea')),false);
+  }
+  await press('?',{shiftKey:true},dialog);
+  assert.equal(find('.shortcut-help h3').textContent,'Pages and dialogs');
+  await press('l',{},find('.shortcut-help button'));
+  assert.equal(find('.shortcut-help').scrollTop,40);
+  assert.equal(dialog.scrollTop,40);
+});
+
+test('arrow keys select issues and activity history scrolls without changing issues',async t=>{
+  const rows=[1,2].map(id=>({...ticket,id}));
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    if(route==='issues/2')return {...rows[1],files:[],history:[]};
+  });
+  const {action,find,document}=ui,press=keyboard(ui);
+  await action('nav-issues');
+  await press('ArrowDown');
+  await press('ArrowDown');
+  assert.equal(document.activeElement.dataset.action,'issue-1');
+  await press('ArrowUp');
+  assert.equal(document.activeElement.dataset.action,'issue-2');
+  const table=document.activeElement.closest('.table-scroll');
+  Object.defineProperty(table,'scrollWidth',{value:900});
+  await press('l');
+  assert.equal(table.scrollLeft,40);
+  await press('ArrowLeft');
+  assert.equal(table.scrollLeft,0);
+  await press('Enter');
+  const history=find('.history');
+  history.focus();
+  await press('j');
+  await press('ArrowRight');
+  assert.equal(history.scrollTop,80);
+  assert.equal(find('#modal').scrollTop,0);
+  assert.equal(find('.issue-navigation span').textContent,'1 / 2');
+  await press('j',{},find('#modal'));
+  assert.equal(find('#modal').scrollTop,40);
+  await press('Escape');
+  await press('r',{},document.body);
+  assert.ok(find('#modal [data-form="new"]'));
+  assert.equal(find('#modal').scrollTop,0);
+});
+
 test('shortcut help explains J and K separately for the list and the open issue',async t=>{
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='issues/1')return {...ticket,files:[],history:[]};
@@ -4234,14 +4342,14 @@ test('shortcut help explains J and K separately for the list and the open issue'
   const headings=()=>sections().map(section=>section.querySelector('h3').textContent);
   const bindings=section=>Object.fromEntries([...section.querySelectorAll('dt')].map(term=>
     [term.textContent,term.nextElementSibling.textContent]));
-  assert.deepEqual(headings(),['Issue list','Issue dialog','Image preview','Workspace','Forms and help']);
+  assert.deepEqual(headings(),['Issue list','Issue dialog','Image preview','Pages and dialogs','Workspace','Forms and help']);
   const list=bindings(sections()[0]);
-  assert.equal(list['Select next issue'],'J');
-  assert.equal(list['Select previous issue'],'K');
+  assert.equal(list['Select next issue'],'J / ↓');
+  assert.equal(list['Select previous issue'],'K / ↑');
   await press('Escape',{},find('.shortcut-help button'));
   await action('issue-1');
   await press('?',{shiftKey:true},find('#modal'));
-  assert.deepEqual(headings(),['Issue dialog','Issue list','Image preview','Workspace','Forms and help']);
+  assert.deepEqual(headings(),['Issue dialog','Issue list','Image preview','Pages and dialogs','Workspace','Forms and help']);
   const issue=bindings(sections()[0]);
   assert.equal(issue['Scroll issue down'],'J / ↓');
   assert.equal(issue['Scroll issue up'],'K / ↑');
