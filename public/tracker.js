@@ -402,7 +402,11 @@ function dueListNotice(count) {
   else if(due?.next)controls.push((due.failed?'<p class="help" role="status">Could not load all issues.</p>':'')+action('more-due',due.failed?'Retry':'Show more issues','outline'));
   if(dueExpanded&&count>duePreview)controls.push(action('due-show-less','Show less','outline'));
   if(controls.length)return `<div class="due-controls">${controls.join('')}</div>`;
-  return count?'':'<p class="help">No issues due today or overdue.</p>';
+  if(count)return '';
+  const message=isWorkspaceAdmin(me)
+    ? 'No issues in this project are due today or overdue.'
+    : 'No issues you reported or that are assigned to you are due today or overdue.';
+  return `<p class="help">${esc(t(message))}</p>`;
 }
 function dueSection() {
   const today=localDateValue(Date.now()), rows=dueIssues(today);
@@ -712,9 +716,24 @@ function reviewsView() {
     ${cards||`<div class="empty token-empty">${ic('activity',28)}<h3>No reviews yet</h3><p>Generate a review to save the first assessment for your team.</p></div>`}
     ${nextReview?action('more-reviews','Show older reviews','outline'):''}</section>`;
 }
+function projectSummary(){
+  let summary=workspaceLoad?.overview;
+  if(!workspaceLoad?.paged){
+    const priorityCounts=Object.fromEntries(priorities.map(p=>[p,issues.filter(i=>i.priority===p).length]));
+    const unresolvedWithoutDueDate=issues.filter(i=>!i.due_date&&!['Fixed','Closed'].includes(i.status)).length;
+    summary={priorityCounts,unresolvedWithoutDueDate};
+  }
+  // Older dashboard responses only contain a subset of issues.
+  if(!summary?.priorityCounts)return '';
+  return `<div class="panel project-summary">
+    <div><span>Unresolved without a due date</span><strong>${summary.unresolvedWithoutDueDate}</strong></div>
+    <div><span>All issues by priority</span><div class="priority-totals">${priorities.map(p=>
+      `<span class="pri ${slug(p)}"><i></i>${esc(t(p))} <strong>${summary.priorityCounts[p]}</strong></span>`).join('')}</div></div>
+  </div>`;
+}
 function metrics(){const total=issueCount(),open=statusCount('Open'),prog=statusCount('In progress'),done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
-return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>`;}
+return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
   return '<div class="panel-head"><div class="title-row"><h2>Recent issues</h2>'+
