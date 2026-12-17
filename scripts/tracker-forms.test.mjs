@@ -97,13 +97,14 @@ test('the overview gets totals, recent issues and due pages without requesting t
   const another={...overdue,id:9,title:'Second reminder'};
   const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
-    if(route==='dashboard')return {counts:{Open:695,Closed:310},recent:[ticket],reported:[{created:now,n:61}],
+    if(route==='dashboard')return {counts:{Open:695,Closed:310},priorityCounts:{High:500,Medium:300,Low:205},unresolvedWithoutDueDate:490,recent:[ticket],reported:[{created:now,n:61}],
       due:{items:[overdue],next:JSON.stringify([today,'',7])}};
     if(route==='issue-due'){
       assert.deepEqual(JSON.parse(url.searchParams.get('after')),[today,'',7]);
       return {items:[another],next:null};
     }
   });
+  assert.deepEqual([...find('.project-summary').querySelectorAll('strong')].map(el=>el.textContent),['490','500','300','205']);
   assert.equal(find('[data-issue-total]').textContent,'1005');
   assert.equal(find('[data-action="filter-0"] strong').textContent,'695');
   assert.match(find('.recent').textContent,/Save failed/);
@@ -711,6 +712,55 @@ test('Open includes legacy New issues in dashboard totals, filters and issue det
   assert.equal(find('.detail-tags .pill').textContent,'Open');
   assert.deepEqual([...find('[name=status]').options].map(o=>o.value),['Open','In progress','Fixed','Closed']);
   assert.equal(find('[name=status]').value,'Open');
+});
+
+test('dashboard summary buttons open All issues with matching rows and reset previous filters',async t=>{
+  const rows=[ticket,{...ticket,id:2,status:'In progress',priority:'Low',due_date:''},
+    {...ticket,id:3,status:'Fixed',priority:'Medium'},{...ticket,id:4,status:'Closed'},
+    {...ticket,id:5,due_date:'2099-01-01'}];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  const ids=()=>[...find('#results').querySelectorAll('tbody [data-action^="issue-"]')].map(el=>el.dataset.action).sort();
+  await action('metric-undated');
+  assert.equal(find('h1').textContent,'All issues');
+  assert.equal(find('#status-filter').value,'Open,In progress');
+  assert.equal(find('#undated-filter').checked,true);
+  assert.deepEqual(ids(),['issue-1','issue-2']);
+  find('#undated-filter').click();
+  assert.deepEqual(ids(),['issue-1','issue-2','issue-5']);
+  find('#undated-filter').click();
+  for(const [priority,expected] of [['High',[1,4,5]],['Medium',[3]],['Low',[2]]]){
+    await action('nav-overview');
+    const name='metric-priority-'+priority;
+    assert.equal(find('[data-action="'+name+'"]').textContent,String(expected.length));
+    await action(name);
+    assert.equal(find('#priority-filter').value,priority);
+    assert.equal(find('#status-filter').value,'');
+    assert.equal(find('#undated-filter').checked,false);
+    assert.deepEqual(ids(),expected.map(id=>'issue-'+id));
+  }
+});
+
+test('dashboard summary filters reach paged searches and clear on empty results',async t=>{
+  const searches=[];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null},
+      priorityCounts:{High:0,Medium:0,Low:0},unresolvedWithoutDueDate:0};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return {items:[],total:0,next:null,areas:[],nextArea:null};
+    }
+  });
+  await action('metric-undated');
+  assert.deepEqual(searches.at(-1).getAll('status'),['Open','In progress']);
+  assert.equal(searches.at(-1).get('due'),'none');
+  await action('clear-filters');
+  assert.equal(find('#undated-filter').checked,false);
+  assert.equal(searches.at(-1).has('due'),false);
+  await action('nav-overview');
+  await action('metric-priority-Medium');
+  assert.equal(searches.at(-1).get('priority'),'Medium');
+  assert.equal(searches.at(-1).has('status'),false);
 });
 
 test('dashboard metric counts open matching issue views and graphs expose hover details',async t=>{
@@ -3699,7 +3749,7 @@ test('a due-board conflict leaves an unsent fix comment available to copy when t
   form.requestSubmit();
   await settle();
   assert.equal(find('[data-form="due-update"]'),null);
-  assert.match(find('[data-due-issues]').textContent,/No issues due today or overdue/);
+  assert.match(find('[data-due-issues]').textContent,/No issues you reported or that are assigned to you are due today or overdue/);
   const recovery=find('[data-due-issues] textarea[readonly]');
   assert.match(recovery.labels[0].textContent,/Unsent comment/);
   assert.equal(recovery.value,draft);
@@ -3733,6 +3783,14 @@ test('navigating away during a due issue conflict keeps the old draft out of the
   assert.equal(replacement.dataset.version,'2');
   assert.equal(replacement.elements.comment.value,'');
   assert.equal(calls.filter(call=>call.method==='PATCH').length,1);
+});
+
+test('the project summary includes other members and counts resolved issues only for priority',async t=>{
+  const rows=[{...ticket,reporter_id:8},{...ticket,id:2,status:'Fixed',priority:'Medium'},
+    {...ticket,id:3,status:'Closed',priority:'Low'},{...ticket,id:4,due_date:'2099-12-31'}];
+  const {find}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>route==='issues'?rows:undefined);
+  assert.match(find('[data-due-issues]').textContent,/No issues in this project are due today or overdue/);
+  assert.deepEqual([...find('.project-summary').querySelectorAll('strong')].map(el=>el.textContent),['1','2','1','1']);
 });
 
 test('project administrators see overdue issues reported and assigned to other members',async t=>{
