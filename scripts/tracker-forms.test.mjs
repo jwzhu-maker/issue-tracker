@@ -1955,6 +1955,8 @@ test('a saved image whose preview fails to load shows the original once',async t
   const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
     route==='issues/1'?{...ticket,files,history:[]}:undefined);
   const image=find('.media .attachment-preview img');
+  assert.equal(image.getAttribute("loading"),"lazy");
+  assert.ok(image.width>0 && image.height>0);
   assert.match(image.src,/files\/big\/thumbnail\?workspace=mobile$/);
   image.dispatchEvent(new window.Event('error'));
   assert.match(image.src,/files\/big\?workspace=mobile$/);

@@ -1954,7 +1954,7 @@ function attachmentView(file) {
   const image=['image/png','image/jpeg','image/webp'].includes(file.type);
   const video=['video/mp4','video/webm'].includes(file.type);
   if(image||video){
-    const thumbnail=image?`<img alt="" data-original="${url}" src="${esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
+    const thumbnail=image?`<img alt="" data-original="${url}" src="${esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy" width="220" height="160">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
     return `<button type="button" class="attachment-preview" data-file-id="${esc(file.id)}" data-action="preview-attachment" aria-haspopup="dialog">${thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
