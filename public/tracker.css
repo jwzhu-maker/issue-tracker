@@ -793,3 +793,7 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
   .project-summary > div { width: 100%; }
   .project-summary > div + div { border: 0; border-top: 1px solid var(--line); padding: 10px 0 0; }
 }
+.summary-count { padding: 3px; min-width: 28px; color: inherit; }
+.summary-count:hover strong, .summary-count:focus-visible strong { color: var(--purple); text-decoration: underline; }
+.undated-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.toolbar .undated-filter input { width: auto; margin: 0; accent-color: var(--purple); }
