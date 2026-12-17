@@ -771,3 +771,25 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
 #mention-options [role="option"] { padding: 10px 12px; cursor: pointer; overflow-wrap: anywhere; }
 #mention-options [role="option"]:hover { background: #f5effa; }
 #mention-options [aria-selected="true"] { background: #eee5f7; color: #58337a; font-weight: 600; }
+
+.project-summary, .project-summary > div, .priority-totals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.project-summary {
+  margin-bottom: 19px;
+  padding: 15px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #5b5363;
+}
+.project-summary > div { flex: 1 1 auto; justify-content: space-between; }
+.project-summary > div + div { border-inline-start: 1px solid var(--line); padding-inline-start: 20px; }
+.project-summary .pri { font-size: 13px; gap: 7px; }
+.project-summary strong { font-size: 19px; color: #2b2536; }
+@media (max-width: 1000px) {
+  .project-summary > div { width: 100%; }
+  .project-summary > div + div { border: 0; border-top: 1px solid var(--line); padding: 10px 0 0; }
+}

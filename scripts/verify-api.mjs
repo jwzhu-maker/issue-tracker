@@ -2128,6 +2128,8 @@ try {
   await db.prepare("UPDATE issues SET description='Ångström [*?]' WHERE workspace='bulk' AND number=37").run();
   const overviewPath='dashboard?today='+browseDay;
   const browseOverview=await bulkRead(overviewPath);
+  assert.deepEqual(browseOverview.priorityCounts,{High:0,Medium:0,Low:1205});
+  assert.equal(browseOverview.unresolvedWithoutDueDate,550);
   assert.deepEqual(browseOverview.counts,{Closed:602,Open:603});
   assert.deepEqual(browseOverview.recent.map(i=>i.id),[1205,1204,1203,1202,1201]);
   assert.deepEqual(browseOverview.reported,[{created:browseStart,n:1205}]);

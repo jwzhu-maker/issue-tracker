@@ -97,13 +97,14 @@ test('the overview gets totals, recent issues and due pages without requesting t
   const another={...overdue,id:9,title:'Second reminder'};
   const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
-    if(route==='dashboard')return {counts:{Open:695,Closed:310},recent:[ticket],reported:[{created:now,n:61}],
+    if(route==='dashboard')return {counts:{Open:695,Closed:310},priorityCounts:{High:500,Medium:300,Low:205},unresolvedWithoutDueDate:490,recent:[ticket],reported:[{created:now,n:61}],
       due:{items:[overdue],next:JSON.stringify([today,'',7])}};
     if(route==='issue-due'){
       assert.deepEqual(JSON.parse(url.searchParams.get('after')),[today,'',7]);
       return {items:[another],next:null};
     }
   });
+  assert.deepEqual([...find('.project-summary').querySelectorAll('strong')].map(el=>el.textContent),['490','500','300','205']);
   assert.equal(find('[data-issue-total]').textContent,'1005');
   assert.equal(find('[data-action="filter-0"] strong').textContent,'695');
   assert.match(find('.recent').textContent,/Save failed/);
@@ -3661,7 +3662,7 @@ test('a due-board conflict leaves an unsent fix comment available to copy when t
   form.requestSubmit();
   await settle();
   assert.equal(find('[data-form="due-update"]'),null);
-  assert.match(find('[data-due-issues]').textContent,/No issues due today or overdue/);
+  assert.match(find('[data-due-issues]').textContent,/No issues you reported or that are assigned to you are due today or overdue/);
   const recovery=find('[data-due-issues] textarea[readonly]');
   assert.match(recovery.labels[0].textContent,/Unsent comment/);
   assert.equal(recovery.value,draft);
@@ -3695,6 +3696,14 @@ test('navigating away during a due issue conflict keeps the old draft out of the
   assert.equal(replacement.dataset.version,'2');
   assert.equal(replacement.elements.comment.value,'');
   assert.equal(calls.filter(call=>call.method==='PATCH').length,1);
+});
+
+test('the project summary includes other members and counts resolved issues only for priority',async t=>{
+  const rows=[{...ticket,reporter_id:8},{...ticket,id:2,status:'Fixed',priority:'Medium'},
+    {...ticket,id:3,status:'Closed',priority:'Low'},{...ticket,id:4,due_date:'2099-12-31'}];
+  const {find}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>route==='issues'?rows:undefined);
+  assert.match(find('[data-due-issues]').textContent,/No issues in this project are due today or overdue/);
+  assert.deepEqual([...find('.project-summary').querySelectorAll('strong')].map(el=>el.textContent),['1','2','1','1']);
 });
 
 test('project administrators see overdue issues reported and assigned to other members',async t=>{
