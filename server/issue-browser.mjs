@@ -36,11 +36,13 @@ export async function dueIssuePage(sql,user,today,after,fail){
   return issuePage((await dueQuery(sql,user,today,values).all()).results,dueOrder);
 }
 
+const missingDueDate="(i.due_date IS NULL OR i.due_date='')";
+
 export async function dashboardIssues(db,sql,user,today,now){
   const firstDay=Math.floor(now/day)*day-29*day;
   const [counts,recent,reported,due]=await db.batch([
     sql(`SELECT ${issueStatus} AS status,count(*) AS n,
-      count(CASE WHEN i.due_date IS NULL OR i.due_date='' THEN 1 END) AS undated,
+      count(CASE WHEN ${missingDueDate} THEN 1 END) AS undated,
       ${priorities.map(p=>`count(CASE WHEN i.priority=? THEN 1 END) AS "${p}"`).join(',')}
       FROM issues i WHERE i.workspace=? GROUP BY 1`,...priorities,user.workspace),
     sql(summaryProjection+' WHERE i.workspace=? ORDER BY i.created DESC,'+publicNumber+' DESC LIMIT 5',user.workspace),
@@ -125,6 +127,9 @@ export async function searchIssuePage(db,sql,user,params,fail){
   }
   // Work areas can span many pages. Use a single bound parameter for the whole selection.
   if(selectedAreas.length)where.push('i.area IN (SELECT value FROM json_each('+bind(JSON.stringify(selectedAreas))+'))');
+  const due=params.get('due');
+  if(due==='none')where.push(missingDueDate);
+  else if(due)fail(400,'Unknown due date filter.');
   const assignment=params.get('assignment');
   if(assignment==='mine')where.push('i.assignee_id='+bind(user.id));
   else if(assignment==='none')where.push('i.assignee_id IS NULL');

@@ -2130,6 +2130,13 @@ try {
   const browseOverview=await bulkRead(overviewPath);
   assert.deepEqual(browseOverview.priorityCounts,{High:0,Medium:0,Low:1205});
   assert.equal(browseOverview.unresolvedWithoutDueDate,550);
+  const undated=await bulkRead('issue-search?status=Open&status=In+progress&due=none');
+  assert.equal(undated.total,browseOverview.unresolvedWithoutDueDate);
+  assert.ok(undated.items.every(i=>!i.due_date&&i.status==='Open'));
+  for(const [priority,count] of Object.entries(browseOverview.priorityCounts)){
+    assert.equal((await bulkRead('issue-search?priority='+priority)).total,count);
+  }
+  await bulkRead('issue-search?due=unknown',400);
   assert.deepEqual(browseOverview.counts,{Closed:602,Open:603});
   assert.deepEqual(browseOverview.recent.map(i=>i.id),[1205,1204,1203,1202,1201]);
   assert.deepEqual(browseOverview.reported,[{created:browseStart,n:1205}]);
