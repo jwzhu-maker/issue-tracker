@@ -633,6 +633,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .feedback-contact { overflow-wrap: anywhere; }
 .issue-build-version { font-family: Consolas, monospace; overflow-wrap: anywhere; }
 
+.attachment-preview img[loading="lazy"] { object-fit: contain; }
 .attachment-preview {
   scroll-margin-block: 5rem 6px; /* Clear the sticky dialog header and focus outline. */
   display: grid;
