@@ -5324,3 +5324,41 @@ test('a Fixed issue allows a build correction without another fix comment',async
   await submit();
   assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
 });
+
+test('only the owner edits a project issue limit and can clear it',async t=>{
+  const {find,action,submit,calls}=await app(t,'/?workspace=uat',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces/uat/settings')return {settingsVersion:2,name:'UAT',issueLimit:99,videoMiB:20,minLength:10,usedBytes:0};
+  });
+  await action('workspace-settings');
+  assert.equal(find('[data-action=request-issue-limit]'),null);
+  const input=find('[name=issueLimit]');
+  assert.equal(input.value,'99');
+  input.value='';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{issueLimit:null,previous:{issueLimit:99}});
+});
+
+test('admin requests a limit change without losing unsaved settings',async t=>{
+  const {find,action,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
+    if(route==='workspaces/mobile/settings')return {settingsVersion:2,name:'Mobile',issueLimit:99,minLength:10,usedBytes:0};
+    if(route==='issue-limit-requests')return {emailed:true};
+  });
+  await action('workspace-settings');
+  assert.equal(find('.issue-limit input').readOnly,true);
+  assert.equal(find('.issue-limit input').value,'99');
+  find('[name=minLength]').value='12';
+  await action('request-issue-limit');
+  await action('cancel-limit-request');
+  assert.equal(find('.limit-request').open,false);
+  find('.limit-request').dispatchEvent(new window.Event('close'));
+  await action('request-issue-limit');
+  const form=find('[data-form=limit-request]');
+  form.elements.issueLimit.value='250';
+  form.elements.reason.value='More testing';
+  form.elements.contact.value='QA team';
+  form.requestSubmit();await settle();
+  assert.equal(find('[name=minLength]').value,'12');
+  assert.match(find('[data-limit-result]').textContent,/notified/);
+  assert.deepEqual(calls.filter(c=>c.route==='issue-limit-requests').map(c=>JSON.parse(c.body)),
+    [{issueLimit:250,reason:'More testing',contact:'QA team'}]);
+});
