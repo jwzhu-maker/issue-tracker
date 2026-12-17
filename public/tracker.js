@@ -1242,7 +1242,7 @@ function transferDialog(id,final=false){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="${final?'primary danger':'primary'}">${final?'Transfer my admin role':'Continue'}</button></div></form>`);
 }
 
-function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen)d.showModal();else d.scrollTop=scrollTop;}
+function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen){d.showModal();d.scrollTop=0;}else d.scrollTop=scrollTop;}
 function syncExportControls(feedback, preparing, preserveResult=false){
   if(!feedback)return;
   for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
@@ -1329,8 +1329,8 @@ async function showWorkspaceIssues(projectCode,offset,trigger) {
       ${list.items.length?list.items.map(issue=>`<div class="cleanup-row workspace-issue"><div>
         <small data-no-i18n>${esc(code(issue.number,projectCode))}</small><b data-no-i18n>${esc(issue.title)}</b>
         </div>${status(issue.status)}</div>`).join(''):'<p>No issues found.</p>'}
-      <div class="modal-actions">${offset?action(pageAction+Math.max(0,offset-20),'Previous','outline'):''}
-        ${list.hasMore?action(pageAction+(offset+20),'Next','outline'):''}</div></div>`);
+      <div class="modal-actions page-navigation">${offset?pageButton(pageAction+Math.max(0,offset-20),false):''}
+        ${list.hasMore?pageButton(pageAction+(offset+20),true):''}</div></div>`);
   }catch(error){
     if(isCurrent())throw error;
   }finally{
@@ -1571,6 +1571,10 @@ function projectLifecycleControls(project,lifecycle){
     action('archive-project:'+project,'Archive project','outline');
   return `<a class="outline" download href="${esc(path)}">Export project</a> ${button}`;
 }
+function pageButton(actionName,forward){
+  const keys=forward?'l ArrowRight':'h ArrowLeft';
+  return `<button type="button" class="outline" data-action="${esc(actionName)}" aria-keyshortcuts="${keys}">${forward?'Next':'Previous'}</button>`;
+}
 function showWorkspaceSettings(project,settings){
   const policy={...defaultPasswordPolicy,minLength:minimumPasswordLength(settings),
     requireUpper:Boolean(settings.requireUpper),requireLower:Boolean(settings.requireLower),
@@ -1625,7 +1629,7 @@ async function showCleanup(project,offset=0) {
     ${list.items.length?list.items.map(f=>`<div class="cleanup-row"><div><b data-no-i18n>${esc(f.name)}</b>
       <small>${esc(project.toUpperCase())}-${String(f.number).padStart(3,'0')} · ${esc(f.title)}</small></div>
       <span>${size(f.size)}</span>${action('remove-file-'+f.id,'Remove','outline')}</div>`).join(''):'<p>No attachments on this page.</p>'}
-    <div class="modal-actions">${offset?action('files-page-prev','Previous','outline'):''}${list.hasMore?action('files-page-next','Next','outline'):''}</div></div>`);
+    <div class="modal-actions page-navigation">${offset?pageButton('files-page-prev',false):''}${list.hasMore?pageButton('files-page-next',true):''}</div></div>`);
 }
 function confirmCleanup(id) {
   const file=cleanup.items.find(item=>item.id===id);
@@ -1964,12 +1968,6 @@ function attachmentView(file) {
   }
   return `<a href="${url}" download data-no-i18n>${name}</a>`;
 }
-// Use the same unmodified Vim and arrow keys across dialogs.
-function navigationKey(event){
-  if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
-    event.isComposing||event.keyCode===229)return;
-  return {h:'ArrowLeft',j:'ArrowDown',k:'ArrowUp',l:'ArrowRight'}[event.key?.toLowerCase()]??event.key;
-}
 function openAttachmentPreview(trigger){
   const thumbnail=trigger.querySelector('img,video');
   const filename=button=>button.getAttribute('aria-label')??button.querySelector('span').textContent;
@@ -2035,16 +2033,6 @@ function openAttachmentPreview(trigger){
     previous.addEventListener('click',()=>move(-1));
     next.addEventListener('click',()=>move(1));
     sync();
-    viewer.addEventListener('keydown',event=>{
-      const key=navigationKey(event);
-      if(key==='ArrowUp'||key==='ArrowDown'){
-        event.preventDefault();
-        viewport.scrollTop+=key==='ArrowUp'?-40:40;
-      }else if(key==='ArrowLeft'||key==='ArrowRight'){
-        event.preventDefault();
-        move(key==='ArrowLeft'?-1:1);
-      }
-    });
     refreshImages=()=>{
       images=imageButtons();
       index=images.indexOf(current);
@@ -3112,32 +3100,6 @@ document.addEventListener('keydown',event=>{
   else dialog.querySelector('.dialog-head button').click();
 });
 root.addEventListener('keydown', event => {
-  if(event.target.closest('.attachment-viewer'))return;
-  const dialog=event.target.closest('#modal.issue-detail-modal[open],#modal.project-settings-modal[open],.shortcut-help[open]');
-  if(dialog&&!event.target.closest('input,textarea,select,[contenteditable],audio,video,.history')){
-    const key=navigationKey(event);
-    if(key==='ArrowUp'||key==='ArrowDown'){
-      event.preventDefault();
-      dialog.scrollTop+=key==='ArrowUp'?-40:40;
-      return;
-    }
-    if(dialog.matches('.project-settings-modal')&&(key==='ArrowLeft'||key==='ArrowRight')){
-      event.preventDefault();
-      const forward=key==='ArrowRight';
-      const summary=event.target.closest('.assignment-settings > summary');
-      if(summary)summary.parentElement.open=forward;
-      else{
-        const page=Math.max(40,dialog.clientHeight-dialog.querySelector('.dialog-head').offsetHeight-40);
-        dialog.scrollTop+=forward?page:-page;
-      }
-      return;
-    }
-    if((key==='ArrowLeft'||key==='ArrowRight')&&!busy&&dialog.querySelector('.issue-navigation')){
-      event.preventDefault();
-      moveIssue(key==='ArrowLeft'?'previous-issue':'next-issue');
-      return;
-    }
-  }
   if(event.key==='Escape' && root.querySelector('#workspace-navigation.shown') && !root.querySelector('dialog[open]')){
     event.preventDefault();
     setMobileMenu(false);

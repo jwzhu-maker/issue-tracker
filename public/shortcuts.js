@@ -3,8 +3,8 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
   const mac=/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
   const mod=mac?'Cmd':'Ctrl';
   const list={
-    nextRow:['Select next issue','J'],
-    previousRow:['Select previous issue','K'],
+    nextRow:['Select next issue','J / ↓'],
+    previousRow:['Select previous issue','K / ↑'],
     open:['Open issue',`I / ${mod}+I / Enter`],
     search:['Search issues','/'],
     filter:['Filter by status','F'],
@@ -26,6 +26,14 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     nextImage:['Next image','L / →'],
     imageDown:['Scroll image down','J / ↓'],
     imageUp:['Scroll image up','K / ↑'],
+  };
+  const navigation={
+    down:['Scroll down','J / ↓'],
+    up:['Scroll up','K / ↑'],
+    back:['Page up or previous page','H / ←'],
+    forward:['Page down or next page','L / →'],
+    collapse:['Collapse focused section','H / ←'],
+    expand:['Expand focused section','L / →'],
   };
   const workspace={
     new:['Report issue','R / N'],
@@ -62,6 +70,10 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const preview=['Image preview',images];
     if(root.querySelector('.attachment-viewer[open] img'))groups.unshift(preview);
     else groups.push(preview);
+    const general=['Pages and dialogs',navigation];
+    if(!root.querySelector('.attachment-viewer[open],#modal.issue-detail-modal[open]')&&
+      (root.querySelector('#modal[open]')||!root.querySelector('main .issue-link')))groups.unshift(general);
+    else groups.push(general);
     groups.push(['Workspace',workspace],['Forms and help',forms]);
     const row=([label,keys])=>
       `<div><dt>${label}</dt><dd><kbd dir="ltr" data-no-i18n>${keys}</kbd></dd></div>`;
@@ -80,6 +92,70 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     dialog.showModal();
   }
 
+  const nativeControls='input,textarea,select,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]';
+  function issueLinks(){
+    return [...root.querySelectorAll('main .issue-link:enabled')].filter(link=>!link.closest('[hidden]'));
+  }
+
+  // Route directions to the topmost surface, even if an async render dropped focus to body.
+  const directions=new Map([
+    ['h','arrowleft'],['j','arrowdown'],['k','arrowup'],['l','arrowright'],
+    ['arrowleft','arrowleft'],['arrowdown','arrowdown'],['arrowup','arrowup'],['arrowright','arrowright'],
+  ]);
+  function navigate(event,direction){
+    const target=event.target;
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
+      event.ctrlKey||event.metaKey||event.shiftKey||
+      target.closest?.(nativeControls))return;
+    const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.attachment-viewer[open]')||
+      root.querySelector('#modal[open]');
+    if(dialog?.matches('.attachment-viewer')&&dialog.querySelector('video'))return;
+    const inside=dialog&&!dialog.contains(target)?dialog:target;
+    const sidebar=!dialog&&(root.querySelector('#workspace-navigation.shown')||inside.closest?.('.sidebar'));
+    const vertical=direction==='arrowdown'||direction==='arrowup';
+    const forward=direction==='arrowdown'||direction==='arrowright';
+    const step=forward?1:-1;
+    const panel=inside.closest?.('.history,.due-scroll.expanded');
+    if(!vertical){
+      const section=inside.closest?.('details > summary');
+      if(section){
+        event.preventDefault();
+        section.parentElement.open=forward;
+        return;
+      }
+      // Reuse the real buttons, including their disabled states and unsaved-draft checks.
+      const controls=panel?null:dialog?.querySelector('.issue-navigation,.attachment-navigation,.page-navigation');
+      if(controls?.querySelector('button')){
+        event.preventDefault();
+        const arrow=forward?'ArrowRight':'ArrowLeft';
+        if(!event.repeat)controls.querySelector(`button[aria-keyshortcuts~="${arrow}"]:enabled`)?.click();
+        return;
+      }
+      const table=inside.closest?.('.table-scroll');
+      if(table&&table.scrollWidth>table.clientWidth){
+        event.preventDefault();
+        table.scrollLeft+=step*40;
+        return;
+      }
+    }
+    if(vertical&&!dialog&&!sidebar&&!isBusy()){
+      const links=issueLinks();
+      if(links.length){
+        event.preventDefault();
+        const current=links.indexOf(document.activeElement);
+        const next=current<0?(forward?0:links.length-1):current+step;
+        links[next]?.focus();
+        return;
+      }
+    }
+    const viewport=panel||sidebar||dialog?.querySelector('.attachment-scroll,.due-modal .due-list')||
+      dialog||document.scrollingElement||document.documentElement;
+    event.preventDefault();
+    const header=viewport===dialog?dialog.querySelector('.dialog-head')?.offsetHeight||0:0;
+    const distance=vertical?40:Math.max(40,viewport.clientHeight-header-40);
+    viewport.scrollTop+=step*distance;
+  }
+
   let prefixUntil=0;
   const reset=()=>{prefixUntil=0;};
   window.addEventListener('blur',reset);
@@ -91,6 +167,10 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     // example, so allow Shift with a typed symbol and keep it off letters and named keys.
     const symbol=key?.length===1&&!/[\p{L}\p{N}\s]/u.test(key);
     reset();
+    if(directions.has(key)){
+      navigate(event,directions.get(key));
+      return;
+    }
     if(!key||event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
       (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol)||isBusy()||
       root.querySelector('.shortcut-help[open],#workspace-navigation.shown'))return;
@@ -107,9 +187,9 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       }
       return;
     }
-    if(event.target.closest?.('input,textarea,select,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]'))return;
+    if(event.target.closest?.(nativeControls))return;
     if(modified&&key!=='i')return;
-    if(event.repeat&&!['j','k'].includes(key)){
+    if(event.repeat){
       if(modified&&!dialog)event.preventDefault();
       return;
     }
@@ -155,16 +235,10 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       root.querySelector('[data-action="new"]')?.click();
       return;
     }
-    if(!['j','k','enter','i'].includes(key))return;
-    const links=[...root.querySelectorAll('main .issue-link:enabled')].filter(link=>!link.closest('[hidden]'));
+    if(key!=='enter'&&key!=='i')return;
+    const links=issueLinks();
     if(!links.length)return;
     const current=links.indexOf(document.activeElement);
-    if(key==='j'||key==='k'){
-      event.preventDefault();
-      const next=current<0?(key==='j'?0:links.length-1):current+(key==='j'?1:-1);
-      links[next]?.focus();
-      return;
-    }
     if(key==='enter'&&current<0)return;
     event.preventDefault();
     (links[current]||links.find(link=>link.closest('tr:hover,.due-row:hover'))||links[0]).click();
