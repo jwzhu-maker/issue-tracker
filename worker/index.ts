@@ -43,6 +43,8 @@ const worker = {
       }
       return new Response(request.method === "HEAD" ? null : shell, { headers: {
         "Content-Type": "text/html; charset=utf-8",
+        // Ask intermediaries to preserve the shell. Injected inline scripts violate its CSP.
+        "Cache-Control": "no-transform",
         "Content-Security-Policy": "frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com",
         "Referrer-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff",
