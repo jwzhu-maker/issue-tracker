@@ -1859,6 +1859,36 @@ test('Project settings opens before its read, ignores a closed dialog reply and 
   assert.equal(calls.filter(c=>c.route==='workspaces/mobile/settings'&&c.search.includes('view=editor')).length,3);
 });
 
+test('project settings shortcuts scroll, toggle focused sections and leave fields alone',async t=>{
+  const ui=await app(t,'/?workspace=uat',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces/uat/settings')return {name:'UAT',usedBytes:0,videoMiB:20,minLength:10,
+      members:[{id:'1',name:'Tester',assignment_roles:[]}]};
+  });
+  const {action,find}=ui,press=keyboard(ui);
+  await action('workspace-settings');
+  const dialog=find('#modal'),summary=find('.assignment-settings summary');
+  assert.equal(ui.document.activeElement,find('#modal .dialog-head button'));
+  Object.defineProperty(dialog,'clientHeight',{value:500});
+  Object.defineProperty(find('#modal .dialog-head'),'offsetHeight',{value:60});
+  for(const [key,top] of [['j',40],['ArrowDown',80],['k',40],['ArrowUp',0],
+    ['l',400],['ArrowRight',800],['h',400],['ArrowLeft',0]]){
+    assert.equal(await press(key),true);
+    assert.equal(dialog.scrollTop,top);
+  }
+  for(const key of ['l','ArrowLeft','ArrowRight','h']){
+    assert.equal(await press(key,{},summary),true);
+    assert.equal(summary.parentElement.open,key==='l'||key==='ArrowRight');
+    assert.equal(dialog.scrollTop,0);
+  }
+  for(const target of [find('[name=storageMiB]'),find('select[name=member]')]){
+    for(const key of ['j','ArrowRight'])assert.equal(await press(key,{},target),false);
+  }
+  for(const options of [{ctrlKey:true},{shiftKey:true},{isComposing:true}]){
+    assert.equal(await press('j',options),false);
+  }
+  assert.equal(dialog.scrollTop,0);
+});
+
 test('site owner can edit project settings while optional attachment usage is delayed',async t=>{
   const attachmentUsage=deferred();
   const admin={...tester,role:'admin',workspace:'uat'};
