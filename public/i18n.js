@@ -1321,6 +1321,26 @@ for(const [code,values] of Object.entries(memberAccessTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(memberAccessKeys.map((key,index)=>[key,values[index]])));
 }
 
+const summaryKeys=['No issues in this project are due today or overdue.',
+  'No issues you reported or that are assigned to you are due today or overdue.',
+  'Unresolved without a due date','All issues by priority','No due date'];
+const summaryTranslations={
+  'zh-CN':['此项目没有今天到期或已逾期的问题。','你报告的或分配给你的问题中，没有今天到期或已逾期的问题。','未解决且无截止日期','所有问题按优先级统计','无截止日期'],
+  'zh-TW':['此專案沒有今天到期或已逾期的問題。','你回報或指派給你的問題中，沒有今天到期或已逾期的問題。','未解決且無截止日期','所有問題依優先順序統計','無截止日期'],
+  de:['In diesem Projekt sind keine Issues heute fällig oder überfällig.','Keine von dir gemeldeten oder dir zugewiesenen Issues sind heute fällig oder überfällig.','Ungelöst ohne Fälligkeitsdatum','Alle Issues nach Priorität','Ohne Fälligkeitsdatum'],
+  fr:['Aucun problème de ce projet n’est à échéance aujourd’hui ou en retard.','Aucun problème que vous avez signalé ou qui vous est attribué n’est à échéance aujourd’hui ou en retard.','Non résolus sans échéance','Tous les problèmes par priorité','Sans échéance'],
+  es:['Ninguna incidencia de este proyecto vence hoy o está vencida.','Ninguna incidencia que hayas registrado o tengas asignada vence hoy o está vencida.','Sin resolver y sin fecha límite','Todas las incidencias por prioridad','Sin fecha límite'],
+  ms:['Tiada isu dalam projek ini yang perlu diselesaikan hari ini atau tertunggak.','Tiada isu yang anda laporkan atau yang diberikan kepada anda yang perlu diselesaikan hari ini atau tertunggak.','Belum selesai tanpa tarikh akhir','Semua isu mengikut keutamaan','Tiada tarikh akhir'],
+  ja:['このプロジェクトに本日期限または期限超過の課題はありません。','あなたが報告した課題や担当する課題に、本日期限または期限超過のものはありません。','期限未設定の未解決課題','優先度別の全課題','期限なし'],
+  ko:['이 프로젝트에 오늘 마감되거나 기한이 지난 이슈가 없습니다.','내가 보고했거나 나에게 할당된 이슈 중 오늘 마감되거나 기한이 지난 이슈가 없습니다.','마감일이 없는 미해결 이슈','우선순위별 전체 이슈','마감일 없음'],
+  pt:['Nenhum problema deste projeto vence hoje ou está em atraso.','Nenhum problema que você relatou ou que foi atribuído a você vence hoje ou está em atraso.','Não resolvidos sem prazo','Todos os problemas por prioridade','Sem prazo'],
+  ar:['لا توجد مشكلات في هذا المشروع مستحقة اليوم أو متأخرة.','لا توجد مشكلات مستحقة اليوم أو متأخرة ضمن ما أبلغت عنه أو أُسند إليك.','مشكلات غير محلولة بلا تاريخ استحقاق','كل المشكلات حسب الأولوية','بلا تاريخ استحقاق'],
+  hi:['इस प्रोजेक्ट में किसी समस्या की समय सीमा आज नहीं है और न ही बीत चुकी है।','आपके द्वारा दर्ज या आपको सौंपी गई किसी समस्या की समय सीमा आज नहीं है और न ही बीत चुकी है।','बिना नियत तारीख की अनसुलझी समस्याएँ','प्राथमिकता के अनुसार सभी समस्याएँ','नियत तारीख नहीं'],
+};
+for(const [code,values] of Object.entries(summaryTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(summaryKeys.map((key,index)=>[key,values[index]])));
+}
+
 const dueIssueKeys=['Issues due today','Due issues','Go to Due issues','Due today','Overdue','No issues due today or overdue.','Unsent comment','Show less','{count} more due issues are listed under Due issues.','More due issues are listed under Due issues.'];
 const dueIssueTranslations={
   'zh-CN':['今日到期的问题','到期问题','前往到期问题','今日到期','已逾期','没有今日到期或已逾期的问题。','未提交的评论','收起','另有 {count} 个到期问题，请在“到期问题”中查看。','更多到期问题请在“到期问题”中查看。'],
@@ -3719,7 +3739,7 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
+export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

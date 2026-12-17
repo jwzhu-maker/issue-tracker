@@ -105,7 +105,7 @@ function dueBy(issue) {
 }
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','bars'],['users','User management','users'],['api','API access','code']];
-const emptyFilters=()=>({status:[],priority:[],area:[]});
+const emptyFilters=()=>({status:[],priority:[],area:[],due:[]});
 let filters=emptyFilters(), assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
@@ -402,7 +402,11 @@ function dueListNotice(count) {
   else if(due?.next)controls.push((due.failed?'<p class="help" role="status">Could not load all issues.</p>':'')+action('more-due',due.failed?'Retry':'Show more issues','outline'));
   if(dueExpanded&&count>duePreview)controls.push(action('due-show-less','Show less','outline'));
   if(controls.length)return `<div class="due-controls">${controls.join('')}</div>`;
-  return count?'':'<p class="help">No issues due today or overdue.</p>';
+  if(count)return '';
+  const message=isWorkspaceAdmin(me)
+    ? 'No issues in this project are due today or overdue.'
+    : 'No issues you reported or that are assigned to you are due today or overdue.';
+  return `<p class="help">${esc(t(message))}</p>`;
 }
 function dueSection() {
   const today=localDateValue(Date.now()), rows=dueIssues(today);
@@ -712,9 +716,28 @@ function reviewsView() {
     ${cards||`<div class="empty token-empty">${ic('activity',28)}<h3>No reviews yet</h3><p>Generate a review to save the first assessment for your team.</p></div>`}
     ${nextReview?action('more-reviews','Show older reviews','outline'):''}</section>`;
 }
+function summaryButton(action,label,count){
+  const name=tf('View {count} {label}',{count,label:t(label)});
+  return `<button type="button" class="summary-count" data-action="${action}" aria-label="${esc(name)}"><strong>${count}</strong></button>`;
+}
+function projectSummary(){
+  let summary=workspaceLoad?.overview;
+  if(!workspaceLoad?.paged){
+    const priorityCounts=Object.fromEntries(priorities.map(p=>[p,issues.filter(i=>i.priority===p).length]));
+    const unresolvedWithoutDueDate=issues.filter(i=>!i.due_date&&!['Fixed','Closed'].includes(i.status)).length;
+    summary={priorityCounts,unresolvedWithoutDueDate};
+  }
+  // Older dashboard responses only contain a subset of issues.
+  if(!summary?.priorityCounts)return '';
+  return `<div class="panel project-summary">
+    <div><span>Unresolved without a due date</span>${summaryButton('metric-undated','Unresolved without a due date',summary.unresolvedWithoutDueDate)}</div>
+    <div><span>All issues by priority</span><div class="priority-totals">${priorities.map(p=>
+      `<span class="pri ${slug(p)}"><i></i>${esc(t(p))} ${summaryButton('metric-priority-'+p,p,summary.priorityCounts[p])}</span>`).join('')}</div></div>
+  </div>`;
+}
 function metrics(){const total=issueCount(),open=statusCount('Open'),prog=statusCount('In progress'),done=total-open-prog;
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
-return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>`;}
+return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
   return '<div class="panel-head"><div class="title-row"><h2>Recent issues</h2>'+
@@ -742,7 +765,7 @@ const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
 const issueRow=i=>`<tr><td><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
-function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||filters.status.length||filters.priority.length||filters.area.length||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
+function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
   for(const issue of issues){
@@ -867,7 +890,7 @@ function refreshAreaChoices(){
     (target||root.querySelector('#work-area-filter')).focus();
   }
 }
-function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select></div><div id="results">${results()}</div></section>`;}
+function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label></div><div id="results">${results()}</div></section>`;}
 async function moreIssueAreas(){
   const load=workspaceLoad, view=page, areas=load?.areas?.[view];
   if(!areas?.next||areas.loading)return;
@@ -1040,6 +1063,7 @@ function results(){
   const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id) &&
     (!filters.status.length||filters.status.includes(i.status)) &&
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
+    (!filters.due.length||!i.due_date) &&
     (!filters.area.length||filters.area.includes(i.area)) &&
     (!assignment || (assignment==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
     [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),i.reporter,i.assignee]
@@ -2423,7 +2447,7 @@ function updateNavigationPanel(){
   panel.innerHTML=navigationContent();
   translateTree(panel);
 }
-function navigate(target,project=null,restoringHistory=false,statusFilter=''){
+function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   if(target==='health'&&!me){destination='health';auth();return;}
   if(target==='reviews'&&!publicSample()&&!me){destination='reviews';auth();return;}
   if((target==='workspaces'||project)&&!owner())throw Error('Site owner access required.');
@@ -2433,8 +2457,7 @@ function navigate(target,project=null,restoringHistory=false,statusFilter=''){
   if(!restoringHistory)recordNavigation(trackerView(target,project));
   navigationRequest++;
   rosterProject=project;
-  filters=emptyFilters();
-  if(statusFilter)filters.status=statusFilter==='Resolved'?resolvedStatuses:[statusFilter];
+  filters={...emptyFilters(),...initialFilters};
   page=project?'workspaces':target;q='';assignment='';ordering='newest';visibleRows=50;
   if(target!=='workspaces'){
     storageRequest++;storageUsage=null;storageState='loading';
@@ -2612,9 +2635,11 @@ if(a==='back-to-site-management'){
   return navigate('workspaces');
 }
 if(a.startsWith('nav-'))return navigate(a.slice(4));
-if(a.startsWith('filter-'))return navigate('issues',null,false,states[Number(a.slice(7))]);
+if(a.startsWith('filter-'))return navigate('issues',null,false,{status:[states[Number(a.slice(7))]]});
 if(a==='metric-all')return navigate('issues');
-if(a==='metric-resolved')return navigate('issues',null,false,'Resolved');
+if(a==='metric-resolved')return navigate('issues',null,false,{status:resolvedStatuses});
+if(a==='metric-undated')return navigate('issues',null,false,{status:states.filter(s=>!resolvedStatuses.includes(s)),due:['none']});
+if(a.startsWith('metric-priority-'))return navigate('issues',null,false,{priority:[a.slice('metric-priority-'.length)]});
 if(a==='more-due'){void moreDueIssues();return;}
 if(a==='more-due-shown'||a==='due-show-less'){
   dueExpanded=a==='more-due-shown';
@@ -2870,6 +2895,8 @@ if(a==='retry')return boot();
 if(a==='clear-filters'){
   q='';filters=emptyFilters();assignment='';visibleRows=50;
   syncPickers();
+  const undated=root.querySelector('#undated-filter');
+  if(undated)undated.checked=false;
   for(const control of root.querySelectorAll('#query,#assignment-filter'))control.value='';
   startIssueSearch();
   root.querySelector('#query')?.focus();
@@ -3140,6 +3167,7 @@ root.addEventListener('change',e=>{
   const {id,value}=e.target;
   switch(id){
     case 'range': range=Number(value);updateActivityPanel();return;
+    case 'undated-filter': filters.due=e.target.checked?['none']:[];break;
     case 'assignment-filter': assignment=value;break;
     case 'issue-order': ordering=value;break;
     default: return;
