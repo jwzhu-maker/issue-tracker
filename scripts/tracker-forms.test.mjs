@@ -5072,6 +5072,27 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   assert.equal(count('issue-latest'),4);
 });
 
+test('All issues refreshes an older ticket after 30 seconds without a new report',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let older=ticket;
+  const {action,document,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    const latest={latestNumber:2,latestUpdated:Math.max(2,older.updated)};
+    if(route==='issue-search')return {...latest,items:[{...ticket,id:2,updated:2},older],next:null};
+    if(route==='issue-latest')return latest;
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  await action('nav-issues');
+  const row=()=>find('#results tbody tr:last-child').textContent;
+  assert.match(row(),/Open.*Unassigned/);
+  older={...ticket,status:'Fixed',assignee:'Sam',updated:3,version:2};
+  t.mock.timers.tick(30000);await settle();
+  assert.match(row(),/Fixed.*Sam/);
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(calls.filter(c=>c.route==='issue-search').length,2);
+});
+
 test('All issues retries a failed sidebar update even after the list caught up',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=1, fail=false;

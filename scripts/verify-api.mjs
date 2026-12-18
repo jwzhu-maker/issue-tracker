@@ -2188,9 +2188,13 @@ try {
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
   const latestIssue=await bulkRead('issue-latest');
-  assert.deepEqual(latestIssue,{latestNumber:1205});
+  assert.deepEqual(latestIssue,{latestNumber:1205,latestUpdated:1234});
+  await db.prepare("UPDATE issues SET updated=1235 WHERE workspace='bulk' AND number=1").run();
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,latestUpdated:1235});
   await bulkRead('issue-latest?workspace=uat',403);
-  assert.equal((await bulkRead('issue-search?status=Closed')).latestNumber,latestIssue.latestNumber);
+  const closedPage=await bulkRead('issue-search?status=Closed');
+  assert.equal(closedPage.latestNumber,latestIssue.latestNumber);
+  assert.equal(closedPage.latestUpdated,1235);
   const openPage=await bulkRead('issue-search?status=Open');
   assert.equal(openPage.items.length,50);
   assert.equal(openPage.total,(await bulkRead(overviewPath)).counts.Open);
