@@ -522,6 +522,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
     const mail=outbox.at(-1);
     assert.deepEqual(mail.to,[signup.email]);
     assert.equal(mail.cc,undefined);
+    assert.equal(mail.bcc,undefined);
     return mail.text.match(/is ([0-9A-F]{16})\./)[1];
   };
   const expired=await requestProof();
@@ -536,9 +537,10 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const success=attempts.find(r=>r.status===201);
   assert.ok(success);
   assert.equal(attempts.filter(r=>r.status===201).length,1);
-  const confirmations=outbox.filter(mail=>mail.cc);
+  const confirmations=outbox.filter(mail=>mail.subject==='Your issue tracker workspace is ready');
   assert.equal(confirmations.length,1);
-  assert.deepEqual(confirmations[0].cc,[ownerEmail]);
+  assert.equal(confirmations[0].cc,undefined);
+  assert.deepEqual(confirmations[0].bcc,[ownerEmail]);
   assert.deepEqual(confirmations[0].to,[signup.email]);
   assert.ok(confirmations[0].text.includes(signup.code));
   assert.ok(!JSON.stringify(confirmations[0]).includes(proof));
