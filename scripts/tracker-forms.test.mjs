@@ -4160,6 +4160,7 @@ test('a legacy UAT link opens the renamed workspace and generates links with its
     if(route==='session')return {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}};
   });
   assert.equal(window.location.pathname,'/projects/issue-tracker/login');
+  assert.equal(find('.brand').textContent,'Issue tracker');
   assert.equal(find('.space b').textContent,'Issue tracker');
   assert.equal(find('.hero h1').textContent,'Issue tracker overview');
   assert.equal(find('.form-intro b').textContent,'Issue tracker');
