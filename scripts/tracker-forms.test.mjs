@@ -4285,33 +4285,41 @@ test('a refused search explains why instead of offering a retry',async t=>{
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
-test('an edit refresh keeps the rows shown beyond the twenty pages it reads again',async t=>{
-  const admin={...tester,role:'admin'}, pages=22, edited=2000-21*50-3;
-  let saved=false;
-  const row=id=>({...ticket,id,title:'Row '+id,version:id===edited&&saved?2:1,priority:id===edited&&saved?'Low':'High'});
-  const page=n=>Array.from({length:50},(_,k)=>row(2000-n*50-k));
-  const {action,find,submit}=await app(t,'/?workspace=mobile',admin,(route,method,_body,url)=>{
-    if(route==='session')return {...pagedSession,user:admin};
-    if(route==='dashboard')return {counts:{Open:pages*50},recent:[],reported:[],due:{items:[],next:null}};
-    if(route==='issues/'+edited&&method==='GET')return {...row(edited),files:[],history:[]};
-    if(route==='issues/'+edited+'/triage'){
-      saved=true;
-      return {...row(edited),historyEntry:{kind:'triage',actor:'Dev',version:2,created:2,status:'Open',comment:'Priority: High → Low'}};
-    }
+test('refresh drops stale rows after twenty pages and reloads using the fresh cursor',async t=>{
+  const pages=22, edited=2000-21*50-3;
+  let revision=0;
+  const original=Array.from({length:pages*50},(_,k)=>({...ticket,id:2000-k,title:'Row '+(2000-k)}));
+  const {action,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:original.length-revision},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-latest')return {latestNumber:2000,issueRevision:revision};
     if(route==='issue-search'){
-      const n=Number(url.searchParams.get('after')??0);
-      return {items:page(n),next:n+1<pages?String(n+1):null,areas:[],nextArea:null};
+      const after=url.searchParams.get('after');
+      if(after)assert.equal(Number(after.split(':')[0]),revision);
+      const offset=Number(after?.split(':')[1]??0);
+      const matching=revision?original.filter(row=>row.id!==edited):original;
+      return {items:matching.slice(offset,offset+50),next:offset+50<matching.length?revision+':'+(offset+50):null,
+        total:matching.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
     }
   });
+  Object.defineProperty(document,'hidden',{value:false});
   const rows=()=>find('#results').querySelectorAll('tbody tr');
+  const oldRow=()=>find('[data-action="issue-'+edited+'"]');
   await action('nav-issues');
   for(let n=1;n<pages;n++)await action('more-issues');
   assert.equal(rows().length,pages*50);
-  await action('issue-'+edited);await action('triage');
-  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  await delay(100);await settle();
-  assert.equal(rows().length,pages*50);
-  assert.match(find('[data-action="issue-'+edited+'"]').closest('tr').querySelector('.pri').textContent,/Low/);
+  assert.ok(oldRow());
+  const searches=()=>calls.filter(c=>c.route==='issue-search').length;
+  const before=searches();
+  revision=1;
+  window.dispatchEvent(new window.Event('focus'));
+  await delay(120);await settle();
+  assert.equal(searches()-before,20);
+  assert.equal(rows().length,1000);
+  assert.equal(oldRow(),null);
+  await action('more-issues');await action('more-issues');
+  assert.equal(rows().length,pages*50-1);
+  assert.equal(oldRow(),null);
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
@@ -5110,6 +5118,27 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   window.dispatchEvent(new window.Event('focus'));await settle();
   t.mock.timers.tick(30000);await settle();
   assert.equal(count('issue-latest'),4);
+});
+
+test('All issues refreshes an older ticket after 30 seconds without a new report',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let older=ticket;
+  const {action,document,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    const latest={latestNumber:2,issueRevision:older.version};
+    if(route==='issue-search')return {...latest,items:[{...ticket,id:2,updated:2},older],next:null};
+    if(route==='issue-latest')return latest;
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  await action('nav-issues');
+  const row=()=>find('#results tbody tr:last-child').textContent;
+  assert.match(row(),/Open.*Unassigned/);
+  older={...ticket,status:'Fixed',assignee:'Sam',updated:1,version:2};
+  t.mock.timers.tick(30000);await settle();
+  assert.match(row(),/Fixed.*Sam/);
+  t.mock.timers.tick(30000);await settle();
+  assert.equal(calls.filter(c=>c.route==='issue-search').length,2);
 });
 
 test('All issues retries a failed sidebar update even after the list caught up',async t=>{

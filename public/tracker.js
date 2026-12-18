@@ -956,7 +956,7 @@ async function readSearchPage(load,list){
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
     list.next=result.next;
-    if(!params.has('after'))list.latestNumber=result.latestNumber;
+    if(!params.has('after'))rememberIssueChanges(list,result);
     if(Number.isSafeInteger(result.total))list.total=result.total;
     rememberAreas(load,list.view,result);
   }catch(error){
@@ -971,13 +971,17 @@ async function readSearchPage(load,list){
     if(root.querySelector('#results'))updateResults();
   }
 }
+function rememberIssueChanges(list,{latestNumber,issueRevision}){
+  list.latestNumber=latestNumber;
+  list.issueRevision=issueRevision;
+}
 function rememberAreas(load,view,result){
   if(!result.areas)return;
   load.areas??={};load.areas[view]={items:result.areas,next:result.nextArea};
   refreshAreaChoices();
 }
 // A text search scans every candidate row and counts against the reader's search limit, so while one is
-// shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
+// shown, issue changes are checked for at most every 10 minutes instead of every 30 seconds.
 const textSearchCheckMs=10*60_000;
 async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
@@ -1006,10 +1010,11 @@ async function checkVisibleIssues(){
   const isCurrent=()=>available() && load.refresh===generation;
   list.checking=true;list.checkedAt=Date.now();
   try{
-    const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
-    if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
+    const {latestNumber,issueRevision}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
+    if(isCurrent() && Number.isSafeInteger(latestNumber) &&
+      (latestNumber!==list.latestNumber || issueRevision!==list.issueRevision)){
       // The sidebar shows the workspace total even when the list is filtered.
-      load.pendingTotal={latestNumber};
+      load.pendingTotal={latestNumber,issueRevision};
       refreshTotal();
       await refreshIssueSearch(load,available);
     }
@@ -1038,22 +1043,15 @@ async function refreshIssueSearch(load,available=()=>true){
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
       fresh.next=result.next;
-      if(!read)fresh.latestNumber=result.latestNumber;
+      if(!read)rememberIssueChanges(fresh,result);
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
       rememberAreas(load,shown.view,result);
       if(!fresh.next || fresh.items.length>=shown.items.length)break;
     }
   }catch{return;}
   if(!isCurrent())return;
-  // A refresh reads at most 20 pages. Keep the rows already shown after that point, and
-  // their cursor, so a long list keeps every row and the reader's place.
-  if(fresh.next && fresh.items.length<shown.items.length){
-    const ids=new Set(fresh.items.map(i=>i.id));
-    let boundary=-1;
-    for(let k=fresh.items.length-1;k>=0&&boundary<0;k--)boundary=shown.items.findIndex(i=>i.id===fresh.items[k].id);
-    fresh.items.push(...shown.items.slice(boundary+1).filter(i=>!ids.has(i.id)));
-    fresh.next=shown.next;
-  }
+  // Keep only revalidated rows. The normal pager can reload older results
+  // on demand from the fresh cursor without keeping stale rows after an edit.
   load.list=fresh;
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
