@@ -796,5 +796,7 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
 }
 .summary-count { padding: 3px; min-width: 28px; color: inherit; }
 .summary-count:hover strong, .summary-count:focus-visible strong { color: var(--purple); text-decoration: underline; }
+.issue-filter-summary { display: flex; align-items: center; flex: 1 1 auto; gap: 10px; flex-wrap: wrap; }
+.issue-result-count { margin-inline-start: auto; color: #655d70; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .undated-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .toolbar .undated-filter input { width: auto; margin: 0; accent-color: var(--purple); }

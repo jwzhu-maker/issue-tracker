@@ -179,6 +179,7 @@ test('issue navigation counts every match and reads the next page past the loade
     if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
   });
   find('[data-action="nav-issues"]').click();await settle();
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 120');
   find('#results [data-action="issue-71"]').click();await settle();
   const nav=()=>find('#modal .issue-navigation');
   assert.equal(nav().querySelector('[aria-live]').textContent,'50 / 120');
@@ -187,6 +188,7 @@ test('issue navigation counts every match and reads the next page past the loade
   find('[data-action="next-issue"]').click();
   await settle();await settle();
   assert.equal(searches.at(-1).get('after'),'[1,71]');
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 120');
   assert.equal(nav().dataset.current,'70');
   assert.equal(nav().querySelector('[aria-live]').textContent,'51 / 120');
   nav().querySelector('[data-action="previous-issue"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
@@ -724,8 +726,10 @@ test('dashboard summary buttons open All issues with matching rows and reset pre
   assert.equal(find('h1').textContent,'All issues');
   assert.equal(find('#status-filter').value,'Open,In progress');
   assert.equal(find('#undated-filter').checked,true);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 2');
   assert.deepEqual(ids(),['issue-1','issue-2']);
   find('#undated-filter').click();
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 3');
   assert.deepEqual(ids(),['issue-1','issue-2','issue-5']);
   find('#undated-filter').click();
   for(const [priority,expected] of [['High',[1,4,5]],['Medium',[3]],['Low',[2]]]){
@@ -753,6 +757,7 @@ test('dashboard summary filters reach paged searches and clear on empty results'
   });
   await action('metric-undated');
   assert.deepEqual(searches.at(-1).getAll('status'),['Open','In progress']);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 0');
   assert.equal(searches.at(-1).get('due'),'none');
   await action('clear-filters');
   assert.equal(find('#undated-filter').checked,false);
