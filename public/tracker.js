@@ -960,9 +960,9 @@ async function readSearchPage(load,list){
     if(root.querySelector('#results'))updateResults();
   }
 }
-function rememberIssueChanges(list,{latestNumber,latestUpdated}){
+function rememberIssueChanges(list,{latestNumber,issueRevision}){
   list.latestNumber=latestNumber;
-  list.latestUpdated=latestUpdated;
+  list.issueRevision=issueRevision;
 }
 function rememberAreas(load,view,result){
   if(!result.areas)return;
@@ -999,11 +999,11 @@ async function checkVisibleIssues(){
   const isCurrent=()=>available() && load.refresh===generation;
   list.checking=true;list.checkedAt=Date.now();
   try{
-    const {latestNumber,latestUpdated}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
+    const {latestNumber,issueRevision}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
     if(isCurrent() && Number.isSafeInteger(latestNumber) &&
-      (latestNumber!==list.latestNumber || latestUpdated!==list.latestUpdated)){
+      (latestNumber!==list.latestNumber || issueRevision!==list.issueRevision)){
       // The sidebar shows the workspace total even when the list is filtered.
-      load.pendingTotal={latestNumber,latestUpdated};
+      load.pendingTotal={latestNumber,issueRevision};
       refreshTotal();
       await refreshIssueSearch(load,available);
     }

@@ -5078,7 +5078,7 @@ test('All issues refreshes an older ticket after 30 seconds without a new report
   const {action,document,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {...pagedSession,user:tester};
     if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
-    const latest={latestNumber:2,latestUpdated:Math.max(2,older.updated)};
+    const latest={latestNumber:2,issueRevision:older.version};
     if(route==='issue-search')return {...latest,items:[{...ticket,id:2,updated:2},older],next:null};
     if(route==='issue-latest')return latest;
   });
@@ -5086,7 +5086,7 @@ test('All issues refreshes an older ticket after 30 seconds without a new report
   await action('nav-issues');
   const row=()=>find('#results tbody tr:last-child').textContent;
   assert.match(row(),/Open.*Unassigned/);
-  older={...ticket,status:'Fixed',assignee:'Sam',updated:3,version:2};
+  older={...ticket,status:'Fixed',assignee:'Sam',updated:1,version:2};
   t.mock.timers.tick(30000);await settle();
   assert.match(row(),/Fixed.*Sam/);
   t.mock.timers.tick(30000);await settle();

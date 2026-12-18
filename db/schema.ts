@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 const id = () => integer('id').primaryKey({autoIncrement:true});
 const workspace = () => text('workspace').notNull().default('uat');
 export const workspaces = sqliteTable('workspaces', {
+  issueRevision:integer('issue_revision').notNull().default(0),
   code:text('code').primaryKey(), currentCode:text('current_code'), name:text('name').notNull(), created:integer('created').notNull()
 });
 export const workspaceLifecycle = sqliteTable('workspace_lifecycle', {
