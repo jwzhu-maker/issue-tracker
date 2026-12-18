@@ -590,7 +590,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -2202,9 +2202,16 @@ try {
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
   const latestIssue=await bulkRead('issue-latest');
-  assert.deepEqual(latestIssue,{latestNumber:1205});
+  assert.deepEqual(latestIssue,{latestNumber:1205,issueRevision:0});
+  await db.prepare("UPDATE issues SET version=version+1, updated=1235 WHERE workspace='bulk' AND number=1").run();
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:1});
   await bulkRead('issue-latest?workspace=uat',403);
-  assert.equal((await bulkRead('issue-search?status=Closed')).latestNumber,latestIssue.latestNumber);
+  // A slower edit started earlier but commits after the browser saw the first edit.
+  await db.prepare("UPDATE issues SET version=version+1, updated=1234 WHERE workspace='bulk' AND number=3").run();
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:2});
+  const closedPage=await bulkRead('issue-search?status=Closed');
+  assert.equal(closedPage.latestNumber,latestIssue.latestNumber);
+  assert.equal(closedPage.issueRevision,2);
   const openPage=await bulkRead('issue-search?status=Open');
   assert.equal(openPage.items.length,50);
   assert.equal(openPage.total,(await bulkRead(overviewPath)).counts.Open);

@@ -93,10 +93,11 @@ export async function issueAreaPage(sql,user,params){
 }
 
 const priorityRank="CASE i.priority WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 ELSE 1 END";
-// New reports receive increasing workspace numbers. Use the workspace_issue_number index
-// so checking for reports never needs to repeat a filtered search.
+// Read the indexed report number and committed edit counter in the same snapshot.
 export function latestIssueQuery(sql,user){
-  return sql('SELECT COALESCE(MAX(number),0) AS latestNumber FROM issues WHERE workspace=?',user.workspace);
+  return sql(`SELECT
+    (SELECT COALESCE(MAX(number),0) FROM issues WHERE workspace=?1) AS latestNumber,
+    issue_revision AS issueRevision FROM workspaces WHERE code=?1`,user.workspace);
 }
 
 export async function searchIssuePage(db,sql,user,params,fail){
