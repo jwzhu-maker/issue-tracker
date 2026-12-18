@@ -24,7 +24,7 @@ import {buildInfo, isCommit} from './build-info.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, statuses} from './issue-reads.mjs';
+import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordTokenUse, statuses} from './issue-reads.mjs';
 export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
@@ -367,6 +367,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
+  if(user?.tokenUseDue)await recordTokenUse(db,key,now);
   const scope=user?.workspace||selected;
   const currentCredential=`EXISTS (SELECT 1 FROM ${credentialTable} c JOIN users actor ON actor.id=c.user_id
     WHERE c.token=? AND actor.id=? AND c.expires>unixepoch('subsec')*1000 AND actor.blocked=0 AND actor.pending=0 AND actor.role=?)`;
@@ -843,7 +844,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(authorization) fail(403,'Manage API access tokens from a signed-in browser session.');
     const id=apiToken[1];
     if(!id && method==='GET'){
-      const {results}=await sql('SELECT id,name,created,expires FROM api_tokens WHERE user_id=? ORDER BY created DESC,id DESC',user.id).all();
+      const {results}=await sql('SELECT id,name,created,expires,last_used FROM api_tokens WHERE user_id=? ORDER BY created DESC,id DESC',user.id).all();
       return json(results);
     }
     if(!id && method==='POST'){
@@ -877,7 +878,7 @@ The project administrator reviews the request after you confirm. If you did not 
       if(!created && !await sql(liveBrowser,key,user.id).first())
         fail(409,'Your account changed. Sign in again.');
       if(!created) fail(409,`You can keep up to ${MAX_API_TOKENS} active API access tokens. Revoke one or wait for it to expire.`);
-      return json({id:created.id,name,created:now,expires,access_token:raw},201);
+      return json({id:created.id,name,created:now,expires,last_used:null,access_token:raw},201);
     }
     if(id && method==='DELETE'){
       const removed=await sql('DELETE FROM api_tokens WHERE id=? AND user_id=?',id,user.id).run();

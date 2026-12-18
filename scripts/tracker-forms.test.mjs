@@ -607,6 +607,44 @@ test('an older Worker history refresh does not clear a new draft or turn a saved
   assert.equal(draft.value,'Do not erase this');
 });
 
+test('Issues assigned to me keeps the assignee fixed when clearing filters',async t=>{
+  const issues=[ticket,{...ticket,id:2,title:'Other assignee',assignee_id:2},
+    {...ticket,id:3,title:'My assignment',reporter_id:2,assignee_id:tester.id,status:'Fixed'}];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
+  await action('nav-assigned');
+  assert.equal(find('main h1').textContent,'Issues assigned to me');
+  assert.equal(find('#assignment-filter'),null);
+  const titles=()=>[...find('#results').querySelectorAll('.issue-link b')].map(el=>el.textContent);
+  assert.deepEqual(titles(),['My assignment']);
+  find('#status-filter').click();find('#status-options input[value="Open"]').click();
+  assert.match(find('#results').textContent,/No issues found/);
+  await action('clear-filters');
+  assert.deepEqual(titles(),['My assignment']);
+  await action('nav-issues');
+  assert.equal(find('#assignment-filter').value,'');
+  assert.equal(titles().length,3);
+});
+
+test('assigned searches keep the current assignee across pages and reset on My reports',async t=>{
+  const searches=[];
+  const {action}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return {items:[{...ticket,id:searches.length,assignee_id:tester.id}],next:searches.length===1?'[1,1]':null};
+    }
+  });
+  await action('nav-assigned');
+  await action('more-issues');
+  assert.deepEqual(searches.map(params=>params.get('assignment')),['mine','mine']);
+  assert.equal(searches[0].has('mine'),false);
+  assert.equal(searches[1].get('after'),'[1,1]');
+  await action('nav-mine');
+  assert.equal(searches.at(-1).has('assignment'),false);
+  assert.equal(searches.at(-1).get('mine'),'1');
+});
+
 test('My reports combines reporter, search, priority, work area and status filters, then resets them when navigating',async t=>{
   const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2,area:'Office'},
     {...ticket,id:3,title:'Layout',area:'Billing',priority:'Low',status:'Fixed'}];
@@ -1493,7 +1531,7 @@ test('browser Back and Forward replay sidebar pages and dialogs in order',async 
     if(route==='project-reviews')return {items:[],nextBefore:null};
     if(route==='workspaces/uat/settings')return {name:'UAT workspace',usedBytes:0};
   });
-  const pages=['overview','issues','mine','reviews','users','api','workspaces'];
+  const pages=['overview','issues','assigned','mine','reviews','users','api','workspaces'];
   for(const target of pages)await action('nav-'+target);
   await action('nav-workspaces');
   const {history}=window;
@@ -2772,7 +2810,7 @@ test('a project-admin sees only the project membership controls and approves a p
 });
 
 test('a reporter creates a named token with a custom expiry date and revokes it from API access',async t=>{
-  const existing={id:11,name:'CI smoke tests',created:Date.now()-86400000,expires:Date.now()+7*86400000};
+  const existing={id:11,name:'CI smoke tests',last_used:new Date(2026,11,17,12).getTime(),created:Date.now()-86400000,expires:Date.now()+7*86400000};
   const created={id:12,name:'Release assistant',created:Date.now(),expires:Date.now()+30*86400000,access_token:'b'.repeat(64)};
   let tokens=[existing];
   const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
@@ -2781,7 +2819,7 @@ test('a reporter creates a named token with a custom expiry date and revokes it 
     if(route==='tokens/12'&&method==='DELETE'){tokens=tokens.filter(token=>token.id!==12);return {ok:true};}
   });
   await action('nav-api');
-  assert.match(find('.token-list').textContent,/CI smoke tests/);
+  assert.match(find('.token-list').textContent,/CI smoke tests.*Last used Dec 17, 2026/);
   await action('create-api-token');
   assert.equal(find('[name=validity_days]').disabled,false);
   assert.equal(find('[name=expiry_date]').disabled,true);
@@ -2801,6 +2839,7 @@ test('a reporter creates a named token with a custom expiry date and revokes it 
   const create=calls.find(call=>call.route==='tokens'&&call.method==='POST');
   assert.deepEqual(JSON.parse(create.body),{name:'Release assistant',expiry_date:'2027-01-31'});
   await action('dismiss');assert.match(find('.token-list').textContent,/Release assistant/);
+  assert.match(find('.token-row').textContent,/Last used: Not recorded/);
   await action('revoke-token-12');await submit();
   assert.ok(calls.some(call=>call.route==='tokens/12'&&call.method==='DELETE'));
   assert.doesNotMatch(find('.token-list').textContent,/Release assistant/);
@@ -2813,7 +2852,7 @@ test('named API token management localizes labels, dates, guidance and revocatio
   await action('nav-api');
   assert.equal(find('.token-manager h2').textContent,'API アクセストークン');
   assert.match(find('.token-manager .panel-head p').textContent,/Mobile <QA>.*シークレットは作成時に一度だけ表示/);
-  assert.match(find('.token-row').textContent,/Release assistant.*作成日:.*有効期限:/);
+  assert.match(find('.token-row').textContent,/Release assistant.*作成日:.*最終使用日: 記録なし.*有効期限:/);
   assert.equal(find('[data-action="create-api-token"]').textContent.trim(),'トークンを作成');
   assert.equal(find('[data-action="revoke-token-11"]').textContent,'無効化');
 
@@ -4122,6 +4161,7 @@ test('a legacy UAT link opens the renamed workspace and generates links with its
     if(route==='session')return {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}};
   });
   assert.equal(window.location.pathname,'/projects/issue-tracker/login');
+  assert.equal(find('.brand').textContent,'Issue tracker');
   assert.equal(find('.space b').textContent,'Issue tracker');
   assert.equal(find('.hero h1').textContent,'Issue tracker overview');
   assert.equal(find('.form-intro b').textContent,'Issue tracker');
@@ -4245,33 +4285,41 @@ test('a refused search explains why instead of offering a retry',async t=>{
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
-test('an edit refresh keeps the rows shown beyond the twenty pages it reads again',async t=>{
-  const admin={...tester,role:'admin'}, pages=22, edited=2000-21*50-3;
-  let saved=false;
-  const row=id=>({...ticket,id,title:'Row '+id,version:id===edited&&saved?2:1,priority:id===edited&&saved?'Low':'High'});
-  const page=n=>Array.from({length:50},(_,k)=>row(2000-n*50-k));
-  const {action,find,submit}=await app(t,'/?workspace=mobile',admin,(route,method,_body,url)=>{
-    if(route==='session')return {...pagedSession,user:admin};
-    if(route==='dashboard')return {counts:{Open:pages*50},recent:[],reported:[],due:{items:[],next:null}};
-    if(route==='issues/'+edited&&method==='GET')return {...row(edited),files:[],history:[]};
-    if(route==='issues/'+edited+'/triage'){
-      saved=true;
-      return {...row(edited),historyEntry:{kind:'triage',actor:'Dev',version:2,created:2,status:'Open',comment:'Priority: High → Low'}};
-    }
+test('refresh drops stale rows after twenty pages and reloads using the fresh cursor',async t=>{
+  const pages=22, edited=2000-21*50-3;
+  let revision=0;
+  const original=Array.from({length:pages*50},(_,k)=>({...ticket,id:2000-k,title:'Row '+(2000-k)}));
+  const {action,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:original.length-revision},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-latest')return {latestNumber:2000,issueRevision:revision};
     if(route==='issue-search'){
-      const n=Number(url.searchParams.get('after')??0);
-      return {items:page(n),next:n+1<pages?String(n+1):null,areas:[],nextArea:null};
+      const after=url.searchParams.get('after');
+      if(after)assert.equal(Number(after.split(':')[0]),revision);
+      const offset=Number(after?.split(':')[1]??0);
+      const matching=revision?original.filter(row=>row.id!==edited):original;
+      return {items:matching.slice(offset,offset+50),next:offset+50<matching.length?revision+':'+(offset+50):null,
+        total:matching.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
     }
   });
+  Object.defineProperty(document,'hidden',{value:false});
   const rows=()=>find('#results').querySelectorAll('tbody tr');
+  const oldRow=()=>find('[data-action="issue-'+edited+'"]');
   await action('nav-issues');
   for(let n=1;n<pages;n++)await action('more-issues');
   assert.equal(rows().length,pages*50);
-  await action('issue-'+edited);await action('triage');
-  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  await delay(100);await settle();
-  assert.equal(rows().length,pages*50);
-  assert.match(find('[data-action="issue-'+edited+'"]').closest('tr').querySelector('.pri').textContent,/Low/);
+  assert.ok(oldRow());
+  const searches=()=>calls.filter(c=>c.route==='issue-search').length;
+  const before=searches();
+  revision=1;
+  window.dispatchEvent(new window.Event('focus'));
+  await delay(120);await settle();
+  assert.equal(searches()-before,20);
+  assert.equal(rows().length,1000);
+  assert.equal(oldRow(),null);
+  await action('more-issues');await action('more-issues');
+  assert.equal(rows().length,pages*50-1);
+  assert.equal(oldRow(),null);
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
