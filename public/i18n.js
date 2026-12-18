@@ -1377,6 +1377,24 @@ for(const [code,values] of Object.entries(healthTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(healthKeys.map((key,index)=>[key,values[index]])));
 }
 
+const assignedIssueTranslations={
+  'zh-CN':['分配给我的问题','跟踪此工作区中分配给您的问题。'],
+  'zh-TW':['指派給我的問題','追蹤此工作區中指派給您的問題。'],
+  de:['Mir zugewiesene Issues','Verfolgen Sie die Ihnen in diesem Arbeitsbereich zugewiesenen Issues.'],
+  fr:['Problèmes qui me sont attribués','Suivez les problèmes qui vous sont attribués dans cet espace.'],
+  es:['Incidencias asignadas a mí','Sigue las incidencias que tienes asignadas en este espacio de trabajo.'],
+  ms:['Isu yang diberikan kepada saya','Jejaki isu yang diberikan kepada anda dalam ruang kerja ini.'],
+  ja:['自分が担当する課題','このワークスペースで自分に割り当てられた課題を確認できます。'],
+  ko:['나에게 할당된 이슈','이 작업 공간에서 나에게 할당된 이슈를 추적하세요.'],
+  pt:['Problemas atribuídos a mim','Acompanhe os problemas atribuídos a você neste espaço de trabalho.'],
+  ar:['المشكلات المعيّنة لي','تتبّع المشكلات المعيّنة لك في مساحة العمل هذه.'],
+  hi:['मुझे असाइन की गई समस्याएँ','इस कार्यस्थान में आपको असाइन की गई समस्याओं को ट्रैक करें।']
+};
+for(const [code,[title,description]] of Object.entries(assignedIssueTranslations)){
+  dictionaries[code]['Issues assigned to me']=title;
+  dictionaries[code]['Track issues assigned to you in this workspace.']=description;
+}
+
 const fixSummaryKeys=['Daily fix email to reporters (UTC)','Off','Send each reporter the previous day’s fix count only when at least one of their issues was fixed.','Fixes to your reports','Review the fixes in My reports and close the issues when ready.','1 issue fixed on {day} (UTC)','{count} issues fixed on {day} (UTC)'];
 const fixSummaryTranslations={
   'zh-CN':['报告人每日修复邮件（UTC）','关闭','仅当报告人提交的问题在前一天有修复时，才发送修复数量。','你报告的问题已修复','请在“我的报告”中验证修复，然后关闭相应问题。','{day}（UTC）修复了 1 个问题','{day}（UTC）修复了 {count} 个问题'],

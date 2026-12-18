@@ -607,6 +607,44 @@ test('an older Worker history refresh does not clear a new draft or turn a saved
   assert.equal(draft.value,'Do not erase this');
 });
 
+test('Issues assigned to me keeps the assignee fixed when clearing filters',async t=>{
+  const issues=[ticket,{...ticket,id:2,title:'Other assignee',assignee_id:2},
+    {...ticket,id:3,title:'My assignment',reporter_id:2,assignee_id:tester.id,status:'Fixed'}];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?issues:undefined);
+  await action('nav-assigned');
+  assert.equal(find('main h1').textContent,'Issues assigned to me');
+  assert.equal(find('#assignment-filter'),null);
+  const titles=()=>[...find('#results').querySelectorAll('.issue-link b')].map(el=>el.textContent);
+  assert.deepEqual(titles(),['My assignment']);
+  find('#status-filter').click();find('#status-options input[value="Open"]').click();
+  assert.match(find('#results').textContent,/No issues found/);
+  await action('clear-filters');
+  assert.deepEqual(titles(),['My assignment']);
+  await action('nav-issues');
+  assert.equal(find('#assignment-filter').value,'');
+  assert.equal(titles().length,3);
+});
+
+test('assigned searches keep the current assignee across pages and reset on My reports',async t=>{
+  const searches=[];
+  const {action}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return {items:[{...ticket,id:searches.length,assignee_id:tester.id}],next:searches.length===1?'[1,1]':null};
+    }
+  });
+  await action('nav-assigned');
+  await action('more-issues');
+  assert.deepEqual(searches.map(params=>params.get('assignment')),['mine','mine']);
+  assert.equal(searches[0].has('mine'),false);
+  assert.equal(searches[1].get('after'),'[1,1]');
+  await action('nav-mine');
+  assert.equal(searches.at(-1).has('assignment'),false);
+  assert.equal(searches.at(-1).get('mine'),'1');
+});
+
 test('My reports combines reporter, search, priority, work area and status filters, then resets them when navigating',async t=>{
   const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2,area:'Office'},
     {...ticket,id:3,title:'Layout',area:'Billing',priority:'Low',status:'Fixed'}];
@@ -1493,7 +1531,7 @@ test('browser Back and Forward replay sidebar pages and dialogs in order',async 
     if(route==='project-reviews')return {items:[],nextBefore:null};
     if(route==='workspaces/uat/settings')return {name:'UAT workspace',usedBytes:0};
   });
-  const pages=['overview','issues','mine','reviews','users','api','workspaces'];
+  const pages=['overview','issues','assigned','mine','reviews','users','api','workspaces'];
   for(const target of pages)await action('nav-'+target);
   await action('nav-workspaces');
   const {history}=window;

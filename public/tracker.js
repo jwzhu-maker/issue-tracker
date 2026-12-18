@@ -104,7 +104,16 @@ function dueBy(issue) {
   return parts.join(' · ')||'—';
 }
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
-const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','bars'],['users','User management','users'],['api','API access','code']];
+const issueViews={
+  issues:['All issues','Track issues across your workspace.'],
+  assigned:['Issues assigned to me','Track issues assigned to you in this workspace.'],
+  mine:['My reports','Issues you have reported to the workspace.']
+};
+const workspaceNav=[['overview','Overview','overview'],
+  ...Object.entries(issueViews).map(([id,[title]])=>[id,title,id]),
+  ['reviews','AI project reviews','bars']];
+const adminNav=[['users','User management','users'],['api','API access','code']];
+const currentAssignment=()=>page==='assigned'?'mine':assignment;
 const emptyFilters=()=>({status:[],priority:[],area:[],due:[]});
 let filters=emptyFilters(), assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
@@ -205,7 +214,7 @@ function rememberIssue(issue) {
     }
     load.areas=null;
     void refreshDashboard(load);
-    if(page==='issues'||page==='mine'){
+    if(Object.hasOwn(issueViews,page)){
       // Show the saved row at once, then refresh the pages already read in the background.
       const list=load.list, at=list?.items.findIndex(i=>i.id===issue.id)??-1;
       if(at>=0 && (list.items[at].version??0)<=(issue.version??0)){
@@ -628,7 +637,7 @@ async function refresh(includeFixSummary=false){
     const load=workspaceLoad={paged:!first,before:first?.nextBefore,issues:first?.nextBefore===null?'ready':'loading',activity:'loading'};
     if(load.paged){
       void refreshDashboard(load);
-      if(page==='issues'||page==='mine')startIssueSearch();
+      if(Object.hasOwn(issueViews,page))startIssueSearch();
     }else if(load.issues==='loading')void finishIssues(load);
     void refreshActivity(load);
   }else {
@@ -663,13 +672,13 @@ function render(){
       ${me?action('account-security','Account security','outline')+action('archived-tokens','Your API access tokens','outline')+action('logout','Sign out','outline'):''}</div></main>${dialogAndToast}`;
     translateTree(root);return;
   }
-  const name=page==='health'?'Project health':navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
+  const name=page==='health'?'Project health':[...workspaceNav,...adminNav].find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
   const breadcrumb=rosterProject
     ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
     : `<strong aria-current="page">${name}</strong>`;
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker</span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker</span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
 ${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);syncPickers();document.title=t('Issue tracker');watchMoreIssues();}
 function buildFooter(){
@@ -890,7 +899,9 @@ function refreshAreaChoices(){
     (target||root.querySelector('#work-area-filter')).focus();
   }
 }
-function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label></div><div id="results">${results()}</div></section>`;}
+function issueView(){
+  const [title,description]=issueViews[page];
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me&&page!=='assigned'?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label></div><div id="results">${results()}</div></section>`;}
 async function moreIssueAreas(){
   const load=workspaceLoad, view=page, areas=load?.areas?.[view];
   if(!areas?.next||areas.loading)return;
@@ -912,7 +923,7 @@ function startIssueSearch(delay=0){
     if(key==='status'&&onlyResolved())params.set(key,'Resolved');
     else for(const value of values)params.append(key,value);
   }
-  for(const [key,value] of Object.entries({assignment,q:q.trim()})){
+  for(const [key,value] of Object.entries({assignment:currentAssignment(),q:q.trim()})){
     if(value)params.set(key,value);
   }
   const query=q.trim().toLowerCase();
@@ -1060,12 +1071,13 @@ function results(){
     return (rows.length||(!loading&&!list.failed)?table(rows):'')+notice;
   }
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
+  const assignmentFilter=currentAssignment();
   const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id) &&
     (!filters.status.length||filters.status.includes(i.status)) &&
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
     (!filters.due.length||!i.due_date) &&
     (!filters.area.length||filters.area.includes(i.area)) &&
-    (!assignment || (assignment==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
+    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
     [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),i.reporter,i.assignee]
       .some(s=>s?.toLowerCase().includes(query)));
   rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
@@ -2452,7 +2464,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   if(target==='reviews'&&!publicSample()&&!me){destination='reviews';auth();return;}
   if((target==='workspaces'||project)&&!owner())throw Error('Site owner access required.');
   if(target==='users'&&!me){destination='users';auth('admin');return;}
-  if(target==='mine'&&!me){destination='mine';auth();return;}
+  if((target==='mine'||target==='assigned')&&!me){destination=target;auth();return;}
 
   if(!restoringHistory)recordNavigation(trackerView(target,project));
   navigationRequest++;
@@ -2467,7 +2479,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   if(workspaceLoad?.paged){
     clearTimeout(workspaceLoad.list?.timer);
     workspaceLoad.list=null;
-    if(target==='issues'||target==='mine')startIssueSearch();
+    if(Object.hasOwn(issueViews,target))startIssueSearch();
     if(target==='overview' && workspaceLoad.overview && workspaceLoad.overview.today!==localDateValue(Date.now()))void refreshDashboard(workspaceLoad);
   }
   render();
