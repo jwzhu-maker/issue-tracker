@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "4713a0ca-bcbe-4830-814f-0639186eff8f",
+  "id": "d63fea4a-6c8d-4d42-9b24-09ad10ba13dc",
   "prevId": "f2587368-22d3-4645-88ad-159dfdee6150",
   "tables": {
     "admin_mfa": {
@@ -146,6 +146,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "last_used": {
+          "name": "last_used",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         }
       },
@@ -1859,14 +1866,6 @@
     "workspaces": {
       "name": "workspaces",
       "columns": {
-        "issue_revision": {
-          "name": "issue_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
         "code": {
           "name": "code",
           "type": "text",

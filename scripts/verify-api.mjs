@@ -590,7 +590,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_issue_revision'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -808,7 +808,17 @@ try {
   assert.ok(named.expires>named.created);
   assert.deepEqual((await (await call('tokens',{headers:{cookie:browserCookie}})).json()).map(({name})=>name),['Verification agent']);
   await json('GET','tokens',undefined,token,403);
-  assert.ok(Array.isArray((await json('GET','issues',undefined,named.access_token)).items));
+  const tokenMetadata=async()=> (await (await call('tokens',{headers:{cookie:browserCookie}})).json())[0];
+  assert.equal((await tokenMetadata()).last_used,null);
+  await json('GET','issues?workspace=other',undefined,named.access_token,403);
+  assert.equal((await tokenMetadata()).last_used,null);
+  const firstUse=Date.now();
+  const page=await json('GET','issues',undefined,named.access_token);
+  assert.ok(Array.isArray(page.items));
+  assert.ok(page.items.every(item=>!Object.hasOwn(item,'tokenUseDue')));
+  assert.ok((await tokenMetadata()).last_used>=firstUse);
+  const resetUsage=()=>db.prepare('UPDATE api_tokens SET last_used=NULL WHERE id=?').bind(named.id).run();
+  await resetUsage();
   await json('GET','users',undefined,token);
   await json('GET','admin/storage',undefined,token,403);
   const emptyStorage = await json('GET','admin/storage',undefined,admin);
@@ -825,6 +835,10 @@ try {
   const upload=new Request('http://localhost/api/issues',{method:'POST',body:form});
   const response=await call('issues',{method:'POST',headers:{Authorization:'Bearer '+named.access_token,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
   const issue=await response.json();assert.equal(response.status,201,issue.error);
+  assert.ok((await tokenMetadata()).last_used>=firstUse);
+  await resetUsage();
+  await json('GET','issues/'+issue.id,undefined,named.access_token);
+  assert.ok((await tokenMetadata()).last_used>=firstUse);
   assert.equal((await call('tokens/'+named.id,{method:'DELETE',headers:{cookie:browserCookie,origin:'http://localhost'}})).status,200);
   await json('GET','issues',undefined,named.access_token,401);
   const path='issues/'+issue.id;
