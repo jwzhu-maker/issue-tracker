@@ -945,7 +945,7 @@ async function readSearchPage(load,list){
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
     list.next=result.next;
-    if(!params.has('after'))list.latestNumber=result.latestNumber;
+    if(!params.has('after'))rememberIssueChanges(list,result);
     if(Number.isSafeInteger(result.total))list.total=result.total;
     rememberAreas(load,list.view,result);
   }catch(error){
@@ -960,13 +960,17 @@ async function readSearchPage(load,list){
     if(root.querySelector('#results'))updateResults();
   }
 }
+function rememberIssueChanges(list,{latestNumber,latestUpdated}){
+  list.latestNumber=latestNumber;
+  list.latestUpdated=latestUpdated;
+}
 function rememberAreas(load,view,result){
   if(!result.areas)return;
   load.areas??={};load.areas[view]={items:result.areas,next:result.nextArea};
   refreshAreaChoices();
 }
 // A text search scans every candidate row and counts against the reader's search limit, so while one is
-// shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
+// shown, issue changes are checked for at most every 10 minutes instead of every 30 seconds.
 const textSearchCheckMs=10*60_000;
 async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
@@ -995,10 +999,11 @@ async function checkVisibleIssues(){
   const isCurrent=()=>available() && load.refresh===generation;
   list.checking=true;list.checkedAt=Date.now();
   try{
-    const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
-    if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
+    const {latestNumber,latestUpdated}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
+    if(isCurrent() && Number.isSafeInteger(latestNumber) &&
+      (latestNumber!==list.latestNumber || latestUpdated!==list.latestUpdated)){
       // The sidebar shows the workspace total even when the list is filtered.
-      load.pendingTotal={latestNumber};
+      load.pendingTotal={latestNumber,latestUpdated};
       refreshTotal();
       await refreshIssueSearch(load,available);
     }
@@ -1027,7 +1032,7 @@ async function refreshIssueSearch(load,available=()=>true){
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
       fresh.next=result.next;
-      if(!read)fresh.latestNumber=result.latestNumber;
+      if(!read)rememberIssueChanges(fresh,result);
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
       rememberAreas(load,shown.view,result);
       if(!fresh.next || fresh.items.length>=shown.items.length)break;
