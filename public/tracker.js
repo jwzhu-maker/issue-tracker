@@ -890,7 +890,15 @@ function refreshAreaChoices(){
     (target||root.querySelector('#work-area-filter')).focus();
   }
 }
-function issueView(){const mine=page==='mine';return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label></div><div id="results">${results()}</div></section>`;}
+function issueView(){
+  const mine=page==='mine', {html,total}=results();
+  return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary"><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
+    <output class="issue-result-count" for="query">${resultCount(total)}</output>
+  </div></div><div id="results">${html}</div></section>`;
+}
+function resultCount(total){
+  return Number.isSafeInteger(total)?t('Total issues')+' '+total.toLocaleString(locale()):'';
+}
 async function moreIssueAreas(){
   const load=workspaceLoad, view=page, areas=load?.areas?.[view];
   if(!areas?.next||areas.loading)return;
@@ -1057,7 +1065,7 @@ function results(){
       '<p role="status" class="help">'+esc(t(list.refused.message))+(list.refused.retry?' '+action('more-issues','Retry','text-btn'):'')+'</p>':list.failed?
       '<p role="status" class="help">Could not load all issues. '+action('more-issues','Retry','text-btn')+'</p>':
       list.next?autoMoreIssues():'';
-    return (rows.length||(!loading&&!list.failed)?table(rows):'')+notice;
+    return {html:(rows.length||(!loading&&!list.failed)?table(rows):'')+notice,total:list?.total};
   }
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
   const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id) &&
@@ -1071,7 +1079,8 @@ function results(){
   rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
     (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
   const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
-  return (incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
+  const html=(incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
+  return {html,total:incomplete?undefined:rows.length};
 }
 // The button still works by click or keyboard; scrolling near it also loads the next issues.
 const autoMoreIssues=()=>action('more-issues','Show more issues','outline').replace('<button ','<button data-auto-more ');
@@ -1092,7 +1101,9 @@ function updateResults(){
   const focused=element.contains(document.activeElement)?document.activeElement:null;
   const shown=element.querySelectorAll('tbody tr').length;
   lastTableRows=null;
-  const html=results(), rows=lastTableRows;
+  const {html,total}=results(), rows=lastTableRows;
+  const count=root.querySelector('.issue-result-count'), value=resultCount(total);
+  if(count.textContent!==value)count.textContent=value;
   if(!appendResults(element,html,rows)){element.innerHTML=html;translateTree(element);}
   element.renderedRows=rows;
   keepFocus(element,focused,element.querySelectorAll('tbody tr')[shown]);
