@@ -1213,9 +1213,10 @@ function tokenList(){
   const now=Date.now();
   return apiTokens.length?`<div class="token-list">${apiTokens.map(token=>{
     const expired=token.expires<=now;
-    const created=date(token.created,{month:'short',day:'numeric',year:'numeric'});
-    const expires=date(token.expires,{month:'short',day:'numeric',year:'numeric'});
-    return `<div class="token-row"><div class="token-name"><b data-no-i18n>${esc(token.name)}</b><small>${esc(tf('Created {date}',{date:created}))}</small></div><div class="token-expiry"><span class="token-state ${expired?'expired':'active'}">${expired?'Expired':'Active'}</span><small>${esc(tf(expired?'Expired {date}':'Expires {date}',{date:expires}))}</small></div>${action('revoke-token-'+token.id,expired?'Remove':'Revoke','outline')}</div>`;
+    const format={month:'short',day:'numeric',year:'numeric'};
+    const created=date(token.created,format), expires=date(token.expires,format);
+    const lastUsed=token.last_used==null?t('Last used: Not recorded'):tf('Last used {date}',{date:date(token.last_used,format)});
+    return `<div class="token-row"><div class="token-name"><b data-no-i18n>${esc(token.name)}</b><small>${esc(tf('Created {date}',{date:created}))}</small><small>${esc(lastUsed)}</small></div><div class="token-expiry"><span class="token-state ${expired?'expired':'active'}">${expired?'Expired':'Active'}</span><small>${esc(tf(expired?'Expired {date}':'Expires {date}',{date:expires}))}</small></div>${action('revoke-token-'+token.id,expired?'Remove':'Revoke','outline')}</div>`;
   }).join('')}</div>`:`<div class="empty token-empty">${ic('code',28)}<h3>No API access tokens</h3>${workspaceDeleteAt?'':'<p>Create a named token for an AI assistant, script, or development tool.</p>'}</div>`;
 }
 function apiTokenManager(){

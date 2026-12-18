@@ -2810,7 +2810,7 @@ test('a project-admin sees only the project membership controls and approves a p
 });
 
 test('a reporter creates a named token with a custom expiry date and revokes it from API access',async t=>{
-  const existing={id:11,name:'CI smoke tests',created:Date.now()-86400000,expires:Date.now()+7*86400000};
+  const existing={id:11,name:'CI smoke tests',last_used:new Date(2026,11,17,12).getTime(),created:Date.now()-86400000,expires:Date.now()+7*86400000};
   const created={id:12,name:'Release assistant',created:Date.now(),expires:Date.now()+30*86400000,access_token:'b'.repeat(64)};
   let tokens=[existing];
   const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
@@ -2819,7 +2819,7 @@ test('a reporter creates a named token with a custom expiry date and revokes it 
     if(route==='tokens/12'&&method==='DELETE'){tokens=tokens.filter(token=>token.id!==12);return {ok:true};}
   });
   await action('nav-api');
-  assert.match(find('.token-list').textContent,/CI smoke tests/);
+  assert.match(find('.token-list').textContent,/CI smoke tests.*Last used Dec 17, 2026/);
   await action('create-api-token');
   assert.equal(find('[name=validity_days]').disabled,false);
   assert.equal(find('[name=expiry_date]').disabled,true);
@@ -2839,6 +2839,7 @@ test('a reporter creates a named token with a custom expiry date and revokes it 
   const create=calls.find(call=>call.route==='tokens'&&call.method==='POST');
   assert.deepEqual(JSON.parse(create.body),{name:'Release assistant',expiry_date:'2027-01-31'});
   await action('dismiss');assert.match(find('.token-list').textContent,/Release assistant/);
+  assert.match(find('.token-row').textContent,/Last used: Not recorded/);
   await action('revoke-token-12');await submit();
   assert.ok(calls.some(call=>call.route==='tokens/12'&&call.method==='DELETE'));
   assert.doesNotMatch(find('.token-list').textContent,/Release assistant/);
@@ -2851,7 +2852,7 @@ test('named API token management localizes labels, dates, guidance and revocatio
   await action('nav-api');
   assert.equal(find('.token-manager h2').textContent,'API アクセストークン');
   assert.match(find('.token-manager .panel-head p').textContent,/Mobile <QA>.*シークレットは作成時に一度だけ表示/);
-  assert.match(find('.token-row').textContent,/Release assistant.*作成日:.*有効期限:/);
+  assert.match(find('.token-row').textContent,/Release assistant.*作成日:.*最終使用日: 記録なし.*有効期限:/);
   assert.equal(find('[data-action="create-api-token"]').textContent.trim(),'トークンを作成');
   assert.equal(find('[data-action="revoke-token-11"]').textContent,'無効化');
 
