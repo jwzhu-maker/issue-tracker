@@ -4227,6 +4227,31 @@ for(const [code,values] of Object.entries(demoTranslations)){
 
 export const requiredTranslationKeys = [...demoKeys,...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys,...restoreKeys];
 
+const accountKeys=[
+  'Accounts','Choose an account','Sign in with another account',
+  'A new tab opens in this workspace. This tab stays signed in.',
+  'Sign out all accounts on this browser','Sign out all accounts',
+  'This signs out every Issue tracker workspace in this browser. Other browsers and API tokens stay active.',
+];
+const accountTranslations={
+  'zh-CN':['账号','选择账号','使用其他账号登录','将在新标签页中打开此工作区。当前标签页将保持登录状态。','退出此浏览器中的所有账号','退出所有账号','这会退出此浏览器中所有问题跟踪器工作区的账号。其他浏览器的登录状态和 API 令牌不受影响。'],
+  'zh-TW':['帳號','選擇帳號','使用其他帳號登入','將在新分頁開啟此工作區。目前分頁會保持登入狀態。','登出此瀏覽器中的所有帳號','登出所有帳號','此瀏覽器中所有問題追蹤器工作區的帳號都會登出。其他瀏覽器的登入狀態和 API 權杖不受影響。'],
+  de:['Konten','Konto auswählen','Mit einem anderen Konto anmelden','Dieser Arbeitsbereich öffnet sich in einem neuen Tab. In diesem Tab bleiben Sie angemeldet.','Alle Konten in diesem Browser abmelden','Alle Konten abmelden','Sie werden in diesem Browser aus allen Arbeitsbereichen des Issue-Trackers abgemeldet. Anmeldungen in anderen Browsern und API-Tokens bleiben aktiv.'],
+  fr:['Comptes','Choisir un compte','Se connecter avec un autre compte','Cet espace de travail s’ouvre dans un nouvel onglet. Votre session reste ouverte dans cet onglet.','Déconnecter tous les comptes de ce navigateur','Déconnecter tous les comptes','Vous serez déconnecté de tous les espaces de suivi des problèmes dans ce navigateur. Les sessions des autres navigateurs et les jetons API resteront actifs.'],
+  es:['Cuentas','Elige una cuenta','Iniciar sesión con otra cuenta','Este espacio de trabajo se abrirá en otra pestaña. La sesión actual seguirá abierta.','Cerrar todas las sesiones en este navegador','Cerrar todas las sesiones','Se cerrarán las sesiones de todos los espacios de trabajo del gestor de incidencias en este navegador. Las sesiones de otros navegadores y los tokens de API seguirán activos.'],
+  ms:['Akaun','Pilih akaun','Log masuk dengan akaun lain','Ruang kerja ini dibuka dalam tab baharu. Anda kekal log masuk dalam tab ini.','Log keluar semua akaun dalam pelayar ini','Log keluar semua akaun','Anda akan dilog keluar daripada semua ruang kerja penjejak isu dalam pelayar ini. Sesi dalam pelayar lain dan token API kekal aktif.'],
+  ja:['アカウント','アカウントを選択','別のアカウントでログイン','このワークスペースを新しいタブで開きます。現在のタブではログイン状態が続きます。','このブラウザのすべてのアカウントからログアウト','すべてのアカウントからログアウト','このブラウザで課題トラッカーのすべてのワークスペースからログアウトします。他のブラウザのセッションと API トークンは引き続き有効です。'],
+  ko:['계정','계정 선택','다른 계정으로 로그인','새 탭에서 이 작업 공간이 열립니다. 현재 탭의 로그인은 유지됩니다.','이 브라우저의 모든 계정에서 로그아웃','모든 계정에서 로그아웃','이 브라우저에서 이슈 트래커의 모든 작업 공간을 로그아웃합니다. 다른 브라우저의 세션과 API 토큰은 계속 유효합니다.'],
+  pt:['Contas','Escolher uma conta','Entrar com outra conta','Este espaço de trabalho será aberto em outra aba. Sua sessão continuará ativa na aba atual.','Sair de todas as contas neste navegador','Sair de todas as contas','Você sairá de todos os espaços de trabalho do rastreador de problemas neste navegador. As sessões em outros navegadores e os tokens de API continuarão ativos.'],
+  ar:['الحسابات','اختيار حساب','تسجيل الدخول بحساب آخر','ستُفتح مساحة العمل هذه في علامة تبويب جديدة. ستبقى مسجّل الدخول في علامة التبويب الحالية.','تسجيل الخروج من جميع الحسابات في هذا المتصفح','تسجيل الخروج من جميع الحسابات','سيتم تسجيل خروجك من جميع مساحات عمل متتبّع المشكلات في هذا المتصفح. ستبقى الجلسات في المتصفحات الأخرى ورموز API نشطة.'],
+  hi:['खाते','खाता चुनें','दूसरे खाते से साइन इन करें','यह कार्यस्थल नए टैब में खुलेगा। इस टैब में आप साइन इन रहेंगे।','इस ब्राउज़र के सभी खातों से साइन आउट करें','सभी खातों से साइन आउट करें','इस ब्राउज़र में समस्या ट्रैकर के सभी कार्यस्थलों से आप साइन आउट हो जाएँगे। दूसरे ब्राउज़र के सत्र और API टोकन सक्रिय रहेंगे।'],
+};
+for(const [code,values] of Object.entries(accountTranslations)){
+  if(values.length!==accountKeys.length)throw Error(code+' account translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(accountKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...accountKeys);
+
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
 

@@ -1,4 +1,5 @@
 import {trackerShortcuts} from './shortcuts.js';
+import {tabAccounts} from './tab-accounts.js';
 import {sha256} from './vendor/sha256.js';
 import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
@@ -38,6 +39,16 @@ const defaultWorkspaceAliases=new Set(['uat','issue-tracker']);
 let workspaceName = defaultWorkspaceAliases.has(workspaceCode) ? 'Issue tracker' : workspaceCode;
 let defaultWorkspaceCode='uat';
 const isDefaultProject=code=>code==='uat'||code===defaultWorkspaceCode;
+const accounts=tabAccounts(workspaceCode,choicesChanged=>{
+  if(choicesChanged){
+    if(root.querySelector('dialog[open] .account-choice')){
+      if(accounts.choices.length)chooseAccount();else auth();
+    }else if(!accounts.choices.length)root.querySelector('[data-action="choose-account"]')?.remove();
+    return;
+  }
+  accounts.remember(workspaceCode,null);
+  clearAccount();render();toast('Signed out');
+});
 function setWorkspaceCode(code){
   if(!code||code===workspaceCode)return;
   workspaceCode=code;
@@ -71,7 +82,7 @@ function loadSampleReviews(){
 const displayWorkspaceName = (name=workspaceName, code=workspaceCode) => isDefaultProject(code) && ['Issue tracker','UAT workspace'].includes(name) ? t(name) : name;
 function workspaceUrl(path, code = workspaceCode) {
   if(path==='/login'||path==='/admin')return '/projects/'+encodeURIComponent(code)+path;
-  const url = new URL(path, location.origin);
+  const url = new URL(accounts.path(path), location.origin);
   url.searchParams.set('workspace', code);
   return url.pathname + url.search;
 }
@@ -149,12 +160,14 @@ async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
   if(demo&&!publicRequests.has(path.split('?')[0]))throw Error('This issue is part of the sample workspace.');
   const epoch=accountEpoch;
   const jsonBody=options.body && !(options.body instanceof FormData);
-  const url=workspaceUrl('/api/v2/'+path);
+  const route=path.split('?')[0];
+  const url=workspaceUrl('/api/v2/'+(route==='login' && accounts.enabled?'browser/login':path));
   const response=uploadForm && options.body.has('files')
     ? await uploadAttachments(url,options.method,options.body,uploadForm)
     : await fetch(url,{
       ...options,
-      headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),...options.headers}
+      headers:{...(jsonBody?{'Content-Type':'application/json'}:{}),
+        ...(route==='session'?accounts.discoveryHeaders():{}),...options.headers}
     });
   if(response.status===401 && epoch===accountEpoch && isCurrent() && me && path!=='login'){
     // A form being submitted keeps its dialog and draft, including staged files. Its error offers
@@ -169,7 +182,15 @@ async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
   }
   return response;
 }
-async function api(path,options){return (await requestApi(path,options)).json();}
+const sessionEndRoutes=new Set(['logout','logout-browser','account/logout-all','account/password','account/mfa/confirm','account/mfa/remove']);
+async function api(path,options){
+  const account=accounts.id;
+  const data=await (await requestApi(path,options)).json();
+  // A sign-out from a sibling tab can race a read, upload or settings save.
+  if(account && account!==accounts.id)throw Error('Signed out');
+  if(sessionEndRoutes.has(path))accounts.signOut(workspaceCode,path==='logout-browser');
+  return data;
+}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
 function syncDemo(){
   ({issues,events}=demoIssues(demo.state));
@@ -227,7 +248,7 @@ function clearAccount() {
   demo?.close();demo=null;
   releaseDemoFiles();
   if(window.history.state?.trackerView && (me || !savedTrackerView()))window.history.replaceState({...window.history.state,trackerView:null},'');
-  healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;
+  healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;sessionLapsed=false;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
@@ -685,6 +706,7 @@ async function refresh(includeFixSummary=false){
   if(session.user && (session.user.workspace || 'uat') !== code) throw Error('Workspace mismatch.');
   if(session.workspace?.isDefaultWorkspace)defaultWorkspaceCode=code;
   setWorkspaceCode(session.workspace?.code);
+  accounts.accept(session,code);
   const resolvedWorkspaceName=session.workspace?.name||workspaceCode;
   workspaceDeleteAt=session.workspace?.deleteAt??null;
   workspaceLifecycleId=session.workspace?.lifecycleId??null;
@@ -727,6 +749,10 @@ const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="sta
 function render(){
   releaseDemoFiles();
   modalRevision++;
+  renderPage();
+  if(me && me.id===accounts.id)displayAccount();
+}
+function renderPage(){
   if (workspaceMissing) {
     const title = tf('Workspace ‘{code}’ was not found', {code: workspaceCode});
     root.innerHTML = `<main class="workspace-missing panel">
@@ -745,7 +771,7 @@ function render(){
       <h2>Archived project</h2>${archiveDeadline(workspaceDeleteAt)}
       <div class="actions" data-lifecycle-id="${esc(workspaceLifecycleId??'')}">${expired?'':me?projectLifecycleControls(workspaceCode,{status:'Archive'}):action('admin','Administrator sign in','primary')}
       ${me?action('account-security','Account security','outline')+action('archived-tokens','Your API access tokens','outline')+action('logout','Sign out','outline'):''}</div></main>${dialogAndToast}`;
-    translateTree(root);return;
+    translateTree(root);document.title=t('Issue tracker');return;
   }
   const name=page==='health'?'Project health':[...workspaceNav,...adminNav].find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
   const breadcrumb=rosterProject
@@ -756,6 +782,33 @@ const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="
 root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker</span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
 ${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);syncPickers();document.title=t('Issue tracker');watchMoreIssues();}
+
+function displayAccount(){
+  document.title=me.name+' · '+t('Issue tracker');
+  const target=root.querySelector('.topright,.workspace-missing .actions');
+  target.insertAdjacentHTML('beforeend',`<button class="account-menu" type="button" data-action="accounts" aria-haspopup="dialog"
+    aria-label="${esc(t('Accounts')+' · '+me.name+' · '+me.email)}" title="${esc(me.email)}">
+    <span class="avatar" data-no-i18n>${esc(initial(me.name))}</span><b data-no-i18n>${esc(me.name)}</b>${ic('chev',12)}</button>`);
+}
+function accountMenu(){
+  modal('Accounts',`<div class="details account-options">
+    <div class="account-identity" data-no-i18n><b>${esc(me.name)}</b><span>${esc(me.email)}</span></div>
+    <a class="primary" data-action="dismiss" href="${esc(workspaceUrl('/login'))}?account=new" target="_blank" rel="noopener">
+      ${ic('plus',16)}<span>Sign in with another account</span></a>
+    <p class="help">A new tab opens in this workspace. This tab stays signed in.</p>
+    ${action('account-security','Account security','outline','user')}
+    ${action('logout','Sign out','outline','logout')}
+    ${action('confirm-logout-browser','Sign out all accounts on this browser','text-btn')}</div>`);
+}
+function chooseAccount(){
+  modal('Choose an account',`<div class="details account-options">
+    <p data-no-i18n>${esc(displayWorkspaceName())}</p>
+    ${accounts.choices.map(u=>`<button type="button" class="outline account-choice" data-action="choose-account-${u.id}">
+      <span class="avatar" data-no-i18n>${esc(initial(u.name))}</span>
+      <span class="account-identity" data-no-i18n><b>${esc(u.name)}</b><span>${esc(u.email)}</span></span>
+      ${ic('arrow',16)}</button>`).join('')}
+    ${action('add-account','Sign in with another account','text-btn','plus')}</div>`);
+}
 function buildFooter(){
   const label=buildLabel(frontendBuild,backendBuild);
   return label?`<p class="build-label${label.differ?' differ':''}" data-no-i18n title="${esc(label.title)}">${esc(label.text)}</p>`:'';
@@ -1463,7 +1516,8 @@ function showCreatedApiToken(token){
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
+const adding=mode==='login' && accounts.choices.length>0;
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':adding?'Sign in with another account':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${adding?action('choose-account','Choose an account','text-btn'):''}${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
     <div class="actions">${action('restore-workspace','Restore workspace','outline')}
@@ -2662,8 +2716,30 @@ async function restoreTrackerView(view){
   if(loaded && menuDialogs.has(view.dialog))openMenuDialog(view.dialog);
 }
 window.addEventListener('popstate',()=>{
+  // Back can revisit an entry written before signing out or changing accounts
+  // in this tab. A reload of that entry must keep the tab's current identity.
+  const saved=window.history.state?.trackerAccount;
+  if(accounts.enabled && (accounts.id || saved?.id) && saved?.id!==accounts.id)accounts.remember(workspaceCode,accounts.id);
   const view=savedTrackerView()||trackerView('overview',null);
   restoreTrackerView(view).catch(error=>toast(error.message));
+});
+// A document in the browser's back/forward cache can miss a sign-out broadcast.
+// Check the original member before showing cached work, including open drafts.
+window.addEventListener('pagehide',event=>{
+  if(event.persisted && (accounts.id || accounts.choices.length))root.hidden=true;
+});
+window.addEventListener('pageshow',async event=>{
+  if(!event.persisted || !root.hidden)return;
+  const previous=me;
+  try{
+    if(!previous){await boot();return;}
+    const {user}=await api('session');
+    if(me===previous && (user?.id!==previous.id || user.role!==previous.role)){
+      clearAccount();render();auth(workspaceDeleteAt?'admin':'login');
+    }
+  }catch{
+    if(me===previous){clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';render();}
+  }finally{root.hidden=false;}
 });
 function navigationContent(){
   if(pageLoad){
@@ -2859,6 +2935,26 @@ if(a==='request-issue-limit')return requestIssueLimit();
 if(a==='cancel-limit-request')return trigger.closest('dialog').close();
 if(a==='shortcuts')return help();
 if(a==='preview-attachment')return openAttachmentPreview(trigger);
+if(a==='accounts' && me && accounts.id===me.id)return accountMenu();
+if(a==='choose-account')return chooseAccount();
+if(a.startsWith('choose-account-')){
+  const chosen=accounts.choices.find(u=>a==='choose-account-'+u.id);
+  if(!chosen)return;
+  accounts.remember(workspaceCode,chosen.id);
+  clearAccount();
+  return boot();
+}
+if(a==='add-account'){
+  const linked=new URLSearchParams(location.search).get('issue');
+  if(/^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked)))destination='issue-'+linked;
+  return auth(currentRoute()==='/admin'||workspaceDeleteAt?'admin':'login');
+}
+if(a==='confirm-logout-browser' && me){
+  modal('Sign out all accounts on this browser',`<form data-form="logout-browser">
+    <p>This signs out every Issue tracker workspace in this browser. Other browsers and API tokens stay active.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">Sign out all accounts</button></div></form>`);
+  return;
+}
 if(a==='retry-navigation'&&pageLoad?.error){
   pageLoad={target:pageLoad.target,project:pageLoad.project};
   updateNavigationPanel();
@@ -3633,10 +3729,12 @@ try{
    await send('admin/recover',b);
    auth('admin');document.querySelector('.form-intro').textContent=t('Password reset. Sign in with the new password.');
  }else if(['login','admin','setup'].includes(mode)){
-   await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});
+   const signedIn=await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});
+   accounts.remember(workspaceCode,signedIn.user?.id);
    const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
    clearAccount();render();
    const fixes=await refresh(true);
+   if(accounts.enabled && !me){render();auth(mode==='admin'?'admin':'login');toast('Your account changed. Sign in again.');return;}
    if(workspaceDeleteAt){render();return;}
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
@@ -3713,6 +3811,9 @@ try{
  }else if(mode==='mfa-remove'){
    await send('account/mfa/remove',b);clearAccount();render();auth('admin');
    toast('Two-step verification removed. Sign in again.');
+ }else if(mode==='logout-browser'){
+   await send('logout-browser',{});
+   clearAccount();render();toast('Signed out');
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth(workspaceDeleteAt?'admin':'login');
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
@@ -3823,6 +3924,7 @@ try{
        if(isDefaultProject(project)){defaultWorkspaceCode=saved.code;me.isDefaultWorkspace=true;}
        me.workspace=saved.code;
        setWorkspaceCode(saved.code);
+       accounts.remember(saved.code,me.id);
      }
      videoMiB=saved.videoMiB??settings.videoMiB??videoMiB;
      passwordPolicy=saved.passwordPolicy??{minLength:settings.minLength,requireUpper:settings.requireUpper,requireLower:settings.requireLower,
@@ -3960,7 +4062,7 @@ try{
  }
  else if(mode==='transfer'){
    await send(rosterPath('/'+form.dataset.id+'/transfer'),{});
-   clearAccount();render();auth('login');toast('Role transferred. Sign in as a reporter.');
+   accounts.signOut(workspaceCode);clearAccount();render();auth('login');toast('Role transferred. Sign in as a reporter.');
  }
  else if(mode==='promote'){
    await send(rosterPath('/'+form.dataset.id+'/promote'),{});
@@ -3985,7 +4087,7 @@ try{
     el.textContent=t('Your session has expired. Sign in again in a new tab to keep this form, then submit it again.');
     const link=document.createElement('a');
     link.className='text-btn';link.target='_blank';link.rel='noopener';
-    link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login');link.textContent=t('Sign in in a new tab');
+    link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login')+(accounts.enabled?'?account=new':'');link.textContent=t('Sign in in a new tab');
     el.append(' ',link);
   }
   if(error.secondFactorRequired && (mode==='login'||mode==='admin')){
@@ -4076,19 +4178,24 @@ window.addEventListener('hashchange',()=>{
 });
 async function boot(){let fixes;try{fixes=await refresh(true);}catch{clearAccount();sessionError='Workspace connection unavailable. Retry to load this workspace.';}
 render();
-if(workspaceMissing || sessionError || workspaceDeleteAt)return;
+if(workspaceMissing || sessionError)return;
 try{
   const route=currentRoute();
   // A verification link takes precedence over a view saved in this history entry.
   const link=route==='/login'?readVerificationLink():null;
   if(link){showVerificationLink(link);return;}
+  if(!me && accounts.choices.length && !accounts.newLogin){chooseAccount();return;}
+  if(workspaceDeleteAt){
+    if(!me && (accounts.id || accounts.newLogin))auth('admin');
+    return;
+  }
   const view=savedTrackerView();
   if(view){await restoreTrackerView(view);return;}
   const linked=new URLSearchParams(location.search).get('issue');
   if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
-  }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
+  }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(accounts.id||route==='/login'||!isDefaultProject(workspaceCode))){auth();}
 }finally{
   startLoginReminders(fixes);
 }
