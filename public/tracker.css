@@ -1089,3 +1089,5 @@ main { --panel-inset: 20px; --section-gap: 18px; }
 .toast > .icon { stroke-width: 2.2; }
 .toast[data-kind="success"] > .icon { color: #71ecab; }
 .toast[data-kind="error"] > .icon { color: #ff898d; }
+.toast[data-kind="info"] > .icon { color: #80caff; }
+.toast[data-kind="warning"] > .icon { color: #ffda63; }
