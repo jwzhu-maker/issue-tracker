@@ -151,6 +151,10 @@ let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, 
 const {hint,help}=trackerShortcuts(root,{isBusy:()=>busy,runAction,translate:translateTree});
 const openIssueKeys=hint('open');
 const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new"${hint('new')}>${ic('plus',mobile?15:18)}Report issue</button>`;
+function copyButton(actionName='',label='Copy link'){
+  const attrs=actionName?` data-action="${actionName}"`:'';
+  return `<button type="button" class="iconbtn copy-button"${attrs} aria-label="${label}"${hint(actionName)||` title="${label}"`}>${ic('copy',16)}</button>`;
+}
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}"${hint(a)}>${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 // Real sign-in and registration remain available from the sample. Never send demo actions,
@@ -1528,9 +1532,10 @@ function createApiTokenForm(){
 }
 function showCreatedApiToken(token){
   const name='<b data-no-i18n>'+esc(token.name)+'</b>';
-  modal('API access token created',`<div class="details token-created"><p>${tf('{name} is ready. Copy it now—this secret will not be shown again.',{name})}</p><label>Access token<input readonly spellcheck="false" aria-label="New API access token" value="${esc(token.access_token)}"></label>
+  modal('API access token created',`<div class="details token-created"><p>${tf('{name} is ready. Copy it now—this secret will not be shown again.',{name})}</p><div class="share-link-row"><label>Access token<input readonly spellcheck="false" aria-label="New API access token" value="${esc(token.access_token)}"></label>
+      ${copyButton('copy-api-token','Copy token')}</div>
     <div class="token-warning">${demo?demoTokenNotice:'Store this token in your tool’s secret manager. Anyone with the token can use your workspace access until it expires or is revoked.'}</div>
-    <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
+    <div class="modal-actions">${action('dismiss','Done','primary')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
 const adding=mode==='login' && accounts.choices.length>0;
@@ -2011,7 +2016,7 @@ function projectCreationFields(code='') {
     <p class="help" data-link-preview hidden>
       <span>Sign-in link</span>
       <output dir="ltr" data-no-i18n></output>
-      <button type="button" class="outline" aria-label="Copy link" title="Copy link">${ic('copy',16)}</button>
+      ${copyButton()}
       <span role="status"></span>
     </p>
     ${projectTypeFields()}`;
@@ -3130,7 +3135,7 @@ if(a.startsWith('email-reset-') && me){
 if(a==='invite-reporters'&&me){
   const url=new URL(workspaceUrl('/login',rosterCode()),location.origin).href;
   modal('Invite team members',`<div class="details share-dialog"><p class="share-intro">${esc(tf('Share this link with your team so they can sign in to {workspace} or request access.',{workspace:rosterName()}))}</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
-    ${action('copy-project-link','Copy link','primary','copy')}</div>${isWorkspaceAdmin(me)?'':action('add-member','Add user','outline')}</div>`,'share-modal');return;
+    ${copyButton('copy-project-link')}</div>${isWorkspaceAdmin(me)?'':action('add-member','Add user','outline')}</div>`,'share-modal');return;
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');
@@ -3263,7 +3268,7 @@ if(['share-issue','delete-issue','comment'].includes(a)&&!mayLeaveIssue(trigger.
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal(esc(tf('Share {issue}',{issue:code(detail.id)})),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(displayWorkspaceName())} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
-    ${action('copy-issue-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
+    ${copyButton('copy-issue-link')}</div></div>`,'share-modal');return;
 }
 if(a==='delete-issue' && detail && canDelete(detail)){
   const title='<b data-no-i18n>'+esc(issueText(detail,'title'))+'</b>', actor='<b data-no-i18n>'+esc(displayPerson(participant().name))+'</b>';
