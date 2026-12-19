@@ -61,6 +61,44 @@
 .history-entry .fix-note, .history-attachments { grid-column: 2 / -1; }
 .history-entry .fix-note { margin: 0; white-space: pre-wrap; }
 .history{max-height:320px;max-height:min(35dvh,320px);overflow-y:auto;overscroll-behavior:contain}.history:focus-visible{outline:3px solid #bba1dc;outline-offset:2px}
+/* Dialog fields share the same spacing whether hints are grouped or adjacent. */
+.dialog-head { gap: 12px; }
+.dialog-head .iconbtn { flex-shrink: 0; }
+dialog form > p:not([class]) {
+  margin: 0 0 15px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+}
+dialog .modal-actions { align-items: stretch; gap: 8px; }
+dialog .modal-actions > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+dialog form > h3 { margin: 15px 0 8px; font-size: 15px; }
+dialog form > :is(label, .issue-limit):has(+ :is(.help, .password-help):not([hidden])),
+.password-rules > .rule-options:has(+ .help) { margin-bottom: 8px; }
+dialog form > :is(.help, .password-help) { margin: 0 0 15px; }
+dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bottom: 4px; }
+.password-help { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.dialog-head + .assignment-settings { margin-top: 20px; }
+.assignment-settings .password-rules { margin-block: 0 15px; }
+
+/* Let paired controls stack before native date and time inputs run out of space. */
+.form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  align-items: end; row-gap: 0;
+}
+.form-grid > label { min-width: 0; }
+.form-grid input { min-width: 0; min-height: 41px; }
+[data-analyze] { width: 100%; white-space: normal; }
+[data-analysis-status] { margin: 8px 0 15px; }
+[data-analysis-status]:empty { margin-top: 0; }
+.actions.issue-actions { gap: 8px; }
+.issue-actions [role="status"]:empty { position: absolute; }
+.details .properties { grid-template-columns: repeat(3, minmax(0, 1fr)); overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .details .properties, .actions.issue-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  .issue-actions [role="status"] { grid-column: 1 / -1; order: 1; }
+  .issue-actions button { padding-inline: 6px; overflow-wrap: anywhere; }
+}
+
 .field-with-help { display: grid; gap: 8px; margin-bottom: 15px; }
 .field-with-help > label, .field-with-help .help { margin: 0; }
 .field-with-help .help + .help { margin-top: 4px; }
@@ -160,7 +198,7 @@ dialog.export-modal { width: min(540px, 94vw); }
 .workspace-issue>div{min-width:0;overflow-wrap:anywhere}
 .cleanup-row>div{flex:1;min-width:0;overflow-wrap:anywhere}.cleanup-row small{margin-top:4px}.cleanup-row span{white-space:nowrap}
 @media(max-width:760px){.owner-workspace{align-items:flex-start;flex-direction:column;padding:16px}.owner-workspace .actions{gap:6px}}
-.password-input{display:block;position:relative;margin-top:5px}.password-input input{margin-top:0;padding-right:43px}.password-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:34px;height:34px;border-radius:5px;color:#746e7d}.password-toggle:hover{background:#f3eef7;color:#5f367e}.password-toggle:focus-visible{outline:3px solid #bba1dc;outline-offset:0}.password-help{color:var(--muted);font-size:11px;margin:-9px 0 16px}.password-rules{border:1px solid var(--line);border-radius:8px;margin:20px 0;padding:15px}.password-rules legend{font-size:13px;font-weight:650;padding:0 5px}.rule-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}.rule-options label{display:flex;align-items:center;gap:8px;margin:0;font-weight:500}.rule-options input{width:auto;margin:0;accent-color:var(--purple)}
+.password-input{display:block;position:relative;margin-top:5px}.password-input input{margin-top:0;padding-right:43px}.password-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:34px;height:34px;border-radius:5px;color:#746e7d}.password-toggle:hover{background:#f3eef7;color:#5f367e}.password-toggle:focus-visible{outline:3px solid #bba1dc;outline-offset:0}.password-rules{border:1px solid var(--line);border-radius:8px;margin:20px 0;padding:15px}.password-rules legend{font-size:13px;font-weight:650;padding:0 5px}.rule-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}.rule-options label{display:flex;align-items:center;gap:8px;margin:0;font-weight:500}.rule-options input{width:auto;margin:0;accent-color:var(--purple)}
 @media(max-width:520px){.rule-options{grid-template-columns:1fr}}
 [dir=rtl] .sidebar{border-right:0;border-left:1px solid var(--line)}
 [dir=rtl] .navitem,[dir=rtl] table{text-align:right}
