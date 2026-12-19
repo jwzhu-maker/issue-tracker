@@ -911,6 +911,37 @@ test('a visitor can request a free workspace from a missing project and resume e
   assert.deepEqual(calls.map(c=>c.route),['session','workspace-signup','workspace-signup/verify']);
 });
 
+test('free signup offers three replacement codes and requests new verification if a code is claimed',async t=>{
+  const {action,submit,find,window,calls,change}=await app(t,'/',null,(route,method,body)=>{
+    if(!route.startsWith('workspace-signup'))return;
+    const {code}=JSON.parse(body);
+    if(route==='workspace-signup' && code!=='toa-sit')return {sent:true};
+    return {httpStatus:409,error:'This workspace code is already in use.',suggestions:[1,2,3].map(n=>code+'-'+n)};
+  });
+  await action('free-signup');
+  const fields=find('dialog form').elements;
+  fields.namedItem('name').value='toa sit';
+  fields.namedItem('name').dispatchEvent(new window.Event('input'));
+  fields.email.value='owner@example.org';
+  change(fields.typePreset,'Store opening');
+  await submit();
+  const choices=find('[role=alert]').querySelectorAll('button');
+  assert.deepEqual(Array.from(choices,b=>b.textContent),['toa-sit-1','toa-sit-2','toa-sit-3']);
+  choices[1].click();
+  assert.equal(find('[role=alert]').hidden,true);
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/toa-sit-2/login');
+  await submit();
+  const draft={name:'toa sit',code:'toa-sit-2',email:'owner@example.org',projectType:'Store opening'};
+  assert.deepEqual(JSON.parse(calls.at(-1).body),draft);
+  find('[name=verificationCode]').value='proof';
+  find('[name=adminName]').value='Visitor';find('[name=password]').value='test-password';
+  await submit();
+  find('[role=alert] button').click();
+  assert.equal(find('dialog form').dataset.form,'free-signup');
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{...draft,code:'toa-sit-2-1'});
+});
+
 test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
   const {action,submit,find,window,calls,change}=await app(t,'/',null,route=>route==='workspace-signup'?{sent:true}:undefined);
   await action('free-signup');

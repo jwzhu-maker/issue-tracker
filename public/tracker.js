@@ -1768,6 +1768,8 @@ function setupCreationForm(form) {
   const code=form.elements.code, preview=form.querySelector('[data-link-preview]');
   let suggestion='';
   function updateLink() {
+    const error=form.querySelector('.form-error');
+    if(error.querySelector('[data-code-choice]') && error.dataset.takenCode!==code.value) error.hidden=true;
     const valid=code.validity.valid && !defaultWorkspaceAliases.has(code.value);
     preview.hidden=!valid;
     preview.querySelector('output').textContent=valid?new URL(workspaceUrl('/login',code.value),location.origin).href:'';
@@ -3267,6 +3269,7 @@ try{
  }else if(mode==='free-signup'){
    await send('workspace-signup',{name:b.name,code:b.code,email:b.email,projectType:b.typePreset||b.customType});
    freeWorkspaceForm(true,b.code);
+   root.querySelector('[data-form="verify-workspace"]').signupDetails=b;
  }else if(mode==='verify-workspace'){
    const workspace=await send('workspace-signup/verify',b);
    location.assign(workspaceUrl('/admin',workspace.code));
@@ -3628,12 +3631,30 @@ try{
     const label=form.querySelector('[data-login-factor]'),input=label.querySelector('input');
     label.hidden=false;input.disabled=false;input.required=true;input.focus();
   }
-  if(mode==='workspace-settings' && error.status===409 && Array.isArray(error.suggestions)){
+  if(['workspace-settings','free-signup','create-workspace','verify-workspace'].includes(mode) && error.status===409 && Array.isArray(error.suggestions)){
+    el.dataset.takenCode=form.elements.code.value;
     for(const code of error.suggestions){
       const choice=document.createElement('button');
-      choice.type='button';choice.className='text-btn';choice.textContent=code;
+      choice.type='button';choice.className='text-btn';choice.textContent=code;choice.dataset.codeChoice='';
       choice.addEventListener('click',()=>{
-        form.elements.code.value=code;el.hidden=true;form.elements.code.focus();
+        // Verification proofs are bound to the original code. Request a fresh one after a conflict.
+        if(mode==='verify-workspace'){
+          freeWorkspaceForm(false,code);
+          const fields=root.querySelector('[data-form="free-signup"]').elements;
+          const draft=form.signupDetails;
+          if(draft){
+            fields.namedItem('name').value=draft.name;
+            fields.email.value=draft.email;
+            fields.typePreset.value=draft.typePreset;
+            fields.typePreset.dispatchEvent(new window.Event('change'));
+            fields.customType.value=draft.customType||'';
+          }
+          fields.code.focus();
+          return;
+        }
+        form.elements.code.value=code;
+        form.elements.code.dispatchEvent(new window.Event('input',{bubbles:true}));
+        el.hidden=true;form.elements.code.focus();
       });
       el.append(' ',choice);
     }

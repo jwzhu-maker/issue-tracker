@@ -555,7 +555,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   assert.ok(freeAreas.workAreas.includes('Fit-out'));
 
   await json('POST','workspace-signup/verify',{...verify,verificationCode:proof},null,400);
-  await json('POST','workspace-signup',signup,null,409);
+  assert.deepEqual((await json('POST','workspace-signup',signup,null,409)).suggestions,['free-team-1','free-team-2','free-team-3']);
   const freeLogin=await call('login?workspace=free-team',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.25'},
     body:JSON.stringify({identity:signup.email,password,admin:true,api:true})});
   assert.equal(freeLogin.status,200);
