@@ -1163,6 +1163,7 @@ async function readSearchPage(load,list){
   if(isCurrent()){
     list.loading=false;
     if(root.querySelector('#results'))updateResults();
+    refreshIssueNavigation(list);
   }
 }
 function rememberIssueChanges(list,{latestNumber,issueRevision}){
@@ -1251,6 +1252,7 @@ async function refreshIssueSearch(load,available=()=>true){
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
   if(root.querySelector('#results'))updateResults();
+  refreshIssueNavigation(fresh);
 }
 // Whether a row belongs in the current view with its filters and search text.
 function issueViewMatcher(){
@@ -2575,6 +2577,19 @@ function issueNavigation(id){
     ${control('next-issue',esc(t('Next'))+' &gt;','L / →','l ArrowRight',last)}
   </nav>`;
 }
+// Previous and Next follow rows the open issue's list receives after it opened, such as the first
+// page of a search whose matching loaded rows were shown while it was read.
+function refreshIssueNavigation(list){
+  const nav=root.querySelector('#modal[open] .issue-navigation');
+  if(!nav||issueSequenceSource!==list)return;
+  const html=issueNavigation(Number(nav.dataset.current));
+  if(!html)return;
+  const focused=nav.contains(document.activeElement)?document.activeElement.dataset.action:null;
+  nav.insertAdjacentHTML('afterend',html);
+  const replacement=nav.nextElementSibling;
+  nav.remove();
+  if(focused)(replacement.querySelector(`[data-action="${focused}"]:enabled`)||replacement.querySelector('button:enabled'))?.focus();
+}
 // Notes and files can still be staged even after changing the status back.
 function issueDraftChanged(container){
   return statusDraftChanged(container?.querySelector('form[data-form="update"]'));
@@ -2665,6 +2680,11 @@ function readDetail(load,id){
   reads.set(id,read);
   return read;
 }
+// A read that was already running may predate a newer version a list has seen since. Read again then.
+async function currentDetail(load,id){
+  const issue=await readDetail(load,id);
+  return issue.version<knownIssueVersion(load,id)?readDetail(load,id):issue;
+}
 // Opening an issue reads it again anyway, so only issues without a saved copy are read ahead.
 function prefetchDetail(id){
   const load=workspaceLoad;
@@ -2707,6 +2727,7 @@ async function loadIssueDetail(id,isCurrent,draft,reload=false){
     // A reload must not take a read that started before the reason to reload.
     const pending=reload?null:load?.detailReads?.get(id);
     if(pending)issue=await pending.catch(()=>null);
+    if(issue&&issue.version<knownIssueVersion(load,id))issue=null;
     if(!issue){
       issue=normalizeIssue(await api('issues/'+id,{isCurrent}));
       saveDetail(load,issue);
@@ -2728,11 +2749,13 @@ async function loadIssueDetail(id,isCurrent,draft,reload=false){
 }
 // A saved copy is shown at once and then read again. A newer version replaces it unless the reader
 // has started a status change, comment or file; saving that reports the newer version as a conflict.
+// The same version can still differ: removing an attachment in project settings keeps the version.
 async function recheckIssueDetail(id,isCurrent){
-  const shown=detail;
+  const shown=detail, shownText=JSON.stringify(shown);
   let fresh;
-  try{fresh=await readDetail(workspaceLoad,id);}catch{return;}
-  if(!isCurrent()||detail!==shown||fresh.version===shown.version)return;
+  try{fresh=await currentDetail(workspaceLoad,id);}catch{return;}
+  if(!isCurrent()||detail!==shown||fresh.version<shown.version||
+    (fresh.version===shown.version&&JSON.stringify(fresh)===shownText))return;
   const dialog=root.querySelector('#modal');
   // An open image viewer keeps the attachments it was opened from.
   if(issueDraftChanged(dialog)||formDraftChanged(dialog)||document.querySelector('.attachment-viewer[open]'))return;
