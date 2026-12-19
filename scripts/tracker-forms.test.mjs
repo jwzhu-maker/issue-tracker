@@ -523,6 +523,7 @@ test('comment and triage confirmations use the committed event and do not wait f
   });
   await action('comment');find('[name=comment]').value='Checked <b>notes</b>';await submit();
   assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  assert.ok(find('dialog .toast[data-kind="success"] > svg[aria-hidden="true"]'));
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
   assert.equal(find('.fix-note').children.length,0);
   await action('triage');
@@ -2392,6 +2393,7 @@ test('reporter creation waits when the active backend cannot send a password set
   await action('nav-users');await action('add-member');
   assert.equal(find('[data-form=add-member]'),null);
   assert.match(find('.toast').textContent,/invitations are temporarily unavailable/);
+  assert.ok(find('.toast[data-kind="error"] > svg[aria-hidden="true"]'));
   await action('shortcuts');
   assert.ok(find('.shortcut-help[open] > .toast.visible'));
   find('.shortcut-help button').click();

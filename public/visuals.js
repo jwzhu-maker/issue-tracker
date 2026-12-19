@@ -16,6 +16,7 @@ const paths={
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
  list:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/>',
  arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>',search:'<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',
+ xCircle:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
  x:'<path d="m6 6 12 12M18 6 6 18"/>',menu:'<path d="M3 6h18M3 12h18M3 18h18"/>',filter:'<path d="M3 6h18M6 12h12M9 18h6"/>',
  shield:'<path d="m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z"/><path d="m8 12 3 3 5-6"/>',
  board:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M12 8h5M12 12h3"/>',logout:'<path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/>',

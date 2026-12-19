@@ -231,9 +231,9 @@ async function refreshDemo(onFocus=false){
       const modal=root.querySelector('#modal');
       modal.querySelector('.attachment-viewer[open]')?.close();
       modal.close();modal.replaceChildren();
-      toast('Issue unavailable.');
+      toast('Issue unavailable.','error');
     }
-  }catch(error){if(active===demo)toast(error.message);}
+  }catch(error){if(active===demo)toast(error.message,'error');}
 }
 window.addEventListener('focus',()=>{if(demo&&!busy&&!root.querySelector('dialog[open]'))void refreshDemo(true);});
 async function enterDemo(){
@@ -626,7 +626,7 @@ function maybeShowLoginAlert(){
     <ul>${days.map(({day,count})=>'<li>'+esc(tf(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)',{count,day}))+'</li>').join('')}</ul>
     <div class="actions">${action('nav-mine','My reports','primary')}</div></div>`);
   const epoch=accountEpoch;
-  void send('reporter-fixes/seen',{reporterId:me.id,days}).catch(error=>{if(accountEpoch===epoch)toast(error.message);});
+  void send('reporter-fixes/seen',{reporterId:me.id,days}).catch(error=>{if(accountEpoch===epoch)toast(error.message,'error');});
 }
 root.addEventListener('close',maybeShowLoginAlert,true);
 
@@ -671,7 +671,7 @@ async function refreshVisibleHealth(){
   try {
     const report=await api('project-health',{isCurrent});
     if(isCurrent())updateHealthView(report);
-  } catch(error){if(isCurrent())toast(error.message);}
+  } catch(error){if(isCurrent())toast(error.message,'error');}
 }
 function healthView(){
   const {items,unresolvedDays,nextBefore}=healthReport;
@@ -1096,7 +1096,7 @@ async function moreIssueAreas(){
     const params=new URLSearchParams({mine:view==='mine'?'1':'0',after:areas.next});
     const result=await api('issue-areas?'+params,{isCurrent});
     if(isCurrent()){areas.items.push(...result.areas);areas.next=result.nextArea;refreshAreaChoices();}
-  }catch(error){if(isCurrent())toast(error.message);}
+  }catch(error){if(isCurrent())toast(error.message,'error');}
   finally{areas.loading=false;}
 }
 function startIssueSearch(delay=0){
@@ -1487,7 +1487,7 @@ function syncExportControls(feedback, preparing, preserveResult=false){
   if(!preserveResult)feedback.textContent=preparing?t('Preparing your report…'):'';
 }
 let toastTimer, toastObserver;
-function toast(msg){
+function toast(msg,kind='success'){
   clearTimeout(toastTimer);
   toastObserver?.disconnect();
   // A native modal sits above every page z-index. Nested dialogs are appended
@@ -1503,7 +1503,9 @@ function toast(msg){
     if(el.parentElement!==host)host.append(el);
   }
   positionToast();
+  el.dataset.kind=kind;
   el.textContent=t(msg);
+  if(kind!=='info')el.insertAdjacentHTML('afterbegin',ic(kind==='error'?'xCircle':'check',20));
   el.classList.add('visible');
   // Keep the toast across dialog changes and in-place issue navigation,
   // but never restore an old notification after a full page render.
@@ -2789,7 +2791,7 @@ window.addEventListener('popstate',()=>{
   const saved=window.history.state?.trackerAccount;
   if(accounts.enabled && (accounts.id || saved?.id) && saved?.id!==accounts.id)accounts.remember(workspaceCode,accounts.id);
   const view=savedTrackerView()||trackerView('overview',null);
-  restoreTrackerView(view).catch(error=>toast(error.message));
+  restoreTrackerView(view).catch(error=>toast(error.message,'error'));
 });
 // A document in the browser's back/forward cache can miss a sign-out broadcast.
 // Check the original member before showing cached work, including open drafts.
@@ -3165,13 +3167,13 @@ if(a==='invite-reporters'&&me){
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');
-  input.select();try{await navigator.clipboard.writeText(input.value);toast(a==='copy-issue-link'?'Issue link copied':'Project link copied');}catch{toast('Link selected. Copy it to share.');}return;
+  input.select();try{await navigator.clipboard.writeText(input.value);toast(a==='copy-issue-link'?'Issue link copied':'Project link copied');}catch{toast('Link selected. Copy it to share.','error');}return;
 }
 if(a==='archived-tokens'&&me&&workspaceDeleteAt)return archivedTokens();
 if(a==='create-api-token'&&participant())return createApiTokenForm();
 if(a==='copy-api-token'){
   const input=document.querySelector('.token-created input[readonly]');
-  input.select();try{await navigator.clipboard.writeText(input.value);toast('API access token copied');}catch{toast('Token selected. Copy it before closing this window.');}return;
+  input.select();try{await navigator.clipboard.writeText(input.value);toast('API access token copied');}catch{toast('Token selected. Copy it before closing this window.','error');}return;
 }
 if(a.startsWith('revoke-token-')&&participant()){
   const token=apiTokens.find(item=>item.id===Number(a.slice('revoke-token-'.length)));
@@ -3465,7 +3467,7 @@ if(a==='add-member'){
     <label>Email <small>Optional</small><input type="email" name="email" maxlength="254" placeholder="sam@example.test"></label>${err}
     <div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Add user</button></div></form>`);
   const verify=!isWorkspaceAdmin(me) || (rosterProject?rosterProject.policy?.requireReporterVerification:requireReporterVerification);
-  if(verify && !reporterPasswordSetup){toast('Reporter invitations are temporarily unavailable. Reload and try again shortly.');return;}
+  if(verify && !reporterPasswordSetup){toast('Reporter invitations are temporarily unavailable. Reload and try again shortly.','error');return;}
   const credentials=verify?`<p class="help">Invited reporters receive a single-use link by email to choose their password.</p>`:
     inp('Initial password','password','password',newPasswordAttrs(rosterPolicy()))+`<p class="password-help">${passwordHelp(rosterPolicy())}</p>`;
   modal('Add reporter',`<form data-form="add-member">${inp('Name','name','text','maxlength="60"')}${inp('Email','email','email')}${credentials}${err}<button class="primary">Create account</button></form>`);
@@ -3547,7 +3549,7 @@ async function runAction(btn,shortcut){
   if(locksUi)busy=true;
   try{
     await click(btn.dataset.action,btn,shortcut);
-  }catch(error){toast(error.message);}finally{if(locksUi)busy=false;}
+  }catch(error){toast(error.message,'error');}finally{if(locksUi)busy=false;}
 }
 root.addEventListener('cancel',event=>{
   if(event.defaultPrevented||!event.target.matches('#modal[open]'))return;
@@ -3736,7 +3738,7 @@ try{
    await submitDemo(form,data,b);
  }else if(mode==='email-reset'){
    const result=await send('users/'+form.dataset.id+'/password-reset',{});
-   if(form.isConnected){form.closest('dialog').close();toast(result.deliveryUncertain?'Email delivery is uncertain.':'Password reset email sent.');}
+   if(form.isConnected){form.closest('dialog').close();if(result.deliveryUncertain)toast('Email delivery is uncertain.','info');else toast('Password reset email sent.');}
  }else if(mode==='reset-password'){
    if(verificationLink?.kind!=='reset-password')throw Error('This password reset link is invalid or expired.');
    const result=await send('password-reset',{token:verificationLink.token,password:b.password});
@@ -3802,7 +3804,7 @@ try{
    const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
    clearAccount();render();
    const fixes=await refresh(true);
-   if(accounts.enabled && !me){render();auth(mode==='admin'?'admin':'login');toast('Your account changed. Sign in again.');return;}
+   if(accounts.enabled && !me){render();auth(mode==='admin'?'admin':'login');toast('Your account changed. Sign in again.','error');return;}
    if(workspaceDeleteAt){render();return;}
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
@@ -3954,7 +3956,7 @@ try{
    if(status){
      form.closest('dialog').close();
      status.hidden=false;status.textContent=message;
-   }else toast(message);
+   }else toast(message,result.emailed?'success':'info');
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
    const settings={requireReporterVerification:data.has('requireReporterVerification'),deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
@@ -4140,7 +4142,8 @@ try{
    await send(rosterPath('/'+form.dataset.id),{password:b.password},'PATCH');
    await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);toast(reporter.deliveryUncertain?'The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.':reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);if(reporter.deliveryUncertain)toast('The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.','info');
+   else toast(reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
    forgetIssueChoices();await refreshRoster(request);toast('Account access updated');
@@ -4148,7 +4151,7 @@ try{
  else if(mode==='block'){const u=members.find(u=>u.id===Number(b.id));await send(rosterPath('/'+u.id),{blocked:!u.blocked},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Account access updated');}
 }catch(error){
   submissionFailed=true;
-  if(!form.isConnected){toast(error.message);return;}
+  if(!form.isConnected){toast(error.message,'error');return;}
   const el=form.querySelector('.form-error');
   el.hidden=false;el.textContent=t(error.message);
   if(error.status===401 && sessionLapsed){
@@ -4268,4 +4271,4 @@ try{
   startLoginReminders(fixes);
 }
 }
-boot().catch(e=>toast(e.message));
+boot().catch(e=>toast(e.message,'error'));

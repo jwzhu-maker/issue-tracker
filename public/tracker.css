@@ -1077,8 +1077,15 @@ main { --panel-inset: 20px; --section-gap: 18px; }
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  line-height: 1.4;
   width: max-content;
   max-width: calc(100vw - 32px);
   overflow-wrap: anywhere;
   bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
+.toast > .icon { stroke-width: 2.2; }
+.toast[data-kind="success"] > .icon { color: #71ecab; }
+.toast[data-kind="error"] > .icon { color: #ff898d; }
