@@ -55,7 +55,9 @@ export function demoIssues(state,now=Date.now()){
 // This is a local retention heuristic, never a decision to publish a visitor's writing.
 // Count letters and digits rather than words so languages without spaces work too.
 const placeholder=/^(?:test(?:ing)?|demo|example|sample|hello|hi|asdf|qwerty|foo|bar|blah|lorem|ipsum|xxx|abc|bug|issue|title|description|测试|測試|テスト|테스트|prueba|essai|teste|ujian|اختبار|परीक्षण|[0-9])+$/i;
-const abuse=/\b(?:f+u+c+k+\w*|s+h+i+t+\w*|bullshit|assholes?|bitches|bitch|idiot[as]?|morons?|dumbass|porn|kill yourself|go die|viagra|buy now|free money|arschloch|connard|imbécil|bodoh)\b|傻[逼比]|去死|操你|他妈的|他媽的|死ね|씨발|اخرس|कमीने/iu;
+// Match whole insults, so ordinary words such as "shiitake" or a "Buy now" button and
+// phrases such as 进去死机 ("enters and freezes") are not mistaken for abuse.
+const abuse=/\b(?:f+u+c+k+\w*|shit(?:s|ty|head|hole)?|bullshit|assholes?|bitches|bitch|idiot[as]?|morons?|dumbass|porn|kill yourself|go die|viagra|free money|arschloch|connard|imbécil|bodoh)\b|傻[逼比]|(?<![进進出过過回])去死(?![机機循])|操你|他妈的|他媽的|死ね|씨발|اخرس|कमीने/iu;
 function meaningful(text,minimum){
   const words=text.replace(/https?:\/\/\S+/gi,'').match(/[\p{L}\p{N}]+/gu)??[];
   // Repeating the same word or pasting the same fragment many times doesn't add detail.
@@ -97,7 +99,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
   const issue=creating?{
     id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status:'Open',created:now,
-    build_version:fields.build_version?.trim(),files:[],history:[],version:0,
+    build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
   }:{...previous};
   let kind='status', comment='';
   if(creating||mode==='triage'){
@@ -124,11 +126,14 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
       if(refusal)throw Error(refusal);
     }
     comment=fields.comment?.trim()||'';
+    const previousBuild=issue.fixed_in_build_version??null;
     if(fields.status==='Fixed'){
       if(issue.status!=='Fixed'&&!comment)throw Error('Explain how the issue was fixed or what caused it.');
-      issue.fixed_in_build_version=fields.fixed_in_build_version?.trim()||null;
+      // As on the server, an update without the build field keeps the current build.
+      if(issue.status!=='Fixed'||Object.hasOwn(fields,'fixed_in_build_version'))
+        issue.fixed_in_build_version=fields.fixed_in_build_version?.trim()||null;
     }
-    if(issue.status===fields.status)kind=files.length?'evidence':'build';
+    if(issue.status===fields.status)kind=(issue.fixed_in_build_version??null)!==previousBuild?'build':'evidence';
     if(['Fixed','Closed'].includes(issue.status)&&!['Fixed','Closed'].includes(fields.status))issue.reopened=now;
     issue.status=fields.status;
   }else throw Error('Unsupported issue operation.');
@@ -139,7 +144,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     id:issue.version+'-'+n,name:blob.name,type:blob.type,blob,event_version:issue.version,
   }))];
   issue.history=[{issue_id:issue.id,version:issue.version,actor:guest.name,status:issue.status,
-    created:now,kind,comment,fixed_in_build_version:fields.status==='Fixed'?issue.fixed_in_build_version:null},...issue.history];
+    created:now,kind,comment,fixed_in_build_version:fields.status==='Fixed'&&kind!=='evidence'?issue.fixed_in_build_version:null},...issue.history];
   // Reassess edited text, but don't extend the deadline for another low-quality edit or status change.
   issue.expiresAt=temporaryReport(issue)?issue.expiresAt??now+3*day:null;
   if(creating)state.lastNumber=issue.id;
