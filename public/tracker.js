@@ -1363,7 +1363,7 @@ function usersView(){
   // administrator. In the built-in workspace only the site owner assigns project-admin roles.
   const canTransfer = !rosterProject && isWorkspaceAdmin(me) && !owner() && !isDefaultProject(rosterCode()) && me.id!==firstAdminId(admins);
   const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
-  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${demo?'Try adding a teammate or changing access. No emails are sent.':`${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a>`}</p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${demo?'':action('invite-reporters','Invite team members','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
+  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${demo?'Try adding a teammate or changing access. No emails are sent.':`${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} ${signInLink(rosterCode(),'/login','Reporter sign-in link')}`}</p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${demo?'':action('invite-reporters','Invite team members','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table role="table"><thead role="rowgroup"><tr role="row">
     ${['Name','Email','Role','Assignment roles','Access','Actions'].map(label=>`<th scope="col" role="columnheader">${label}</th>`).join('')}
@@ -1518,6 +1518,13 @@ function showCreatedApiToken(token){
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
 const adding=mode==='login' && accounts.choices.length>0;
 modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':adding?'Sign in with another account':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${adding?action('choose-account','Choose an account','text-btn'):''}${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
+function signInLink(code,path,label) {
+  const copyLabel=esc([t('Copy link'),t(label),code].join(' · '));
+  return `<span class="sign-in-link">
+    <a href="${esc(workspaceUrl(path,code))}">${esc(t(label))}</a>
+    <button type="button" class="outline" data-action="copy-sign-in-link" aria-label="${copyLabel}" title="Copy link">${ic('copy',16)}</button>
+  </span>`;
+}
 function workspacesView() {
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
     <div class="actions">${action('restore-workspace','Restore workspace','outline')}
@@ -1525,8 +1532,10 @@ function workspacesView() {
     <section class="panel workspaces-panel"><div class="panel-head"><div class="title-row"><h2>Workspaces</h2><span class="count">${projects.length}</span></div></div>
       ${projects.map(project => `<div class="owner-workspace">
         <div><h3 data-no-i18n>${esc(displayWorkspaceName(project.name,project.code))}</h3><small data-no-i18n>${esc(project.code)}</small> ${project.deleteAt?'<small>Archived project</small>':''}
-          <div class="workspace-links"><a href="${esc(workspaceUrl('/login', project.code))}">Reporter sign-in</a> ·
-          <a href="${esc(workspaceUrl('/admin', project.code))}">Admin sign-in</a></div></div>
+          <div class="workspace-links">
+            ${signInLink(project.code,'/login','Reporter sign-in')}
+            ${signInLink(project.code,'/admin','Admin sign-in')}
+          </div></div>
         <div class="actions">${action('workspace-issues:'+project.code+':0','Issues <span class="count">'+project.issueCount+'</span>','outline')}
           ${action('settings-'+project.code,'Project settings','outline')}
           ${action('cleanup-'+project.code,'Clean up files','outline')}
@@ -3095,6 +3104,21 @@ if(a==='invite-reporters'&&me){
   const url=new URL(workspaceUrl('/login',rosterCode()),location.origin).href;
   modal('Invite team members',`<div class="details share-dialog"><p class="share-intro">${esc(tf('Share this link with your team so they can sign in to {workspace} or request access.',{workspace:rosterName()}))}</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
     ${action('copy-project-link','Copy link','primary','copy')}</div>${isWorkspaceAdmin(me)?'':action('add-member','Add user','outline')}</div>`,'share-modal');return;
+}
+if(a==='copy-sign-in-link'){
+  const link=trigger.closest('.sign-in-link').querySelector('a');
+  try{
+    await navigator.clipboard.writeText(link.href);
+    toast('Project link copied');
+  }catch{
+    if(!trigger.isConnected||root.querySelector('dialog[open]'))return;
+    modal('Copy link',`<div class="share-dialog">
+      <p class="share-intro">Link selected. Copy it to share.</p>
+      <div class="share-link-row"><label>${esc(link.textContent)}<input readonly dir="ltr" value="${esc(link.href)}"></label></div>
+    </div>`);
+    root.querySelector('dialog input').select();
+  }
+  return;
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');

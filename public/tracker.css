@@ -639,7 +639,20 @@ select:dir(rtl):not([multiple]):is(:not([size]), [size="1"]) { background-positi
 @media (min-width: 761px) { .issue-table td:first-child { min-width: 15rem; } }
 .page-heading .actions > button, .page-heading > button { white-space: nowrap; }
 .toolbar select { height: 35px; }
-.workspace-links a { white-space: nowrap; }
+.owner-workspace > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.workspace-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+@media (min-width: 961px) {
+  .owner-workspace > div:first-child { flex: 0 0 285px; }
+  .owner-workspace .actions { gap: 8px; justify-content: flex-end; }
+}
+@media (min-width: 761px) and (max-width: 960px) {
+  .owner-workspace { flex-direction: column; align-items: flex-start; }
+}
+.sign-in-link { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: middle; }
+.sign-in-link button { flex: none; padding: 0; width: 32px; height: 32px; color: var(--purple); }
+@media (pointer: coarse) {
+  .sign-in-link button { width: 40px; height: 40px; }
+}
 .due-modal .due-row { padding-inline: 23px; }
 .due-modal-actions { padding-inline: 23px; }
 a.outline { color: inherit; text-decoration: none; }
