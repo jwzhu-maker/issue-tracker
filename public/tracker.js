@@ -901,7 +901,14 @@ function refreshAreaChoices(){
 }
 function issueView(){
   const [title,description]=issueViews[page];
-  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me&&page!=='assigned'?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label></div><div id="results">${results()}</div></section>`;}
+  const {html,total}=results();
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me&&page!=='assigned'?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary"><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
+    <output class="issue-result-count" for="query">${resultCount(total)}</output>
+  </div></div><div id="results">${html}</div></section>`;
+}
+function resultCount(total){
+  return Number.isSafeInteger(total)?t('Total issues')+' '+total.toLocaleString(locale()):'';
+}
 async function moreIssueAreas(){
   const load=workspaceLoad, view=page, areas=load?.areas?.[view];
   if(!areas?.next||areas.loading)return;
@@ -1066,7 +1073,7 @@ function results(){
       '<p role="status" class="help">'+esc(t(list.refused.message))+(list.refused.retry?' '+action('more-issues','Retry','text-btn'):'')+'</p>':list.failed?
       '<p role="status" class="help">Could not load all issues. '+action('more-issues','Retry','text-btn')+'</p>':
       list.next?autoMoreIssues():'';
-    return (rows.length||(!loading&&!list.failed)?table(rows):'')+notice;
+    return {html:(rows.length||(!loading&&!list.failed)?table(rows):'')+notice,total:list?.total};
   }
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
   const assignmentFilter=currentAssignment();
@@ -1081,7 +1088,8 @@ function results(){
   rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
     (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
   const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
-  return (incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
+  const html=(incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
+  return {html,total:incomplete?undefined:rows.length};
 }
 // The button still works by click or keyboard; scrolling near it also loads the next issues.
 const autoMoreIssues=()=>action('more-issues','Show more issues','outline').replace('<button ','<button data-auto-more ');
@@ -1102,7 +1110,9 @@ function updateResults(){
   const focused=element.contains(document.activeElement)?document.activeElement:null;
   const shown=element.querySelectorAll('tbody tr').length;
   lastTableRows=null;
-  const html=results(), rows=lastTableRows;
+  const {html,total}=results(), rows=lastTableRows;
+  const count=root.querySelector('.issue-result-count'), value=resultCount(total);
+  if(count.textContent!==value)count.textContent=value;
   if(!appendResults(element,html,rows)){element.innerHTML=html;translateTree(element);}
   element.renderedRows=rows;
   keepFocus(element,focused,element.querySelectorAll('tbody tr')[shown]);
@@ -1659,6 +1669,14 @@ function showWorkspaceSettings(project,settings){
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
       `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
+    ${settings.issueLimit===undefined?'':`<div class="issue-limit">
+      <label>Issue limit${fullAccess?
+        `<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}">`:
+        `<input readonly value="${settings.issueLimit??esc(t('Unlimited'))}">`}</label>
+      ${fullAccess?'':action('request-issue-limit','Request change','outline')}
+    </div>
+    <p class="help">${fullAccess?'<span>Leave blank for unlimited issues.</span> ':''}Fixed and closed issues count toward the limit.</p>
+    <p data-limit-result role="status" hidden></p>`}
     ${fullAccess?`<p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
@@ -1685,6 +1703,25 @@ function showWorkspaceSettings(project,settings){
   if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
+}
+function requestIssueLimit(){
+  const dialog=document.createElement('dialog');
+  dialog.className='limit-request';
+  dialog.setAttribute('aria-labelledby','limit-request-title');
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="limit-request-title">Request issue limit change</h2>
+    <button type="button" class="iconbtn" aria-label="Close" data-action="cancel-limit-request">${ic('x')}</button></div>
+    <form data-form="limit-request">
+      <p class="form-intro">Your request and contact details will appear in the Issue tracker workspace and be emailed to the site owner.</p>
+      ${inp('Requested issue limit','issueLimit','number','min="1" step="1"')}
+      <label>Reason<textarea name="reason" required maxlength="4000" rows="4"></textarea></label>
+      ${inp('Contact for follow-up','contact','text',`maxlength="200" value="${esc(me.email??'')}"`)}
+      ${err}<div class="modal-actions">${action('cancel-limit-request','Cancel','outline')}<button class="primary">Submit</button></div>
+    </form>`;
+  translateTree(dialog);
+  document.getElementById('modal').append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.showModal();
+  dialog.querySelector('input').focus();
 }
 let cleanup=null;
 async function showCleanup(project,offset=0) {
@@ -1771,6 +1808,8 @@ function setupCreationForm(form) {
   const code=form.elements.code, preview=form.querySelector('[data-link-preview]');
   let suggestion='';
   function updateLink() {
+    const error=form.querySelector('.form-error');
+    if(error.querySelector('[data-code-choice]') && error.dataset.takenCode!==code.value) error.hidden=true;
     const valid=code.validity.valid && !defaultWorkspaceAliases.has(code.value);
     preview.hidden=!valid;
     preview.querySelector('output').textContent=valid?new URL(workspaceUrl('/login',code.value),location.origin).href:'';
@@ -2163,8 +2202,10 @@ function statusRule(currentStatus,subject) {
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
-    <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
-    <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
+    <div class="field-with-help">
+      <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
+      <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
+    </div>
     <div data-fix-build ${currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
       <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"`:'disabled'}>
     </label></div>
@@ -2591,8 +2632,10 @@ function openMenuDialog(a){
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
       <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
-      <label>Contact for follow-up <small>Optional</small><input type="text" name="contact" maxlength="200" aria-describedby="feedback-contact-help"></label>
-      <small id="feedback-contact-help">Enter your email for an automatic update when the work is done. You can also leave a handle for questions.</small>
+      <div class="field-with-help">
+        <label>Contact for follow-up <small>Optional</small><input type="text" name="contact" maxlength="200" aria-describedby="feedback-contact-help"></label>
+        <p class="help" id="feedback-contact-help">Enter your email for an automatic update when the work is done. You can also leave a handle for questions.</p>
+      </div>
       ${attachmentField(limit)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
     enableAttachments(root.querySelector('form[data-form="feedback"]'),limit);
     return true;
@@ -2623,6 +2666,8 @@ function openMenuDialog(a){
   return false;
 }
 async function click(a,trigger,shortcut){
+if(a==='request-issue-limit')return requestIssueLimit();
+if(a==='cancel-limit-request')return trigger.closest('dialog').close();
 if(a==='shortcuts')return help();
 if(a==='preview-attachment')return openAttachmentPreview(trigger);
 if(a==='retry-navigation'&&pageLoad?.error){
@@ -3161,7 +3206,7 @@ root.addEventListener('focusout',event=>{
 // Focus can fall back to the document when a dialog replaces its contents.
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return;
-  const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.attachment-viewer[open]')||root.querySelector('#modal[open]');
+  const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.limit-request[open]')||root.querySelector('.attachment-viewer[open]')||root.querySelector('#modal[open]');
   if(!dialog)return;
   event.preventDefault();
   if(event.repeat)return;
@@ -3269,6 +3314,7 @@ try{
  }else if(mode==='free-signup'){
    await send('workspace-signup',{name:b.name,code:b.code,email:b.email,projectType:b.typePreset||b.customType});
    freeWorkspaceForm(true,b.code);
+   root.querySelector('[data-form="verify-workspace"]').signupDetails=b;
  }else if(mode==='verify-workspace'){
    const workspace=await send('workspace-signup/verify',b);
    location.assign(workspaceUrl('/admin',workspace.code));
@@ -3425,6 +3471,14 @@ try{
    // Reactivating the open project restores what a sign-in shows, including its reminders.
    if(project===workspaceCode){const fixes=await refresh(true);render();startLoginReminders(fixes);}
    else {await navigate('workspaces');workspaceSettings(project);}
+ }else if(mode==='limit-request'){
+   const result=await send('issue-limit-requests',{...b,issueLimit:Number(b.issueLimit)});
+   const message=result.emailed?t('Request submitted and site owner notified.'):t('Request submitted.')+' '+t('Email delivery is uncertain.');
+   const status=form.closest('#modal')?.querySelector('[data-limit-result]');
+   if(status){
+     form.closest('dialog').close();
+     status.hidden=false;status.textContent=message;
+   }else toast(message);
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
    const settings={requireReporterVerification:data.has('requireReporterVerification'),deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
@@ -3631,12 +3685,30 @@ try{
     const label=form.querySelector('[data-login-factor]'),input=label.querySelector('input');
     label.hidden=false;input.disabled=false;input.required=true;input.focus();
   }
-  if(mode==='workspace-settings' && error.status===409 && Array.isArray(error.suggestions)){
+  if(['workspace-settings','free-signup','create-workspace','verify-workspace'].includes(mode) && error.status===409 && Array.isArray(error.suggestions)){
+    el.dataset.takenCode=form.elements.code.value;
     for(const code of error.suggestions){
       const choice=document.createElement('button');
-      choice.type='button';choice.className='text-btn';choice.textContent=code;
+      choice.type='button';choice.className='text-btn';choice.textContent=code;choice.dataset.codeChoice='';
       choice.addEventListener('click',()=>{
-        form.elements.code.value=code;el.hidden=true;form.elements.code.focus();
+        // Verification proofs are bound to the original code. Request a fresh one after a conflict.
+        if(mode==='verify-workspace'){
+          freeWorkspaceForm(false,code);
+          const fields=root.querySelector('[data-form="free-signup"]').elements;
+          const draft=form.signupDetails;
+          if(draft){
+            fields.namedItem('name').value=draft.name;
+            fields.email.value=draft.email;
+            fields.typePreset.value=draft.typePreset;
+            fields.typePreset.dispatchEvent(new window.Event('change'));
+            fields.customType.value=draft.customType||'';
+          }
+          fields.code.focus();
+          return;
+        }
+        form.elements.code.value=code;
+        form.elements.code.dispatchEvent(new window.Event('input',{bubbles:true}));
+        el.hidden=true;form.elements.code.focus();
       });
       el.append(' ',choice);
     }

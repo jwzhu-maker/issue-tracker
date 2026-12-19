@@ -179,6 +179,7 @@ test('issue navigation counts every match and reads the next page past the loade
     if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
   });
   find('[data-action="nav-issues"]').click();await settle();
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 120');
   find('#results [data-action="issue-71"]').click();await settle();
   const nav=()=>find('#modal .issue-navigation');
   assert.equal(nav().querySelector('[aria-live]').textContent,'50 / 120');
@@ -187,6 +188,7 @@ test('issue navigation counts every match and reads the next page past the loade
   find('[data-action="next-issue"]').click();
   await settle();await settle();
   assert.equal(searches.at(-1).get('after'),'[1,71]');
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 120');
   assert.equal(nav().dataset.current,'70');
   assert.equal(nav().querySelector('[aria-live]').textContent,'51 / 120');
   nav().querySelector('[data-action="previous-issue"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
@@ -762,8 +764,10 @@ test('dashboard summary buttons open All issues with matching rows and reset pre
   assert.equal(find('h1').textContent,'All issues');
   assert.equal(find('#status-filter').value,'Open,In progress');
   assert.equal(find('#undated-filter').checked,true);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 2');
   assert.deepEqual(ids(),['issue-1','issue-2']);
   find('#undated-filter').click();
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 3');
   assert.deepEqual(ids(),['issue-1','issue-2','issue-5']);
   find('#undated-filter').click();
   for(const [priority,expected] of [['High',[1,4,5]],['Medium',[3]],['Low',[2]]]){
@@ -791,6 +795,7 @@ test('dashboard summary filters reach paged searches and clear on empty results'
   });
   await action('metric-undated');
   assert.deepEqual(searches.at(-1).getAll('status'),['Open','In progress']);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 0');
   assert.equal(searches.at(-1).get('due'),'none');
   await action('clear-filters');
   assert.equal(find('#undated-filter').checked,false);
@@ -909,6 +914,37 @@ test('a visitor can request a free workspace from a missing project and resume e
   await submit();
   assert.match(find('[role=alert]').textContent,/invalid or expired/);
   assert.deepEqual(calls.map(c=>c.route),['session','workspace-signup','workspace-signup/verify']);
+});
+
+test('free signup offers three replacement codes and requests new verification if a code is claimed',async t=>{
+  const {action,submit,find,window,calls,change}=await app(t,'/',null,(route,method,body)=>{
+    if(!route.startsWith('workspace-signup'))return;
+    const {code}=JSON.parse(body);
+    if(route==='workspace-signup' && code!=='toa-sit')return {sent:true};
+    return {httpStatus:409,error:'This workspace code is already in use.',suggestions:[1,2,3].map(n=>code+'-'+n)};
+  });
+  await action('free-signup');
+  const fields=find('dialog form').elements;
+  fields.namedItem('name').value='toa sit';
+  fields.namedItem('name').dispatchEvent(new window.Event('input'));
+  fields.email.value='owner@example.org';
+  change(fields.typePreset,'Store opening');
+  await submit();
+  const choices=find('[role=alert]').querySelectorAll('button');
+  assert.deepEqual(Array.from(choices,b=>b.textContent),['toa-sit-1','toa-sit-2','toa-sit-3']);
+  choices[1].click();
+  assert.equal(find('[role=alert]').hidden,true);
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/toa-sit-2/login');
+  await submit();
+  const draft={name:'toa sit',code:'toa-sit-2',email:'owner@example.org',projectType:'Store opening'};
+  assert.deepEqual(JSON.parse(calls.at(-1).body),draft);
+  find('[name=verificationCode]').value='proof';
+  find('[name=adminName]').value='Visitor';find('[name=password]').value='test-password';
+  await submit();
+  find('[role=alert] button').click();
+  assert.equal(find('dialog form').dataset.form,'free-signup');
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{...draft,code:'toa-sit-2-1'});
 });
 
 test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
@@ -5082,7 +5118,7 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   const {action,change,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {...pagedSession,user:tester};
     if(route==='dashboard')return {counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
-    if(route==='issue-search')return {items:latestNumber?[other]:[],latestNumber,next:null};
+    if(route==='issue-search')return {items:latestNumber?[other]:[],total:latestNumber,latestNumber,next:null};
     if(route==='issue-latest')return {latestNumber};
   });
   Object.defineProperty(document,'hidden',{value:false,configurable:true});
@@ -5100,6 +5136,7 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   latestNumber=1;
   t.mock.timers.tick(30000);await settle();
   assert.match(find('#results').textContent,/Another tester/);
+  assert.equal(find('.issue-result-count').textContent,'Total issues 1');
   assert.equal(find('[data-issue-total]').textContent,'1');
   const params=new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
   assert.equal(params.get('priority'),'High');
@@ -5417,4 +5454,42 @@ test('the owner previews the workspace before uploading its TAR and sees the res
   assert.equal(restored.length,0);
   await submit();
   assert.equal(find('.owner-workspace h3').textContent,'Saved <QA>');
+});
+
+test('only the owner edits a project issue limit and can clear it',async t=>{
+  const {find,action,submit,calls}=await app(t,'/?workspace=uat',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces/uat/settings')return {settingsVersion:2,name:'UAT',issueLimit:99,videoMiB:20,minLength:10,usedBytes:0};
+  });
+  await action('workspace-settings');
+  assert.equal(find('[data-action=request-issue-limit]'),null);
+  const input=find('[name=issueLimit]');
+  assert.equal(input.value,'99');
+  input.value='';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{issueLimit:null,previous:{issueLimit:99}});
+});
+
+test('admin requests a limit change without losing unsaved settings',async t=>{
+  const {find,action,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
+    if(route==='workspaces/mobile/settings')return {settingsVersion:2,name:'Mobile',issueLimit:99,minLength:10,usedBytes:0};
+    if(route==='issue-limit-requests')return {emailed:true};
+  });
+  await action('workspace-settings');
+  assert.equal(find('.issue-limit input').readOnly,true);
+  assert.equal(find('.issue-limit input').value,'99');
+  find('[name=minLength]').value='12';
+  await action('request-issue-limit');
+  await action('cancel-limit-request');
+  assert.equal(find('.limit-request').open,false);
+  find('.limit-request').dispatchEvent(new window.Event('close'));
+  await action('request-issue-limit');
+  const form=find('[data-form=limit-request]');
+  form.elements.issueLimit.value='250';
+  form.elements.reason.value='More testing';
+  form.elements.contact.value='QA team';
+  form.requestSubmit();await settle();
+  assert.equal(find('[name=minLength]').value,'12');
+  assert.match(find('[data-limit-result]').textContent,/notified/);
+  assert.deepEqual(calls.filter(c=>c.route==='issue-limit-requests').map(c=>JSON.parse(c.body)),
+    [{issueLimit:250,reason:'More testing',contact:'QA team'}]);
 });

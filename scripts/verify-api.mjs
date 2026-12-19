@@ -522,6 +522,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
     const mail=outbox.at(-1);
     assert.deepEqual(mail.to,[signup.email]);
     assert.equal(mail.cc,undefined);
+    assert.equal(mail.bcc,undefined);
     return mail.text.match(/is ([0-9A-F]{16})\./)[1];
   };
   const expired=await requestProof();
@@ -536,9 +537,10 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const success=attempts.find(r=>r.status===201);
   assert.ok(success);
   assert.equal(attempts.filter(r=>r.status===201).length,1);
-  const confirmations=outbox.filter(mail=>mail.cc);
+  const confirmations=outbox.filter(mail=>mail.subject==='Your issue tracker workspace is ready');
   assert.equal(confirmations.length,1);
-  assert.deepEqual(confirmations[0].cc,[ownerEmail]);
+  assert.equal(confirmations[0].cc,undefined);
+  assert.deepEqual(confirmations[0].bcc,[ownerEmail]);
   assert.deepEqual(confirmations[0].to,[signup.email]);
   assert.ok(confirmations[0].text.includes(signup.code));
   assert.ok(!JSON.stringify(confirmations[0]).includes(proof));
@@ -555,7 +557,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   assert.ok(freeAreas.workAreas.includes('Fit-out'));
 
   await json('POST','workspace-signup/verify',{...verify,verificationCode:proof},null,400);
-  await json('POST','workspace-signup',signup,null,409);
+  assert.deepEqual((await json('POST','workspace-signup',signup,null,409)).suggestions,['free-team-1','free-team-2','free-team-3']);
   const freeLogin=await call('login?workspace=free-team',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.25'},
     body:JSON.stringify({identity:signup.email,password,admin:true,api:true})});
   assert.equal(freeLogin.status,200);
@@ -1938,6 +1940,28 @@ try {
   await json('GET','workspaces/missing/settings',undefined,admin,404);
   const defaults=await json('GET',settingsPath,undefined,admin);
   assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
+  assert.equal(defaults.issueLimit,99);
+  await json('PATCH',settingsPath,{issueLimit:null},webAdmin,403);
+  await json('PATCH',settingsPath,{issueLimit:0},admin,400);
+  await json('PATCH',settingsPath,{issueLimit:1,previous:{issueLimit:99}},admin);
+  await json('PATCH',settingsPath,{issueLimit:null,previous:{issueLimit:99}},admin,409);
+  assert.equal((await json('GET',settingsPath+'?view=editor',undefined,webAdmin)).issueLimit,1);
+  await json('POST','v2/issues',{title:'Over quota',description:'Blocked'},webAdmin,409);
+  const requestLimit={issueLimit:250,reason:'More testing',contact:'team@example.invalid'};
+  await json('POST','issue-limit-requests',requestLimit,returned.access_token,403);
+  for(const invalid of [{issueLimit:1.5},{issueLimit:1},{reason:' '},{contact:''}])
+    await json('POST','issue-limit-requests',{...requestLimit,...invalid},webAdmin,400);
+  assert.equal((await json('POST','issue-limit-requests',requestLimit,webAdmin,201)).emailed,true);
+  const requestIssue=await db.prepare("SELECT workspace,title,description,feedback_contact FROM issues WHERE title LIKE 'Issue limit request%'").first();
+  assert.equal(requestIssue.workspace,'uat');
+  assert.match(requestIssue.title,/web.*250/);
+  assert.match(requestIssue.description,/More testing/);
+  assert.equal(requestIssue.feedback_contact,requestLimit.contact);
+  assert.equal(outbox.at(-1).subject,requestIssue.title);
+  assert.deepEqual(outbox.at(-1).to,[owner.email]);
+  assert.match(outbox.at(-1).text,/team@example.invalid/);
+  await json('PATCH',settingsPath,{issueLimit:null,previous:{issueLimit:1}},admin);
+  await json('PATCH',settingsPath,{issueLimit:99,previous:{issueLimit:null}},admin);
   assert.equal(defaults.deadline,null);assert.equal(defaults.settingsVersion,2);
   // Two editors opened the same settings. A different field can still be saved
   // after the first editor, but stale overlapping changes roll back together.
@@ -2104,6 +2128,7 @@ try {
     body:JSON.stringify({identity:'bulk-lead@example.invalid',password,api:true})});
   assert.equal(bulkLogin.status,200);
   const bulk=await bulkLogin.json();
+  await json('PATCH','workspaces/bulk/settings',{issueLimit:null,previous:{issueLimit:99}},admin);
   await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1205)
     INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();

@@ -484,8 +484,12 @@ test('workspace provisioning requires valid first-admin details, reserves UAT an
   assert.equal((await create({name:'Mobile',code:'mobile'})).status,400);
   assert.ok(!calls.some(c=>c.kind==='batch'));
   const result=await create({name:'Mobile',code:'mobile',admin:{name:user.name,email:user.email,password}});
-  assert.equal(result.status,409);assert.equal(calls.at(-1).commands.length,3);
-  assert.match(calls.at(-1).commands[2].query,/INSERT INTO workspace_work_areas/);
+  assert.equal(result.status,409);
+  const {commands}=calls.find(c=>c.kind==='batch');
+  assert.equal(commands.length,4);
+  assert.match(commands[3].query,/INSERT INTO workspace_work_areas/);
+  assert.match(calls.at(-1).query,/WITH RECURSIVE suffix/);
+  assert.deepEqual(calls.at(-1).args,['mobile']);
 });
 
 test('a project-admin cannot manage peers through owner routes and owner changes require a real project and valid password',async()=>{
@@ -835,6 +839,7 @@ test('account creation and outgoing mail require a single mailbox per recipient'
     const message={to:[email],subject:'Project',text:'Update'};
     assert.equal(await deliverTrackerEmail(mail,message),'rejected');
     assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],cc:[email]}),'rejected');
+    assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],bcc:[email]}),'rejected');
   }
   assert.equal(send.mock.callCount(),0);
   assert.equal(await deliverTrackerEmail(mail,{to:['qa+notify@example.invalid'],cc:[user.email],subject:'Project',text:'Update'}),'sent');
