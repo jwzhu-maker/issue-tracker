@@ -21,6 +21,7 @@ import {aiProjectComments, projectOutlook, resolutionTransition} from './project
 import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage} from './issue-browser.mjs';
 import {statisticsDownload,statisticsRecords} from './statistics-export.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
+import {accountCookie,browserAccounts,browserCookies,cookieHashes,sessionPath} from './browser-sessions.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
@@ -330,7 +331,8 @@ export function workspaceCode(value) {
   return code;
 }
 async function handle(req,env,ctx,renderThumbnail,convertBmp) {
-  const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
+  const url=new URL(req.url), method=req.method;
+  let p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,'');
   const origin = req.headers.get('origin');
   const authorization = req.headers.get('authorization');
   if (!['GET','HEAD'].includes(method)) {
@@ -341,6 +343,23 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       fail(403,'Cross-origin changes are restricted.');
     }
   }
+  // A distinct route also fails closed if a tab reaches a pre-upgrade Worker.
+  // Public authentication routes must still pass through the usual rate limiter.
+  let accountId=null;
+  if(p.startsWith('/api/as/')){
+    const match=p.match(/^\/api\/as\/([1-9]\d*)\/(.+)$/);
+    if(!match || !Number.isSafeInteger(Number(match[1])) || authorization!==null ||
+       /^(?:as|browser|login|register|admin\/(?:setup|recover)|password-reset|reporter-verification|workspace-signup|sample|version)(?:\/|$)/.test(match[2])){
+      fail(400,'Invalid browser account request.');
+    }
+    accountId=Number(match[1]);
+    p='/api/'+match[2];
+  }
+  const browserLogin=p==='/api/browser/login';
+  if(browserLogin){
+    if(authorization!==null)fail(400,'Invalid browser account request.');
+    p='/api/login';
+  }
   // Public and storage-free, so a release can confirm which commit is live before anything else works.
   if(p==='/api/version'&&method==='GET') return json(buildInfo);
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
@@ -348,7 +367,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(method==='GET'){
     const detail=p.match(/^\/api\/issues\/(\d+)$/);
     if(p==='/api/issues'||detail)return json(await readIssues({
-      db,headers:req.headers,requested,defaultWorkspace,now,digest,params:url.searchParams,numberText:detail?.[1],fail,
+      db,headers:req.headers,requested,defaultWorkspace,now,digest,params:url.searchParams,numberText:detail?.[1],fail,accountId,
     }));
   }
   const workspaceRecord=code=>sql(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name,w.created,l.id AS lifecycleId,l.delete_at
@@ -357,16 +376,23 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const selected=requestedRecord?.workspace??requested??defaultWorkspace;
   const projectRecord=code=>code===requested || code===requestedRecord?.workspace || code===requestedRecord?.code
     ? requestedRecord : workspaceRecord(code);
-  const cookieName=selected===defaultWorkspace?'it_session':'it_session_'+selected;
+  const legacy=selected===defaultWorkspace?'it_session':'it_session_'+selected;
+  const cookies=browserCookies(req.headers);
+  const cookieName=accountId && cookies.has(accountCookie(accountId))?accountCookie(accountId):legacy;
+  const discovery=p==='/api/session' && method==='GET' && !accountId && authorization===null &&
+    req.headers.get('x-tracker-accounts');
+  const accounts=discovery?await browserAccounts({cookies,legacy,workspace:selected,sql,digest,now}):null;
   const token=authorization !== null ? /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1] :
-    (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
+    cookies.get(cookieName);
   const key=token?.length===64?await digest(token):'';
   // Routine requests never need password hashes, salts or email verification proofs.
   const needsPassword=method==='POST' && (p==='/api/account/password'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
     +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.issue_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
-  let user=key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
+  let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
+    key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
+  if(accountId && user?.id!==accountId)user=null;
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
@@ -377,7 +403,9 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const actorArgs=[key,user?.id,user?.role];
   if(user?.lifecycleId && !user.delete_at && user.activityAt<=now-DAY)await recordProjectActivity(db,user.lifecycleId,now);
   const admin=()=>{if(!isWorkspaceAdmin(user)) fail(403,'Administrator access required.');};
-  const cookie='; Path=/; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
+  const cookieFlags='; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
+  const cookie='; Path=/'+cookieFlags;
+  const sessionCookie=(name,raw,seconds)=>name+'='+raw+'; Path='+sessionPath(name)+cookieFlags+'; Max-Age='+seconds;
   async function limit(scopeKey, maximum, duration, cost = 1, message) {
     const bucket = await digest(scopeKey);
     const hit = await sql(`INSERT INTO attempts(bucket,total,expires) VALUES(?,?,?)
@@ -421,7 +449,14 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     }:undefined;
     return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
   }
-  const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
+  const clearCookie = {'Set-Cookie':sessionCookie(cookieName,'',0)};
+  // Only sessions presented by this browser are eligible. In particular, a
+  // previous workspace cookie can belong to a different signed-in account.
+  async function revokePresentedSessions(id) {
+    const hashes=Object.values(await cookieHashes(cookies,digest));
+    await sql("DELETE FROM sessions WHERE kind='browser' AND token IN (SELECT value FROM json_each(?))"+
+      (id?' AND user_id=?':''),JSON.stringify(hashes),...(id?[id]:[])).run();
+  }
   async function session(u,api=false,claim=null,upgradedPassword=null) {
     const raw=random(), ttl=api?1:7;
     // Compare the observed enrollment when issuing a session. Enrollment may have
@@ -436,7 +471,9 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     if(claim && !created.meta.changes)fail(403,'Check your authenticator or recovery code.');
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     const workspace=await projectRecord(u.workspace);
-    return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
+    const name=browserLogin?accountCookie(u.id):cookieName;
+    if(browserLogin && cookies.size)await revokePresentedSessions(u.id);
+    return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':sessionCookie(name,raw,ttl*86400)});
   }
   const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
   function workAreaSettingsFrom(row) {
@@ -484,14 +521,26 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
     return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+      ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
       // Public: tells the access-request form whether the password is chosen after email verification.
       requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings),build:buildInfo});
   }
   if(p==='/api/logout'&&method==='POST') {
-    if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
+    if(accountId){
+      if(!user)fail(401,'Sign in to access the testing workspace.');
+      await revokePresentedSessions(accountId);
+    }else if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
     return json({ok:true},200,clearCookie);
+  }
+  if(p==='/api/logout-browser' && method==='POST') {
+    if(!accountId || !user)fail(401,'Use your own signed-in browser session.');
+    await revokePresentedSessions();
+    const result=json({ok:true});
+    for(const name of cookies.keys())result.headers.append('Set-Cookie',sessionCookie(name,'',0));
+    result.headers.append('Set-Cookie','it_device=; Path=/api'+cookieFlags+'; Max-Age=0');
+    return result;
   }
   if(['/api/login','/api/register','/api/admin/setup','/api/admin/recover'].includes(p)&&method==='POST') {
     const hit = await limit('auth-ip:'+ip,60,600000);
@@ -506,6 +555,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     }
     const b=await readJSON(req);
     if(p==='/api/login') {
+      if(browserLogin && b.api===true)fail(400,'Invalid browser account request.');
       const identity=field(b.identity,'name or email',254), pw=passwordInput(b.password);
       // Limits count the name or email as typed, whether or not it names an account. Counting by
       // account would let a client learn that an identity exists, or that a name and an email

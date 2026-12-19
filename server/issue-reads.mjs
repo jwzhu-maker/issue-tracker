@@ -1,4 +1,5 @@
 import {recordProjectActivity} from './project-lifecycle.mjs';
+import {accountCookie,browserCookies,cookieHashes} from './browser-sessions.mjs';
 
 // All issue data is selected through the authorized workspace in the same SQLite snapshot.
 export const publicNumber = 'COALESCE(i.number,i.id)';
@@ -42,7 +43,7 @@ export async function recordTokenUse(db,key,now) {
     .bind(now,key,now-now%60000).run();
 }
 
-async function credentialKeys(headers, digest, requested) {
+async function credentialKeys(headers, digest, requested, accountId) {
   const authorization=headers.get('authorization');
   if(authorization!==null) {
     const match=/^Bearer ([a-f0-9]{64})$/i.exec(authorization);
@@ -50,13 +51,12 @@ async function credentialKeys(headers, digest, requested) {
   }
   // The canonical cookie name can be known only after D1 resolves a workspace alias.
   // Keep the first valid cookie of each name, as the ordinary session reader does.
-  const tokens=new Map();
-  for(const match of (headers.get('cookie')||'').matchAll(/(?:^|;\s*)(it_session(?:_[a-z][a-z0-9-]{0,31})?)=([a-f0-9]{64})(?=;|$)/g)){
-    if((requested || match[1]==='it_session') && !tokens.has(match[1]))tokens.set(match[1],match[2]);
-  }
-  if(!tokens.size)return null;
-  const hashes=await Promise.all(Array.from(tokens,async ([name,token])=>[name,await digest(token)]));
-  return {bearer:0,key:null,cookies:JSON.stringify(Object.fromEntries(hashes))};
+  const cookies=browserCookies(headers);
+  const named=accountId && cookies.get(accountCookie(accountId));
+  const legacy=named?[]:Array.from(cookies).filter(([name])=>name==='it_session' || (requested && name.startsWith('it_session_')));
+  if(!named && !legacy.length)return null;
+  const hashes=await cookieHashes(legacy,digest);
+  return {bearer:0,key:named?await digest(named):null,cookies:JSON.stringify({...hashes,accountId})};
 }
 
 const actorFields='u.workspace,u.role,l.delete_at';
@@ -64,7 +64,7 @@ const tokenKey='(SELECT token FROM credential)';
 const pageLimit=500;
 const scope='(SELECT workspace FROM access WHERE accessStatus=200)';
 
-function accessQuery(bearer) {
+function accessQuery(bearer,accountId) {
   return `WITH selected AS (
       SELECT COALESCE((SELECT workspace FROM workspace_codes WHERE code=?1),?1,?2) AS workspace
     ), credential AS (
@@ -73,6 +73,7 @@ function accessQuery(bearer) {
       FROM selected
     ), actor AS (
       ${credentialUserSelect(tokenKey,'?5',bearer,actorFields)}
+      ${accountId?"AND u.id=json_extract(?4,'$.accountId')":''}
     ), access AS (
       SELECT actor.workspace,actor.tokenUseDue,CASE WHEN actor.delete_at IS NULL AND actor.activityAt<=?5-86400000 THEN actor.lifecycleId END AS activityDue,CASE
         WHEN actor.workspace IS NULL OR (actor.delete_at AND
@@ -135,15 +136,15 @@ const detailQuery=`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,
       FROM events e JOIN users u ON u.id=e.actor_id WHERE e.issue_id=(SELECT id FROM target)
   ) SELECT accessStatus,tokenUseDue,activityDue,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;
 
-export async function readIssues({db,headers,requested,defaultWorkspace,now,digest,params,numberText,fail}) {
-  const credentials=await credentialKeys(headers,digest,requested);
+export async function readIssues({db,headers,requested,defaultWorkspace,now,digest,params,numberText,fail,accountId}) {
+  const credentials=await credentialKeys(headers,digest,requested,accountId);
   if(!credentials)fail(401,'Sign in to access the testing workspace.');
   const number=numberText===undefined?null:Number(numberText);
   const query=number===null?listQuery(params)
     :Number.isSafeInteger(number)&&number>0?{sql:detailQuery,args:[number]}:{error:'Issue not found.'};
   const {key,cookies,bearer}=credentials;
   // Invalid inputs still go through the same access decision before returning a validation error.
-  const sql=accessQuery(bearer)+(query.sql??' SELECT accessStatus,tokenUseDue FROM access');
+  const sql=accessQuery(bearer,accountId)+(query.sql??' SELECT accessStatus,tokenUseDue FROM access');
   const {results}=await db.prepare(sql).bind(requested,defaultWorkspace,key,cookies,now,...(query.args??[])).all();
   const {accessStatus}=results[0];
   if(accessStatus===403)fail(403,'This session belongs to a different workspace.');

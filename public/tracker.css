@@ -361,6 +361,41 @@ button[data-analyze]:disabled {
   .health-warnings { padding: 16px 14px; }
 }
 
+/* The active account stays visible when the navigation drawer is closed. */
+.account-menu {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px;
+  border: 1px solid var(--line); border-radius: 20px; padding: 4px 10px 4px 4px;
+  background: white; font-size: 12px; color: #493652;
+}
+[dir="rtl"] .account-menu { padding: 4px 4px 4px 10px; }
+.account-menu:hover, .account-choice:hover { border-color: var(--purple); background: #faf8fc; }
+.account-menu b { max-width: 144px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-menu .avatar { width: 26px; height: 26px; font-size: 10px; }
+.account-menu > .icon { transform: rotate(90deg); }
+.account-options { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+.account-options p { margin: 0; overflow-wrap: anywhere; }
+.account-options .primary, .account-options .outline, .account-options .text-btn {
+  white-space: normal; min-height: 40px; font-size: 14px; text-align: center; text-decoration: none;
+}
+.account-options .text-btn:hover { text-decoration: underline; }
+.account-options .help { margin: 0 0 8px; text-align: center; }
+.account-identity { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
+.account-identity > span { color: var(--muted); font-size: 13px; font-weight: 400; }
+.account-options > .account-identity { margin-bottom: 6px; }
+.account-options .account-choice { text-align: start; gap: 12px; padding: 12px; }
+.account-choice .account-identity { flex: 1; }
+@media (max-width: 1000px) {
+  .topright:has(.account-menu) .today { display: none; }
+  .account-menu b { max-width: 100px; }
+}
+@media (max-width: 620px) {
+  .account-menu b, .account-menu > .icon { display: none; }
+  .topright .account-menu { padding: 4px; }
+}
+@media (max-width: 420px) {
+  .main > header:has(.account-menu) .mobilebrand { font-size: 0; }
+}
+
 .feedback-link { margin-top: auto; }
 .feedback-link + .side-foot { margin-top: 0; }
 
