@@ -962,7 +962,9 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   button.click();await settle();
   assert.deepEqual(written,['https://tracker.test/projects/orchard/login']);
   assert.match(preview.querySelector('[role=status]').textContent,/copied/);
+  assert.ok(button.classList.contains('copied'));
   edit('orchard-store');
+  assert.ok(!button.classList.contains('copied'));
   assert.equal(preview.querySelector('[role=status]').textContent,'');
   t.mock.getter(globalThis,'navigator',()=>({}));
   button.click();await settle();
@@ -1505,6 +1507,7 @@ test('site management copies the selected workspace and sign-in role, with a man
   assert.equal(new Set(buttons.map(button=>button.getAttribute('aria-label'))).size,4);
   for(const button of buttons){button.click();await settle();}
   assert.deepEqual(written,['uat/login','uat/admin','toa/login','toa/admin'].map(path=>'https://tracker.test/projects/'+path));
+  assert.ok(buttons.every(button=>button.classList.contains('copied')));
   assert.match(find('.toast').textContent,/link copied/);
   t.mock.getter(globalThis,'navigator',()=>({}));
   buttons[3].click();await settle();
@@ -1930,10 +1933,13 @@ for(const available of [true,false]){
     const field=find('input[aria-label="Project sign-in link"]');
     if(available){
       assert.deepEqual(written,['https://tracker.test/projects/mobile/login']);
-      assert.match(find('.toast').textContent,/link copied/);
+      assert.ok(find('dialog .primary.copied'));
+      assert.match(find('dialog .copy-status').textContent,/link copied/);
+      assert.equal(find('.toast.visible'),null);
     }else{
       assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/mobile/login');
-      assert.match(find('.toast').textContent,/Copy it to share/);
+      assert.equal(find('dialog .copied'),null);
+      assert.match(find('dialog .copy-status').textContent,/Copy it to share/);
     }
   });
 }
