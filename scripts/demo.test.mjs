@@ -93,6 +93,10 @@ test('report quality checks catch placeholders and spam and accept detailed repo
     ['Sign-in fails','Using the reset link on Android returns HTTP 500.'],
     ['Tax','The price includes sales tax on the invoice twice after checkout.'],
     ['Preis fehlt','Nach dem Laden verschwindet der Preis im Warenkorb.'],
+    // Ordinary words that merely contain an insult are not abuse.
+    ['Shiitake image fails to load','Open the recipe page on mobile and the hero image never loads.'],
+    ['Buy now button does nothing','Tapping Buy now on the product page leaves the cart empty.'],
+    ['点进去死机','点击购物车后进入页面，应用立即死机并退出。'],
   ])assert.equal(temporaryReport({title,description}),false,title);
 });
 
@@ -113,15 +117,22 @@ test('issue actions respect version, assignment, workflow, comments and health s
   assert.throws(()=>change(state,mine,'update',{status:'Fixed'}),/Explain/);
   const fixed=change(state,mine,'due-update',{status:'Fixed',comment:'Added tax to the total.',fixed_in_build_version:'v2'});
   assert.equal(fixed.history[0].fixed_in_build_version,'v2');
-  const closed=change(state,fixed,'update',{status:'Closed'});
+  // As on the server, changing a Fixed issue's build is recorded as a build change.
+  const rebuilt=change(state,fixed,'update',{status:'Fixed',fixed_in_build_version:'v3'});
+  assert.deepEqual([rebuilt.history[0].kind,rebuilt.history[0].fixed_in_build_version],['build','v3']);
+  const closed=change(state,rebuilt,'update',{status:'Closed'});
   assert.deepEqual(demoHealth(state,[closed],now+10*day).items,[]);
   const reopened=change(state,closed,'update',{status:'Open'},now+10*day);
   assert.deepEqual(demoHealth(state,[reopened],now+10*day).items,[]);
   const deleted=change(state,reopened,'delete-issue',{},now+11*day);
   assert.equal(deleted.status,'Closed');
   assert.equal(deleted.history[0].kind,'deletion');
-  assert.equal(deleted.version,6);
+  assert.equal(deleted.version,7);
   assert.equal(state.changes.length,1);
+});
+
+test('a demo report without a build stores null, as the server does',()=>{
+  assert.equal(submit(newDemo(now),{build_version:'  '}).build_version,null);
 });
 
 test('demo administration stays within each copy and never stores a working bearer token',()=>{
@@ -172,4 +183,30 @@ test('every example attachment and the walkthrough are packaged as browser media
     assert.equal(isClip?data.toString('ascii',4,8):data.toString('ascii',8,12),isClip?'ftyp':'WEBP',name);
     if(isClip)assert.ok(data.indexOf('moov')<data.indexOf('mdat'),name+' must start playing before it finishes downloading');
   }
+});
+
+test('demo saves continue in memory after the browser closes the database',async()=>{
+  let closed=false;
+  const store={value:undefined};
+  const db={close(){closed=true;},transaction(){
+    if(closed)throw new DOMException('The database connection is closing.','InvalidStateError');
+    const tx={objectStore:()=>({
+      get(){const request={};queueMicrotask(()=>{request.result=store.value;request.onsuccess();queueMicrotask(()=>tx.oncomplete());});return request;},
+      put(value){store.value=value;},
+    })};
+    return tx;
+  }};
+  globalThis.window={indexedDB:{open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}}};
+  try{
+    const {openDemo}=await import('../public/demo-storage.js');
+    const demo=await openDemo();
+    assert.equal(demo.persistent,true);
+    // The browser closes the connection without telling the page (for example cleared site data).
+    closed=true;
+    await demo.run(state=>{state.marker=1;});
+    assert.equal(demo.state.marker,1);
+    assert.equal(demo.persistent,false);
+    await demo.run(state=>{state.marker=2;});
+    assert.equal(demo.state.marker,2);
+  }finally{delete globalThis.window;}
 });
