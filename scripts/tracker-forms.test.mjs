@@ -1986,7 +1986,8 @@ test('Project settings opens before its read, ignores a closed dialog reply and 
   const usage=find('[data-project-usage]').textContent;
   assert.match(usage,/3 MiB · 3 attachments/);
   assert.match(usage,/Quota: 100 MiB \(3% used\)/);
-  assert.match(usage,/Screenshots and images 2 MiB · Videos 1 MiB · Other files 0 B/);
+  assert.deepEqual([...find('[data-project-usage]').querySelectorAll('.usage-types .usage-row')].map(row=>row.textContent),
+    ['Screenshots and images 2 MiB','Videos 1 MiB','Other files 0 B']);
   assert.equal(find('[data-project-usage] meter').value,3*1024*1024);
   assert.equal(calls.filter(c=>c.route==='workspaces/mobile/settings'&&c.search.includes('view=editor')).length,3);
 });
