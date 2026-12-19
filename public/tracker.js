@@ -1343,7 +1343,8 @@ function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'|
 modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
-    ${action('create-workspace','Create workspace','primary','plus')}</div>
+    <div class="actions">${action('restore-workspace','Restore workspace','outline')}
+      ${action('create-workspace','Create workspace','primary','plus')}</div></div>
     <section class="panel workspaces-panel"><div class="panel-head"><div class="title-row"><h2>Workspaces</h2><span class="count">${projects.length}</span></div></div>
       ${projects.map(project => `<div class="owner-workspace">
         <div><h3 data-no-i18n>${esc(displayWorkspaceName(project.name,project.code))}</h3><small data-no-i18n>${esc(project.code)}</small> ${project.deleteAt?'<small>Archived project</small>':''}
@@ -1536,6 +1537,35 @@ async function loadProjectUsage(project,element,active){
   }
   if(isCurrent())translateTree(element);
 }
+function restoreWorkspaceForm(){
+  modal('Restore workspace',`<form data-form="restore-workspace">
+    <p>Choose a trusted project export from this site. Existing workspaces cannot be overwritten.</p>
+    <label>Downloaded project archive<input type="file" name="archive" accept=".tar" required></label>
+    <p class="help">Up to 100 MiB total, including up to 12 MiB of project records.</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Continue</button></div></form>`);
+}
+
+async function previewRestore(file){
+  const isCurrent=currentDialog();
+  if(file.size>100*1024*1024)throw Error('The project archive exceeds 100 MiB.');
+  // Read the small metadata entry locally before the owner confirms the upload.
+  const header=await file.slice(0,512).text();
+  let project;
+  try{
+    const length=parseInt(header.slice(124,136),8);
+    if(header.startsWith('project.json\0') && length>0 && length<=4096)
+      project=JSON.parse(await file.slice(512,512+length).text());
+  }catch{/* The selection is not a project export. */}
+  if(!isCurrent())return;
+  if(typeof project?.code!=='string' || typeof project.name!=='string' || !(project.formatVersion>=2))
+    throw Error('The project archive is invalid, incomplete or unsupported.');
+  modal('Restore workspace',`<form data-form="confirm-restore">
+    <p><b data-no-i18n>${esc(project.name)} (${esc(project.code)})</b> · ${size(file.size)}</p>
+    <p>The workspace will be active. Reset administrator and member passwords and reissue pending invitations after restoration.</p>
+    <p role="status"></p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Restore workspace</button></div></form>`);
+  root.querySelector('[data-form="confirm-restore"]').archiveFile=file;
+}
+
 function confirmHousekeeping(project,step){
   const heading=['Delete this workspace?','Release the workspace code?','Confirm workspace deletion'][step-1];
   const explanation=['All members will lose access. Cleanup permanently removes the issues, attachments and project settings.',
@@ -2730,6 +2760,7 @@ if(menuDialogs.has(a)){
   }
   return;
 }
+if(a==='restore-workspace'&&owner())return restoreWorkspaceForm();
 if(a==='create-workspace'&&owner())return createWorkspaceForm();
 if(owner()&&a.startsWith('workspace-issues:')){
   const [,project,offset]=a.split(':');
@@ -3510,6 +3541,15 @@ try{
      await send(base+'/'+id,change,'PATCH');
    }
    await showProjectAdmins(managingProject);toast('Project administrator updated');
+ }else if(mode==='restore-workspace'&&owner()){
+   await previewRestore(form.elements.archive.files[0]);
+ }else if(mode==='confirm-restore'&&owner()){
+   const isCurrent=currentDialog(),status=form.querySelector('[role=status]');
+   status.textContent=t('Restoring workspace…');
+   try{
+     await api('workspaces/restore',{method:'POST',headers:{'Content-Type':'application/x-tar'},body:form.archiveFile,isCurrent});
+   }finally{status.textContent='';}
+   if(isCurrent()){await navigate('workspaces');toast('Workspace restored');}
  }else if(mode==='create-workspace'){
    await send('workspaces',{name:b.name,code:b.code,projectType:b.typePreset||b.customType,admin:{name:b.adminName,email:b.adminEmail,password:b.adminPassword}});
    await navigate('workspaces');toast('Workspace created');

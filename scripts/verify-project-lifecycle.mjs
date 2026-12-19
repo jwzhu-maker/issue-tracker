@@ -131,7 +131,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET','issues/'+issue.id,undefined,archivedAdmin)).title,'Backup ticket');
   const exportResponse=await exported(archivedAdmin);
   assert.equal(exportResponse.status,200);
-  const files=readTar(Buffer.from(await exportResponse.arrayBuffer()));
+  const savedTar=Buffer.from(await exportResponse.arrayBuffer());
+  const files=readTar(savedTar);
+  const restore=(body,actor=owner)=>call('workspaces/restore',{method:'POST',headers:{Authorization:'Bearer '+actor},body});
+  assert.equal((await restore(savedTar,archivedAdmin)).status,403);
   for(const [path,bytes] of files){
     if(path.endsWith('.json')){
       const content=bytes.toString('utf8');
@@ -170,6 +173,21 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
   assert.equal((await json('GET','issues/17?workspace=uat',undefined,owner)).title,'Existing UAT ticket');
   assert.equal(await db.prepare("SELECT 1 FROM workspace_lifecycle WHERE workspace='uat'").first(),null);
+  const damaged=Buffer.from(savedTar);
+  damaged[damaged.indexOf(bytes)]^=1;
+  assert.equal((await restore(damaged)).status,400);
+  assert.equal(await row(),null);
+  const recovered=await restore(savedTar);
+  assert.equal(recovered.status,201,await recovered.text());
+  assert.equal((await row()).delete_at,null);
+  assert.equal((await restore(savedTar)).status,409);
+  assert.equal((await json('GET',path+'/issues',undefined,owner)).items[0].title,'Backup ticket');
+  const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
+  assert.equal(await (await bucket.get(restoredFile)).text(),bytes);
+  await login(lead,401);
+  await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
+  await tick(now+3600000);await tick(now+3600000);
+  assert.equal(await row(),null);
   const createAgain=()=>json('POST','workspaces',{code:project,name:'Reuse test',admin:lead},owner,201);
   await createAgain();
   const newId=(await row()).id;
