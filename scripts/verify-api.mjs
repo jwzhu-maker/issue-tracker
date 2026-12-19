@@ -1,3 +1,4 @@
+import {verifyBrowserAccounts} from './verify-browser-accounts.mjs';
 import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
@@ -2433,6 +2434,8 @@ try {
   console.log('Passed: issue workflow rule off by default, revisioned saves, each role\'s status changes, Closed only through Fixed, mid-flow issues and the setting racing a status change.');
   await verifyAttachmentRecovery({db,bucket,call});
   await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});
+  await verifyBrowserAccounts({db,call,password});
+  console.log('Passed: browser account selection, handoff, expiry, actor isolation and browser-only logout.');
   console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
   console.log('Passed: all six UTC deadline milestones, active administrators, retry and concurrent delivery.');
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');

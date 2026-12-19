@@ -200,6 +200,23 @@ test('a password reset racing a valid login prevents the stale credentials from 
   assert.ok(!('access_token' in await response.json()));
 });
 
+test('a tab login issues a secure API-path browser cookie and never returns a bearer token',async()=>{
+  const {request,calls}=signIn(user);
+  const response=await request('browser/login?workspace=mobile',{method:'POST',body:credentials,authenticated:false});
+  assert.equal(response.status,200);
+  const cookies=response.headers.getSetCookie();
+  assert.ok(!cookies.some(v=>v.startsWith('it_session')));
+  const session=cookies.find(v=>v.startsWith('it_account_'));
+  assert.match(session,/^it_account_7=([a-f0-9]{64}); Path=\/api; HttpOnly; SameSite=Lax; Secure; Max-Age=604800$/);
+  const [hash,,kind]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
+  assert.equal(kind,'browser');
+  assert.equal(hash,digest(session.split(';')[0].split('=')[1]));
+  const data=await response.json();
+  assert.equal(data.user.id,user.id);
+  assert.equal(data.access_token,undefined);
+  assert.equal((await request('browser/login?workspace=mobile',{method:'POST',body:{...credentials,api:true},authenticated:false})).status,400);
+});
+
 for(const isAPI of [true,false]){
   test(isAPI?'API tokens expire after one day and are returned without a cookie':'browser sessions last seven days and use the project-specific secure cookie',async()=>{
     const {request,calls}=signIn(user);
