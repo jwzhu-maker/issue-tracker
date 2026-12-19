@@ -63,6 +63,11 @@ export async function verifyAdminMfa({db,call,json,owner,password,encryptionKey}
   assert.equal((await request('issues','GET',undefined,secondCookie)).status,401);
   await json('GET','issues',undefined,named.access_token,401);
   await json('GET','issues',undefined,legacy,401);
+  const tabLogin=await call('v2/browser/login'+query,{method:'POST',headers:{'cf-connecting-ip':'192.0.2.199'},
+    body:JSON.stringify({identity,password})});
+  assert.equal(tabLogin.status,401);
+  assert.equal(tabLogin.headers.get('set-cookie'),null);
+  assert.equal((await tabLogin.json()).secondFactorRequired,true);
   for(const admin of [false,true]){
     const missing=await login(undefined,{admin,api:!admin});
     assert.equal(missing.status,401);assert.equal(missing.headers.get('set-cookie'),null);

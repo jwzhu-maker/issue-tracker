@@ -55,12 +55,13 @@ const tester={id:1,name:'Dev',email:'dev@example.invalid',role:'reporter',worksp
 const ticket={id:1,title:'Save failed',description:'Details',reporter:'Dev',reporter_id:1,area:'UI',priority:'High',status:'Open',created:1,updated:1,version:1};
 async function app(t,path,user,onRequest=()=>undefined,page={}) {
   const ui=browser(t,path,page), calls=[];
+  page.prepare?.(ui.window);
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,search:url.search,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
     const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/site-storage':null};
-    const value=await onRequest(route,method,options.body,url) ?? defaults[route];
+    const value=await onRequest(route,method,options.body,url,options.headers) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
     return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
@@ -5467,4 +5468,190 @@ test('admin requests a limit change without losing unsaved settings',async t=>{
   assert.match(find('[data-limit-result]').textContent,/notified/);
   assert.deepEqual(calls.filter(c=>c.route==='issue-limit-requests').map(c=>JSON.parse(c.body)),
     [{issueLimit:250,reason:'More testing',contact:'QA team'}]);
+});
+
+const secondAccount={...tester,id:42,name:'Lee <QA>',email:'lee@example.invalid'};
+const mobileWorkspace={code:'mobile',name:'Mobile'};
+const multiSession=user=>({workspace:mobileWorkspace,user,browserAccounts:user?[user]:[tester,secondAccount]});
+
+test('one login enters directly and opens a separate account tab without changing this one',async t=>{
+  const {action,find,calls,document,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,_url,headers)=>{
+    if(route==='session'){
+      assert.equal(headers['X-Tracker-Accounts'],'auto');
+      return multiSession(tester);
+    }
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+  });
+  assert.equal(document.title,'Dev · Issue tracker');
+  assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'1');
+  assert.deepEqual(window.history.state.trackerAccount,{workspace:'mobile',id:1});
+  assert.deepEqual(calls.map(r=>r.route),['session','as/1/issues','as/1/activity']);
+  assert.match(find('.account-menu').getAttribute('aria-label'),/dev@example.invalid/);
+  await action('accounts');
+  const link=find('dialog a');
+  assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener');
+  assert.equal(link.getAttribute('href'),'/projects/mobile/login?account=new');
+  assert.equal(find('dialog .account-identity b').textContent,tester.name);
+  link.addEventListener('click',event=>event.preventDefault());
+  link.click();await settle();
+  assert.equal(find('dialog').open,false);
+  await action('accounts');
+  await action('confirm-logout-browser');
+  assert.match(find('dialog p').textContent,/Other browsers and API tokens stay active/);
+  await action('dismiss');
+  assert.equal(calls.length,3);
+});
+
+test('Back followed by Reload cannot switch to an earlier member in the same tab',async t=>{
+  const {action,find,window,document,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+    if(route==='as/1/logout')return {ok:true};
+  });
+  function backToOldEntry(){
+    window.history.replaceState({trackerAccount:{workspace:'mobile',id:42},trackerView:{
+      workspace:'mobile',accountId:42,target:'reports'}},'');
+    window.dispatchEvent(new window.PopStateEvent('popstate',{state:window.history.state}));
+  }
+  backToOldEntry();await settle();
+  assert.equal(window.history.state.trackerAccount.id,tester.id);
+  assert.equal(document.title,'Dev · Issue tracker');
+  await action('logout');
+  backToOldEntry();await settle();
+  assert.equal(window.history.state.trackerAccount.id,null);
+  assert.equal(find('.account-menu'),null);
+  assert.ok(!calls.some(c=>c.route.startsWith('as/42/')));
+});
+
+test('another login overrides an inherited selection only in its new tab, including MFA',async t=>{
+  const {action,find,submit,calls,window,document}=await app(t,'/projects/mobile/login?account=new',null,(route,_method,body,_url,headers)=>{
+    if(route==='session'){
+      assert.equal(headers['X-Tracker-Accounts'],'new');
+      return {...multiSession(null),browserAccounts:[tester]};
+    }
+    if(route==='browser/login')return JSON.parse(body).factor==='123456'?{user:secondAccount}:
+      {error:'Enter an authenticator or recovery code.',httpStatus:401,secondFactorRequired:true};
+    if(route==='as/42/session')return {workspace:mobileWorkspace,user:secondAccount};
+    if(route==='as/42/issues'||route==='as/42/activity')return [];
+    if(route==='as/42/logout-browser')return {ok:true};
+  },{prepare:window=>window.sessionStorage.setItem('tracker:account:mobile','1')});
+  assert.equal(find('dialog h2').textContent,'Sign in with another account');
+  find('[name=identity]').value=secondAccount.email;
+  find('[name=password]').value='local-fixture-only';
+  await submit();
+  assert.equal(find('[data-login-factor]').hidden,false);
+  find('[name=factor]').value='123456';await submit();
+  assert.equal(window.location.search,'');
+  assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'42');
+  assert.equal(document.title,'Lee <QA> · Issue tracker');
+  assert.equal(find('.account-menu b').textContent,secondAccount.name);
+  assert.ok(!calls.some(c=>c.route.startsWith('as/1/')));
+  await action('accounts');await action('confirm-logout-browser');await submit();
+  assert.equal(calls.at(-1).route,'as/42/logout-browser');
+  assert.equal(find('.account-menu'),null);assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),null);
+  assert.doesNotMatch(document.body.textContent,/lee@example/);
+});
+
+test('a shared issue prompts for the account before loading private data and scopes media to it',async t=>{
+  const {find,calls,action,window}=await app(t,'/?workspace=mobile&issue=1',null,route=>{
+    if(route==='session')return multiSession(null);
+    if(route==='as/42/session')return {workspace:mobileWorkspace,user:secondAccount};
+    if(route==='as/42/issues')return [ticket];
+    if(route==='as/42/activity')return [];
+    if(route==='as/42/issues/1')return {...ticket,history:[],files:[{name:'proof.png',id:'proof',type:'image/png',event_version:1}]};
+  });
+  assert.equal(find('dialog h2').textContent,'Choose an account');
+  assert.equal(calls.length,1);
+  assert.equal(find('[data-action="choose-account-42"] b').textContent,secondAccount.name);
+  await action('choose-account-42');
+  assert.ok(calls.slice(1).every(c=>c.route.startsWith('as/42/')));
+  assert.equal(find('dialog img').getAttribute('src'),'/api/v2/as/42/files/proof/thumbnail?workspace=mobile');
+  assert.equal(find('dialog img').dataset.original,'/api/v2/as/42/files/proof?workspace=mobile');
+  assert.equal(window.location.search,'?workspace=mobile&issue=1');
+});
+
+test('an expired tab keeps its draft and cannot retry under the remaining browser account',async t=>{
+  const {find,action,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return method==='GET'?[ticket]:{httpStatus:401,error:'Expired'};
+    if(route==='as/1/activity'||route==='as/1/assignees')return [];
+    if(route==='as/1/work-areas')return {workAreas:['General']};
+  });
+  await action('new');
+  find('[name=title]').value='Private draft';find('[name=description]').value='Reproduction notes';
+  await submit();await submit();
+  assert.equal(find('[name=title]').value,'Private draft');
+  assert.equal(find('.form-error a').getAttribute('href'),'/projects/mobile/login?account=new');
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.route),['as/1/issues','as/1/issues']);
+});
+
+test('a reload with a stale account ID never discovers or falls back to another session',async t=>{
+  const {find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='as/42/session')return {workspace:mobileWorkspace,user:null};
+  },{prepare:window=>window.sessionStorage.setItem('tracker:account:mobile','42')});
+  assert.deepEqual(calls.map(r=>r.route),['as/42/session']);
+  assert.ok(find('form[data-form="login"]'));
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
+});
+
+test('a tab using history when storage is blocked honors only its own sign-out or browser-wide sign-out',async t=>{
+  const channel={};
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+  },{prepare:window=>{
+    Object.defineProperty(window,'sessionStorage',{get(){throw Error('Unavailable');}});
+    window.BroadcastChannel=function(){return channel;};
+  }});
+  assert.equal(window.history.state.trackerAccount.id,1);
+  channel.onmessage({data:42});
+  assert.equal(find('.account-menu b').textContent,'Dev');
+  channel.onmessage({data:1});
+  assert.equal(find('.account-menu'),null);
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
+  assert.equal(window.history.state.trackerAccount.id,null);
+});
+
+test('browser-wide sign-out removes account choices from a waiting tab',async t=>{
+  const channel={};
+  const {find,document,calls}=await app(t,'/projects/mobile/login',null,route=>route==='session'?multiSession(null):undefined,
+    {prepare:window=>{window.BroadcastChannel=function(){return channel;};}});
+  channel.onmessage({data:1});
+  assert.equal(document.querySelectorAll('dialog .account-choice').length,1);
+  assert.doesNotMatch(document.body.textContent,/dev@example/);
+  channel.onmessage({data:'browser'});
+  assert.doesNotMatch(document.body.textContent,/lee@example/);
+  assert.equal(find('dialog form').dataset.form,'login');
+  assert.equal(calls.length,1);
+});
+
+test('a cached tab rechecks its own login before showing a draft and hides private data after logout',async t=>{
+  let live=true;
+  const {find,action,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/session')return {workspace:mobileWorkspace,user:live?tester:null};
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity'||route==='as/1/assignees')return [];
+    if(route==='as/1/work-areas')return {workAreas:['General']};
+  });
+  const restore=async()=>{
+    window.dispatchEvent(new window.PageTransitionEvent('pagehide',{persisted:true}));
+    assert.equal(find('#tracker').hidden,true);
+    window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true}));
+    await settle();
+    assert.equal(find('#tracker').hidden,false);
+    assert.equal(calls.at(-1).route,'as/1/session');
+  };
+  await action('new');
+  find('[name=title]').value='Unsubmitted draft';
+  await restore();
+  assert.equal(find('[name=title]').value,'Unsubmitted draft');
+  live=false;
+  await restore();
+  assert.ok(find('dialog [name=identity]'));
+  assert.equal(find('.account-menu'),null);
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
 });

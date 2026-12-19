@@ -119,6 +119,20 @@ The tracker records work. A coding agent needs its own authorized source checkou
 
 ## Account and deployment security
 
+### Using two accounts in one browser
+
+Select your name or initials in the top bar, then **Sign in with another account**. The same workspace opens in a new tab. Sign in with the second email, including two-step verification if enabled. The name on each tab identifies the account that will make changes. For example, a tester can assign an issue to the developer, the developer can mark it Fixed in the second tab, and the tester can verify and close it in the first.
+
+Refreshing a tab keeps its account. A new tab with one valid login opens directly. With several logins, a shared issue link asks which account to use. If a login expires while submitting a form, keep the draft open and sign in again with that same account in the new tab.
+
+- **Sign out** ends the selected account’s session in this browser, including tabs using it.
+- **Sign out all accounts on this browser** ends browser sessions for all workspaces on this site. Other browser profiles, other devices, and API tokens remain active.
+- Closing a tab leaves the session available. Use separate profiles for people who share a computer. Anyone with access to the profile can select any signed-in account.
+
+The browser stores a non-secret member ID per workspace in session storage and the tab’s history entry. Login credentials stay in HttpOnly, SameSite=Lax cookies with Secure on HTTPS. Each account-specific API request checks the browser session against the selected member and workspace, including downloads. The frontend enables this flow when the Worker advertises support. Existing workspace cookies and direct API clients remain supported. No new database migration is needed.
+
+### Account security controls
+
 Use **Account security** to change your password or **Sign out everywhere** to revoke every browser session and bearer token for the current workspace account. API clients can POST `currentPassword` and `password` to `/api/account/password`, or POST `/api/account/logout-all`. Sign in again after either operation. New passwords preserve leading and trailing spaces. Existing accounts keep their original password matching until rotation.
 
 Administrators can enable an authenticator in **Account security → Two-step verification**. Enter the current password, add the displayed setup key to an authenticator app using a six-digit time-based code (SHA-1, 30 seconds), and confirm with the current code. Store the eight one-time recovery codes offline. Enabling or removing an authenticator revokes every existing browser session and API token for that account. Removal requires a browser session, the current password and an authenticator or recovery code. Password resets retain the enrolled authenticator. Accounts that have yet to enroll continue to use their existing sign-in.
