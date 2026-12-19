@@ -61,6 +61,10 @@
 .history-entry .fix-note, .history-attachments { grid-column: 2 / -1; }
 .history-entry .fix-note { margin: 0; white-space: pre-wrap; }
 .history{max-height:320px;max-height:min(35dvh,320px);overflow-y:auto;overscroll-behavior:contain}.history:focus-visible{outline:3px solid #bba1dc;outline-offset:2px}
+.field-with-help { display: grid; gap: 8px; margin-bottom: 15px; }
+.field-with-help > label, .field-with-help .help { margin: 0; }
+.field-with-help .help + .help { margin-top: 4px; }
+[data-evidence] { margin-bottom: 15px; }
 .attachments { border: 0; min-width: 0; margin: 0; padding: 0; }
 .attachments legend { padding: 0; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
 .attachments legend small { color: var(--muted); font-weight: 400; }
