@@ -965,6 +965,7 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   button.click();await settle();
   assert.deepEqual(written,['https://tracker.test/projects/orchard/login']);
   assert.match(preview.querySelector('[role=status]').textContent,/copied/);
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'success');
   assert.ok(button.classList.contains('copied'));
   edit('orchard-store');
   assert.ok(!button.classList.contains('copied'));
@@ -972,8 +973,30 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   t.mock.getter(globalThis,'navigator',()=>({}));
   button.click();await settle();
   assert.equal(window.getSelection().toString(),'https://tracker.test/projects/orchard-store/login');
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'warning');
   edit('bad code');
   assert.equal(preview.hidden,true);
+});
+
+test('inline validation focuses the first invalid field, preserves hints and clears corrected errors',async t=>{
+  const {action,find,document,window,submit}=await app(t,'/',null);
+  await action('free-signup');
+  const name=find('dialog [name=name]');
+  name.setAttribute('aria-describedby','existing-hint');
+  await submit();
+  assert.equal(document.activeElement,name);
+  assert.equal(name.getAttribute('aria-invalid'),'true');
+  const error=find('dialog .field-error');
+  assert.equal(error.dataset.message,'error');
+  assert.equal(error.textContent,name.validationMessage);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint '+error.id);
+  await submit();
+  assert.equal(find('dialog .field-error'),error);
+  name.value='Orchard Store';
+  name.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(name.hasAttribute('aria-invalid'),false);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint');
+  assert.equal(error.isConnected,false);
 });
 
 test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
