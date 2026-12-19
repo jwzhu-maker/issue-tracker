@@ -525,7 +525,9 @@ test('comment and triage confirmations use the committed event and do not wait f
   assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
   assert.equal(find('.fix-note').children.length,0);
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  await action('triage');
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
   assert.match(find('dialog[open] > .toast.visible').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);

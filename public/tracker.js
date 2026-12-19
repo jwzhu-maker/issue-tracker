@@ -1505,12 +1505,14 @@ function toast(msg){
   positionToast();
   el.textContent=t(msg);
   el.classList.add('visible');
-  // Follow dialogs opened or closed during the notification's lifetime.
+  // Keep the toast across dialog changes and in-place issue navigation,
+  // but never restore an old notification after a full page render.
   const modal=root.querySelector('#modal');
-  toastObserver=new window.MutationObserver(()=>{
-    if(modal?.isConnected)positionToast();
+  toastObserver=new window.MutationObserver(records=>{
+    if(!modal?.isConnected)return;
+    if(!el.isConnected||records.some(record=>record.type==='attributes'))positionToast();
   });
-  toastObserver.observe(root,{subtree:true,attributes:true,attributeFilter:['open']});
+  toastObserver.observe(root,{subtree:true,childList:true,attributeFilter:['open']});
   toastTimer=setTimeout(()=>{
     toastObserver.disconnect();
     el.classList.remove('visible');
