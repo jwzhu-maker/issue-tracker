@@ -92,7 +92,7 @@ const defaultPasswordPolicy = Object.freeze({
 });
 // Allowed PATCH keys, their SQLite columns, and defaults for workspaces without a limits row.
 const settingColumns = {
-  storageMiB:['storage_mib',null], videoMiB:['video_mib',defaultVideoMiB], deadline:['deadline',null],
+  issueLimit:['issue_limit',null], storageMiB:['storage_mib',null], videoMiB:['video_mib',defaultVideoMiB], deadline:['deadline',null],
   reporterDigestHour:['reporter_digest_hour',-1], unresolvedDays:['unresolved_days',30],
   requireReporterVerification:['require_reporter_verification',1], minLength:['password_min_length',defaultPasswordPolicy.minLength],
   requireUpper:['password_require_upper',0], requireLower:['password_require_lower',0],
@@ -166,6 +166,9 @@ function validCalendarDate(value) {
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
   const parsed=new Date(value+'T00:00:00Z');
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===value;
+}
+function validateIssueLimit(value) {
+  if(!Number.isSafeInteger(value) || value<1) fail(400,'Enter a positive whole number of issues.');
 }
 function field(value,label,max=200) {
   if(typeof value!=='string'||!value.trim()||value.trim().length>max) fail(400,'Enter a valid '+label+' (up to '+max+' characters).');
@@ -446,14 +449,14 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const handoffStatement=project=>sql('SELECT handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
   const handoffRuleOn=async project=>await handoffStatement(project).first('handoff_rule')===1;
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
-  const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
+  const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
     password_require_upper AS passwordRequireUpper,
     password_require_lower AS passwordRequireLower,
     password_require_number AS passwordRequireNumber,
     password_require_symbol AS passwordRequireSymbol
     FROM workspace_limits WHERE workspace=?`,project);
-  const limitsFrom=row=>row||{reporterDigestHour:-1, unresolvedDays:30, storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
+  const limitsFrom=row=>row||{reporterDigestHour:-1, unresolvedDays:30, issueLimit:null, storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
     passwordMinLength:defaultPasswordPolicy.minLength,passwordRequireUpper:0, passwordRequireLower:0,
     passwordRequireNumber:0, passwordRequireSymbol:0};
   const limitsFor=async project=>limitsFrom(await limitsStatement(project).first());
@@ -745,13 +748,21 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!changed.meta.changes) fail(400,invalid);
     return json({ok:true});
   }
+  async function codeTaken(code){
+    const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
+      candidates(code) AS (SELECT rtrim(substr(?1,1,31-length(n)),'-') || '-' || n FROM suffix)
+      SELECT code FROM candidates WHERE NOT EXISTS (
+        SELECT 1 FROM workspace_codes WHERE workspace_codes.code=candidates.code
+      ) LIMIT 3`,code).all();
+    return json({error:'This workspace code is already in use.',suggestions:results.map(row=>row.code)},409);
+  }
   if (p === '/api/workspace-signup' && method === 'POST') {
     if (!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
     await limit('workspace-signup:'+ip,20,600000);
     const b=await readJSON(req), code=workspaceCode(b.code);
     const name=projectLabel(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
     if (!isMailbox(email)) fail(400,'Enter a valid email address.');
-    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
+    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) return codeTaken(code);
     const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
     await limit('workspace-signup-email:'+mailbox(email),3,600000);
     // Each attempt mails an address the requester names. Bound it per mailbox, per client and for the site each day.
@@ -801,7 +812,7 @@ The project administrator reviews the request after you confirm. If you did not 
     } catch (error) {
       const reason=String(error.message)+' '+String(error.cause?.message);
       if (reason.includes('workspaces.name')) fail(400,invalid);
-      if (/workspaces\.code|workspace_codes\.code/.test(reason)) fail(409,'This workspace code is already in use.');
+      if (/workspaces\.code|workspace_codes\.code/.test(reason)) return codeTaken(code);
       throw error;
     }
     try {
@@ -809,7 +820,7 @@ The project administrator reviews the request after you confirm. If you did not 
       const adminUrl=new URL('/projects/'+code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
       const confirmation={to:[pending.email],subject:'Your issue tracker workspace is ready',
         text:`The “${code}” workspace has been created. Its first administrator is ${pending.email}. Administrator sign-in: ${adminUrl.href}`};
-      if (isMailbox(ownerEmail) && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
+      if (isMailbox(ownerEmail) && ownerEmail.toLowerCase() !== pending.email) confirmation.bcc=[ownerEmail];
       const sent=await sendTrackerEmail(env,confirmation,'workspace-created/'+code);
       if (!sent) console.error('Workspace creation confirmation could not be delivered',code);
     } catch {
@@ -1093,7 +1104,7 @@ The project administrator reviews the request after you confirm. If you did not 
         ]);
         const settings=limitsFrom(limits.results[0]);
         return json({settingsVersion:2,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
-          deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+          deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,issueLimit:settings.issueLimit,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
@@ -1106,21 +1117,17 @@ The project administrator reviews the request after you confirm. If you did not 
         const siteOwner=isSiteOwner(user);
         const name=b.name===undefined ? undefined : projectLabel(b.name,'project name',80);
         const code=b.code===undefined ? undefined : workspaceCode(b.code);
-        const codeTaken=async()=>{
-          const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
-            candidates(code) AS (SELECT rtrim(substr(?1,1,31-length(n)),'-') || '-' || n FROM suffix)
-            SELECT code FROM candidates WHERE NOT EXISTS (
-              SELECT 1 FROM workspace_codes WHERE workspace_codes.code=candidates.code
-            ) LIMIT 3`,code).all();
-          return json({error:'This workspace code is already in use.',suggestions:results.map(row=>row.code)},409);
-        };
-        if(code && code!==workspace.code && await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace<>?',code,project).first())return codeTaken();
+        if(code && code!==workspace.code && await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace<>?',code,project).first())return codeTaken(code);
         // Earlier codes stay reserved so old links keep working. A project administrator can hold
         // at most maxWorkspaceCodes of them; the site owner can go further and release old codes.
         const capped=Boolean(code) && code!==workspace.code && !siteOwner &&
           !await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace=?',code,project).first();
         if(capped && await sql('SELECT count(*) AS n FROM workspace_codes WHERE workspace=?',project).first('n')>=maxWorkspaceCodes)
           fail(400,'This project already has 10 workspace codes. Choose one of its earlier codes, or ask the site owner to release one.');
+        if(Object.hasOwn(b,'issueLimit')){
+          if(!siteOwner)fail(403,'Site owner access required.');
+          if(b.issueLimit!==null)validateIssueLimit(b.issueLimit);
+        }
         if(siteOwner && b.storageMiB!=null && (!Number.isSafeInteger(b.storageMiB) || b.storageMiB<1 || !Number.isSafeInteger(b.storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
         if(siteOwner && b.videoMiB!==undefined && (!Number.isInteger(b.videoMiB) || b.videoMiB<1 || b.videoMiB>maxVideoMiB)) fail(400,`Choose a video limit between 1 and ${maxVideoMiB} MiB.`);
         if(b.minLength!==undefined && (!Number.isInteger(b.minLength)||b.minLength<defaultPasswordPolicy.minLength||b.minLength>128)) fail(400,'Choose a minimum password length between 10 and 128 characters.');
@@ -1169,7 +1176,7 @@ The project administrator reviews the request after you confirm. If you did not 
         let result;
         try {result=await db.batch(updates);}
         catch(error){
-          if(code && /UNIQUE constraint failed: workspace_codes\.code/i.test(String(error.message)+' '+error.cause?.message))return codeTaken();
+          if(code && /UNIQUE constraint failed: workspace_codes\.code/i.test(String(error.message)+' '+error.cause?.message))return codeTaken(code);
           throw error;
         }
         if(!result[0].meta.changes)fail(409,'These project settings changed. Reopen Project settings and review the latest values.');
@@ -1270,14 +1277,15 @@ The project administrator reviews the request after you confirm. If you did not 
     if(method==='GET') return json((await sql('SELECT COALESCE(current_code,code) AS code,name FROM workspaces WHERE code<>? ORDER BY name',defaultWorkspace).all()).results);
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=projectLabel(b.name,'workspace name',80);
-      if(code===defaultWorkspace) fail(409,'This workspace code is already in use.');
+      if(code===defaultWorkspace) return codeTaken(code);
       const firstAdmin=await userInsert(b.admin||{},'admin',code,false,null,null,false,true);
       const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
       let created;
       try {created=await db.batch([sql(`INSERT INTO workspaces(code,name,created) SELECT ?,?,? WHERE ${currentCredential}`,
         code,name,now,...actorArgs),firstAdmin,
+        sql('INSERT INTO workspace_limits(workspace,issue_limit) SELECT ?,? WHERE changes()=1',code,freeIssueLimit),
         sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT ?,? WHERE changes()=1',code,projectType)]);}
-      catch(e){if(/unique/i.test(e.message)) fail(409,'This workspace code is already in use.');throw e;}
+      catch(e){if(/unique/i.test(e.message)) return codeTaken(code);throw e;}
       if(!created[0].meta.changes)fail(409,'Your access changed. Sign in again.');
       return json({code,name},201);
     }
@@ -1731,8 +1739,10 @@ ${link.href}`
     return json((await sql(history+` ORDER BY e.id DESC LIMIT ${HISTORY_LIMIT}`,scope).all()).results);
   }
   // Check again in the write transaction. Uploads may outlive a session or an account block.
+  const limitRequest=p==='/api/issue-limit-requests' && method==='POST';
   const activeCredential = `EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users u ON u.id=s.user_id
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
+    ${limitRequest?"AND u.role IN ('admin','project-admin','sub-admin')":''}
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
   function notifyAssignment(ref,version,assignee,reopened=false){
     const delivery=alertAssignee(env,ref,version,assignee,reopened,url.origin)
@@ -1881,6 +1891,44 @@ ${link.href}`
     }
     return json(await sql(projection+' WHERE i.workspace=? AND ref=?',project,ref).first(),201);
   }
+  async function feedbackReporter(){
+    await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
+    await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
+    await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
+    let reporterId=user.id;
+    if(scope!==defaultWorkspace){
+      // A source project's users can be purged. Keep external reports under one
+      // blocked identity outside the namespace of valid workspace codes.
+      reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
+        VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
+        ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
+    }
+    return reporterId;
+  }
+  if(limitRequest){
+    admin();
+    if(isSiteOwner(user))fail(403,'Change the issue limit in Project settings.');
+    const b=await readJSON(req);
+    validateIssueLimit(b.issueLimit);
+    const reason=field(b.reason,'reason',4000), contact=field(b.contact,'contact',200);
+    const workspace=await workspaceRecord(scope);
+    const current=(await limitsFor(scope)).issueLimit;
+    if(current===b.issueLimit)fail(400,'Choose a different issue limit.');
+    const title='Issue limit request for '+workspace.code+' — '+b.issueLimit;
+    const description=[
+      'Workspace: '+workspace.code+' ('+workspace.name+')',
+      'Requested by: '+user.name+' (#'+user.id+')',
+      'Current limit: '+(current??'Unlimited'),
+      'Requested limit: '+b.issueLimit,
+      '',reason
+    ].join('\n');
+    const reporterId=await feedbackReporter();
+    const ownerEmail=await sql("SELECT email FROM users WHERE workspace=? AND role='admin' ORDER BY id LIMIT 1",defaultWorkspace).first('email');
+    await createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:'Feature request',feedbackContact:contact},[]);
+    const emailed=await sendTrackerEmail(env,{to:[ownerEmail],subject:title,
+      text:description+'\n\nContact: '+contact},'issue-limit/'+crypto.randomUUID());
+    return json({ok:true,emailed},201);
+  }
   if(p==='/api/feedback' && method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
@@ -1890,17 +1938,7 @@ ${link.href}`
       const webCommit=reportedWebCommit(b.web_commit);
       const feedbackContact=b.contact==null || (typeof b.contact==='string' && !b.contact.trim())
         ? null : field(b.contact,'contact',200);
-      await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
-      await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
-      await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
-      let reporterId=user.id;
-      if(scope!==defaultWorkspace){
-        // A source project's users can be purged. Keep external reports under one
-        // blocked identity outside the namespace of valid workspace codes.
-        reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
-          VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
-          ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
-      }
+      const reporterId=await feedbackReporter();
       return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit,feedbackContact},files);
     });
   }
