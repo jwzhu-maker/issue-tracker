@@ -111,7 +111,9 @@ function publish(db,project,rows,currentCredential,actorArgs){
       commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));
     }
     const fields=[...projectArchiveFields[section]];
-    const values=fields.map(field=>"json_extract(value,'$."+field+"')");
+    // Fix counts are kept for sign-in summaries, but delivery is not resumed: a count that was
+    // pending when the project was archived would otherwise be mailed long after the fact.
+    const values=fields.map(field=>section==='fixDays' && field==='retry_at'?'NULL':"json_extract(value,'$."+field+"')");
     if(section==='members'){
       fields.push('password','salt');
       values.push("'!unusable'","'v2:'||hex(randomblob(16))");
@@ -195,7 +197,14 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
   }catch(error){
     // A lost D1 response may mean the commit succeeded. Leave uncertain objects
     // to the existing manifest-aware orphan sweeper.
-    if(!publishing && uploaded.length)await env.BUCKET.delete(uploaded);
+    // R2 deletes at most 1000 keys per call. A failed cleanup must not hide the original error:
+    // the orphan sweeper reclaims anything left behind.
+    if(!publishing){
+      for(let start=0;start<uploaded.length;start+=1000){
+        try { await env.BUCKET.delete(uploaded.slice(start,start+1000)); }
+        catch { console.error('Restore cleanup will be finished by the orphan sweeper'); break; }
+      }
+    }
     if(error.status)throw error;
     if(/unique constraint/i.test(error.message))fail(409,'A workspace code or record is already in use.');
     if(/NOT NULL constraint failed: workspaces.name/i.test(error.message))fail(409,'Your access changed. Sign in again.');
