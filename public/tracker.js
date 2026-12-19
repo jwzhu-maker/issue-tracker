@@ -1629,6 +1629,14 @@ function showWorkspaceSettings(project,settings){
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
       `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
+    ${settings.issueLimit===undefined?'':`<div class="issue-limit">
+      <label>Issue limit${fullAccess?
+        `<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}">`:
+        `<input readonly value="${settings.issueLimit??esc(t('Unlimited'))}">`}</label>
+      ${fullAccess?'':action('request-issue-limit','Request change','outline')}
+    </div>
+    <p class="help">${fullAccess?'<span>Leave blank for unlimited issues.</span> ':''}Fixed and closed issues count toward the limit.</p>
+    <p data-limit-result role="status" hidden></p>`}
     ${fullAccess?`<p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
@@ -1655,6 +1663,25 @@ function showWorkspaceSettings(project,settings){
   if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
+}
+function requestIssueLimit(){
+  const dialog=document.createElement('dialog');
+  dialog.className='limit-request';
+  dialog.setAttribute('aria-labelledby','limit-request-title');
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="limit-request-title">Request issue limit change</h2>
+    <button type="button" class="iconbtn" aria-label="Close" data-action="cancel-limit-request">${ic('x')}</button></div>
+    <form data-form="limit-request">
+      <p class="form-intro">Your request and contact details will appear in the Issue tracker workspace and be emailed to the site owner.</p>
+      ${inp('Requested issue limit','issueLimit','number','min="1" step="1"')}
+      <label>Reason<textarea name="reason" required maxlength="4000" rows="4"></textarea></label>
+      ${inp('Contact for follow-up','contact','text',`maxlength="200" value="${esc(me.email??'')}"`)}
+      ${err}<div class="modal-actions">${action('cancel-limit-request','Cancel','outline')}<button class="primary">Submit</button></div>
+    </form>`;
+  translateTree(dialog);
+  document.getElementById('modal').append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.showModal();
+  dialog.querySelector('input').focus();
 }
 let cleanup=null;
 async function showCleanup(project,offset=0) {
@@ -2593,6 +2620,8 @@ function openMenuDialog(a){
   return false;
 }
 async function click(a,trigger,shortcut){
+if(a==='request-issue-limit')return requestIssueLimit();
+if(a==='cancel-limit-request')return trigger.closest('dialog').close();
 if(a==='shortcuts')return help();
 if(a==='preview-attachment')return openAttachmentPreview(trigger);
 if(a==='retry-navigation'&&pageLoad?.error){
@@ -3130,7 +3159,7 @@ root.addEventListener('focusout',event=>{
 // Focus can fall back to the document when a dialog replaces its contents.
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return;
-  const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.attachment-viewer[open]')||root.querySelector('#modal[open]');
+  const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.limit-request[open]')||root.querySelector('.attachment-viewer[open]')||root.querySelector('#modal[open]');
   if(!dialog)return;
   event.preventDefault();
   if(event.repeat)return;
@@ -3394,6 +3423,14 @@ try{
    // Reactivating the open project restores what a sign-in shows, including its reminders.
    if(project===workspaceCode){const fixes=await refresh(true);render();startLoginReminders(fixes);}
    else {await navigate('workspaces');workspaceSettings(project);}
+ }else if(mode==='limit-request'){
+   const result=await send('issue-limit-requests',{...b,issueLimit:Number(b.issueLimit)});
+   const message=result.emailed?t('Request submitted and site owner notified.'):t('Request submitted.')+' '+t('Email delivery is uncertain.');
+   const status=form.closest('#modal')?.querySelector('[data-limit-result]');
+   if(status){
+     form.closest('dialog').close();
+     status.hidden=false;status.textContent=message;
+   }else toast(message);
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
    const settings={requireReporterVerification:data.has('requireReporterVerification'),deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
