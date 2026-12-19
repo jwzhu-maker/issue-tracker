@@ -212,6 +212,7 @@ const publicUser = (u,code=u.workspace) => ({
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
 // A multipart upload is buffered and then parsed, so one isolate could run out of memory when
 // several large uploads overlap. Admit uploads against a shared budget until each has committed.
+const buildHandoffMessage = 'Only the assignee or an administrator can change the fix build.';
 const UPLOAD_BUDGET = 48*MiB;
 // Daily bytes of feedback attachments, stored in the built-in workspace.
 const feedbackBytes = {user:50*MiB, project:200*MiB, site:1024*MiB};
@@ -2181,7 +2182,11 @@ ${link.href}`
         }
         // The project's optional handoff rule. The version guard below keeps the assignee and reporter
         // checked here; a change the rule would refuse also requires the rule to still be off when written.
-        const refusal=sameStatus?null:handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
+        // Under the rule, the fix build belongs to whoever may mark the issue Fixed: the assignee,
+        // or an administrator correcting it.
+        const refusal=sameStatus
+          ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
+          : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
         if(refusal && await handoffRuleOn(scope)) fail(403,refusal);
         const ruleGuard=refusal?' AND NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)':'';
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
