@@ -522,11 +522,11 @@ test('comment and triage confirmations use the committed event and do not wait f
     }
   });
   await action('comment');find('[name=comment]').value='Checked <b>notes</b>';await submit();
-  assert.match(find('.toast').textContent,/Comment posted/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
   assert.equal(find('.fix-note').children.length,0);
   await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  assert.match(find('.toast').textContent,/Issue updated/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
   assert.equal(reads,1);
@@ -2390,6 +2390,11 @@ test('reporter creation waits when the active backend cannot send a password set
   await action('nav-users');await action('add-member');
   assert.equal(find('[data-form=add-member]'),null);
   assert.match(find('.toast').textContent,/invitations are temporarily unavailable/);
+  await action('shortcuts');
+  assert.ok(find('.shortcut-help[open] > .toast.visible'));
+  find('.shortcut-help button').click();
+  await settle();
+  assert.ok(find('#tracker > .toast.visible'));
   assert.ok(!calls.some(call=>call.route==='users' && call.method==='POST'));
 });
 
@@ -2558,7 +2563,7 @@ test('admins turn the assignee-fixes, reporter-closes rule on and off in Project
   // Both sections share one revision, so the work areas can still be saved afterwards, and vice versa.
   assert.equal(form.dataset.revision,'3');assert.equal(find('[data-form="work-areas"]').dataset.revision,'3');
   assert.ok(form.closest('dialog').open);assert.equal(toggle.checked,true);
-  assert.match(find('.toast').textContent,/Workflow rule turned on/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Workflow rule turned on/);
   await submit();
   assert.deepEqual([calls.at(-1).route,JSON.parse(calls.at(-1).body).revision],['workspaces/mobile/work-areas',3]);
   assert.equal(form.dataset.revision,'4');

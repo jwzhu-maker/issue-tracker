@@ -1075,3 +1075,10 @@ main { --panel-inset: 20px; --section-gap: 18px; }
     .issue-table td:nth-child(2) { align-self: center; }
   }
 }
+
+.toast {
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  overflow-wrap: anywhere;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
