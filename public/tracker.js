@@ -328,30 +328,29 @@ function updateWorkspacePanels() {
   const examples=root.querySelector('[data-examples]');
   if(examples){examples.innerHTML=demoExamples();translateTree(examples);}
   const recent=root.querySelector('[data-recent-issues]');
-  if(recent){
-    recent.innerHTML=recentIssues();
-    translateTree(recent);
-  }
+  if(recent)setPanel(recent,recentIssues());
   const overview=root.querySelector('[data-workspace-metrics]');
-  if(overview){
-    overview.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?loadNotice('issues'):metrics();
-    translateTree(overview);
-  }
+  if(overview)setPanel(overview,workspaceLoad?.issues!=='ready'&&workspaceLoad?loadNotice('issues'):metrics());
   const breakdown=root.querySelector('[data-workspace-breakdown]');
-  if(breakdown){
-    breakdown.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut();
-    translateTree(breakdown);
-  }
+  if(breakdown)setPanel(breakdown,workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut());
   refreshAreaChoices();
   if(root.querySelector('#results'))updateResults();
   updateActivityPanel();
 }
 function updateActivityPanel(){
   const element=root.querySelector('[data-workspace-activity]');
-  if(element){
-    element.innerHTML=activityPanel();
-    translateTree(element);
-  }
+  if(element)setPanel(element,activityPanel());
+}
+// Background refreshes rebuild these panels every 30 seconds. Leave a panel alone when nothing in
+// it changed, and otherwise return keyboard focus to the same control, so readers keep their place.
+const panelHtml=new WeakMap();
+function setPanel(element,html){
+  if(panelHtml.get(element)===html)return;
+  const focused=element.contains(document.activeElement)?document.activeElement:null;
+  element.innerHTML=html;
+  translateTree(element);
+  panelHtml.set(element,html);
+  keepFocus(element,focused);
 }
 function loadNotice(type){
   const state=workspaceLoad?.[type];
@@ -1173,7 +1172,9 @@ async function checkVisibleIssues(){
   const visible=()=>workspaceLoad===load && !document.hidden && !root.querySelector('dialog[open]');
   if(page==='overview' && load?.paged){
     // A status change affects the dashboard even when the latest issue number is unchanged.
-    const available=()=>visible() && page==='overview';
+    // Wait while an inline due-row editor is open, so a teammate's change cannot remove the row,
+    // and the focus, while someone is typing in it.
+    const available=()=>visible() && page==='overview' && !root.querySelector('[data-due-editor][open]');
     if(!available()||load.checkingOverview||load.summaryPending||load.activity==='loading')return;
     load.checkingOverview=true;
     try{
@@ -1235,8 +1236,16 @@ async function refreshIssueSearch(load,available=()=>true){
     }
   }catch{return;}
   if(!isCurrent())return;
-  // Keep only revalidated rows. The normal pager can reload older results
-  // on demand from the fresh cursor without keeping stale rows after an edit.
+  // A refresh reads at most 20 pages. Keep the rows already shown after that point, and their
+  // keyset cursor, so a long list keeps the reader's place when anyone edits an issue. Rows past
+  // the cap are revalidated the next time the reader loads them.
+  if(fresh.next && fresh.items.length<shown.items.length){
+    const ids=new Set(fresh.items.map(i=>i.id));
+    let boundary=-1;
+    for(let k=fresh.items.length-1;k>=0&&boundary<0;k--)boundary=shown.items.findIndex(i=>i.id===fresh.items[k].id);
+    fresh.items.push(...shown.items.slice(boundary+1).filter(i=>!ids.has(i.id)));
+    fresh.next=shown.next;
+  }
   load.list=fresh;
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
@@ -1369,7 +1378,7 @@ function reporterDirectoryView(){
     <tbody>${members.map(u=>`<tr><td class="member-name" data-no-i18n>${esc(u.name)}</td>
       <td data-label="${esc(t('Role'))}">${esc(roleLabel(u.role,rosterCode()))}</td>
       <td class="member-actions">${u.id===me.id?action('account-security','Change password','outline'):''}
-        ${action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
+        ${isDefaultProject(rosterCode()) && u.role==='admin'?'':action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
 }
 function usersView(){
   if(!projectEditor())return reporterDirectoryView();
@@ -4109,7 +4118,7 @@ try{
    await send(rosterPath('/'+form.dataset.id),{password:b.password},'PATCH');
    await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);toast(reporter.deliveryUncertain?'The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.':reporter.pending?'Verification email sent':'Reporter created');}
+ else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);toast(reporter.deliveryUncertain?'The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.':reporter.verifyEmail?'Invitation sent. An administrator approves access after the email is confirmed.':reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
    forgetIssueChoices();await refreshRoster(request);toast('Account access updated');

@@ -37,9 +37,14 @@ export function tabAccounts(workspace,onLogout){
     id=value;
     choices=[];
     newLogin=id===null;
+    // Keep the pin under the code this tab opened with as well as the canonical code, so a fresh
+    // visit through either one (for example `/`, which opens through the permanent 'uat' alias)
+    // finds the same account instead of falling back to discovery.
     try {
-      if(id)window.sessionStorage.setItem(key(code),String(id));
-      else window.sessionStorage.removeItem(key(code));
+      for(const name of new Set([workspace,code])){
+        if(id)window.sessionStorage.setItem(key(name),String(id));
+        else window.sessionStorage.removeItem(key(name));
+      }
     } catch { /* The history entry also survives reloads. */ }
     const current=new URL(location.href);
     current.searchParams.delete('account');

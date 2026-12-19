@@ -8,14 +8,19 @@ const recipient=`SELECT u.id,u.email,u.workspace,w.name AS project,coalesce(w.cu
 const daily="coalesce(u.issue_mail,'hybrid') IN ('hybrid','daily')";
 const fields='coalesce(i.number,i.id) AS number,i.title,i.priority,i.due_date,i.due_time,i.status';
 
+export const mailModes=['hybrid','daily','instant','off'];
+export const validDigestHour=hour=>Number.isInteger(hour)&&hour>=0&&hour<=23;
+export function supportedZone(zone){
+  if(typeof zone!=='string'||zone.length>64||!/^[a-z][a-z0-9_+/-]*$/i.test(zone))return false;
+  try { new Intl.DateTimeFormat('en',{timeZone:zone}); return true; }
+  catch { return false; }
+}
+
 export function mailSettings(input,fail){
   const {mode,hour,zone}=input??{};
-  if(!['hybrid','daily','instant','off'].includes(mode)||!Number.isInteger(hour)||hour<0||hour>23)
+  if(!mailModes.includes(mode)||!validDigestHour(hour))
     fail(400,'Choose a notification option and a delivery hour.');
-  if(typeof zone!=='string'||zone.length>64||!/^[a-z][a-z0-9_+/-]*$/i.test(zone))
-    fail(400,'Choose a supported time zone.');
-  try { new Intl.DateTimeFormat('en',{timeZone:zone}); }
-  catch { fail(400,'Choose a supported time zone.'); }
+  if(!supportedZone(zone))fail(400,'Choose a supported time zone.');
   return {issue_mail:mode,digest_hour:hour,digest_zone:zone};
 }
 
@@ -99,9 +104,15 @@ export async function sendIssueDigests(env,now=Date.now()){
   if(!env.RESEND_API_KEY||!env.WORKSPACE_EMAIL_FROM||!env.TRUSTED_FRONTEND_ORIGIN)return;
   const db=env.DB,lease=now+600000;
   const {results:zones}=await db.prepare(`SELECT DISTINCT u.digest_zone ${active} AND ${daily}`).all();
-  const clocks=new Map(zones.map(({digest_zone:z})=>[z,clock(z,now)]));
+  // A zone the runtime rejects (for example from an edited archive) only skips its own accounts.
+  const clocks=new Map();
+  for(const {digest_zone:z} of zones){
+    try { clocks.set(z,clock(z,now)); }
+    catch { console.error('Skipping issue digests for an unsupported time zone',String(z).slice(0,64)); }
+  }
   if(!clocks.size)return;
   // Lease each account before sending, including across repeated local hours at DST changes.
+  // Accounts that have waited longest go first, so a busy hour cannot starve the same accounts every day.
   const {results}=await db.prepare(`UPDATE users SET digest_retry=?1 WHERE id IN (
     SELECT u.id ${active} AND ${daily} AND u.digest_retry<=?2
       AND (EXISTS (SELECT 1 FROM issues WHERE assignee_id=u.id AND (status NOT IN ('Fixed','Closed') OR assigned_at>=?4))
@@ -110,7 +121,7 @@ export async function sendIssueDigests(env,now=Date.now()){
       AND EXISTS (
       SELECT 1 FROM json_each(?3) c WHERE c.value->>'zone'=u.digest_zone
       AND u.digest_hour<=c.value->>'hour' AND coalesce(u.digest_day,'')<c.value->>'today')
-    ORDER BY u.digest_retry,u.id LIMIT 8) RETURNING id,digest_zone,digest_hour`)
+    ORDER BY coalesce(u.digest_day,''),u.digest_retry,u.id LIMIT 8) RETURNING id,digest_zone,digest_hour`)
     .bind(lease,now,JSON.stringify([...clocks.values()]),now-3*day).all();
   for(const {id,digest_zone,digest_hour} of results){
     const c=clocks.get(digest_zone);

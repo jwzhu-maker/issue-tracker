@@ -3,6 +3,7 @@ import {projectArchiveFields} from './project-export.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
 import {uploadMetadata} from './attachment-recovery.mjs';
 import {MiB} from '../public/upload-limits.js';
+import {mailModes,supportedZone,validDigestHour} from './issue-mail.mjs';
 
 function check(condition){
   if(!condition)throw Error('Invalid archive');
@@ -26,6 +27,25 @@ function archiveStream(request,size){
     },
     async end(){check(!chunk.length && (await reader.read()).done);},
   };
+}
+
+function parsed(text,valid){
+  if(typeof text!=='string')return false;
+  try { return valid(JSON.parse(text)); } catch { return false; }
+}
+const stringList=value=>Array.isArray(value) && value.every(item=>typeof item==='string');
+const object=value=>value!==null && typeof value==='object';
+
+// Restored rows go straight into the shared database, so hold them to the rules the
+// write paths apply. One bad time zone, for example, used to stop every digest on the site.
+function validRecord(section,row){
+  if(section==='members')return parsed(row.assignment_roles,stringList) &&
+    (row.issue_mail===null || mailModes.includes(row.issue_mail)) && validDigestHour(row.digest_hour) &&
+    supportedZone(row.digest_zone) && (row.digest_day===null || /^\d{4}-\d{2}-\d{2}$/.test(row.digest_day)) &&
+    Number.isSafeInteger(row.digest_retry);
+  if(section==='workAreas')return !row.work_areas || parsed(row.work_areas,stringList);
+  if(section==='reviews')return parsed(row.snapshot,object) && parsed(row.report,object);
+  return true;
 }
 
 function validCode(code){
@@ -59,6 +79,16 @@ function validateLinks(rows,project){
   const codes=new Set(rows.aliases.map(row=>row.code));
   check(codes.size===rows.aliases.length && codes.has(project.workspace) && codes.has(project.code));
   rows.aliases=rows.aliases.filter(row=>row.code!==project.workspace && row.code!==project.code);
+}
+
+// Archive IDs are kept, and an explicit ID moves an AUTOINCREMENT sequence forward for the
+// whole site. Accept only IDs this site has already issued, so an edited archive cannot push
+// every later account, issue or event past JavaScript's exact integer range.
+async function checkIssuedIds(db,rows){
+  const {results}=await db.prepare(`SELECT name,seq FROM sqlite_sequence WHERE name IN ('users','issues','events','project_reviews')`).all();
+  const issued=Object.fromEntries(results.map(({name,seq})=>[name,seq]));
+  for(const [section,table] of [['members','users'],['issues','issues'],['events','events'],['reviews','project_reviews']])
+    check(rows[section].every(row=>row.id<=(issued[table]??0)));
 }
 
 function publish(db,project,rows,currentCredential,actorArgs){
@@ -130,6 +160,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
         if(recordBytes>12*MiB)fail(413,'The archive exceeds the 12 MiB limit for project records.');
         for(const row of page){
           check(Object.values(row).every(value=>value===null || typeof value==='string' || Number.isSafeInteger(value)));
+          check(validRecord(section,row));
           if(section==='aliases')check(validCode(row.code));
           if(section==='files'){
             check(typeof row.id==='string' && !fileIds.has(row.id) && typeof row.type==='string' &&
@@ -154,6 +185,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
         await stream.end();
         check(!pending.size);
         validateLinks(rows,project);
+        await checkIssuedIds(env.DB,rows);
         publishing=true;
         await publish(env.DB,project,rows,currentCredential,actorArgs);
         return {code:project.code,name:project.name,records};

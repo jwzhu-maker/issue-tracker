@@ -386,6 +386,13 @@ async function verifyTrackerFeedback(db,owner){
   const external=await response.json();
   assert.equal(response.status,201,external.error);
   assert.deepEqual(external,{ok:true});
+  // Attachment bytes have their own daily allowance, since they are stored in the built-in workspace.
+  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+    .bind(createHash('sha256').update('feedback-bytes-user:'+sourceAccount.id).digest('hex'),50*1024*1024,Date.now()+86400000).run();
+  const extra=new Request('http://localhost/api/'+endpoint,{method:'POST',body:form});
+  const overBudget=await call(endpoint,{method:'POST',headers:{Authorization:'Bearer '+member,'Content-Type':extra.headers.get('Content-Type')},body:await extra.arrayBuffer()});
+  assert.equal(overBudget.status,429);
+  assert.match((await overBudget.json()).error,/feedback attachment allowance/);
   assert.deepEqual((await json('GET','issues',undefined,member)).items,before);
   const tickets=(await json('GET','issues?workspace=operations',undefined,owner)).items;
   const saved=tickets.find(i=>i.title===draft.title);
@@ -593,7 +600,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -785,6 +792,8 @@ try {
   await json('PATCH','users/'+reporter.id,{approve:true},admin);
   await json('POST','login',{identity:account.name,password,admin:true},null,401);
   const {access_token:token}=await json('POST','login',{identity:account.email,password,api:true});
+  // Members can email reset links to each other, but the site owner resets only through owner recovery.
+  await json('POST','users/'+(await json('GET','session',undefined,admin)).user.id+'/password-reset',{},token,403);
   const cookieWithApiCredential=await call('tokens',{method:'POST',headers:{cookie:'it_session='+token,origin:'http://localhost','Content-Type':'application/json'},
     body:JSON.stringify({name:'Cookie bypass attempt',validity_days:30})});
   assert.equal(cookieWithApiCredential.status,401);
@@ -2021,15 +2030,30 @@ try {
   assert.equal(outbox.length,beforeInvite);
   await invitedReporterLogin({identity:immediate.email,password:'Aa1!password'},'web',200);
   {
-    // A reporter always sends an invitation, even when an admin can create an account directly.
+    // A reporter's invitation is an access request for someone else, even when an admin can create
+    // an account directly. The invitee confirms the address, then an administrator approves it.
     const peer=restoredReporter.access_token;
-    const invite=await json('POST','users',{name:'Peer invite',email:'peer-invite@example.invalid',role:'admin',password:'Ignored123!'},peer,201);
-    assert.equal(invite.pending,true);
+    const before=outbox.length;
+    assert.deepEqual(await json('POST','users',{name:'Peer invite',email:'peer-invite@example.invalid',role:'admin',password:'Ignored123!'},peer,202),
+      {pending:true,verifyEmail:true});
+    const invite=await db.prepare("SELECT id,name,email,role,pending FROM users WHERE email='peer-invite@example.invalid'").first();
+    assert.equal(invite.pending,3);
     assert.equal(invite.role,'reporter');
+    // The answer is the same for an address that already has an account, and nothing is sent to it.
+    assert.deepEqual(await json('POST','users',{name:'Probe peer',email:immediate.email},peer,202),{pending:true,verifyEmail:true});
+    assert.equal(await db.prepare("SELECT 1 FROM users WHERE name='Probe peer'").first(),null);
     assert.ok(!(await json('GET','users',undefined,peer)).some(u=>u.id===invite.id));
     await json('POST','users/'+invite.id+'/approve-invitation',{password},peer,403);
     await json('POST','users/'+invite.id+'/password-reset',{},peer,404);
-    await json('POST','reporter-verification'+webParam,reporterInvitation(invite.email,'web','Peer-password1!'));
+    const sent=outbox.slice(before).find(m=>m.to.includes(invite.email));
+    assert.equal(sent.subject,'Confirm your reporter access request');
+    assert.doesNotMatch(sent.text,/Your administrator invited you/);
+    const request=new URLSearchParams(new URL(sent.text.match(/https?:\/\/[^\s]+/)[0]).hash.slice(1)).get('verify-request');
+    assert.deepEqual(await json('POST','register/verify'+webParam,{request,password:'Peer-password1!'}),{ok:true});
+    // Confirming only queues the request: it signs in after an administrator approves it.
+    assert.match((await json('POST','login'+webParam,{identity:invite.email,password:'Peer-password1!',api:true},null,403)).error,/awaiting approval/);
+    assert.ok(!(await json('GET','users',undefined,peer)).some(u=>u.id===invite.id));
+    await json('PATCH','users/'+invite.id,{approve:true},webAdmin);
     const directory=await json('GET','users',undefined,peer);
     assert.deepEqual(directory.find(u=>u.id===invite.id),{name:invite.name,id:invite.id,role:'reporter'});
     assert.ok(directory.every(u=>Object.keys(u).sort().join(',')==='id,name,role'));
@@ -2070,6 +2094,11 @@ try {
     const expiry=await db.prepare('UPDATE attempts SET expires=0 WHERE bucket=?').bind(resetKeys.at(-1).slice('password-reset/'.length)).run();
     assert.equal(expiry.meta.changes,1);
     await json('POST','password-reset'+webParam,{token:expired,password:'Expired-password1!'},null,400);
+    // Each sender also has a daily allowance, so one member cannot use up the project's resets.
+    const peerId=(await json('GET','session',undefined,peer)).user.id;
+    await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+      .bind(createHash('sha256').update('reset-sender-day:'+peerId).digest('hex'),10,Date.now()+86400000).run();
+    assert.match((await json('POST','users/'+firstWeb.id+'/password-reset',{},peer,429)).error,/several password reset emails today/);
   }
   await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
   await json('POST','reporter-verification'+webParam,pendingWebInvitation);
