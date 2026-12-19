@@ -5393,3 +5393,28 @@ test('a Fixed issue allows a build correction without another fix comment',async
   await submit();
   assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
 });
+
+test('the owner previews the workspace before uploading its TAR and sees the restored workspace',async t=>{
+  const metadata=JSON.stringify({code:'saved',name:'Saved <QA>',formatVersion:9});
+  const archive=new Blob([('project.json'.padEnd(124,'\0')+metadata.length.toString(8)).padEnd(512,'\0'),metadata]);
+  const restored=[];
+  const {action,find,submit}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method,body)=>{
+    if(route==='workspaces')return restored;
+    if(route==='workspaces/restore'){
+      assert.equal(method,'POST');
+      assert.equal(body,archive);
+      restored.push({code:'saved',name:'Saved <QA>'});
+      return {code:'saved'};
+    }
+  });
+  await action('nav-workspaces');
+  await action('restore-workspace');
+  const input=find('dialog input[type=file]');
+  input.required=false;
+  Object.defineProperty(input,'files',{value:[archive]});
+  await submit();
+  assert.match(find('dialog').textContent,/Saved <QA> \(saved\)/);
+  assert.equal(restored.length,0);
+  await submit();
+  assert.equal(find('.owner-workspace h3').textContent,'Saved <QA>');
+});

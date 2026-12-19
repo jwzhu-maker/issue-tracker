@@ -3725,6 +3725,34 @@ for(const [code,values] of Object.entries(transferTranslations)){
 }
 
 // Site owner workspace deletion (Site management → Delete workspace).
+const restoreKeys = [
+  'Restore workspace',
+  'Choose a trusted project export from this site. Existing workspaces cannot be overwritten.',
+  'Up to 100 MiB total, including up to 12 MiB of project records.',
+  'The workspace will be active. Reset administrator and member passwords and reissue pending invitations after restoration.',
+  'Restoring workspace…',
+  'Workspace restored',
+  'The project archive is invalid, incomplete or unsupported.',
+  'A workspace code is in use. If deletion is still running, wait for cleanup and try again.',
+  'A workspace code or record is already in use.',
+];
+const restoreTranslations = {
+  'zh-CN':['恢复工作区','请选择本站导出的可信项目归档。无法覆盖现有工作区。','总大小上限为 100 MiB，其中项目记录最多 12 MiB。','工作区将被激活。恢复后请重置管理员和成员密码，并重新发送待接受的邀请。','正在恢复工作区…','工作区已恢复','项目归档无效、不完整或不受支持。','工作区代码已被占用。如果仍在删除，请等待清理完成后重试。','工作区代码或记录已被占用。'],
+  'zh-TW':['還原工作區','請選擇從本站匯出的可信專案封存檔。無法覆寫現有工作區。','總大小上限為 100 MiB，其中專案記錄最多 12 MiB。','工作區將啟用。還原後請重設管理員和成員密碼，並重新傳送尚未接受的邀請。','正在還原工作區…','已還原工作區','專案封存檔無效、不完整或不受支援。','工作區代碼已被使用。若仍在刪除，請等清理完成後重試。','工作區代碼或記錄已被使用。'],
+  de:['Arbeitsbereich wiederherstellen','Wählen Sie einen vertrauenswürdigen Projektexport dieser Website. Bestehende Arbeitsbereiche können nicht überschrieben werden.','Maximal 100 MiB insgesamt, davon höchstens 12 MiB Projektdaten.','Der Arbeitsbereich wird aktiv. Setzen Sie danach die Passwörter für Administratoren und Mitglieder zurück und senden Sie offene Einladungen erneut.','Arbeitsbereich wird wiederhergestellt…','Arbeitsbereich wiederhergestellt','Das Projektarchiv ist ungültig, unvollständig oder nicht unterstützt.','Ein Arbeitsbereichscode ist belegt. Falls die Löschung noch läuft, warten Sie die Bereinigung ab und versuchen Sie es erneut.','Ein Arbeitsbereichscode oder Datensatz ist bereits belegt.'],
+  fr:['Restaurer un espace de travail','Choisissez une exportation fiable de ce site. Les espaces existants ne peuvent pas être écrasés.','100 Mio au total, dont 12 Mio de données de projet au maximum.','L’espace sera actif. Réinitialisez ensuite les mots de passe des administrateurs et des membres et renvoyez les invitations en attente.','Restauration en cours…','Espace de travail restauré','Archive de projet invalide, incomplète ou non prise en charge.','Un code est utilisé. Si la suppression est en cours, attendez la fin du nettoyage et réessayez.','Un code ou un enregistrement est déjà utilisé.'],
+  es:['Restaurar espacio de trabajo','Elige una exportación de confianza de este sitio. No se pueden sobrescribir espacios existentes.','Hasta 100 MiB en total, incluidos hasta 12 MiB de registros del proyecto.','El espacio estará activo. Después, restablece las contraseñas de administradores y miembros y reenvía las invitaciones pendientes.','Restaurando espacio de trabajo…','Espacio de trabajo restaurado','El archivo no es válido, está incompleto o no es compatible.','Un código está en uso. Si la eliminación sigue en curso, espera a que termine la limpieza y vuelve a intentarlo.','Ya se utiliza un código o registro.'],
+  ms:['Pulihkan ruang kerja','Pilih eksport projek yang dipercayai daripada laman ini. Ruang kerja sedia ada tidak boleh ditulis ganti.','Jumlah maksimum 100 MiB termasuk sehingga 12 MiB rekod projek.','Ruang kerja akan aktif. Tetapkan semula kata laluan pentadbir dan ahli serta hantar semula jemputan tertunda selepas pemulihan.','Memulihkan ruang kerja…','Ruang kerja dipulihkan','Arkib projek tidak sah, tidak lengkap atau tidak disokong.','Kod ruang kerja digunakan. Jika pemadaman masih berjalan, tunggu sehingga pembersihan selesai dan cuba lagi.','Kod atau rekod ruang kerja sudah digunakan.'],
+  ja:['ワークスペースを復元','このサイトからエクスポートした信頼できるファイルを選択してください。既存のワークスペースは上書きできません。','合計 100 MiB まで。プロジェクトの記録は最大 12 MiB です。','ワークスペースは有効になります。復元後に管理者とメンバーのパスワードをリセットし、保留中の招待を再送してください。','ワークスペースを復元中…','ワークスペースを復元しました','プロジェクトのアーカイブが無効、不完全、または未対応です。','コードが使用中です。削除中の場合はクリーンアップ後に再試行してください。','コードまたはレコードが既に使用されています。'],
+  ko:['워크스페이스 복원','이 사이트에서 내보낸 신뢰할 수 있는 프로젝트를 선택하세요. 기존 워크스페이스는 덮어쓸 수 없습니다.','전체 최대 100 MiB, 프로젝트 기록 최대 12 MiB.','워크스페이스가 활성화됩니다. 복원 후 관리자와 구성원의 비밀번호를 재설정하고 대기 중인 초대를 다시 보내세요.','워크스페이스 복원 중…','워크스페이스 복원 완료','프로젝트 파일이 잘못되었거나 불완전하거나 지원되지 않습니다.','코드가 사용 중입니다. 삭제 중이면 정리가 끝난 후 다시 시도하세요.','이미 사용 중인 코드 또는 기록입니다.'],
+  pt:['Restaurar espaço de trabalho','Escolha uma exportação confiável deste site. Espaços existentes não podem ser substituídos.','Até 100 MiB no total, incluindo até 12 MiB de registros do projeto.','O espaço ficará ativo. Após a restauração, redefina as senhas dos administradores e membros e reenvie os convites pendentes.','Restaurando espaço de trabalho…','Espaço de trabalho restaurado','Arquivo inválido, incompleto ou incompatível.','Um código está em uso. Se a exclusão estiver em andamento, aguarde a limpeza e tente novamente.','Um código ou registro já está em uso.'],
+  ar:['استعادة مساحة العمل','اختر ملف تصدير موثوقًا من هذا الموقع. لا يمكن استبدال المساحات الحالية.','الحد الإجمالي 100 MiB، منها 12 MiB كحد أقصى لسجلات المشروع.','ستكون المساحة نشطة. بعد الاستعادة أعد تعيين كلمات مرور المسؤولين والأعضاء وأعد إرسال الدعوات المعلقة.','جارٍ استعادة مساحة العمل…','تمت استعادة مساحة العمل','أرشيف المشروع غير صالح أو غير مكتمل أو غير مدعوم.','الرمز قيد الاستخدام. إذا كان الحذف جاريًا فانتظر انتهاء التنظيف وحاول مجددًا.','الرمز أو السجل مستخدم بالفعل.'],
+  hi:['कार्यस्थान पुनर्स्थापित करें','इस साइट से निर्यात की गई विश्वसनीय प्रोजेक्ट फ़ाइल चुनें। मौजूदा कार्यस्थान बदले नहीं जा सकते।','कुल 100 MiB तक, जिसमें अधिकतम 12 MiB प्रोजेक्ट रिकॉर्ड हो सकते हैं।','कार्यस्थान सक्रिय हो जाएगा। इसके बाद व्यवस्थापकों और सदस्यों के पासवर्ड रीसेट करें और लंबित आमंत्रण दोबारा भेजें।','कार्यस्थान पुनर्स्थापित हो रहा है…','कार्यस्थान पुनर्स्थापित हुआ','प्रोजेक्ट संग्रह अमान्य, अधूरा या असमर्थित है।','कोड उपयोग में है। यदि हटाने की प्रक्रिया जारी है तो सफ़ाई पूरी होने के बाद फिर प्रयास करें।','कोड या रिकॉर्ड पहले से उपयोग में है।'],
+};
+for(const [code,values] of Object.entries(restoreTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(restoreKeys.map((key,index)=>[key,values[index]])));
+}
+
 const housekeepingKeys = [
   "Delete workspace",
   "Delete this workspace?",
@@ -3769,7 +3797,7 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
+export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys,...restoreKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
