@@ -934,8 +934,25 @@ return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewB
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
-const issueRow=i=>`<tr><td><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}${demo&&i.files?.length?' <span class="file-tally">'+ic('clip',12)+i.files.length+'</span>':''}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(displayPerson(i.reporter))}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
-function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
+const issueTableEnd='</tbody></table></div>';
+const issueRow=i=>'<tr role="row">'+[
+  `<td role="cell"><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}${demo&&i.files?.length?' <span class="file-tally">'+ic('clip',12)+i.files.length+'</span>':''}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td>`,
+  `<td role="cell">${status(i.status)}</td>`,
+  `<td role="cell"><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td>`,
+  `<td role="cell" data-label="${esc(t('Reporter'))}"><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(displayPerson(i.reporter))}</span></td>`,
+  `<td role="cell" data-label="${esc(t('Assignee'))}" ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</td>`,
+  `<td role="cell" data-label="${esc(t('Due by'))}" class="muted" data-no-i18n>${esc(dueBy(i))}</td>`,
+  `<td role="cell" data-label="${esc(t('Reported'))}" class="muted" data-no-i18n>${date(i.created)}</td>`,
+].join('')+'</tr>';
+function table(rows){
+  lastTableRows=null;
+  if(!rows.length)return `<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;
+  const columns=['Issue','Status','Priority','Reporter','Assignee','Due by','Reported'];
+  lastTableRows=rows.map(issueRow);
+  return `<div class="table-scroll"><table class="issue-table" role="table">
+    <thead role="rowgroup"><tr role="row">${columns.map(label=>`<th role="columnheader" scope="col">${label}</th>`).join('')}</tr></thead>
+    <tbody role="rowgroup">${lastTableRows.join('')}${issueTableEnd}`;
+}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
   for(const issue of issues){
@@ -1286,7 +1303,7 @@ function appendResults(element,html,rows){
   const previous=element.renderedRows, scroll=element.firstElementChild, tbody=scroll?.querySelector('tbody');
   if(!previous||!rows||!tbody||!scroll.matches('.table-scroll')||!html.startsWith('<div class="table-scroll">')||
     rows.length<previous.length||tbody.rows.length!==previous.length||previous.some((row,k)=>row!==rows[k]))return false;
-  const end='</tbody></table></div>', tail=html.slice(html.indexOf(end)+end.length);
+  const tail=html.slice(html.indexOf(issueTableEnd)+issueTableEnd.length);
   const added=rows.slice(previous.length).join('');
   if(added){
     const first=tbody.rows.length;
