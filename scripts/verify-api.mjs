@@ -1648,7 +1648,12 @@ try {
   assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,200);
   const replacementPassword=' rotated-'+password+' ';
   await json('POST','account/password',{currentPassword:'incorrect',password:replacementPassword},activeMobile,403);
-  await json('POST','account/password',{currentPassword:password,password:replacementPassword},activeMobile);
+  const rotated=await call('account/password',{method:'POST',headers:{'Content-Type':'application/json',
+    ...(scenarioAddress?{'cf-connecting-ip':scenarioAddress}:{}),Authorization:'Bearer '+activeMobile},
+    body:JSON.stringify({currentPassword:password,password:replacementPassword})});
+  assert.equal(rotated.status,200);
+  // A password change ends this browser's session, so it also clears saved attachment previews.
+  assert.equal(rotated.headers.get('Clear-Site-Data'),'"cache"');
   await json('GET','issues',undefined,activeMobile,401);
   assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,401);
   assert.equal((await cookieRequest('issues',otherCookie)).status,200);

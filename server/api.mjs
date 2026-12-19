@@ -163,7 +163,8 @@ class RequestError extends Error {
   }
 }
 function fail(status,message,headers) { throw new RequestError(status,message,headers); }
-// Saved previews may be kept by the browser for a week. Signing out of this browser clears them.
+// Saved previews may be kept by the browser for a week. Every response that ends this browser's
+// session (sign-out, password change, two-factor change, handing over administration) clears them.
 export const thumbnailCacheControl='private, max-age=604800, immutable';
 const clearCachedFiles={'Clear-Site-Data':'"cache"'};
 const json = (value,status=200,headers={}) => Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
@@ -963,7 +964,7 @@ The project administrator reviews the request after you confirm. If you did not 
       if(await passwordHash(passwordInput(value,'current password'),user.salt)!==user.password)fail(403,'Check your current password.');
     };
     const result=await manageMfa({env,fail,sql,digest,db,user,key,body,action,limit,verifyPassword});
-    return json(result,200,action==='confirm'||action==='remove'?clearCookie:{});
+    return json(result,200,action==='confirm'||action==='remove'?{...clearCookie,...clearCachedFiles}:{});
   }
   if(p==='/api/account/settings' && method==='PATCH') {
     const b=await readJSON(req);
@@ -994,7 +995,7 @@ The project administrator reviews the request after you confirm. If you did not 
       sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',user.id,user.id,hash)
     ]);
     if(!result[0].meta.changes) fail(409,'Your account changed. Sign in again.');
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   async function returnToReporter(id, project) {
     const roleFilter = project === defaultWorkspace ? delegatedRoleFilter : "role='admin'";
@@ -1662,7 +1663,7 @@ ${link.href}`
     });
     if(ctx?.waitUntil) ctx.waitUntil(delivery);
     else await delivery;
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(memberAction==='promote' && method==='POST'){
     const first = await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first();
