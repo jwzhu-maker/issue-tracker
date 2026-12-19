@@ -1828,6 +1828,8 @@ test('issue tables show assignees and formatted deadlines without inventing miss
   assert.deepEqual([...find('thead tr').children].map(cell=>cell.textContent),
     ['Issue','Status','Priority','Reporter','Assignee','Due by','Reported']);
   const rows=find('tbody').rows;
+  assert.deepEqual([...rows[0].querySelectorAll('[data-label]')].map(cell=>cell.dataset.label),
+    ['Reporter','Assignee','Due by','Reported']);
   assert.equal(rows[0].cells[4].textContent,'Dev');
   assert.equal(rows[0].cells[5].textContent,'Nov 30, 2026 · 5:30 PM');
   assert.equal(rows[1].cells[5].textContent,'—');
