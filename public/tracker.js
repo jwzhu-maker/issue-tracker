@@ -496,14 +496,25 @@ function dueIssues(today=localDateValue(Date.now())) {
   return issues.filter(issue=>isDueIssue(issue,today))
     .sort(compareDue);
 }
+function issueAttachmentCount(issue){
+  // Demo rows and full issue details already have the files. List rows only need the total.
+  const count=issue.files?.length??issue.attachment_count;
+  return Number.isSafeInteger(count)&&count>0?count:0;
+}
+function issueLabel(issue){
+  const count=issueAttachmentCount(issue);
+  const label=count?esc(tf(count===1?'{count} attachment':'{count} attachments',{count})):'';
+  const tally=count?` <span class="file-tally" role="img" aria-label="${label}" title="${label}">${ic('clip',12)}${count}</span>`:'';
+  return `<small>${esc(code(issue.id))}${tally}</small><b data-no-i18n>${esc(issueText(issue,'title'))}</b>`;
+}
 function dueSummary(issue,today,onHome) {
-  const title=`<small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issueText(issue,'title'))}</b>`;
+  const title=issueLabel(issue);
   return `${onHome?`<button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">${title}</button>`:`<div class="due-title">${title}</div>`}
     <div class="due-meta"><span>${issue.due_date===today?'Due today':'Overdue'}</span>
     <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>`;
 }
 function dueRow(issue,today,onHome,hidden=false) {
-  return `<li class="due-row" data-due-id="${issue.id}" data-version="${issue.version}"${hidden?' hidden':''}><div>${dueSummary(issue,today,onHome)}</div>
+  return `<li class="due-row" data-due-id="${issue.id}" data-version="${issue.version}" data-attachments="${issueAttachmentCount(issue)}"${hidden?' hidden':''}><div>${dueSummary(issue,today,onHome)}</div>
     ${onHome?'<details data-due-editor><summary>Update status</summary></details>':''}</li>`;
 }
 function dueList(rows,today,onHome) {
@@ -571,9 +582,11 @@ function refreshDueSection(section) {
       translateTree(list.children[index]);
       continue;
     }
-    if(row.dataset.version!==String(issue.version)||list.dataset.day!==today){
+    const attachments=String(issueAttachmentCount(issue));
+    if(row.dataset.version!==String(issue.version)||row.dataset.attachments!==attachments||list.dataset.day!==today){
       row.firstElementChild.innerHTML=dueSummary(issue,today,true);
       row.dataset.version=issue.version;
+      row.dataset.attachments=attachments;
       translateTree(row.firstElementChild);
     }
     if(row!==next)list.insertBefore(row,next??null);
@@ -700,7 +713,7 @@ function healthView(){
     if(issue.inactiveReporter)warnings.push(t('The reporter cannot sign in to verify and close this issue.'));
     if(issue.unresolvedAgeDays!==null)warnings.push(tf('Unresolved for {days} days',{days:issue.unresolvedAgeDays}));
     return `<li class="due-row"><div><button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">
-      <small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issueText(issue,'title'))}</b></button>
+      ${issueLabel(issue)}</button>
       <div class="due-meta">${status(issue.status)}</div><ul>${warnings.map(w=>'<li data-message="warning">'+esc(w)+'</li>').join('')}</ul></div></li>`;
   });
   return `<div class="page-heading"><div><h1>Project health</h1>
@@ -957,7 +970,7 @@ const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
 let lastTableRows=null;
 const issueTableEnd='</tbody></table></div>';
 const issueRow=i=>'<tr role="row">'+[
-  `<td role="cell"><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}${demo&&i.files?.length?' <span class="file-tally">'+ic('clip',12)+i.files.length+'</span>':''}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td>`,
+  `<td role="cell"><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}">${issueLabel(i)}</button></td>`,
   `<td role="cell">${status(i.status)}</td>`,
   `<td role="cell"><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td>`,
   `<td role="cell" data-label="${esc(t('Reporter'))}"><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(displayPerson(i.reporter))}</span></td>`,
@@ -4125,6 +4138,7 @@ try{
  }else if(mode==='remove-file'){
    const project=form.dataset.project;
    await api('workspaces/'+project+'/attachments/'+form.dataset.id,{method:'DELETE'});
+   if(project===workspaceCode&&workspaceLoad?.paged)void refreshDashboard(workspaceLoad);
    await showCleanup(project,cleanup.items.length===1?Math.max(0,cleanup.offset-20):cleanup.offset);
    toast('Attachment deleted');
  }else if(mode==='project-admin'){
