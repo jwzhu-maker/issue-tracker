@@ -130,6 +130,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET','session',undefined,archivedAdmin)).user.email,lead.email);
   assert.equal((await row()).delete_at,threeMonthsAfter(now+14*day));
   assert.equal((await json('GET','issues/'+issue.id,undefined,archivedAdmin)).title,'Backup ticket');
+  // A review still being generated has no report yet; its archive must still restore.
+  await db.prepare(`INSERT INTO project_reviews(workspace,fingerprint,created,author,context,snapshot) VALUES(?,?,?,?,?,?)`)
+    .bind(project,'pending-claim',now,'Lifecycle lead','','{"total":1}').run();
   const exportResponse=await exported(archivedAdmin);
   assert.equal(exportResponse.status,200);
   const savedTar=Buffer.from(await exportResponse.arrayBuffer());
@@ -197,6 +200,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal(await row(),null);
   const recovered=await restore(savedTar);
   assert.equal(recovered.status,201,await recovered.text());
+  assert.equal(await db.prepare("SELECT report FROM project_reviews WHERE workspace=? AND fingerprint='pending-claim'").bind(project).first('report'),null);
   assert.equal((await row()).delete_at,null);
   assert.equal((await restore(savedTar)).status,409);
   assert.equal((await json('GET',path+'/issues',undefined,owner)).items[0].title,'Backup ticket');

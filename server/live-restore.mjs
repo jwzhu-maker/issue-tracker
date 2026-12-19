@@ -44,7 +44,8 @@ function validRecord(section,row){
     supportedZone(row.digest_zone) && (row.digest_day===null || /^\d{4}-\d{2}-\d{2}$/.test(row.digest_day)) &&
     Number.isSafeInteger(row.digest_retry);
   if(section==='workAreas')return !row.work_areas || parsed(row.work_areas,stringList);
-  if(section==='reviews')return parsed(row.snapshot,object) && parsed(row.report,object);
+  // A review being generated when the archive was made has no report yet.
+  if(section==='reviews')return parsed(row.snapshot,object) && (row.report===null || parsed(row.report,object));
   return true;
 }
 
