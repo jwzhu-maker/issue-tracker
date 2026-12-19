@@ -280,6 +280,7 @@ for (const [code, values] of Object.entries(apiDocumentationTranslations)) {
 }
 
 export const apiTokenKeys = [
+  'Last used {date}','Last used: Not recorded',
   'Created {date}','Expired','Expired {date}','Expires {date}','Remove','Revoke','No API access tokens',
   'Create a named token for an AI assistant, script, or development tool.','Your API access tokens',
   'Tokens belong to your {workspace} account. A secret is shown only once when created.','Create token','Create an API access token',
@@ -295,6 +296,7 @@ export const apiTokenKeys = [
 ];
 const apiTokenTranslations = {
   'zh-CN':[
+    '上次使用：{date}','上次使用：暂无记录',
     '创建于 {date}','已过期','已于 {date} 过期','将于 {date} 过期','移除','撤销','没有 API 访问令牌',
     '为 AI 助手、脚本或开发工具创建命名令牌。','您的 API 访问令牌','令牌属于您的 {workspace} 账户。创建后密钥仅显示一次。','创建令牌','创建 API 访问令牌',
     '使用已获批准的工作区账户登录，以创建和管理命名令牌。','为将使用此令牌的 AI 助手、脚本或设备命名。密钥仅显示一次。','令牌名称','示例：发布助手','过期方式','有效期','过期日期','{count} 天','{count} 天',
@@ -302,6 +304,7 @@ const apiTokenTranslations = {
     '将此令牌存储在工具的密钥管理器中。任何拥有此令牌的人都可以使用您的工作区访问权限，直至其过期或被撤销。','完成','复制令牌','API 访问令牌已复制','令牌已选中。请在关闭此窗口前复制。','请刷新 API 访问并选择一个令牌。','移除 API 访问令牌？','撤销 API 访问令牌？','{name} 将立即停止工作。此操作无法撤销。','移除令牌','撤销令牌','API 访问令牌已撤销'
   ],
   'zh-TW':[
+    '上次使用：{date}','上次使用：無紀錄',
     '建立於 {date}','已過期','已於 {date} 過期','將於 {date} 到期','移除','撤銷','沒有 API 存取權杖',
     '為 AI 助手、指令碼或開發工具建立具名權杖。','您的 API 存取權杖','權杖屬於您的 {workspace} 帳戶。建立後密鑰只會顯示一次。','建立權杖','建立 API 存取權杖',
     '使用已核准的工作區帳戶登入，以建立及管理具名權杖。','為將使用此權杖的 AI 助手、指令碼或裝置命名。密鑰只會顯示一次。','權杖名稱','範例：發佈助手','到期方式','有效期間','到期日期','{count} 天','{count} 天',
@@ -309,6 +312,7 @@ const apiTokenTranslations = {
     '請將此權杖儲存在工具的密鑰管理器中。任何持有權杖的人都能使用您的工作區存取權，直到權杖到期或遭撤銷。','完成','複製權杖','API 存取權杖已複製','已選取權杖。請在關閉此視窗前複製。','請重新整理 API 存取並選擇權杖。','移除 API 存取權杖？','撤銷 API 存取權杖？','{name} 將立即停止運作。此操作無法復原。','移除權杖','撤銷權杖','API 存取權杖已撤銷'
   ],
   de:[
+    'Zuletzt verwendet am {date}','Zuletzt verwendet: Nicht erfasst',
     'Erstellt am {date}','Abgelaufen','Am {date} abgelaufen','Läuft am {date} ab','Entfernen','Widerrufen','Keine API-Zugriffstokens',
     'Erstellen Sie ein benanntes Token für einen KI-Assistenten, ein Skript oder ein Entwicklungswerkzeug.','Ihre API-Zugriffstokens','Tokens gehören zu Ihrem {workspace}-Konto. Das Geheimnis wird bei der Erstellung nur einmal angezeigt.','Token erstellen','API-Zugriffstoken erstellen',
     'Melden Sie sich mit einem genehmigten Arbeitsbereichskonto an, um benannte Tokens zu erstellen und zu verwalten.','Benennen Sie dieses Token nach dem KI-Assistenten, Skript oder Gerät, das es verwendet. Das Geheimnis wird nur einmal angezeigt.','Tokenname','Beispiel: Release-Assistent','Ablaufmethode','Gültigkeitsdauer','Ablaufdatum','{count} Tag','{count} Tage',
@@ -316,6 +320,7 @@ const apiTokenTranslations = {
     'Speichern Sie dieses Token im Secret-Manager Ihres Werkzeugs. Jeder mit dem Token kann Ihren Arbeitsbereichszugriff verwenden, bis es abläuft oder widerrufen wird.','Fertig','Token kopieren','API-Zugriffstoken kopiert','Token ausgewählt. Kopieren Sie es, bevor Sie dieses Fenster schließen.','Aktualisieren Sie den API-Zugriff und wählen Sie ein Token.','API-Zugriffstoken entfernen?','API-Zugriffstoken widerrufen?','{name} funktioniert sofort nicht mehr. Dies kann nicht rückgängig gemacht werden.','Token entfernen','Token widerrufen','API-Zugriffstoken widerrufen'
   ],
   fr:[
+    'Dernière utilisation le {date}','Dernière utilisation : aucune donnée',
     'Créé le {date}','Expiré','Expiré le {date}','Expire le {date}','Supprimer','Révoquer','Aucun jeton d’accès API',
     'Créez un jeton nommé pour un assistant IA, un script ou un outil de développement.','Vos jetons d’accès API','Les jetons appartiennent à votre compte {workspace}. Le secret n’est affiché qu’une seule fois lors de sa création.','Créer un jeton','Créer un jeton d’accès API',
     'Connectez-vous avec un compte d’espace approuvé pour créer et gérer des jetons nommés.','Nommez ce jeton d’après l’assistant IA, le script ou l’appareil qui l’utilisera. Le secret n’est affiché qu’une seule fois.','Nom du jeton','Exemple : assistant de publication','Mode d’expiration','Durée de validité','Date d’expiration','{count} jour','{count} jours',
@@ -323,6 +328,7 @@ const apiTokenTranslations = {
     'Stockez ce jeton dans le gestionnaire de secrets de votre outil. Toute personne qui le possède peut utiliser votre accès à l’espace jusqu’à son expiration ou sa révocation.','Terminé','Copier le jeton','Jeton d’accès API copié','Jeton sélectionné. Copiez-le avant de fermer cette fenêtre.','Actualisez l’accès API et choisissez un jeton.','Supprimer le jeton d’accès API ?','Révoquer le jeton d’accès API ?','{name} cessera immédiatement de fonctionner. Cette action est irréversible.','Supprimer le jeton','Révoquer le jeton','Jeton d’accès API révoqué'
   ],
   es:[
+    'Último uso: {date}','Último uso: sin registro',
     'Creado el {date}','Caducado','Caducó el {date}','Caduca el {date}','Eliminar','Revocar','No hay tokens de acceso a la API',
     'Crea un token con nombre para un asistente de IA, script o herramienta de desarrollo.','Tus tokens de acceso a la API','Los tokens pertenecen a tu cuenta de {workspace}. El secreto solo se muestra una vez al crearlo.','Crear token','Crear un token de acceso a la API',
     'Inicia sesión con una cuenta aprobada del espacio para crear y gestionar tokens con nombre.','Pon a este token el nombre del asistente de IA, script o dispositivo que lo usará. El secreto solo se muestra una vez.','Nombre del token','Ejemplo: asistente de versiones','Método de caducidad','Periodo de validez','Fecha de caducidad','{count} día','{count} días',
@@ -330,6 +336,7 @@ const apiTokenTranslations = {
     'Guarda este token en el gestor de secretos de tu herramienta. Cualquiera que lo tenga podrá usar tu acceso al espacio hasta que caduque o sea revocado.','Listo','Copiar token','Token de acceso a la API copiado','Token seleccionado. Cópialo antes de cerrar esta ventana.','Actualiza el acceso a la API y elige un token.','¿Eliminar el token de acceso a la API?','¿Revocar el token de acceso a la API?','{name} dejará de funcionar de inmediato. Esta acción no se puede deshacer.','Eliminar token','Revocar token','Token de acceso a la API revocado'
   ],
   ms:[
+    'Kali terakhir digunakan: {date}','Kali terakhir digunakan: tiada rekod',
     'Dicipta pada {date}','Tamat tempoh','Tamat tempoh pada {date}','Akan tamat tempoh pada {date}','Buang','Batalkan','Tiada token akses API',
     'Cipta token bernama untuk pembantu AI, skrip atau alat pembangunan.','Token akses API anda','Token dimiliki oleh akaun {workspace} anda. Rahsia hanya dipaparkan sekali semasa dicipta.','Cipta token','Cipta token akses API',
     'Log masuk dengan akaun ruang kerja yang diluluskan untuk mencipta dan mengurus token bernama.','Namakan token ini untuk pembantu AI, skrip atau peranti yang akan menggunakannya. Rahsia hanya dipaparkan sekali.','Nama token','Contoh: Pembantu keluaran','Kaedah tamat tempoh','Tempoh sah','Tarikh tamat tempoh','{count} hari','{count} hari',
@@ -337,6 +344,7 @@ const apiTokenTranslations = {
     'Simpan token ini dalam pengurus rahsia alat anda. Sesiapa yang memiliki token boleh menggunakan akses ruang kerja anda sehingga token tamat tempoh atau dibatalkan.','Selesai','Salin token','Token akses API disalin','Token dipilih. Salin sebelum menutup tetingkap ini.','Muat semula akses API dan pilih token.','Buang token akses API?','Batalkan token akses API?','{name} akan berhenti berfungsi serta-merta. Tindakan ini tidak boleh dibuat asal.','Buang token','Batalkan token','Token akses API dibatalkan'
   ],
   ja:[
+    '最終使用日: {date}','最終使用日: 記録なし',
     '作成日: {date}','期限切れ','{date} に期限切れ','有効期限: {date}','削除','無効化','API アクセストークンはありません',
     'AI アシスタント、スクリプト、または開発ツール用の名前付きトークンを作成します。','API アクセストークン','トークンは {workspace} アカウントに属します。シークレットは作成時に一度だけ表示されます。','トークンを作成','API アクセストークンを作成',
     '承認済みのワークスペースアカウントでサインインして、名前付きトークンを作成・管理します。','このトークンを使用する AI アシスタント、スクリプト、またはデバイスの名前を付けます。シークレットは一度だけ表示されます。','トークン名','例: リリースアシスタント','有効期限の指定方法','有効期間','有効期限日','{count} 日','{count} 日',
@@ -344,6 +352,7 @@ const apiTokenTranslations = {
     'このトークンをツールのシークレットマネージャーに保存してください。トークンを持つ人は、有効期限切れまたは無効化されるまでワークスペースへのアクセスを使用できます。','完了','トークンをコピー','API アクセストークンをコピーしました','トークンを選択しました。このウィンドウを閉じる前にコピーしてください。','API アクセスを更新してトークンを選択してください。','API アクセストークンを削除しますか？','API アクセストークンを無効化しますか？','{name} は直ちに機能しなくなります。この操作は取り消せません。','トークンを削除','トークンを無効化','API アクセストークンを無効化しました'
   ],
   ko:[
+    '마지막 사용일: {date}','마지막 사용일: 기록 없음',
     '생성일: {date}','만료됨','{date}에 만료됨','만료일: {date}','제거','취소','API 액세스 토큰 없음',
     'AI 도우미, 스크립트 또는 개발 도구용 이름 있는 토큰을 만드세요.','내 API 액세스 토큰','토큰은 {workspace} 계정에 속합니다. 비밀 값은 생성할 때 한 번만 표시됩니다.','토큰 만들기','API 액세스 토큰 만들기',
     '승인된 작업 공간 계정으로 로그인하여 이름 있는 토큰을 만들고 관리하세요.','이 토큰을 사용할 AI 도우미, 스크립트 또는 기기의 이름을 지정하세요. 비밀 값은 한 번만 표시됩니다.','토큰 이름','예: 릴리스 도우미','만료 방식','유효 기간','만료 날짜','{count}일','{count}일',
@@ -351,6 +360,7 @@ const apiTokenTranslations = {
     '이 토큰을 도구의 비밀 관리자에 저장하세요. 토큰을 가진 사람은 만료되거나 취소될 때까지 작업 공간 액세스를 사용할 수 있습니다.','완료','토큰 복사','API 액세스 토큰 복사됨','토큰이 선택되었습니다. 이 창을 닫기 전에 복사하세요.','API 액세스를 새로 고치고 토큰을 선택하세요.','API 액세스 토큰을 제거할까요?','API 액세스 토큰을 취소할까요?','{name}은(는) 즉시 작동을 멈춥니다. 이 작업은 취소할 수 없습니다.','토큰 제거','토큰 취소','API 액세스 토큰 취소됨'
   ],
   pt:[
+    'Último uso em {date}','Último uso: sem registro',
     'Criado em {date}','Expirado','Expirado em {date}','Expira em {date}','Remover','Revogar','Sem tokens de acesso API',
     'Crie um token com nome para um assistente de IA, script ou ferramenta de desenvolvimento.','Os seus tokens de acesso API','Os tokens pertencem à sua conta de {workspace}. O segredo é mostrado apenas uma vez quando é criado.','Criar token','Criar um token de acesso API',
     'Inicie sessão com uma conta aprovada do espaço para criar e gerir tokens com nome.','Dê a este token o nome do assistente de IA, script ou dispositivo que o utilizará. O segredo é mostrado apenas uma vez.','Nome do token','Exemplo: Assistente de versões','Método de expiração','Período de validade','Data de expiração','{count} dia','{count} dias',
@@ -358,6 +368,7 @@ const apiTokenTranslations = {
     'Guarde este token no gestor de segredos da sua ferramenta. Qualquer pessoa com o token pode usar o seu acesso ao espaço até este expirar ou ser revogado.','Concluído','Copiar token','Token de acesso API copiado','Token selecionado. Copie-o antes de fechar esta janela.','Atualize o acesso API e escolha um token.','Remover o token de acesso API?','Revogar o token de acesso API?','{name} deixará de funcionar imediatamente. Esta ação não pode ser anulada.','Remover token','Revogar token','Token de acesso API revogado'
   ],
   ar:[
+    'آخر استخدام: {date}','آخر استخدام: لا يوجد سجل',
     'أُنشئ في {date}','منتهي الصلاحية','انتهت صلاحيته في {date}','تنتهي صلاحيته في {date}','إزالة','إلغاء','لا توجد رموز وصول API',
     'أنشئ رمزًا مسمى لمساعد ذكاء اصطناعي أو برنامج نصي أو أداة تطوير.','رموز وصول API الخاصة بك','تنتمي الرموز إلى حسابك في {workspace}. لا يُعرض السر إلا مرة واحدة عند إنشائه.','إنشاء رمز','إنشاء رمز وصول API',
     'سجّل الدخول بحساب مساحة عمل معتمد لإنشاء الرموز المسماة وإدارتها.','سمِّ هذا الرمز باسم مساعد الذكاء الاصطناعي أو البرنامج النصي أو الجهاز الذي سيستخدمه. لا يُعرض السر إلا مرة واحدة.','اسم الرمز','مثال: مساعد الإصدار','طريقة انتهاء الصلاحية','مدة الصلاحية','تاريخ انتهاء الصلاحية','{count} يوم','{count} أيام',
@@ -365,6 +376,7 @@ const apiTokenTranslations = {
     'احفظ هذا الرمز في مدير الأسرار بأداتك. يمكن لأي شخص يملك الرمز استخدام وصولك إلى مساحة العمل حتى تنتهي صلاحيته أو يُلغى.','تم','نسخ الرمز','تم نسخ رمز وصول API','تم تحديد الرمز. انسخه قبل إغلاق هذه النافذة.','حدّث وصول API واختر رمزًا.','إزالة رمز وصول API؟','إلغاء رمز وصول API؟','سيتوقف {name} عن العمل فورًا. لا يمكن التراجع عن هذا الإجراء.','إزالة الرمز','إلغاء الرمز','تم إلغاء رمز وصول API'
   ],
   hi:[
+    'पिछला उपयोग: {date}','पिछला उपयोग: कोई रिकॉर्ड नहीं',
     '{date} को बनाया गया','समाप्त','{date} को समाप्त हुआ','{date} को समाप्त होगा','हटाएँ','रद्द करें','कोई API पहुँच टोकन नहीं',
     'AI सहायक, स्क्रिप्ट या विकास टूल के लिए नामित टोकन बनाएँ।','आपके API पहुँच टोकन','टोकन आपके {workspace} खाते से संबंधित हैं। बनाते समय गुप्त मान केवल एक बार दिखाया जाता है।','टोकन बनाएँ','API पहुँच टोकन बनाएँ',
     'नामित टोकन बनाने और प्रबंधित करने के लिए स्वीकृत कार्यस्थान खाते से साइन इन करें।','इस टोकन को उपयोग करने वाले AI सहायक, स्क्रिप्ट या डिवाइस का नाम दें। गुप्त मान केवल एक बार दिखाया जाता है।','टोकन का नाम','उदाहरण: रिलीज़ सहायक','समाप्ति विधि','वैधता अवधि','समाप्ति तिथि','{count} दिन','{count} दिन',
@@ -1375,6 +1387,24 @@ const healthTranslations={
 };
 for(const [code,values] of Object.entries(healthTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(healthKeys.map((key,index)=>[key,values[index]])));
+}
+
+const assignedIssueTranslations={
+  'zh-CN':['分配给我的问题','跟踪此工作区中分配给您的问题。'],
+  'zh-TW':['指派給我的問題','追蹤此工作區中指派給您的問題。'],
+  de:['Mir zugewiesene Issues','Verfolgen Sie die Ihnen in diesem Arbeitsbereich zugewiesenen Issues.'],
+  fr:['Problèmes qui me sont attribués','Suivez les problèmes qui vous sont attribués dans cet espace.'],
+  es:['Incidencias asignadas a mí','Sigue las incidencias que tienes asignadas en este espacio de trabajo.'],
+  ms:['Isu yang diberikan kepada saya','Jejaki isu yang diberikan kepada anda dalam ruang kerja ini.'],
+  ja:['自分が担当する課題','このワークスペースで自分に割り当てられた課題を確認できます。'],
+  ko:['나에게 할당된 이슈','이 작업 공간에서 나에게 할당된 이슈를 추적하세요.'],
+  pt:['Problemas atribuídos a mim','Acompanhe os problemas atribuídos a você neste espaço de trabalho.'],
+  ar:['المشكلات المعيّنة لي','تتبّع المشكلات المعيّنة لك في مساحة العمل هذه.'],
+  hi:['मुझे असाइन की गई समस्याएँ','इस कार्यस्थान में आपको असाइन की गई समस्याओं को ट्रैक करें।']
+};
+for(const [code,[title,description]] of Object.entries(assignedIssueTranslations)){
+  dictionaries[code]['Issues assigned to me']=title;
+  dictionaries[code]['Track issues assigned to you in this workspace.']=description;
 }
 
 const fixSummaryKeys=['Daily fix email to reporters (UTC)','Off','Send each reporter the previous day’s fix count only when at least one of their issues was fixed.','Fixes to your reports','Review the fixes in My reports and close the issues when ready.','1 issue fixed on {day} (UTC)','{count} issues fixed on {day} (UTC)'];
@@ -3739,7 +3769,32 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
+const issueLimitKeys = [
+  'Issue limit','Request change','Request issue limit change','Requested issue limit','Reason',
+  'Leave blank for unlimited issues.','Fixed and closed issues count toward the limit.',
+  'Your request and contact details will appear in the Issue tracker workspace and be emailed to the site owner.',
+  'Request submitted and site owner notified.','Request submitted.','Choose a different issue limit.',
+  'Enter a positive whole number of issues.'
+];
+const issueLimitTranslations = {
+  'zh-CN':['问题数量上限','申请更改','申请更改问题数量上限','申请的新上限','原因','留空表示不限数量。','已修复和已关闭的问题也计入上限。','申请和联系方式将显示在 Issue tracker 工作区，并通过邮件发送给站点所有者。','申请已提交，已通知站点所有者。','申请已提交。','请选择不同的上限。','请输入正整数。'],
+  'zh-TW':['問題數量上限','申請變更','申請變更問題數量上限','申請的新上限','原因','留空表示不限數量。','已修復和已關閉的問題也計入上限。','申請和聯絡方式將顯示在 Issue tracker 工作區，並透過電子郵件傳給網站擁有者。','申請已提交，已通知網站擁有者。','申請已提交。','請選擇不同的上限。','請輸入正整數。'],
+  de:['Ticketlimit','Änderung beantragen','Änderung des Ticketlimits beantragen','Gewünschtes Limit','Grund','Leer lassen für unbegrenzte Tickets.','Behobene und geschlossene Tickets zählen mit.','Anfrage und Kontaktdaten erscheinen im Arbeitsbereich Issue tracker und gehen per E-Mail an den Websiteinhaber.','Anfrage gesendet und Websiteinhaber benachrichtigt.','Anfrage gesendet.','Wählen Sie ein anderes Limit.','Geben Sie eine positive ganze Zahl ein.'],
+  fr:['Limite de tickets','Demander une modification','Demander une modification de la limite','Limite demandée','Motif','Laissez vide pour un nombre illimité.','Les tickets corrigés et fermés sont comptés.','La demande et vos coordonnées apparaîtront dans l’espace Issue tracker et seront envoyées par e-mail au propriétaire du site.','Demande envoyée et propriétaire du site averti.','Demande envoyée.','Choisissez une autre limite.','Saisissez un entier positif.'],
+  es:['Límite de incidencias','Solicitar cambio','Solicitar cambio de límite','Límite solicitado','Motivo','Deja el campo vacío para no aplicar límite.','Se cuentan las incidencias corregidas y cerradas.','La solicitud y tus datos de contacto aparecerán en Issue tracker y se enviarán por correo al propietario del sitio.','Solicitud enviada y propietario del sitio avisado.','Solicitud enviada.','Elige otro límite.','Introduce un entero positivo.'],
+  ms:['Had isu','Minta perubahan','Minta perubahan had isu','Had yang diminta','Sebab','Biarkan kosong untuk isu tanpa had.','Isu yang dibaiki dan ditutup turut dikira.','Permintaan dan butiran hubungan anda akan dipaparkan dalam ruang kerja Issue tracker dan diemel kepada pemilik laman.','Permintaan dihantar dan pemilik laman dimaklumkan.','Permintaan dihantar.','Pilih had lain.','Masukkan nombor bulat positif.'],
+  ja:['課題数の上限','変更を申請','課題数の上限変更を申請','希望する上限','理由','空欄にすると無制限になります。','修正済み・終了済みの課題も含みます。','申請内容と連絡先は Issue tracker ワークスペースに表示され、サイト所有者にメールで送信されます。','申請を送信し、サイト所有者に通知しました。','申請を送信しました。','別の上限を選んでください。','正の整数を入力してください。'],
+  ko:['이슈 한도','변경 요청','이슈 한도 변경 요청','희망 한도','사유','비워 두면 무제한입니다.','수정되거나 종료된 이슈도 포함됩니다.','요청과 연락처는 Issue tracker 작업 공간에 표시되고 사이트 소유자에게 이메일로 전송됩니다.','요청을 제출하고 사이트 소유자에게 알렸습니다.','요청을 제출했습니다.','다른 한도를 선택하세요.','양의 정수를 입력하세요.'],
+  pt:['Limite de problemas','Solicitar alteração','Solicitar alteração do limite','Limite solicitado','Motivo','Deixe em branco para não aplicar limite.','Problemas corrigidos e fechados também contam.','A solicitação e o contato aparecerão no espaço Issue tracker e serão enviados por e-mail ao proprietário do site.','Solicitação enviada e proprietário do site avisado.','Solicitação enviada.','Escolha outro limite.','Insira um número inteiro positivo.'],
+  ar:['حد المشكلات','طلب تغيير','طلب تغيير حد المشكلات','الحد المطلوب','السبب','اتركه فارغًا لعدد غير محدود.','تُحتسب المشكلات التي تم إصلاحها أو إغلاقها.','سيظهر الطلب وبيانات الاتصال في مساحة عمل Issue tracker وسيتم إرسالهما بالبريد الإلكتروني إلى مالك الموقع.','تم إرسال الطلب وإخطار مالك الموقع.','تم إرسال الطلب.','اختر حدًا مختلفًا.','أدخل عددًا صحيحًا موجبًا.'],
+  hi:['समस्याओं की सीमा','बदलाव का अनुरोध','समस्याओं की सीमा बदलने का अनुरोध','अनुरोधित सीमा','कारण','असीमित समस्याओं के लिए खाली छोड़ें।','ठीक और बंद की गई समस्याएँ भी गिनी जाती हैं।','आपका अनुरोध और संपर्क विवरण Issue tracker कार्यक्षेत्र में दिखेंगे और साइट के मालिक को ईमेल किए जाएँगे।','अनुरोध भेजा गया और साइट के मालिक को सूचित किया गया।','अनुरोध भेजा गया।','अलग सीमा चुनें।','धनात्मक पूर्णांक दर्ज करें।']
+};
+for(const [code,values] of Object.entries(issueLimitTranslations)){
+  if(values.length!==issueLimitKeys.length)throw Error(code+' issue limit translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(issueLimitKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

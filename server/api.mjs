@@ -24,7 +24,7 @@ import {buildInfo, isCommit} from './build-info.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, statuses} from './issue-reads.mjs';
+import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordTokenUse, statuses} from './issue-reads.mjs';
 export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
@@ -91,7 +91,7 @@ const defaultPasswordPolicy = Object.freeze({
 });
 // Allowed PATCH keys, their SQLite columns, and defaults for workspaces without a limits row.
 const settingColumns = {
-  storageMiB:['storage_mib',null], videoMiB:['video_mib',defaultVideoMiB], deadline:['deadline',null],
+  issueLimit:['issue_limit',null], storageMiB:['storage_mib',null], videoMiB:['video_mib',defaultVideoMiB], deadline:['deadline',null],
   reporterDigestHour:['reporter_digest_hour',-1], unresolvedDays:['unresolved_days',30],
   requireReporterVerification:['require_reporter_verification',1], minLength:['password_min_length',defaultPasswordPolicy.minLength],
   requireUpper:['password_require_upper',0], requireLower:['password_require_lower',0],
@@ -165,6 +165,9 @@ function validCalendarDate(value) {
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
   const parsed=new Date(value+'T00:00:00Z');
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===value;
+}
+function validateIssueLimit(value) {
+  if(!Number.isSafeInteger(value) || value<1) fail(400,'Enter a positive whole number of issues.');
 }
 function field(value,label,max=200) {
   if(typeof value!=='string'||!value.trim()||value.trim().length>max) fail(400,'Enter a valid '+label+' (up to '+max+' characters).');
@@ -367,6 +370,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
+  if(user?.tokenUseDue)await recordTokenUse(db,key,now);
   const scope=user?.workspace||selected;
   const currentCredential=`EXISTS (SELECT 1 FROM ${credentialTable} c JOIN users actor ON actor.id=c.user_id
     WHERE c.token=? AND actor.id=? AND c.expires>unixepoch('subsec')*1000 AND actor.blocked=0 AND actor.pending=0 AND actor.role=?)`;
@@ -444,14 +448,14 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const handoffStatement=project=>sql('SELECT handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
   const handoffRuleOn=async project=>await handoffStatement(project).first('handoff_rule')===1;
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
-  const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
+  const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
     password_require_upper AS passwordRequireUpper,
     password_require_lower AS passwordRequireLower,
     password_require_number AS passwordRequireNumber,
     password_require_symbol AS passwordRequireSymbol
     FROM workspace_limits WHERE workspace=?`,project);
-  const limitsFrom=row=>row||{reporterDigestHour:-1, unresolvedDays:30, storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
+  const limitsFrom=row=>row||{reporterDigestHour:-1, unresolvedDays:30, issueLimit:null, storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
     passwordMinLength:defaultPasswordPolicy.minLength,passwordRequireUpper:0, passwordRequireLower:0,
     passwordRequireNumber:0, passwordRequireSymbol:0};
   const limitsFor=async project=>limitsFrom(await limitsStatement(project).first());
@@ -843,7 +847,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(authorization) fail(403,'Manage API access tokens from a signed-in browser session.');
     const id=apiToken[1];
     if(!id && method==='GET'){
-      const {results}=await sql('SELECT id,name,created,expires FROM api_tokens WHERE user_id=? ORDER BY created DESC,id DESC',user.id).all();
+      const {results}=await sql('SELECT id,name,created,expires,last_used FROM api_tokens WHERE user_id=? ORDER BY created DESC,id DESC',user.id).all();
       return json(results);
     }
     if(!id && method==='POST'){
@@ -877,7 +881,7 @@ The project administrator reviews the request after you confirm. If you did not 
       if(!created && !await sql(liveBrowser,key,user.id).first())
         fail(409,'Your account changed. Sign in again.');
       if(!created) fail(409,`You can keep up to ${MAX_API_TOKENS} active API access tokens. Revoke one or wait for it to expire.`);
-      return json({id:created.id,name,created:now,expires,access_token:raw},201);
+      return json({id:created.id,name,created:now,expires,last_used:null,access_token:raw},201);
     }
     if(id && method==='DELETE'){
       const removed=await sql('DELETE FROM api_tokens WHERE id=? AND user_id=?',id,user.id).run();
@@ -1091,7 +1095,7 @@ The project administrator reviews the request after you confirm. If you did not 
         ]);
         const settings=limitsFrom(limits.results[0]);
         return json({settingsVersion:2,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
-          deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+          deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,issueLimit:settings.issueLimit,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
@@ -1119,6 +1123,10 @@ The project administrator reviews the request after you confirm. If you did not 
           !await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace=?',code,project).first();
         if(capped && await sql('SELECT count(*) AS n FROM workspace_codes WHERE workspace=?',project).first('n')>=maxWorkspaceCodes)
           fail(400,'This project already has 10 workspace codes. Choose one of its earlier codes, or ask the site owner to release one.');
+        if(Object.hasOwn(b,'issueLimit')){
+          if(!siteOwner)fail(403,'Site owner access required.');
+          if(b.issueLimit!==null)validateIssueLimit(b.issueLimit);
+        }
         if(siteOwner && b.storageMiB!=null && (!Number.isSafeInteger(b.storageMiB) || b.storageMiB<1 || !Number.isSafeInteger(b.storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
         if(siteOwner && b.videoMiB!==undefined && (!Number.isInteger(b.videoMiB) || b.videoMiB<1 || b.videoMiB>maxVideoMiB)) fail(400,`Choose a video limit between 1 and ${maxVideoMiB} MiB.`);
         if(b.minLength!==undefined && (!Number.isInteger(b.minLength)||b.minLength<defaultPasswordPolicy.minLength||b.minLength>128)) fail(400,'Choose a minimum password length between 10 and 128 characters.');
@@ -1270,6 +1278,7 @@ The project administrator reviews the request after you confirm. If you did not 
       let created;
       try {created=await db.batch([sql(`INSERT INTO workspaces(code,name,created) SELECT ?,?,? WHERE ${currentCredential}`,
         code,name,now,...actorArgs),firstAdmin,
+        sql('INSERT INTO workspace_limits(workspace,issue_limit) SELECT ?,? WHERE changes()=1',code,freeIssueLimit),
         sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT ?,? WHERE changes()=1',code,projectType)]);}
       catch(e){if(/unique/i.test(e.message)) fail(409,'This workspace code is already in use.');throw e;}
       if(!created[0].meta.changes)fail(409,'Your access changed. Sign in again.');
@@ -1725,8 +1734,10 @@ ${link.href}`
     return json((await sql(history+` ORDER BY e.id DESC LIMIT ${HISTORY_LIMIT}`,scope).all()).results);
   }
   // Check again in the write transaction. Uploads may outlive a session or an account block.
+  const limitRequest=p==='/api/issue-limit-requests' && method==='POST';
   const activeCredential = `EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users u ON u.id=s.user_id
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
+    ${limitRequest?"AND u.role IN ('admin','project-admin','sub-admin')":''}
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
   function notifyAssignment(ref,version,assignee,reopened=false){
     const delivery=alertAssignee(env,ref,version,assignee,reopened,url.origin)
@@ -1875,6 +1886,44 @@ ${link.href}`
     }
     return json(await sql(projection+' WHERE i.workspace=? AND ref=?',project,ref).first(),201);
   }
+  async function feedbackReporter(){
+    await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
+    await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
+    await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
+    let reporterId=user.id;
+    if(scope!==defaultWorkspace){
+      // A source project's users can be purged. Keep external reports under one
+      // blocked identity outside the namespace of valid workspace codes.
+      reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
+        VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
+        ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
+    }
+    return reporterId;
+  }
+  if(limitRequest){
+    admin();
+    if(isSiteOwner(user))fail(403,'Change the issue limit in Project settings.');
+    const b=await readJSON(req);
+    validateIssueLimit(b.issueLimit);
+    const reason=field(b.reason,'reason',4000), contact=field(b.contact,'contact',200);
+    const workspace=await workspaceRecord(scope);
+    const current=(await limitsFor(scope)).issueLimit;
+    if(current===b.issueLimit)fail(400,'Choose a different issue limit.');
+    const title='Issue limit request for '+workspace.code+' — '+b.issueLimit;
+    const description=[
+      'Workspace: '+workspace.code+' ('+workspace.name+')',
+      'Requested by: '+user.name+' (#'+user.id+')',
+      'Current limit: '+(current??'Unlimited'),
+      'Requested limit: '+b.issueLimit,
+      '',reason
+    ].join('\n');
+    const reporterId=await feedbackReporter();
+    const ownerEmail=await sql("SELECT email FROM users WHERE workspace=? AND role='admin' ORDER BY id LIMIT 1",defaultWorkspace).first('email');
+    await createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:'Feature request',feedbackContact:contact},[]);
+    const emailed=await sendTrackerEmail(env,{to:[ownerEmail],subject:title,
+      text:description+'\n\nContact: '+contact},'issue-limit/'+crypto.randomUUID());
+    return json({ok:true,emailed},201);
+  }
   if(p==='/api/feedback' && method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
@@ -1884,17 +1933,7 @@ ${link.href}`
       const webCommit=reportedWebCommit(b.web_commit);
       const feedbackContact=b.contact==null || (typeof b.contact==='string' && !b.contact.trim())
         ? null : field(b.contact,'contact',200);
-      await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
-      await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
-      await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
-      let reporterId=user.id;
-      if(scope!==defaultWorkspace){
-        // A source project's users can be purged. Keep external reports under one
-        // blocked identity outside the namespace of valid workspace codes.
-        reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
-          VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
-          ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
-      }
+      const reporterId=await feedbackReporter();
       return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit,feedbackContact},files);
     });
   }
