@@ -589,6 +589,82 @@ test('a new search shows matching rows already read until the server answers',as
   assert.match(find('#results').textContent,/Could not load all issues/);
 });
 
+test('an issue opened from loaded matches gains Next when the search results arrive',async t=>{
+  const login={...ticket,id:2,title:'Login crash',created:2};
+  const checkout={...ticket,id:1,title:'Checkout total'};
+  const email={...ticket,id:3,title:'Checkout email',created:3};
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:3},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      const request=deferred();
+      searches.push(request);
+      return searches.length===1?{items:[login,checkout],next:null,total:2}:request.promise;
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...[checkout,login,email][id-1],files:[],history:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  const query=find('#query');
+  query.value='checkout';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  find('#results [data-action="issue-1"]').click();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,true);
+  await delay(220);
+  searches.at(-1).resolve({items:[checkout,email],next:null,total:2});await settle();
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+  assert.equal(nav().querySelector('[aria-live]').textContent,'1 / 2');
+  find('[data-action="next-issue"]').click();await settle();
+  assert.equal(nav().dataset.current,'3');
+  assert.equal(find('.details h3').textContent,'Checkout email');
+});
+
+test('a read ahead older than a refreshed list row is replaced by a new read before it is shown',async t=>{
+  let version=1;
+  const ahead=deferred(), reads=[];
+  const rows=()=>[{...ticket,id:2,title:'Issue 2',created:2},{...ticket,id:1,title:'Issue 1',version}];
+  const {find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return {items:rows(),next:null,total:2,latestNumber:2,issueRevision:version};
+    if(route==='issue-latest')return {latestNumber:2,issueRevision:version};
+    if(route==='issues/2')return {...rows()[0],files:[],history:[]};
+    if(route==='issues/1'){reads.push(version);return reads.length===1?ahead.promise:{...rows()[1],title:'Version '+version,files:[],history:[]};}
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-2"]').click();await settle();
+  assert.deepEqual(reads,[1]);
+  find('[data-action="dismiss"]').click();await settle();
+  version=2;
+  window.dispatchEvent(new window.Event('focus'));await settle();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  ahead.resolve({...ticket,version:1,title:'Version 1',files:[],history:[]});await settle();await settle();
+  assert.deepEqual(reads,[1,2]);
+  assert.equal(find('.details h3').textContent,'Version 2');
+});
+
+test('a saved issue shows a removed attachment as gone even when the version is unchanged',async t=>{
+  const files=[{id:'shot',name:'screen.png',type:'image/png',event_version:1},{id:'log',name:'run.log',type:'text/plain',event_version:1}];
+  const {find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1')return {...ticket,files:[...files],history:[]};
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.match(find('.media').textContent,/run\.log/);
+  find('[data-action="dismiss"]').click();await settle();
+  // An administrator removes the log in project settings, which keeps the issue version.
+  files.pop();
+  find('#results [data-action="issue-1"]').click();
+  assert.match(find('.media').textContent,/run\.log/);
+  await settle();
+  assert.doesNotMatch(find('.media').textContent,/run\.log/);
+  assert.match(find('.media').textContent,/screen\.png/);
+});
+
 test('a failed detail read can be retried and a superseded retry cannot replace another issue',async t=>{
   const retry=deferred(),second={...ticket,id:2,title:'Second issue'};
   let attempts=0;
