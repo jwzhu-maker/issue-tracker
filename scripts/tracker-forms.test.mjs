@@ -4254,6 +4254,64 @@ test('mobile menu exposes its state, focuses navigation and returns focus on Esc
 
 const pagedSession={workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
 
+test('signed-in issue lists show accessible paperclip counts without opening issues or fetching files',async t=>{
+  const attached={...ticket,attachment_count:2,assignee_id:tester.id,assignee:tester.name};
+  const empty={...ticket,id:2,attachment_count:0};
+  const older={...ticket,id:3};
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester,browserAccounts:[tester]};
+    if(route==='as/1/dashboard')return {counts:{Open:3},recent:[attached,empty,older],reported:[],due:{items:[],next:null}};
+    if(route==='as/1/activity')return [];
+    if(route==='as/1/issue-search'){
+      if(url.searchParams.has('after'))return {items:[{...older,attachment_count:1}],next:null};
+      return {items:[attached,empty],next:'[1,2]',total:3};
+    }
+    if(route==='as/1/project-health')return {items:[{...attached,unresolvedAgeDays:40}],unresolvedDays:30};
+  });
+  const tally=id=>find('main [data-action="issue-'+id+'"] small .file-tally');
+  assert.equal(tally(1).textContent,'2');
+  assert.ok(tally(1).querySelector('svg'));
+  assert.equal(tally(1).getAttribute('aria-label'),'2 attachments');
+  assert.equal(tally(2),null);
+  assert.equal(tally(3),null);
+  for(const view of ['issues','assigned','mine']){
+    await action('nav-'+view);
+    assert.equal(tally(1).textContent,'2');
+    assert.equal(tally(2),null);
+    await action('more-issues');
+    assert.equal(tally(3).title,'1 attachment');
+    assert.equal(tally(1).textContent,'2');
+  }
+  await action('nav-health');
+  assert.equal(tally(1).textContent,'2');
+  assert.ok(!calls.some(c=>/\b(?:issues|files)\//.test(c.route)));
+});
+
+test('attachment cleanup refreshes recent and due issue counts without changing the version or dropping a draft',async t=>{
+  let count=1;
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:{...tester,locale:'zh-CN'}};
+    if(route==='dashboard'){
+      const issue={...ticket,due_date:'2020-01-01',attachment_count:count};
+      return {counts:{Open:1},recent:[issue],reported:[],due:{items:[issue],next:null}};
+    }
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  assert.match(find('dialog .file-tally').title,/1.*附件/);
+  await action('go-to-due-issues');
+  assert.equal(find('.due-panel .file-tally').textContent,'1');
+  assert.equal(find('.recent .file-tally').textContent,'1');
+  const editor=find('[data-due-editor]');
+  editor.open=true;editor.dispatchEvent(new window.Event('toggle'));
+  const draft=editor.querySelector('textarea');
+  draft.value='My work in progress';
+  count=0;
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(find('main .file-tally'),null);
+  assert.equal(find('[data-due-editor] textarea').value,draft.value);
+  assert.ok(draft.isConnected);
+});
+
 test('saving an issue from a later page keeps the loaded pages and the reader in place',async t=>{
   const admin={...tester,role:'admin'}, refreshed=deferred(), searches=[];
   const later={...ticket,id:8,title:'Second match'}, saved={...later,version:2,priority:'Low'};
@@ -4694,6 +4752,8 @@ test('the signed-out default home reports, assigns, edits and resets issues with
     route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
   assert.ok(find('.demo-hero [data-action="new"]'));
   assert.ok(find('.demo-hero [data-action="free-signup"]'));
+  assert.equal(find('.recent [data-action="issue-61"] .file-tally').textContent,'2');
+  assert.equal(find('.recent [data-action="issue-57"] .file-tally'),null);
   // jsdom has no IndexedDB. This also exercises the visible, usable fallback.
   assert.match(find('main [role=status]').textContent,/Browser storage is unavailable/);
   await action('new');

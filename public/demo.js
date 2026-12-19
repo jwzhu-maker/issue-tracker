@@ -208,7 +208,7 @@ export function demoRequest(state,{token,endpoint},now=Date.now()){
   const open=demoIssues(state,now).issues.filter(i=>i.status==='Open').sort((a,b)=>b.id-a.id);
   const columns=['id','title','description','priority','area','status','reporter_id','created','updated',
     'version','reporter','assignee_id','assignee','due_date','due_time','build_version','fixed_in_build_version','web_commit','api_commit'];
-  return {items:open.slice(0,3).map(i=>Object.fromEntries(columns.map(key=>[key,i[key]??null]))),
+  return {items:open.slice(0,3).map(i=>({...Object.fromEntries(columns.map(key=>[key,i[key]??null])),attachment_count:i.files.length})),
     nextBefore:open.length>3?open[2].id:null};
 }
 
