@@ -2657,6 +2657,9 @@ function saveDetail(load,issue){
   if(!load||workspaceLoad!==load||!Number.isSafeInteger(issue?.version)||!Array.isArray(issue.history)||!Array.isArray(issue.files))return;
   // A read that started before an edit must not bring back the earlier version.
   if(knownIssueVersion(load,issue.id)>issue.version)return;
+  // A detail read is a version seen too, so a slower, older read cannot replace it later.
+  const versions=load.issueVersions??=new Map();
+  versions.set(issue.id,Math.max(versions.get(issue.id)??0,issue.version));
   const details=load.details??=new Map();
   details.delete(issue.id);
   details.set(issue.id,structuredClone(issue));
