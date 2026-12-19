@@ -835,6 +835,7 @@ test('account creation and outgoing mail require a single mailbox per recipient'
     const message={to:[email],subject:'Project',text:'Update'};
     assert.equal(await deliverTrackerEmail(mail,message),'rejected');
     assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],cc:[email]}),'rejected');
+    assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],bcc:[email]}),'rejected');
   }
   assert.equal(send.mock.callCount(),0);
   assert.equal(await deliverTrackerEmail(mail,{to:['qa+notify@example.invalid'],cc:[user.email],subject:'Project',text:'Update'}),'sent');
