@@ -3769,7 +3769,32 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
+const issueLimitKeys = [
+  'Issue limit','Request change','Request issue limit change','Requested issue limit','Reason',
+  'Leave blank for unlimited issues.','Fixed and closed issues count toward the limit.',
+  'Your request and contact details will appear in the Issue tracker workspace and be emailed to the site owner.',
+  'Request submitted and site owner notified.','Request submitted.','Choose a different issue limit.',
+  'Enter a positive whole number of issues.'
+];
+const issueLimitTranslations = {
+  'zh-CN':['问题数量上限','申请更改','申请更改问题数量上限','申请的新上限','原因','留空表示不限数量。','已修复和已关闭的问题也计入上限。','申请和联系方式将显示在 Issue tracker 工作区，并通过邮件发送给站点所有者。','申请已提交，已通知站点所有者。','申请已提交。','请选择不同的上限。','请输入正整数。'],
+  'zh-TW':['問題數量上限','申請變更','申請變更問題數量上限','申請的新上限','原因','留空表示不限數量。','已修復和已關閉的問題也計入上限。','申請和聯絡方式將顯示在 Issue tracker 工作區，並透過電子郵件傳給網站擁有者。','申請已提交，已通知網站擁有者。','申請已提交。','請選擇不同的上限。','請輸入正整數。'],
+  de:['Ticketlimit','Änderung beantragen','Änderung des Ticketlimits beantragen','Gewünschtes Limit','Grund','Leer lassen für unbegrenzte Tickets.','Behobene und geschlossene Tickets zählen mit.','Anfrage und Kontaktdaten erscheinen im Arbeitsbereich Issue tracker und gehen per E-Mail an den Websiteinhaber.','Anfrage gesendet und Websiteinhaber benachrichtigt.','Anfrage gesendet.','Wählen Sie ein anderes Limit.','Geben Sie eine positive ganze Zahl ein.'],
+  fr:['Limite de tickets','Demander une modification','Demander une modification de la limite','Limite demandée','Motif','Laissez vide pour un nombre illimité.','Les tickets corrigés et fermés sont comptés.','La demande et vos coordonnées apparaîtront dans l’espace Issue tracker et seront envoyées par e-mail au propriétaire du site.','Demande envoyée et propriétaire du site averti.','Demande envoyée.','Choisissez une autre limite.','Saisissez un entier positif.'],
+  es:['Límite de incidencias','Solicitar cambio','Solicitar cambio de límite','Límite solicitado','Motivo','Deja el campo vacío para no aplicar límite.','Se cuentan las incidencias corregidas y cerradas.','La solicitud y tus datos de contacto aparecerán en Issue tracker y se enviarán por correo al propietario del sitio.','Solicitud enviada y propietario del sitio avisado.','Solicitud enviada.','Elige otro límite.','Introduce un entero positivo.'],
+  ms:['Had isu','Minta perubahan','Minta perubahan had isu','Had yang diminta','Sebab','Biarkan kosong untuk isu tanpa had.','Isu yang dibaiki dan ditutup turut dikira.','Permintaan dan butiran hubungan anda akan dipaparkan dalam ruang kerja Issue tracker dan diemel kepada pemilik laman.','Permintaan dihantar dan pemilik laman dimaklumkan.','Permintaan dihantar.','Pilih had lain.','Masukkan nombor bulat positif.'],
+  ja:['課題数の上限','変更を申請','課題数の上限変更を申請','希望する上限','理由','空欄にすると無制限になります。','修正済み・終了済みの課題も含みます。','申請内容と連絡先は Issue tracker ワークスペースに表示され、サイト所有者にメールで送信されます。','申請を送信し、サイト所有者に通知しました。','申請を送信しました。','別の上限を選んでください。','正の整数を入力してください。'],
+  ko:['이슈 한도','변경 요청','이슈 한도 변경 요청','희망 한도','사유','비워 두면 무제한입니다.','수정되거나 종료된 이슈도 포함됩니다.','요청과 연락처는 Issue tracker 작업 공간에 표시되고 사이트 소유자에게 이메일로 전송됩니다.','요청을 제출하고 사이트 소유자에게 알렸습니다.','요청을 제출했습니다.','다른 한도를 선택하세요.','양의 정수를 입력하세요.'],
+  pt:['Limite de problemas','Solicitar alteração','Solicitar alteração do limite','Limite solicitado','Motivo','Deixe em branco para não aplicar limite.','Problemas corrigidos e fechados também contam.','A solicitação e o contato aparecerão no espaço Issue tracker e serão enviados por e-mail ao proprietário do site.','Solicitação enviada e proprietário do site avisado.','Solicitação enviada.','Escolha outro limite.','Insira um número inteiro positivo.'],
+  ar:['حد المشكلات','طلب تغيير','طلب تغيير حد المشكلات','الحد المطلوب','السبب','اتركه فارغًا لعدد غير محدود.','تُحتسب المشكلات التي تم إصلاحها أو إغلاقها.','سيظهر الطلب وبيانات الاتصال في مساحة عمل Issue tracker وسيتم إرسالهما بالبريد الإلكتروني إلى مالك الموقع.','تم إرسال الطلب وإخطار مالك الموقع.','تم إرسال الطلب.','اختر حدًا مختلفًا.','أدخل عددًا صحيحًا موجبًا.'],
+  hi:['समस्याओं की सीमा','बदलाव का अनुरोध','समस्याओं की सीमा बदलने का अनुरोध','अनुरोधित सीमा','कारण','असीमित समस्याओं के लिए खाली छोड़ें।','ठीक और बंद की गई समस्याएँ भी गिनी जाती हैं।','आपका अनुरोध और संपर्क विवरण Issue tracker कार्यक्षेत्र में दिखेंगे और साइट के मालिक को ईमेल किए जाएँगे।','अनुरोध भेजा गया और साइट के मालिक को सूचित किया गया।','अनुरोध भेजा गया।','अलग सीमा चुनें।','धनात्मक पूर्णांक दर्ज करें।']
+};
+for(const [code,values] of Object.entries(issueLimitTranslations)){
+  if(values.length!==issueLimitKeys.length)throw Error(code+' issue limit translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(issueLimitKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
