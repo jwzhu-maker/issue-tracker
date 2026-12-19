@@ -5003,6 +5003,45 @@ test('the demo supports issue shortcuts without copying private links or writing
   assert.deepEqual(ui.calls.map(c=>c.route),['session']);
 });
 
+test('a slow demo save never reopens an issue the visitor closed',async t=>{
+  // A browser database whose write finishes only when the test allows it.
+  let gate=null;
+  const store={};
+  const db={close(){},transaction(){
+    const tx={objectStore:()=>({
+      get(){
+        const request={};
+        queueMicrotask(()=>{
+          request.result=store.value;request.onsuccess();
+          const done=()=>tx.oncomplete();
+          if(gate)gate.promise.then(done);else queueMicrotask(done);
+        });
+        return request;
+      },
+      put(value){store.value=value;},
+    })};
+    return tx;
+  }};
+  const ui=await app(t,'/?workspace=uat',null,()=>undefined,{prepare:window=>{
+    window.indexedDB={open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}};
+  }});
+  await ui.action('nav-issues');
+  await ui.action('issue-56');
+  const press=keyboard(ui);
+  await press('c',{},ui.find('#modal'));
+  ui.find('textarea[name=comment]').value='Saved while the dialog closes.';
+  gate=deferred();
+  ui.find('dialog form').requestSubmit();
+  await settle();
+  // The visitor closes the issue while the save is still running.
+  ui.window.confirm=()=>true;
+  await press('Escape',{},ui.find('#modal'));
+  assert.equal(ui.find('#modal').open,false);
+  gate.resolve();
+  await settle();await settle();
+  assert.equal(ui.find('#modal').open,false);
+});
+
 test('a signed-out project login page has no issue changes or private links',async t=>{
   const ui=await app(t,'/login?workspace=uat',null);
   await ui.action('dismiss');
