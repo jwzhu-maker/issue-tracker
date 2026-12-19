@@ -1437,7 +1437,10 @@ test('sample issue titles, descriptions and modules are localized across lists a
   assert.match(find('.detail-tags .pri').textContent,/低优先级/);
   assert.match(find('.history').textContent,/报告了问题/);
   assert.equal(find('.details > .help').textContent,'此问题属于示例工作区。');
-  await action('dismiss');await action('new');await action('register');
+  await action('dismiss');await action('new');
+  assert.ok(find('form[data-form="new"]'));
+  assert.match(find('dialog .demo-note').textContent,/3 天/);
+  await action('dismiss');await action('login');await action('register');
   assert.equal(find('[name=password]').placeholder,'至少 10 个字符');
 });
 
@@ -4372,7 +4375,7 @@ test('Escape dismisses reporter sign in and related account dialogs from their f
   const ui=await app(t,'/?workspace=uat',null);
   const {action,find,calls}=ui,press=keyboard(ui);
   for(const [path,field] of [
-    [['new'],'identity'],[['login'],'password'],[['login','register'],'email'],
+    [['new'],'title'],[['login'],'identity'],[['login'],'password'],[['login','register'],'email'],
     [['login','admin'],'identity'],[['login','admin','setup'],'setupKey'],
     [['login','admin','recover'],'password'],[['login','switch-workspace'],'code'],
   ]){
@@ -4659,8 +4662,184 @@ test('issue shortcuts ask once only when replacing a status draft',async t=>{
   assert.equal(ui.document.activeElement,find('[data-form="triage"] [name=priority]'));
 });
 
-test('sample visitors cannot invoke issue changes or copy private links',async t=>{
+test('the signed-out default home reports, assigns, edits and resets issues without project access',async t=>{
+  const {action,find,calls,submit,change}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  assert.ok(find('.demo-hero [data-action="new"]'));
+  assert.ok(find('.demo-hero [data-action="free-signup"]'));
+  // jsdom has no IndexedDB. This also exercises the visible, usable fallback.
+  assert.match(find('main [role=status]').textContent,/Browser storage is unavailable/);
+  await action('new');
+  assert.ok(!find('[name=email]')&&!find('[data-analyze]'));
+  const form=find('form[data-form=new]');
+  form.elements.title.value='Receipt misses shipping';
+  form.elements.description.value='Choose express delivery. Its cost is missing from the final receipt.';
+  const self=[...form.elements.assignee_id.options].find(o=>o.text.includes('Guest user'));
+  form.elements.assignee_id.value=self.value;
+  await submit();
+  assert.equal(find('[data-issue-total]').textContent,'62');
+  for(const filter of ['assigned','mine']){
+    await action('nav-'+filter);
+    assert.ok(find('#results [data-action="issue-62"]'));
+    assert.ok(!find('dialog[open]'));
+  }
+  await action('issue-62');
+  assert.ok(!find('.details .demo-note'));
+  await action('triage');
+  find('[name=title]').value='test';
+  change(find('[name=priority]'),'High');
+  find('[name=due_date]').value='2020-01-01';
+  await submit();
+  assert.match(find('.details .demo-note').textContent,/Removed on/);
+  assert.match(find('.history').textContent,/updated triage/);
+  await action('dismiss');
+  await action('nav-overview');
+  assert.equal(find('[data-due-issues]').hidden,false);
+  assert.ok(find('[data-due-id="62"]'));
+  await action('workspace-settings');
+  await action('reset-demo');
+  assert.equal(find('[data-issue-total]').textContent,'62');
+  await submit();
+  assert.equal(find('[data-issue-total]').textContent,'61');
+  assert.ok(!find('[data-action="issue-62"]'));
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('the guest can manage a fictional team and try API requests with non-working tokens',async t=>{
+  const {action,find,calls,submit,change}=await app(t,'/',null);
+  await action('nav-users');
+  assert.ok(!find('[data-action="invite-reporters"]'));
+  assert.ok(!find('[data-action^="member-password-"]'));
+  await action('add-member');
+  assert.equal(find('dialog [name=email]').required,false);
+  find('dialog [name=name]').value='Jean <QA>';
+  await submit();
+  assert.match(find('.member-list').textContent,/Jean <QA>/);
+  assert.equal(find('.member-list qa'),null);
+  await action('promote-8');await submit();
+  await action('demote-8');await submit();
+  await action('block-8');await submit();
+  assert.ok(find('[data-action="block-8"]').textContent.includes('Unblock'));
+  await action('new');
+  assert.equal(find('[name=assignee_id] [value="8"]'),null);
+  await action('dismiss');
+  await action('nav-api');
+  await action('create-api-token');
+  find('dialog [name=name]').value='Pretend script';
+  await submit();
+  assert.match(find('.token-created input').value,/^demo_only_/);
+  await action('dismiss');
+  const request=find('[data-form=demo-request]');
+  change(request.elements.endpoint,'assignees');
+  request.requestSubmit();await settle();
+  const names=JSON.parse(find('.demo-response pre').textContent);
+  assert.ok(names.length>0 && names.every(m=>m.id!==8 && !Object.hasOwn(m,'email')));
+  await action('dismiss');
+  await action('revoke-token-2');await submit();
+  assert.doesNotMatch(find('.token-list').textContent,/Pretend script/);
+  await action('nav-health');
+  assert.ok(find('main .health-warnings'));
+  await action('workspace-settings');
+  const settings=find('[data-form=workspace-settings]');
+  settings.elements.name.value='My saved demo';
+  settings.requestSubmit();await settle();
+  await action('nav-overview');
+  assert.match(find('main h1').textContent,/My saved demo/);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('demo covers open the matching evidence, and titles open editable example issues',async t=>{
+  const {action,find,window,calls}=await app(t,'/',null);
+  const play=t.mock.method(window.HTMLMediaElement.prototype,'play',async()=>{});
+  assert.equal(find('.example-list').children.length,3);
+  assert.equal(find('main video'),null);
+  await action('watch-demo');
+  assert.match(find('.tour-modal video').src,/\/demo\/report-issue\.mp4$/);
+  assert.ok(find('.tour-modal video').controls);
+  await action('dismiss');
+  await action('preview-sample-61');
+  assert.match(find('.attachment-viewer video').src,/\/demo\/checkout-taps\.mp4$/);
+  assert.ok(find('.attachment-viewer video').controls);
+  assert.equal(play.mock.callCount(),2);
+  find('.attachment-viewer button').click();
+  assert.match(find('.details h3').textContent,/Checkout/);
+  await action('next-issue');
+  assert.match(find('.details h3').textContent,/Dashboard/);
+  await action('dismiss');
+  await action('preview-sample-58');
+  assert.match(find('.attachment-viewer img').src,/\/demo\/report-total\.webp$/);
+  find('.attachment-navigation button:last-child').click();
+  assert.match(find('.attachment-viewer img').src,/\/demo\/corrected-total\.webp$/);
+  find('.attachment-viewer button').click();
+  await action('dismiss');
+  await action('issue-59');
+  assert.ok(!find('.attachment-viewer')&&find('[data-action="triage"]'));
+  assert.equal(find('.attachment-preview video').preload,'none');
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('real issue deep links and other workspaces never enter the writable demo',async t=>{
+  for(const path of ['/?issue=61','/?workspace=mobile','/projects/uat/login']){
+    const {action,find,calls}=await app(t,path,null);
+    assert.ok(find('dialog[open] [name=identity]'),path);
+    assert.equal(find('.demo-hero'),null);
+    assert.ok(!find('[data-action="workspace-settings"]'));
+    await action('dismiss');await action('new');
+    assert.ok(find('dialog[open] [name=identity]'));
+    assert.deepEqual(calls.map(c=>c.route),['session']);
+  }
+});
+
+test('signing into the default project isolates live and demo data in both directions',async t=>{
+  let user=null;
+  const {action,find,submit,calls}=await app(t,'/',null,route=>{
+    if(route==='session')return {user,workspace:{code:'uat',name:'Issue tracker',isDefaultWorkspace:true}};
+    if(route==='login'){user={...tester,workspace:'uat'};return {user};}
+    if(route==='logout'){user=null;return {};}
+  });
+  await action('new');
+  find('dialog [name=title]').value='Local report';
+  find('dialog [name=description]').value='This report belongs only to the demo browser.';
+  await submit();
+  assert.ok(find('[data-action="issue-62"]'));
+  await action('login');
+  find('[name=identity]').value='Dev';
+  find('[name=password]').value='sample-password';
+  await submit();
+  assert.equal(find('.demo-hero'),null);
+  assert.match(find('main').textContent,/Save failed/);
+  assert.doesNotMatch(find('main').textContent,/Local report/);
+  assert.ok(!find('[data-action=workspace-settings]'));
+  await action('logout');
+  assert.ok(find('.demo-hero'));
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.route),['login','logout']);
+});
+
+test('the demo supports issue shortcuts without copying private links or writing to a project',async t=>{
   const ui=await app(t,'/?workspace=uat',null);
+  await ui.action('nav-issues');
+  await ui.action('issue-56');
+  const press=keyboard(ui);
+  const command=key=>press(key,{},ui.find('#modal'));
+  assert.equal(await command('y'),false);
+  assert.equal(ui.find('[data-action="share-issue"]'),null);
+  assert.equal(await command('c'),true);
+  ui.find('textarea[name=comment]').value='Tested again in the mobile browser.';
+  await ui.submit();
+  assert.match(ui.find('.history').textContent,/Tested again/);
+  assert.equal(await command('s'),true);
+  ui.change(ui.find('select[name=status]'),'In progress');
+  await ui.submit();
+  assert.equal(ui.find('#modal').open,false);
+  await ui.action('issue-56');
+  assert.equal(ui.find('select[name=status]').value,'In progress');
+  assert.deepEqual(ui.calls.map(c=>c.route),['session']);
+});
+
+test('a signed-out project login page has no issue changes or private links',async t=>{
+  const ui=await app(t,'/login?workspace=uat',null);
+  await ui.action('dismiss');
   await ui.action('nav-issues');
   await ui.action('issue-56');
   const press=keyboard(ui);
