@@ -620,6 +620,38 @@ test('an issue opened from loaded matches gains Next when the search results arr
   assert.equal(find('.details h3').textContent,'Checkout email');
 });
 
+test('a newer version seen in an earlier list still hides a saved copy after the search changes',async t=>{
+  let version=1;
+  const read=deferred(), searches=[];
+  const {find,window,document}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      // The search typed below waits, so only the rows already seen can be shown.
+      return url.searchParams.has('q')?new Promise(()=>{}):{items:[{...ticket,version}],next:null,total:1,latestNumber:1,issueRevision:version};
+    }
+    if(route==='issue-latest')return {latestNumber:1,issueRevision:version};
+    if(route==='issues/1')return version===1?{...ticket,title:'Version 1',files:[],history:[]}:read.promise;
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  find('[data-action="dismiss"]').click();await settle();
+  version=2;
+  window.dispatchEvent(new window.Event('focus'));await settle();await settle();
+  const query=find('#query');
+  query.value='save';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.match(find('.details p[role="status"]').textContent,/Loading/);
+  read.resolve({...ticket,version:2,title:'Version 2',files:[],history:[]});await settle();
+  assert.equal(find('.details h3').textContent,'Version 2');
+  // Let the delayed search request go out before the page closes.
+  await delay(220);
+  assert.equal(searches.at(-1).get('q'),'save');
+});
+
 test('a read ahead older than a refreshed list row is replaced by a new read before it is shown',async t=>{
   let version=1;
   const ahead=deferred(), reads=[];

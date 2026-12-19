@@ -1276,8 +1276,10 @@ function compareIssueRows(a,b){
 // so a match in a description appears only with the server's results.
 const seenIssueLimit=1000, localMatchLimit=50;
 function rememberSeenIssues(load,rows){
-  const seen=load.seen??=new Map();
+  const seen=load.seen??=new Map(), versions=load.issueVersions??=new Map();
   for(const row of rows){
+    // The highest version any list showed outlives the list, so a saved copy older than it stays hidden.
+    if(Number.isSafeInteger(row.version))versions.set(row.id,Math.max(versions.get(row.id)??0,row.version));
     if((seen.get(row.id)?.version??0)>(row.version??0))continue;
     seen.delete(row.id);seen.set(row.id,row);
   }
