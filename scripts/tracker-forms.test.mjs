@@ -948,6 +948,29 @@ test('free signup offers three replacement codes and requests new verification i
   assert.deepEqual(JSON.parse(calls.at(-1).body),{...draft,code:'toa-sit-2-1'});
 });
 
+test('free signup copies the current sign-in URL and selects it when clipboard access fails',async t=>{
+  const {action,find,window}=await app(t,'/',null);
+  const written=[];
+  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{written.push(url);}}}));
+  await action('free-signup');
+  const preview=find('[data-link-preview]'), button=preview.querySelector('button');
+  const code=find('[data-form="free-signup"]').elements.code;
+  const edit=value=>{code.value=value;code.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  assert.equal(preview.hidden,true);
+  assert.equal(button.type,'button');
+  edit('orchard');
+  button.click();await settle();
+  assert.deepEqual(written,['https://tracker.test/projects/orchard/login']);
+  assert.match(preview.querySelector('[role=status]').textContent,/copied/);
+  edit('orchard-store');
+  assert.equal(preview.querySelector('[role=status]').textContent,'');
+  t.mock.getter(globalThis,'navigator',()=>({}));
+  button.click();await settle();
+  assert.equal(window.getSelection().toString(),'https://tracker.test/projects/orchard-store/login');
+  edit('bad code');
+  assert.equal(preview.hidden,true);
+});
+
 test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
   const {action,submit,find,window,calls,change}=await app(t,'/',null,route=>route==='workspace-signup'?{sent:true}:undefined);
   await action('free-signup');

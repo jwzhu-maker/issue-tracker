@@ -2008,19 +2008,38 @@ function projectCreationFields(code='') {
     <p class="help">Your team sees this name in the tracker.</p>
     ${workspaceCodeInput(code)}
     <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>
-    <p class="help" data-link-preview hidden><span>Sign-in link</span> <output data-no-i18n></output></p>
+    <p class="help" data-link-preview hidden>
+      <span>Sign-in link</span>
+      <output dir="ltr" data-no-i18n></output>
+      <button type="button" class="outline" aria-label="Copy link" title="Copy link">${ic('copy',16)}</button>
+      <span role="status"></span>
+    </p>
     ${projectTypeFields()}`;
 }
 function setupCreationForm(form) {
   configureProjectType(form);
   const code=form.elements.code, preview=form.querySelector('[data-link-preview]');
+  const output=preview.querySelector('output'), notice=preview.querySelector('[role=status]');
+  preview.querySelector('button').addEventListener('click',async()=>{
+    const url=output.textContent;
+    if(!url)return;
+    try{
+      await navigator.clipboard.writeText(url);
+      if(output.textContent===url)notice.textContent=t('Project link copied');
+    }catch{
+      if(!preview.isConnected||output.textContent!==url)return;
+      window.getSelection().selectAllChildren(output);
+      notice.textContent=t('Link selected. Copy it to share.');
+    }
+  });
   let suggestion='';
   function updateLink() {
     const error=form.querySelector('.form-error');
     if(error.querySelector('[data-code-choice]') && error.dataset.takenCode!==code.value) error.hidden=true;
     const valid=code.validity.valid && !defaultWorkspaceAliases.has(code.value);
     preview.hidden=!valid;
-    preview.querySelector('output').textContent=valid?new URL(workspaceUrl('/login',code.value),location.origin).href:'';
+    notice.textContent='';
+    output.textContent=valid?new URL(workspaceUrl('/login',code.value),location.origin).href:'';
   }
   form.elements.namedItem('name').addEventListener('input',event=>{
     if(code.value && code.value!==suggestion){updateLink();return;}

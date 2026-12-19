@@ -247,7 +247,20 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 .assignment-settings fieldset { min-inline-size: 0; }
 
 dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:none}
-[data-link-preview] output{overflow-wrap:anywhere}
+[data-link-preview] {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 3px 10px; padding-top: 8px;
+}
+[data-link-preview] > span:first-child { color: #352d3b; font-weight: 600; font-size: 12px; }
+[data-link-preview] output { grid-column: 1; overflow-wrap: anywhere; }
+[data-link-preview] button {
+  grid-column: 2; grid-row: 1 / 3; padding: 0; width: 32px; height: 32px; color: var(--purple);
+}
+[data-link-preview] [role="status"] { grid-column: 1 / -1; color: var(--purple); }
+[data-link-preview] [role="status"]:empty { position: absolute; }
+@media (pointer: coarse) {
+  [data-link-preview] button { width: 40px; height: 40px; }
+}
 
 .review-log .panel-head { padding: 20px 24px; }
 .review-card { border-top: 1px solid #e7e2ec; }
