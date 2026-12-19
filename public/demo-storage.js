@@ -53,12 +53,20 @@ export async function openDemo(){
       return result.value;
     }catch(error){
       if(error instanceof Error && error.name==='Error')throw error;
+      // The browser closed the connection (site data cleared, or a newer version in another tab).
+      // Keep working in memory until reload instead of failing every save.
+      if(db && error?.name==='InvalidStateError'){detach();return run(change);}
       throw Error('Could not save the demo. Check browser storage and try again.');
     }
   }
+  function detach(){
+    try{db?.close();}catch{ /* Already closed. */ }
+    db=null;
+  }
   try{
     db=await openDatabase();
-    db.onversionchange=()=>db.close();
+    db.onversionchange=detach;
+    db.onclose=()=>{db=null;};
     await run();
   }catch{
     // Some embedded or private browsing modes disallow IndexedDB. Tell the visitor before edits.
@@ -66,7 +74,7 @@ export async function openDemo(){
   }
   return {
     get state(){return state;},
-    persistent:Boolean(db),run,
+    get persistent(){return Boolean(db);},run,
     close(){db?.close();},
   };
 }

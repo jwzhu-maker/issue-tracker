@@ -3656,7 +3656,8 @@ async function submitDemo(form,data,fields){
     }else{
       updateWorkspacePanels();
       if(page==='health')updateNavigationPanel();
-      showIssueDetail(issue,true);
+      // Never reopen an issue the visitor closed while the save was running.
+      if(form.closest('dialog')?.open)showIssueDetail(issue,true);
       toast(mode==='comment'?'Comment posted':mode==='triage'?'Issue updated':'Issue deleted and closed');
     }
     return;
