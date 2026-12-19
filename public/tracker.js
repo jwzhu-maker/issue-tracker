@@ -1709,11 +1709,12 @@ function projectUsageMarkup(usage){
   if(!['imageBytes','videoBytes','otherBytes'].every(key=>Number.isSafeInteger(usage[key])))return total;
   const quotaBytes=Number.isSafeInteger(usage.storageMiB)?usage.storageMiB*1024*1024:null;
   const quota=quotaBytes===null?esc(tf('Quota: {quota}',{quota:t('Unlimited')})):
-    esc(tf('Quota: {quota} ({percent}% used)',{quota:size(quotaBytes),percent:Math.floor(usage.usedBytes/quotaBytes*100)}))+
-    `<br><meter min="0" max="${quotaBytes}" high="${Math.floor(quotaBytes*0.9)}" value="${Math.min(usage.usedBytes,quotaBytes)}" aria-label="${esc(t('Attachment storage used'))}"></meter>`;
+    esc(tf('Quota: {quota} ({percent}% used)',{quota:size(quotaBytes),percent:Math.floor(usage.usedBytes/quotaBytes*100)}));
+  const meter=quotaBytes===null?'':`<meter min="0" max="${quotaBytes}" high="${Math.floor(quotaBytes*0.9)}" value="${Math.min(usage.usedBytes,quotaBytes)}" aria-label="${esc(t('Attachment storage used'))}"></meter>`;
   const types=[['Screenshots and images',usage.imageBytes],['Videos',usage.videoBytes],['Other files',usage.otherBytes]]
-    .map(([label,bytes])=>`${esc(t(label))} ${size(bytes)}`).join(' · ');
-  return `${total}<br>${quota}<br><small>${types}</small>`;
+    .map(([label,bytes])=>`<span class="usage-row"><span>${esc(t(label))}</span> <span>${size(bytes)}</span></span>`).join('');
+  return `<span class="usage-row"><span>${total}</span> <span>${quota}</span></span>
+    ${meter}<span class="usage-types">${types}</span>`;
 }
 async function loadProjectUsage(project,element,active){
   const isCurrent=()=>active()&&element.isConnected;

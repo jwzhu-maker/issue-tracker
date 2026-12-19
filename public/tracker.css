@@ -738,7 +738,23 @@ dialog.attachment-viewer[open] {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.project-settings-modal [data-project-usage] meter { width: 100%; max-width: 24rem; }
+[data-form="workspace-settings"] > :is(label, .issue-limit):has(+ .help) { margin-bottom: 8px; }
+[data-form="workspace-settings"] > .help { margin-block: 0 15px; }
+.project-settings-modal [data-project-usage] {
+  margin: 0 0 15px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: #faf8fc; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
+}
+[data-project-usage] .usage-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px 12px; overflow-wrap: anywhere;
+}
+[data-project-usage] strong { font-size: 15px; }
+[data-project-usage] meter { display: block; width: 100%; margin-top: 4px; }
+.usage-types {
+  display: grid; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+}
+.usage-types .usage-row { display: grid; grid-template-columns: 1fr auto; }
+.usage-types .usage-row > :first-child { color: var(--muted); }
 
 /* Keyboard navigation follows focus, including after the issue dialog closes. */
 .issue-table tr:has(.issue-link:focus) td, .due-row:has(.issue-link:focus) {
