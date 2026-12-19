@@ -19,6 +19,8 @@ import {buildLabel, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
+import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
+import {openDemo} from './demo-storage.js';
 const root=document.getElementById('tracker');
 document.addEventListener('paste',pasteAttachments);
 // A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
@@ -52,6 +54,12 @@ let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
 const publicSample = () => !me && isDefaultProject(workspaceCode);
 const canExport = () => isWorkspaceAdmin(me) || publicSample();
+// A guest can interact with the sample without ever becoming an authenticated account.
+let demo=null, cleanupTimer=null;
+const participant=()=>me??(demo?guest:null);
+const projectEditor=()=>Boolean(demo)||isWorkspaceAdmin(me);
+const projectLabel=()=>demo?.state.name||displayWorkspaceName();
+const displayPerson=name=>demo&&name===guest.name?t(guest.name):name;
 let demoAttempts=[];
 try {demoAttempts=sampleAttempts(JSON.parse(window.sessionStorage.getItem('sample-project-reviews')),Date.now());} catch { /* Storage can be disabled. */ }
 function loadSampleReviews(){
@@ -72,7 +80,7 @@ const date=(value,options={month:'short',day:'numeric'})=>new Date(value).toLoca
 const shortTime=value=>new Date(value).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const builtInAreas=new Set(['General', ...[...projectTemplates.values()].flat()]);
 function workAreaLabel(area,configuredAreas=[]) {
-  if(!builtInAreas.has(area))return area;
+  if(!builtInAreas.has(area)&&!(demo&&demoAreas.includes(area)))return area;
   const label=t(area);
   // Keep the built-in and custom names distinguishable when their labels coincide.
   return label!==area&&configuredAreas.includes(label)?area:label;
@@ -86,6 +94,7 @@ function issueText(issue,field) {
   }
   if(issue.sample!==true||locale()==='en') return issue[field]||'';
   if(field==='title') return t(issue.sample_title)+(issue.sample_platform?' · '+issue.sample_platform:'');
+  if(field==='description' && issue.sample_description)return t(issue.sample_description);
   if(field==='description') return tf('During UAT, {issue}. This was observed while testing the {module} module.',{
     issue:t(issue.sample_title),module:t(issue.area),
   });
@@ -119,7 +128,7 @@ let filters=emptyFilters(), assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
 const rosterCode=()=>rosterProject?.code??workspaceCode;
-const rosterName=()=>displayWorkspaceName(rosterProject?.name,rosterCode());
+const rosterName=()=>rosterProject?displayWorkspaceName(rosterProject.name,rosterCode()):projectLabel();
 const rosterPolicy=()=>rosterProject?.policy??passwordPolicy;
 const rosterPath=(suffix='')=>(rosterProject?'workspaces/'+rosterProject.code+'/members':'users')+suffix;
 const refreshRoster=request=>request===navigationRequest && navigate('users',rosterProject);
@@ -133,7 +142,11 @@ const openIssueKeys=hint('open');
 const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new"${hint('new')}>${ic('plus',mobile?15:18)}Report issue</button>`;
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}"${hint(a)}>${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
+// Real sign-in and registration remain available from the sample. Never send demo actions,
+// member details, attachments or issue text to a workspace, even if a new control is added.
+const publicRequests=new Set(['session','login','register','admin/setup','admin/recover','workspace-signup','workspace-signup/verify','sample/statistics']);
 async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
+  if(demo&&!publicRequests.has(path.split('?')[0]))throw Error('This issue is part of the sample workspace.');
   const epoch=accountEpoch;
   const jsonBody=options.body && !(options.body instanceof FormData);
   const url=workspaceUrl('/api/v2/'+path);
@@ -158,7 +171,61 @@ async function requestApi(path,{isCurrent=()=>true,uploadForm,...options}={}) {
 }
 async function api(path,options){return (await requestApi(path,options)).json();}
 const send=(p,b,m='POST')=>api(p,{method:m,body:JSON.stringify(b)});
+function syncDemo(){
+  ({issues,events}=demoIssues(demo.state));
+  members=demo.state.members.map(m=>m.id===guest.id?{...m,name:t(guest.name)}:m);
+  apiTokens=demo.state.tokens;
+  handoffRule=demo.state.areaSettings.handoffRule;
+  demoAttempts=demo.state.attempts;
+  if(page==='health')healthReport=demoHealth(demo.state,issues);
+  forgetIssueChoices();
+  window.clearTimeout(cleanupTimer);
+  const next=demo.state.changes.reduce((time,i)=>Math.min(time,i.expiresAt??Infinity),Infinity);
+  if(Number.isFinite(next))cleanupTimer=window.setTimeout(refreshDemo,Math.min(2147483647,Math.max(0,next-Date.now())));
+}
+async function refreshDemo(onFocus=false){
+  const active=demo;
+  if(!active)return;
+  try{
+    const {revision,generation}=active.state;
+    await active.run();
+    if(demo!==active || (onFocus && active.state.revision===revision))return;
+    syncDemo();
+    if(page==='reviews')loadSampleReviews();
+    if(generation!==active.state.generation){
+      detail=null;render();return;
+    }
+    const project=root.querySelector('.space b');
+    if(project)project.textContent=projectLabel();
+    const heading=root.querySelector('.demo-hero h1');
+    if(heading)heading.textContent=overviewTitle();
+    updateWorkspacePanels();
+    if(['reviews','health','users','api'].includes(page))updateNavigationPanel();
+    // The report may have expired while its detail was open.
+    const current=detail&&findIssue(detail.id);
+    if(detail?.expiresAt && detail.expiresAt<=Date.now() && (!current||current.version<detail.version)
+       && root.querySelector('#modal[open] :is([data-issue-files],form[data-form="comment"],form[data-form="triage"],form[data-form="delete-issue"])')){
+      releaseDemoFiles();
+      detail=null;
+      const modal=root.querySelector('#modal');
+      modal.querySelector('.attachment-viewer[open]')?.close();
+      modal.close();modal.replaceChildren();
+      toast('Issue unavailable.');
+    }
+  }catch(error){if(active===demo)toast(error.message);}
+}
+window.addEventListener('focus',()=>{if(demo&&!busy&&!root.querySelector('dialog[open]'))void refreshDemo(true);});
+async function enterDemo(){
+  if(!publicSample()||location.pathname!=='/'||workspaceDeleteAt||new URLSearchParams(location.search).has('issue'))return;
+  const epoch=accountEpoch, workspace=await openDemo();
+  if(epoch!==accountEpoch){workspace.close();return;}
+  demo=workspace;
+  syncDemo();
+}
 function clearAccount() {
+  window.clearTimeout(cleanupTimer);
+  demo?.close();demo=null;
+  releaseDemoFiles();
   if(window.history.state?.trackerView && (me || !savedTrackerView()))window.history.replaceState({...window.history.state,trackerView:null},'');
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
@@ -233,7 +300,12 @@ function updateWorkspacePanels() {
   const counter=root.querySelector('[data-issue-total]');
   if(counter) counter.textContent=workspaceLoad?.issues==='ready'||!workspaceLoad?issueCount():'';
   const due=root.querySelector('[data-due-issues]');
-  if(due)refreshDueSection(due);
+  if(due){
+    refreshDueSection(due);
+    if(demo)due.hidden=!due.querySelector('.due-row,[data-due-drafts] > *');
+  }
+  const examples=root.querySelector('[data-examples]');
+  if(examples){examples.innerHTML=demoExamples();translateTree(examples);}
   const recent=root.querySelector('[data-recent-issues]');
   if(recent){
     recent.innerHTML=recentIssues();
@@ -376,16 +448,16 @@ async function applyIssueChange(updated) {
 }
 function isDueIssue(issue,today){
   return issue.due_date && issue.due_date<=today && !['Fixed','Closed'].includes(issue.status) &&
-    (isWorkspaceAdmin(me)||issue.reporter_id===me.id||issue.assignee_id===me.id);
+    (projectEditor()||issue.reporter_id===me.id||issue.assignee_id===me.id);
 }
 function dueIssues(today=localDateValue(Date.now())) {
-  if(!me)return [];
+  if(!participant())return [];
   if(workspaceLoad?.paged)return workspaceLoad.overview?.due.items??[];
   return issues.filter(issue=>isDueIssue(issue,today))
     .sort(compareDue);
 }
 function dueSummary(issue,today,onHome) {
-  const title=`<small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b>`;
+  const title=`<small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issueText(issue,'title'))}</b>`;
   return `${onHome?`<button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">${title}</button>`:`<div class="due-title">${title}</div>`}
     <div class="due-meta"><span>${issue.due_date===today?'Due today':'Overdue'}</span>
     <span data-no-i18n>${esc(dueBy(issue))}</span>${status(issue.status)}</div>`;
@@ -412,7 +484,7 @@ function dueListNotice(count) {
   if(dueExpanded&&count>duePreview)controls.push(action('due-show-less','Show less','outline'));
   if(controls.length)return `<div class="due-controls">${controls.join('')}</div>`;
   if(count)return '';
-  const message=isWorkspaceAdmin(me)
+  const message=projectEditor()
     ? 'No issues in this project are due today or overdue.'
     : 'No issues you reported or that are assigned to you are due today or overdue.';
   return `<p class="help">${esc(t(message))}</p>`;
@@ -572,6 +644,7 @@ function updateHealthView(report){
 }
 async function refreshVisibleHealth(){
   if(page!=='health'||pageLoad)return;
+  if(demo){updateHealthView(demoHealth(demo.state,issues));return;}
   const previous=healthReport, request=navigationRequest, epoch=accountEpoch;
   const isCurrent=()=>healthReport===previous && request===navigationRequest && epoch===accountEpoch;
   try {
@@ -587,7 +660,7 @@ function healthView(){
     if(issue.inactiveReporter)warnings.push(t('The reporter cannot sign in to verify and close this issue.'));
     if(issue.unresolvedAgeDays!==null)warnings.push(tf('Unresolved for {days} days',{days:issue.unresolvedAgeDays}));
     return `<li class="due-row"><div><button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">
-      <small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issue.title)}</b></button>
+      <small>${esc(code(issue.id))}</small><b data-no-i18n>${esc(issueText(issue,'title'))}</b></button>
       <div class="due-meta">${status(issue.status)}</div><ul>${warnings.map(w=>'<li>'+esc(w)+'</li>').join('')}</ul></div></li>`;
   });
   return `<div class="page-heading"><div><h1>Project health</h1>
@@ -643,6 +716,7 @@ async function refresh(includeFixSummary=false){
   }else {
     clearAccount();
     workspaceName=resolvedWorkspaceName;
+    await enterDemo();
   }
   workspaceMissing = !session.user && !isDefaultProject(workspaceCode) && session.workspace === null;
   sessionError='';
@@ -651,6 +725,7 @@ async function refresh(includeFixSummary=false){
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}"${hint('nav-'+id)} ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issueCount())+'</small>':''}</button>`;}
 const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="status"></div>';
 function render(){
+  releaseDemoFiles();
   modalRevision++;
   if (workspaceMissing) {
     const title = tf('Workspace ‘{code}’ was not found', {code: workspaceCode});
@@ -676,10 +751,10 @@ function render(){
   const breadcrumb=rosterProject
     ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
     : `<strong aria-current="page">${name}</strong>`;
-const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
+const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(projectLabel())}</b><small>${me?'Workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker</span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
-${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
+root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker</span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);syncPickers();document.title=t('Issue tracker');watchMoreIssues();}
 function buildFooter(){
   const label=buildLabel(frontendBuild,backendBuild);
@@ -718,7 +793,7 @@ function reviewsView() {
       ${section('Project health',review.report.health)}${section('Progress',review.report.progress)}
       ${section('Recommended actions',review.report.recommendations)}</div></details>`;
   }).join('');
-  return `<div class="page-heading"><div><h1>AI project reviews</h1><p>${publicSample()?'Explore example reviews of fictional issues. Try a sample scenario to add a review in this tab.':'Track project health, progress and recommended actions over time.'}</p></div>
+  return `<div class="page-heading"><div><h1>AI project reviews</h1><p>${demo?'Explore example reviews of fictional issues. Try a sample scenario to add a review.':publicSample()?'Explore example reviews of fictional issues. Try a sample scenario to add a review in this tab.':'Track project health, progress and recommended actions over time.'}</p></div>
     <div class="actions">${canExport()?action('export-stats','Export statistics','outline','download'):''}
     ${action('new-review','Generate review','primary','plus')}</div></div>
     <section class="panel review-log"><div class="panel-head"><h2>Review log</h2></div>
@@ -754,7 +829,40 @@ function recentIssues(){
     action('nav-issues','View all','text-btn')+reportButton()+
     '</div></div>'+(workspaceLoad?.paged&&loading?loadNotice('issues'):table(workspaceLoad?.overview?.recent??issues.slice(0,5)));
 }
-function dashboard(){const title=isDefaultProject(workspaceCode)&&workspaceName==='UAT workspace'?t('UAT workspace overview'):tf('{workspace} overview',{workspace:displayWorkspaceName()});return `<section class="hero"><div class="hero-info"><h1>${esc(title)}</h1><p>See what’s open, what’s been resolved, and which issues are due.</p>${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>${me?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
+function overviewTitle(){
+  return projectLabel()===t('UAT workspace')&&isDefaultProject(workspaceCode)?t('UAT workspace overview'):tf('{workspace} overview',{workspace:projectLabel()});
+}
+function overviewHero(){
+  const title=overviewTitle();
+  if(!demo)return `<section class="hero"><div class="hero-info"><h1>${esc(title)}</h1><p>See what’s open, what’s been resolved, and which issues are due.</p>${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','free-signup-btn'):''}</div>${artwork}</section>`;
+  return `<section class="hero demo-hero">
+    <div class="hero-info">
+      <div class="eyebrow"><i></i>Interactive demo</div>
+      <h1>${esc(title)}</h1>
+      <p>Report and assign issues without signing in.${demo.persistent?' <span>Changes stay in this browser.</span>':''}</p>
+      <div class="actions">${reportButton()}${action('free-signup','Create free workspace','free-signup-btn','arrow')}</div>
+    </div>
+    <div class="demo-examples" data-examples>${demoExamples()}</div>
+  </section>`;
+}
+function demoExamples(){
+  return `<div class="example-heading"><h2>Explore sample issues</h2>
+    <button type="button" data-action="watch-demo" aria-haspopup="dialog">${ic('play',13)}Watch tour <span dir="ltr">0:20</span></button>
+  </div><div class="example-list">${[61,59,58].map(id=>{
+    const issue=findIssue(id), [cover,extra]=sampleMedia[id];
+    const length=extra.endsWith('.mp4')?(id===61?'0:05':'0:06'):null;
+    const title=issueText(issue,'title');
+    const label=tf(length?'Play video for {title}':'View screenshots for {title}',{title});
+    return `<div class="example-card">
+      <button type="button" class="example-cover" data-action="preview-sample-${id}" aria-label="${esc(label)}" aria-haspopup="dialog">
+        <img src="/demo/${cover}" alt="" width="240" height="150">
+        <span class="example-count">${length?ic('play',12)+length:ic('images',13)+'2'}</span>
+      </button>
+      <button type="button" class="example-title" data-action="issue-${id}" aria-haspopup="dialog"><b data-no-i18n>${esc(title)}</b></button>
+    </div>`;
+  }).join('')}</div>`;
+}
+function dashboard(){return `${overviewHero()}${participant()?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues${demo&&!dueIssues().length?' hidden':''}>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
 function donut(){let sum=0,total=issueCount();const nums=states.map(statusCount);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -773,12 +881,12 @@ return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewB
 const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
-const issueRow=i=>`<tr><td><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(i.reporter)}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
+const issueRow=i=>`<tr><td><button class="issue-link"${openIssueKeys} data-action="issue-${i.id}"><small>${esc(code(i.id))}${demo&&i.files?.length?' <span class="file-tally">'+ic('clip',12)+i.files.length+'</span>':''}</small><b data-no-i18n>${esc(issueText(i,'title'))}</b></button></td><td>${status(i.status)}</td><td><span class="pri ${esc(slug(i.priority))}"><i></i>${esc(i.priority)}</span></td><td><span class="reporter"><i class="person c${i.reporter_id%4}">${esc(initial(i.reporter))}</i>${esc(displayPerson(i.reporter))}</span></td><td ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</td><td class="muted" data-no-i18n>${esc(dueBy(i))}</td><td class="muted" data-no-i18n>${date(i.created)}</td></tr>`;
 function table(rows){lastTableRows=null;return rows.length?`<div class="table-scroll"><table class="issue-table"><thead><tr><th>Issue</th><th>Status</th><th>Priority</th><th>Reporter</th><th>Assignee</th><th>Due by</th><th>Reported</th></tr></thead><tbody>${(lastTableRows=rows.map(issueRow)).join('')}</tbody></table></div>`:`<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;}
 function workAreaFilterOptions(){
   const names=new Set(workspaceLoad?.areas?.[page]?.items??[]);
   for(const issue of issues){
-    if(issue.area && (page!=='mine'||issue.reporter_id===me?.id))names.add(issue.area);
+    if(issue.area && (page!=='mine'||issue.reporter_id===participant()?.id))names.add(issue.area);
   }
   for(const area of filters.area)names.add(area);
   const areas=[...names];
@@ -902,7 +1010,7 @@ function refreshAreaChoices(){
 function issueView(){
   const [title,description]=issueViews[page];
   const {html,total}=results();
-  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me&&page!=='assigned'?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary"><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${participant()&&page!=='assigned'?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary"><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
     <output class="issue-result-count" for="query">${resultCount(total)}</output>
   </div></div><div id="results">${html}</div></section>`;
 }
@@ -1077,13 +1185,13 @@ function results(){
   }
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
   const assignmentFilter=currentAssignment();
-  const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id) &&
+  const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===participant()?.id) &&
     (!filters.status.length||filters.status.includes(i.status)) &&
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
     (!filters.due.length||!i.due_date) &&
     (!filters.area.length||filters.area.includes(i.area)) &&
-    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
-    [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),i.reporter,i.assignee]
+    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===participant()?.id : i.assignee_id==null)) &&
+    [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),displayPerson(i.reporter),displayPerson(i.assignee)]
       .some(s=>s?.toLowerCase().includes(query)));
   rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
     (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
@@ -1154,8 +1262,11 @@ function roleLabel(role,project=workspaceCode) {
 const adminSeatSummary = count => tf('{count} of {limit} project administrator slots used.',{count,limit:projectAdminLimit});
 const accessLabels={active:'Active',inactive:'Inactive',blocked:'Blocked',deleted:'Deleted'};
 const memberAccess=member=>member.accessStatus||(member.blocked?'blocked':'active');
+function demoMemberChange(member,label){
+  return `<b data-no-i18n>${esc(member.name)}</b> → ${esc(t(label))}<br><span>These settings apply only to your sample workspace.</span>`;
+}
 function accessControl(member){
-  if(memberAccess(member)==='deleted' || member.id===me.id)return '';
+  if(memberAccess(member)==='deleted' || member.id===participant().id)return '';
   if(rosterProject && !member.pending)return action('member-access-'+member.id,'Change access','outline');
   if(member.role==='reporter' && memberAccess(member)!=='inactive')
     return action('block-'+member.id,member.blocked?'Unblock':'Block','outline');
@@ -1191,15 +1302,15 @@ function reporterDirectoryView(){
         ${action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
 }
 function usersView(){
-  if(!isWorkspaceAdmin(me))return reporterDirectoryView();
+  if(!projectEditor())return reporterDirectoryView();
   const admins = members.filter(u=>isWorkspaceAdmin(u) && memberAccess(u)!=='deleted');
-  const managesRoles = isDefaultProject(rosterCode()) ? owner() : me?.id === firstAdminId(admins);
+  const managesRoles = isDefaultProject(rosterCode()) ? demo||owner() : me?.id === firstAdminId(admins);
   const canPromote = managesRoles && admins.length < projectAdminLimit;
   // The first administrator keeps their role, and a transfer never makes someone else the first
   // administrator. In the built-in workspace only the site owner assigns project-admin roles.
   const canTransfer = !rosterProject && isWorkspaceAdmin(me) && !owner() && !isDefaultProject(rosterCode()) && me.id!==firstAdminId(admins);
   const back=rosterProject?action('back-to-site-management','Back to Site management','outline'):'';
-  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a></p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${action('invite-reporters','Invite team members','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
+  return `${back}<div class="page-heading"><div><h1>${rosterProject?'Manage members':'User management'}</h1><p>${demo?'Try adding a teammate or changing access. No emails are sent.':`${esc(tf('Approve access and manage reporters for {workspace}.',{workspace:rosterName()}))} <a href="${esc(workspaceUrl('/login',rosterCode()))}">Reporter sign-in link</a>`}</p></div><div class="actions">${rosterProject?'':action('export-stats','Export statistics','outline','download')}${demo?'':action('invite-reporters','Invite team members','outline')}${action('add-member','Add user','primary','plus')}</div></div><section class="panel table-scroll member-list">
   <p class="admin-seat-count">${adminSeatSummary(admins.length)}</p>
   <table role="table"><thead role="rowgroup"><tr role="row">
     ${['Name','Email','Role','Assignment roles','Access','Actions'].map(label=>`<th scope="col" role="columnheader">${label}</th>`).join('')}
@@ -1213,8 +1324,8 @@ function usersView(){
     ${u.awaitingVerification?(u.blocked?'':action('approve-invitation-'+u.id,'Approve without email','outline')+' ')+action('cancel-invitation-'+u.id,'Cancel invitation','outline'):u.pending&&!u.blocked?action('approve-'+u.id,'Approve','outline')+' '+action('reject-'+u.id,'Reject','outline'):''}
     ${canTransfer && u.role==='reporter' && !u.pending && !u.blocked && u.id>firstAdminId(admins) ? action('transfer-'+u.id,'Transfer my admin role','outline') : ''}
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
-    ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
-    ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
+    ${(owner() || (demo && u.id!==guest.id)) && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
+    ${!demo && memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
     ${accessControl(u)}</td></tr>`).join('')}</tbody></table></section>`;
 }
 function tokenList(){
@@ -1227,9 +1338,21 @@ function tokenList(){
     return `<div class="token-row"><div class="token-name"><b data-no-i18n>${esc(token.name)}</b><small>${esc(tf('Created {date}',{date:created}))}</small><small>${esc(lastUsed)}</small></div><div class="token-expiry"><span class="token-state ${expired?'expired':'active'}">${expired?'Expired':'Active'}</span><small>${esc(tf(expired?'Expired {date}':'Expires {date}',{date:expires}))}</small></div>${action('revoke-token-'+token.id,expired?'Remove':'Revoke','outline')}</div>`;
   }).join('')}</div>`:`<div class="empty token-empty">${ic('code',28)}<h3>No API access tokens</h3>${workspaceDeleteAt?'':'<p>Create a named token for an AI assistant, script, or development tool.</p>'}</div>`;
 }
+const demoTokenNotice='Demo tokens only. These examples cannot access the live API.';
+const demoEndpoints={issues:'GET /api/issues?status=Open&limit=3',assignees:'GET /api/assignees'};
+function demoRequestForm(){
+  const active=apiTokens.filter(token=>token.expires>Date.now());
+  if(!active.length)return '';
+  return `<form data-form="demo-request">
+    <h3>Try a request</h3>
+    <label>Access token<select name="token" data-no-i18n>${active.map(token=>`<option value="${token.id}">${esc(token.name)}</option>`).join('')}</select></label>
+    <label>API request<select name="endpoint" data-no-i18n>${Object.entries(demoEndpoints).map(([id,label])=>`<option value="${id}">${esc(label)}</option>`).join('')}</select></label>
+    ${err}<button class="outline">Run sample request</button>
+  </form>`;
+}
 function apiTokenManager(){
   const workspace='<span data-no-i18n>'+esc(displayWorkspaceName())+'</span>';
-  return me?`<section class="panel token-manager"><div class="panel-head"><div><h2>Your API access tokens</h2><p>${tf('Tokens belong to your {workspace} account. A secret is shown only once when created.',{workspace})}</p></div>${action('create-api-token','Create token','primary','plus')}</div>${tokenList()}</section>`:
+  return participant()?`<section class="panel token-manager"><div class="panel-head"><div><h2>Your API access tokens</h2><p>${demo?demoTokenNotice:tf('Tokens belong to your {workspace} account. A secret is shown only once when created.',{workspace})}</p></div>${action('create-api-token','Create token','primary','plus')}</div>${tokenList()}${demo?demoRequestForm():''}</section>`:
     `<section class="panel token-manager signed-out-token"><div><h2>Create an API access token</h2><p>Sign in with an approved workspace account to create and manage named tokens.</p></div>${action('login','Sign in','primary','arrow')}</section>`;
 }
 async function archivedTokens(){
@@ -1287,7 +1410,7 @@ function transferDialog(id,final=false){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="${final?'primary danger':'primary'}">${final?'Transfer my admin role':'Continue'}</button></div></form>`);
 }
 
-function modal(title,body,dialogClass='',keepOpen=false){modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen){d.showModal();d.scrollTop=0;}else d.scrollTop=scrollTop;}
+function modal(title,body,dialogClass='',keepOpen=false){if(dialogClass!=='issue-detail-modal')releaseDemoFiles();modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen){d.showModal();d.scrollTop=0;}else d.scrollTop=scrollTop;}
 function syncExportControls(feedback, preparing, preserveResult=false){
   if(!feedback)return;
   for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
@@ -1325,18 +1448,18 @@ function createApiTokenForm(){
   // The server keeps at most 20 active tokens an account; say so before the form is filled in.
   const active=apiTokens.filter(token=>token.expires>Date.now()).length;
   const limit=active>=20?`<p class="error" role="status">${esc(tf('You already have {count} active API access tokens, the most you can keep. Revoke one before creating another.',{count:active}))}</p>`:'';
-  modal('Create an API access token',`<form data-form="api-token"><p class="form-intro">Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.</p>${limit}
+  modal('Create an API access token',`<form data-form="api-token"><p class="form-intro">${demo?demoTokenNotice:'Name this token for the AI assistant, script, or device that will use it. The secret is shown only once.'}</p>${limit}
     ${inp('Token name','name','text','maxlength="80" placeholder="Example: Release assistant" autocomplete="off"')}
     <label>Expiration method<select name="expiryMode" id="token-expiry-mode"><option value="period">Validity period</option><option value="date">Expiry date</option></select></label>
     <label class="token-expiry-option" data-token-validity aria-disabled="false">Validity period <span class="token-disabled-note">Unavailable</span><select name="validity_days">${[1,7,30,90,180,365].map(value=>`<option value="${value}" ${value===30?'selected':''}>${esc(tf(value===1?'{count} day':'{count} days',{count:value}))}</option>`).join('')}</select></label>
     <label class="token-expiry-option is-disabled" data-token-date aria-disabled="true">Expiry date <span class="token-disabled-note">Unavailable</span><input name="expiry_date" type="date" min="${tomorrow}" max="${maximum}" value="${tomorrow}" disabled></label>
-    <p class="help">You can revoke the token at any time. Account blocking, password changes, and “Sign out everywhere” also revoke it.</p>${err}
+    ${demo?'':'<p class="help">You can revoke the token at any time. Account blocking, password changes, and “Sign out everywhere” also revoke it.</p>'}${err}
     <div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Create token</button></div></form>`);
 }
 function showCreatedApiToken(token){
   const name='<b data-no-i18n>'+esc(token.name)+'</b>';
   modal('API access token created',`<div class="details token-created"><p>${tf('{name} is ready. Copy it now—this secret will not be shown again.',{name})}</p><label>Access token<input readonly spellcheck="false" aria-label="New API access token" value="${esc(token.access_token)}"></label>
-    <div class="token-warning">Store this token in your tool’s secret manager. Anyone with the token can use your workspace access until it expires or is revoked.</div>
+    <div class="token-warning">${demo?demoTokenNotice:'Store this token in your tool’s secret manager. Anyone with the token can use your workspace access until it expires or is revoked.'}</div>
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
@@ -1492,6 +1615,19 @@ function currentDialog(dialog=document.getElementById('modal')){
   return ()=>epoch===accountEpoch&&revision===modalRevision&&dialog.isConnected&&dialog.open;
 }
 function workspaceSettings(project) {
+  if(demo){
+    const {areaSettings,deadline,unresolvedDays}=demo.state;
+    modal('Project settings',`<div class="details"><p class="demo-note">These settings apply only to your sample workspace.</p></div>
+      ${memberRolesForm(project,members)}${workAreaForm(project,areaSettings)}${workflowForm(project,areaSettings)}
+      <form data-form="workspace-settings" data-project="${esc(project)}">
+        ${inp('Project name','name','text',`maxlength="80" value="${esc(projectLabel())}"`)}
+        ${inp('Unresolved issue warning (days)','unresolvedDays','number',`min="1" max="36500" step="1" value="${unresolvedDays}"`)}
+        <label>Project deadline (UTC, optional)<input type="date" name="deadline" value="${esc(deadline)}"></label>
+        ${err}<div class="modal-actions">${action('reset-demo','Reset demo','text-btn')}${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div>
+      </form>`,'project-settings-modal');
+    configureWorkAreas(root.querySelector('[data-form="work-areas"]'),areaSettings.workAreas);
+    return;
+  }
   modal('Project settings',`<div class="details"><p role="status">Loading project settings…</p></div>`);
   void loadProjectSettings(project,currentDialog());
 }
@@ -1832,6 +1968,7 @@ let issueChoices=null;
 function cachedIssueChoices(){return issueChoices?.epoch===accountEpoch?issueChoices.value:null;}
 function forgetIssueChoices(){issueChoices=null;}
 function loadIssueChoices(){
+  if(demo)return Promise.resolve({assignees:members.filter(u=>!u.blocked),workAreas:demo.state.areaSettings.workAreas});
   if(issueChoices?.epoch!==accountEpoch) issueChoices={epoch:accountEpoch,value:null,request:null};
   const cache=issueChoices;
   if(cache.request) return cache.request;
@@ -1949,14 +2086,15 @@ function enableMentions(field,loadPeople){
   });
 }
 function newIssue(){
-  if(!me){destination='new';auth();return;}
+  if(!participant()){destination='new';auth();return;}
   const cached=cachedIssueChoices(), request=loadIssueChoices();
   let workAreas=cached?.workAreas||[];
   modal('Report an issue',`<form data-form="new">
+    ${demo?'<p class="demo-note">Use sample data. Brief or inappropriate reports are removed after 3 days.</p>':''}
     ${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}
     <label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label>
-    <div><button type="button" class="outline" data-analyze>${ic('sparkles',16)}Use AI to analyze the issue and select its work area and priority...</button>
-      <p class="help" role="status" data-analysis-status></p></div>
+    ${demo?'':`<div><button type="button" class="outline" data-analyze>${ic('sparkles',16)}Use AI to analyze the issue and select its work area and priority...</button>
+      <p class="help" role="status" data-analysis-status></p></div>`}
     <div class="form-grid">
       <label>Work area<select name="area" ${cached?'':'disabled'}>${cached?workAreaOptions(workAreas):loadingOption()}</select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,'Medium')).join('')}</select></label>
@@ -1994,6 +2132,8 @@ function newIssue(){
     el.hidden=false;el.textContent=t(error.message);
   });
   fields.area.addEventListener('change',()=>syncCustomWorkArea(form));
+  enableAttachments(form,videoMiB);
+  if(demo)return;
   const analyze=form.querySelector('[data-analyze]'), status=form.querySelector('[data-analysis-status]');
   let revision=0;
   function draftChanged(event){
@@ -2030,21 +2170,35 @@ function newIssue(){
       analyze.disabled=false;
     }
   });
-  enableAttachments(form,videoMiB);
+}
+// Create object URLs only for the open detail and drop references when the dialog goes away.
+const demoFileUrls=[];
+function releaseDemoFiles(){
+  for(const url of demoFileUrls)URL.revokeObjectURL(url);
+  demoFileUrls.length=0;
+}
+function demoFileUrl(file,preview){
+  if(!file.blob)return Object.values(sampleMedia).some(names=>names.includes(file.name))?'/demo/'+file.name:'';
+  const blob=preview?file.blob:file.blob.slice(0,file.blob.size,'application/octet-stream');
+  const url=URL.createObjectURL(blob);
+  demoFileUrls.push(url);
+  return url;
 }
 function attachmentView(file) {
-  const url=esc(workspaceUrl('/api/v2/files/'+file.id)), name=esc(file.name);
+  const name=esc(file.name);
   const image=['image/png','image/jpeg','image/webp'].includes(file.type);
   const video=['video/mp4','video/webm'].includes(file.type);
+  const url=esc(demo?demoFileUrl(file,image||video):workspaceUrl('/api/v2/files/'+file.id));
   if(image||video){
-    const thumbnail=image?`<img alt="" data-original="${url}" src="${esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy" width="220" height="160">`:`<video muted playsinline preload="metadata" src="${url}"></video>`;
-    return `<button type="button" class="attachment-preview" data-file-id="${esc(file.id)}" data-action="preview-attachment" aria-haspopup="dialog">${thumbnail}<span data-no-i18n>${name}</span></button>`;
+    const poster=demo&&!file.blob&&video?Object.values(sampleMedia).find(names=>names.includes(file.name))?.[0]:null;
+    const thumbnail=image?`<img alt="" data-original="${url}" src="${demo?url:esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy" width="220" height="160">`:`<video muted playsinline ${poster?'preload="none" poster="/demo/'+poster+'"':'preload="metadata"'} src="${url}"></video>`;
+    return `<button type="button" class="attachment-preview" data-file-id="${esc(file.id)}" data-action="preview-attachment" aria-haspopup="dialog">${demo&&video?'<span class="demo-video">'+thumbnail+ic('play',24)+'</span>':thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
-  return `<a href="${url}" download data-no-i18n>${name}</a>`;
+  return `<a href="${url}" download${demo?'="'+name+'"':''} data-no-i18n>${name}</a>`;
 }
 function openAttachmentPreview(trigger){
   const thumbnail=trigger.querySelector('img,video');
-  const filename=button=>button.getAttribute('aria-label')??button.querySelector('span').textContent;
+  const filename=button=>button.getAttribute('aria-label')??button.querySelector('span[data-no-i18n]').textContent;
   const name=filename(trigger);
   const viewer=document.createElement('dialog');
   viewer.className='attachment-viewer';
@@ -2053,6 +2207,7 @@ function openAttachmentPreview(trigger){
     <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const media=document.createElement(thumbnail.localName);
   media.src=thumbnail.dataset.original || thumbnail.src;
+  if(demo && trigger.closest('[data-issue-files]'))media.setAttribute('aria-describedby','demo-description');
   if(media.localName==='video'){
     media.controls=true;
     media.playsInline=true;
@@ -2137,19 +2292,20 @@ function openAttachmentPreview(trigger){
   viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
   (trigger.closest('dialog')||root).append(viewer);
   viewer.showModal();
+  if(demo&&media.localName==='video')void media.play()?.catch(()=>{});
 }
 // Deleting closes the issue with an automatic comment. Whoever reported it, or an administrator, may delete it once.
 const isDeleted=issue=>issue.status==='Closed' && issue.history?.find(e=>e.kind==='status'||e.kind==='deletion')?.kind==='deletion';
-const canDelete=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id) && !isDeleted(issue);
+const canDelete=issue=>canEditText(issue)&&!isDeleted(issue);
 // Only the reporter or an administrator may change an issue's title and description. The server enforces this.
-const canEditText=issue=>Boolean(me) && (isWorkspaceAdmin(me) || me.id===issue.reporter_id);
+const canEditText=issue=>projectEditor() || (me && me.id===issue.reporter_id);
 function historyEntry(event,files) {
   const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
   return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
-    <span class="history-action"><b data-no-i18n>${esc(event.actor)}</b> ${esc(message)}</span>
+    <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
     ${note}${attachments}</div>`;
@@ -2158,9 +2314,9 @@ function historyEntry(event,files) {
 // the reasons are shown under the control. The server enforces the same rule.
 function statusRule(currentStatus,subject) {
   const refusals=new Map();
-  if(handoffRule&&subject&&me){
+  if(handoffRule&&subject&&participant()){
     for(const s of states){
-      const reason=handoffRefusal({...subject,status:currentStatus},s,{id:me.id,admin:isWorkspaceAdmin(me)});
+      const reason=handoffRefusal({...subject,status:currentStatus},s,{id:participant().id,admin:projectEditor()});
       if(reason)refusals.set(s,reason);
     }
   }
@@ -2210,14 +2366,14 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
   const visibleEvidence=form.querySelector('[data-evidence]')?.hidden===false && attachmentCount>0;
   form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence&&!(form.elements.status.value==='Fixed'&&fixBuildChanged(form));
 }
-const issueDialogTitle=id=>esc(code(id))+' · '+esc(displayWorkspaceName());
+const issueDialogTitle=id=>esc(code(id))+' · '+esc(projectLabel());
 function issueSummary(i){
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
-    <p class="body-copy">${esc(issueText(i,'description'))}</p>
+    <p class="body-copy"${demo?' id="demo-description"':''}>${esc(issueText(i,'description'))}</p>
     <div class="properties">
-      <div><small>Reporter</small><span data-no-i18n>${esc(i.reporter)}</span></div>
-      <div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(i.assignee||'Unassigned')}</span></div>
+      <div><small>Reporter</small><span data-no-i18n>${esc(displayPerson(i.reporter))}</span></div>
+      <div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</span></div>
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
@@ -2311,7 +2467,7 @@ function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
   const summary=findIssue(id);
   if(!me){
     if(!summary)throw Error('Issue unavailable.');
-    showIssueDetail(summary,keepOpen);
+    showIssueDetail(summary,keepOpen,draft);
     return;
   }
   detail=null;
@@ -2336,9 +2492,10 @@ async function loadIssueDetail(id,isCurrent,draft){
   translateTree(body);
   bindIssueDetail(issue,draft);
 }
-function showIssueDetail(i,keepOpen=false){
+function showIssueDetail(i,keepOpen=false,draft=null){
+  releaseDemoFiles();
   modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'issue-detail-modal',keepOpen);
-  bindIssueDetail(i);
+  bindIssueDetail(i,draft);
 }
 function issueFiles(files){
   return files.length?'<h4>Attachments</h4><div class="media">'+files.map(attachmentView).join('')+'</div>':'';
@@ -2346,18 +2503,19 @@ function issueFiles(files){
 function issueDetailContents(i){
   return `${issueSummary(i)}
     <div data-issue-files>${issueFiles(i.files)}</div>
-    ${me&&!i.awaitingVersion?`<div class="actions issue-actions">
-      ${action('share-issue','Share issue','outline')}<small role="status"></small>${action('comment','Add comment','outline')}
+    ${demo&&i.expiresAt?'<p class="demo-note">'+esc(tf('Temporary demo report. Removed on {date}.',{date:new Date(i.expiresAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})}))+'</p>':''}
+    ${participant()&&!i.awaitingVersion?`<div class="actions issue-actions">
+      ${me?action('share-issue','Share issue','outline')+'<small role="status"></small>':''}${action('comment','Add comment','outline')}
       ${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
     </div>`:''}
     <h4 id="activity-history-title">Activity history</h4>
     ${i.historyPending||i.historyFailed?'<p class="help" role="status" data-history-pending>'+historyLoadNotice(i)+'</p>':''}
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>
-    ${me?(i.awaitingVersion?'':statusForm(i.status,null,i)):'<p class="help">This issue is part of the sample workspace.</p>'}`;
+    ${participant()&&!i.awaitingVersion?statusForm(i.status,null,i):''}${me?'':'<p class="help">This issue is part of the sample workspace.</p>'}`;
 }
 function bindIssueDetail(i,draft){
   detail=i;
-  if(me&&!i.awaitingVersion){
+  if(participant()&&!i.awaitingVersion){
     const form=root.querySelector('#modal form[data-form="update"]');
     const addFiles=enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
     if(draft){
@@ -2448,12 +2606,14 @@ function dismissDialog(dialog){
     if(!mayLeaveIssue(dialog))return;
   }else if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   recordDialogDismissal();
+  releaseDemoFiles();
+  if(demo)detail=null;
   modalRevision++;
   const current=dialog.querySelector('.issue-navigation')?.dataset.current;
   dialog.close();
   // Override the browser's return to the opener only after a confirmed dismissal.
   if(current&&issueListSelector){
-    const selector=`main ${issueListSelector} .issue-link[data-action="issue-${current}"]`;
+    const selector=`main ${issueListSelector} [data-action="issue-${current}"]`;
     const collapsed=root.querySelector(selector)?.closest('.due-row[hidden]')?.closest('[data-due-issues]');
     if(collapsed){
       dueExpanded=true;
@@ -2500,11 +2660,11 @@ function updateNavigationPanel(){
   translateTree(panel);
 }
 function navigate(target,project=null,restoringHistory=false,initialFilters={}){
-  if(target==='health'&&!me){destination='health';auth();return;}
+  if(target==='health'&&!participant()){destination='health';auth();return;}
   if(target==='reviews'&&!publicSample()&&!me){destination='reviews';auth();return;}
   if((target==='workspaces'||project)&&!owner())throw Error('Site owner access required.');
-  if(target==='users'&&!me){destination='users';auth('admin');return;}
-  if((target==='mine'||target==='assigned')&&!me){destination=target;auth();return;}
+  if(target==='users'&&!participant()){destination='users';auth('admin');return;}
+  if((target==='mine'||target==='assigned')&&!participant()){destination=target;auth();return;}
 
   if(!restoringHistory)recordNavigation(trackerView(target,project));
   navigationRequest++;
@@ -2515,6 +2675,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
     storageRequest++;storageUsage=null;storageState='loading';
   }
   if(target==='reviews'&&publicSample())loadSampleReviews();
+  if(target==='health'&&demo)healthReport=demoHealth(demo.state,issues);
   pageLoad=me&&['health','reviews','users','workspaces','api'].includes(target)?{target,project}:null;
   if(workspaceLoad?.paged){
     clearTimeout(workspaceLoad.list?.timer);
@@ -2610,7 +2771,7 @@ function openMenuDialog(a){
     enableAttachments(root.querySelector('form[data-form="feedback"]'),limit);
     return true;
   }
-  if(a==='workspace-settings' && isWorkspaceAdmin(me)){workspaceSettings(workspaceCode);return true;}
+  if(a==='workspace-settings' && projectEditor()){workspaceSettings(workspaceCode);return true;}
   if(a==='switch-workspace'){modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);return true;}
   if(a==='settings'&&me){
     const browser=languages.find(([code])=>code===browserLocale())?.[1]||'English';
@@ -2635,7 +2796,35 @@ function openMenuDialog(a){
   }
   return false;
 }
+async function demoDownload(format,includeDetails){
+  // Take a snapshot before the asynchronous import. A sign-in may replace the workspace.
+  const rows=issues, name=projectLabel(), now=Date.now(), attempts=sampleAttempts(demoAttempts,now);
+  const counts=Object.fromEntries(states.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
+  for(const issue of rows)counts[issue.status][issue.priority]++;
+  const records=includeDetails?{
+    issues:rows.map(i=>({number:i.id,title:issueText(i,'title'),status:i.status,priority:i.priority,
+      area:issueText(i,'area'),description:issueText(i,'description')})),
+    reviews:sampleReviewLog(rows,attempts,now,locale()),
+  }:undefined;
+  const {statisticsDownload}=await import('./vendor/demo-export.js');
+  const response=await statisticsDownload(format,{name,code:'sample'},new Date(now),counts,priorities,{records});
+  if(!response.ok)throw Error((await response.json()).error);
+  return response;
+}
 async function click(a,trigger,shortcut){
+if(a==='watch-demo'&&demo){
+  modal('Interactive demo',`<video controls playsinline aria-describedby="tour-description" src="/demo/report-issue.mp4"></video>
+    <p id="tour-description">Report an issue, assign it to Guest user and attach a screenshot. Change its status in Issues assigned to me, then find it in My reports.</p>`,'tour-modal');
+  const video=root.querySelector('.tour-modal video');
+  video.closest('dialog').addEventListener('close',()=>video.remove(),{once:true});
+  void video.play()?.catch(()=>{});
+  return;
+}
+if(a==='reset-demo'&&demo){
+  modal('Reset demo',`<form data-form="reset-demo"><p>Remove all your demo changes and attachments from this browser and restore the original samples?</p>
+    ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">Reset demo</button></div></form>`);
+  return;
+}
 if(a==='request-issue-limit')return requestIssueLimit();
 if(a==='cancel-limit-request')return trigger.closest('dialog').close();
 if(a==='shortcuts')return help();
@@ -2710,17 +2899,26 @@ if(a==='more-issues'){
   return;
 }
 if(a==='previous-issue'||a==='next-issue')return moveIssue(a);
-if(a.startsWith('issue-')){
+const previewSample=demo&&a.startsWith('preview-sample-');
+if(previewSample||a.startsWith('issue-')){
   // Back from Add comment or Edit issue returns to the issue, so it asks first like closing does.
   const dialog=trigger.closest('#modal');
   if(!mayLeaveIssue(dialog))return;
   if(dialog&&formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
-  const list=trigger.closest('.issue-table,.due-list');
+  const list=trigger.closest('.issue-table,.due-list,.example-list');
   // An issue can appear in both Due and Recent. The list may be rebuilt while the dialog is open.
-  if(list)issueListSelector=list.matches('.due-list')?'.due-list':'.issue-table';
-  const sequence=list?Array.from(list.querySelectorAll('.issue-link'),link=>Number(link.dataset.action.slice(6))):
+  if(list)issueListSelector=list.matches('.example-list')?'.example-list':list.matches('.due-list')?'.due-list':'.issue-table';
+  const sequence=list?Array.from(list.querySelectorAll('.issue-link,.example-title'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];
   const source=list&&workspaceLoad?.paged&&list.closest('#results')?workspaceLoad.list:trigger.closest('#modal')?issueSequenceSource:null;
+  if(previewSample){
+    const id=Number(a.slice('preview-sample-'.length));
+    openIssue(id,sequence,false,source);
+    const names=sampleMedia[id], file=names.find(name=>name.endsWith('.mp4'))??names[0];
+    const button=root.querySelector('[data-issue-files] [data-file-id="'+file+'"]');
+    if(button)openAttachmentPreview(button);
+    return;
+  }
   return openIssue(Number(a.slice(6)),sequence,false,source);
 }
 if(menuDialogs.has(a)){
@@ -2775,16 +2973,16 @@ if(a==='copy-project-link'||a==='copy-issue-link'){
   input.select();try{await navigator.clipboard.writeText(input.value);toast(a==='copy-issue-link'?'Issue link copied':'Project link copied');}catch{toast('Link selected. Copy it to share.');}return;
 }
 if(a==='archived-tokens'&&me&&workspaceDeleteAt)return archivedTokens();
-if(a==='create-api-token'&&me)return createApiTokenForm();
+if(a==='create-api-token'&&participant())return createApiTokenForm();
 if(a==='copy-api-token'){
   const input=document.querySelector('.token-created input[readonly]');
   input.select();try{await navigator.clipboard.writeText(input.value);toast('API access token copied');}catch{toast('Token selected. Copy it before closing this window.');}return;
 }
-if(a.startsWith('revoke-token-')&&me){
+if(a.startsWith('revoke-token-')&&participant()){
   const token=apiTokens.find(item=>item.id===Number(a.slice('revoke-token-'.length)));
   if(!token)throw Error('Refresh API access and choose a token.');
   const name='<b data-no-i18n>'+esc(token.name)+'</b>';
-  modal(token.expires<=Date.now()?'Remove API access token?':'Revoke API access token?',`<form data-form="revoke-api-token" data-id="${token.id}"><p>${tf('{name} will stop working immediately. This cannot be undone.',{name})}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">${token.expires<=Date.now()?'Remove token':'Revoke token'}</button></div></form>`);return;
+  modal(token.expires<=Date.now()?'Remove API access token?':'Revoke API access token?',`<form data-form="revoke-api-token" data-id="${token.id}"><p>${demo?name+' · '+t(demoTokenNotice):tf('{name} will stop working immediately. This cannot be undone.',{name})}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary danger">${token.expires<=Date.now()?'Remove token':'Revoke token'}</button></div></form>`);return;
 }
 if(a==='free-signup')return freeWorkspaceForm(false,document.querySelector('dialog [name=code]')?.value);
 if(a==='enter-verification')return freeWorkspaceForm(true,document.querySelector('dialog [name=code]').value);
@@ -2797,15 +2995,15 @@ if(a.startsWith('promote-')){
   const member=members.find(u=>u.id===Number(a.slice('promote-'.length)));
   if(!member) throw Error('Refresh User management and choose a reporter.');
   modal('Make project-admin',`<form data-form="promote" data-id="${member.id}">
-    <p>Give <b data-no-i18n>${esc(member.name)}</b> administrator access to <b data-no-i18n>${esc(rosterName())}</b>? They can manage reporters and issues in this project. They must sign in again to use this access.</p>
+    <p>${demo?demoMemberChange(member,'project-admin'):`Give <b data-no-i18n>${esc(member.name)}</b> administrator access to <b data-no-i18n>${esc(rosterName())}</b>? They can manage reporters and issues in this project. They must sign in again to use this access.`}</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Make project-admin</button></div></form>`);
   return;
 }
-if(a.startsWith('demote-') && owner()){
+if(a.startsWith('demote-') && (owner()||demo)){
   const member=members.find(u=>u.id===Number(a.slice('demote-'.length)) && canonicalRole(u.role)==='project-admin');
   if(!member) throw Error('Refresh User management and choose a project-admin.');
   modal('Return to reporter',`<form data-form="demote" data-id="${member.id}">
-    <p>Return <b data-no-i18n>${esc(member.name)}</b> to reporter in <b data-no-i18n>${esc(rosterName())}</b>? This frees an administrator slot and signs them out.</p>
+    <p>${demo?demoMemberChange(member,'Reporter'):`Return <b data-no-i18n>${esc(member.name)}</b> to reporter in <b data-no-i18n>${esc(rosterName())}</b>? This frees an administrator slot and signs them out.`}</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Return to reporter</button></div></form>`);
   return;
 }
@@ -2852,12 +3050,12 @@ if(a.startsWith('reject-')){
   return;
 }
 if(a.startsWith('approve-')){const request=navigationRequest;await send(rosterPath('/'+Number(a.slice(8))),{approve:true},'PATCH');forgetIssueChoices();await refreshRoster(request);toast('Reporter approved');return;}
-if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p><b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary${u.blocked?'':' danger'}">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
+if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));modal(u.blocked?'Unblock account':'Block account',`<form data-form="block"><input type="hidden" name="id" value="${u.id}"><p>${demo?demoMemberChange(u,u.blocked?'Active':'Blocked'):`<b data-no-i18n>${esc(u.name)}</b> ${u.blocked?'will be able to sign in again.':'will lose access to the workspace, including active sessions.'}`}</p>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary${u.blocked?'':' danger'}">${u.blocked?'Unblock':'Block'} account</button></div></form>`);return;}
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
 if(a==='dismiss')return dismissDialog(document.getElementById('modal'));
 if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');return;}
 if(a==='new')return newIssue();
-if(a==='logout'){await send('logout',{});clearAccount();render();toast('Signed out');return;}
+if(a==='logout'){await send('logout',{});clearAccount();await enterDemo();render();toast('Signed out');return;}
 if(a==='account-mfa' && isWorkspaceAdmin(me)){
   modal('Two-step verification','<div class="details" role="status">Loading…</div>');
   const isCurrent=currentDialog();
@@ -2904,19 +3102,19 @@ if(a==='share-issue' && detail && me){
     ${action('copy-issue-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
 }
 if(a==='delete-issue' && detail && canDelete(detail)){
-  const title='<b data-no-i18n>'+esc(detail.title)+'</b>', actor='<b data-no-i18n>'+esc(me.name)+'</b>';
+  const title='<b data-no-i18n>'+esc(issueText(detail,'title'))+'</b>', actor='<b data-no-i18n>'+esc(displayPerson(participant().name))+'</b>';
   modal(esc(tf('Delete {issue}',{issue:code(detail.id)})),`<form data-form="delete-issue"><p>${tf('Delete {title}? It is closed with an automatic comment saying it does not need a fix because it was deleted by {actor}. Its history and attachments are kept, and the activity history records who deleted it.',{title,actor})}</p>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary danger">Delete issue</button></div></form>`);return;
 }
-if(a==='comment' && detail && me){
+if(a==='comment' && detail && participant()){
   modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`);
   const comment=root.querySelector('[data-form="comment"] textarea');
-  enableMentions(comment,()=>api('assignees'));
+  enableMentions(comment,()=>demo?loadIssueChoices().then(choices=>choices.assignees):api('assignees'));
   if(shortcut==='comment')comment.focus();
   return;
 }
-if(a==='triage' && detail && me && !detail.awaitingVersion){
+if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   const epoch=accountEpoch, revision=modalRevision, selected=detail;
   const {assignees,workAreas}=await loadIssueChoices();
   if(epoch!==accountEpoch||revision!==modalRevision||detail!==selected)return;
@@ -2924,8 +3122,8 @@ if(a==='triage' && detail && me && !detail.awaitingVersion){
   const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
   const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
-    ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(selected.title)}"></label>
-    <label>Description<textarea name="description" data-no-i18n ${selected.description?'required':''} maxlength="12000" rows="5">${esc(selected.description)}</textarea></label>`:''}
+    ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(issueText(selected,'title'))}"></label>
+    <label>Description<textarea name="description" data-no-i18n ${selected.description?'required':''} maxlength="12000" rows="5">${esc(issueText(selected,'description'))}</textarea></label>`:''}
     <div class="form-grid">
       <label>Work area<select name="area">${workAreaOptions(areas)}</select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
@@ -3031,7 +3229,9 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
     const path=endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':'');
     const ai=Boolean(document.getElementById('export-ai')?.checked);
     // CSV offers sign-in in the export dialog rather than replacing it on 401.
-    const response=await requestApi(path,{method:ai?'POST':'GET',isCurrent:()=>!csv && current()});
+    const response=demo&&(demo.state.changes.length||demo.state.name)
+      ? await demoDownload(format,document.getElementById('include-reviews').checked)
+      : await requestApi(path,{method:ai?'POST':'GET',isCurrent:()=>!csv && current()});
     const expected=csv?'application/zip':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     if (!current() || !response.headers.get('Content-Type')?.startsWith(expected)){
       await response.body?.cancel();
@@ -3064,6 +3264,11 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
   return;
 }
 if(a==='add-member'){
+  if(demo)return modal('Add user',`<form data-form="add-member" autocomplete="off">
+    <p class="demo-note">Use a fictional name and email. No emails are sent.</p>
+    ${inp('Name','name','text','maxlength="60"')}
+    <label>Email <small>Optional</small><input type="email" name="email" maxlength="254" placeholder="sam@example.test"></label>${err}
+    <div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Add user</button></div></form>`);
   const verify=!isWorkspaceAdmin(me) || (rosterProject?rosterProject.policy?.requireReporterVerification:requireReporterVerification);
   if(verify && !reporterPasswordSetup){toast('Reporter invitations are temporarily unavailable. Reload and try again shortly.');return;}
   const credentials=verify?`<p class="help">Invited reporters receive a single-use link by email to choose their password.</p>`:
@@ -3231,12 +3436,110 @@ root.addEventListener('change',e=>{
   visibleRows=50;
   startIssueSearch();
 });
+async function saveDemo(change){
+  const active=demo;
+  let result;
+  try{result=await active.run(change);}
+  catch(error){
+    if(active===demo && [404,409].includes(error.status))await refreshDemo();
+    throw error;
+  }
+  if(demo!==active)throw Error('Your account changed. Sign in again.');
+  syncDemo();
+  return result;
+}
+
+// Reuse the workspace forms, but complete guest submissions entirely in the private store.
+async function submitDemo(form,data,fields){
+  const mode=form.dataset.form;
+  if(['new','triage','comment','delete-issue','update','due-update'].includes(mode)){
+    const due=mode==='due-update', source=due?form.dataset:detail;
+    const edit={mode,id:Number(source?.id),version:Number(source?.version),fields,files:data.getAll('files')};
+    if(mode==='triage'&&source.sample&&fields.title===issueText(source,'title')&&
+       fields.description===issueText(source,'description')&&fields.area===source.area){
+      fields.title=source.title;fields.description=source.description;
+    }
+    let issue;
+    try{issue=await saveDemo(state=>editDemoIssue(state,edit));}
+    catch(error){
+      const latest=due&&findIssue(edit.id);
+      if(latest&&form.isConnected&&error.status===409)return finishDueUpdate(form,latest,error.message);
+      throw error;
+    }
+    if(!form.isConnected)return;
+    if(mode==='new'){
+      navigate('issues');
+      toast(issue.expiresAt?'This demo report will be removed after 3 days.':tf('{code} reported as Open',{code:code(issue.id)}));
+    }else if(due){
+      finishDueUpdate(form,issue);
+    }else if(mode==='update'){
+      detail=null;render();toast('Status saved');
+    }else{
+      updateWorkspacePanels();
+      if(page==='health')updateNavigationPanel();
+      showIssueDetail(issue,true);
+      toast(mode==='comment'?'Comment posted':mode==='triage'?'Issue updated':'Issue deleted and closed');
+    }
+    return;
+  }
+  if(['add-member','block','promote','demote'].includes(mode)){
+    if(mode==='block')fields.blocked=!members.find(u=>u.id===Number(fields.id)).blocked;
+    await saveDemo(state=>editDemoMember(state,mode,Number(form.dataset.id??fields.id),fields));
+    render();
+    toast({'add-member':'Reporter created',block:'Account access updated',promote:'Reporter promoted to project-admin',demote:'Administrator returned to reporter'}[mode]);
+    return;
+  }
+  if(mode==='demo-request'){
+    const result=await saveDemo(state=>demoRequest(state,fields));
+    if(!form.isConnected)return;
+    updateNavigationPanel();
+    modal('Simulated response',`<div class="details demo-response"><p class="demo-note">${demoTokenNotice}</p>
+      <code>${esc(demoEndpoints[fields.endpoint])}</code><pre tabindex="0">${esc(JSON.stringify(result,null,2))}</pre>
+      ${action('dismiss','Done','outline')}</div>`);
+    return;
+  }
+  if(mode==='api-token'){
+    const token=await saveDemo(state=>createDemoToken(state,fields));
+    render();showCreatedApiToken(token);return;
+  }
+  if(mode==='revoke-api-token'){
+    await saveDemo(state=>{state.tokens=state.tokens.filter(token=>token.id!==Number(form.dataset.id));});
+    render();toast('API access token revoked');return;
+  }
+  if(mode==='reset-demo'){
+    await saveDemo(state=>Object.assign(state,newDemo(),{generation:state.generation+1}));
+    detail=null;
+    recordDialogDismissal();navigate('overview');return;
+  }
+  if(['workspace-settings','work-areas','issue-workflow','member-roles'].includes(mode)){
+    fields.revision=form.dataset.revision;
+    const saved=await saveDemo(state=>editDemoSettings(state,mode,fields,data.getAll('roles')));
+    if(mode==='workspace-settings'){
+      recordDialogDismissal();render();toast('Workspace settings saved');
+    }else if(mode==='member-roles'){
+      form.elements.member.selectedOptions[0].dataset.roles=JSON.stringify(saved.assignment_roles);
+      selectRoleMember(form);
+      const cell=root.querySelector('[data-member-roles="'+saved.id+'"]');
+      if(cell)cell.textContent=saved.assignment_roles.map(displayAssignmentRole).join(', ')||'—';
+      toast('Assignment roles saved');
+    }else{
+      syncAreaRevision(form.closest('dialog'),saved.revision);
+      if(mode==='work-areas')workAreaControllers.get(form)?.(saved.workAreas);
+      toast(mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+    }
+    return;
+  }
+  throw Error('Unsupported operation.');
+}
+const publicForms=new Set(['login','admin','setup','recover','register','switch-workspace','free-signup','verify-workspace','sample-review']);
 root.addEventListener('submit',async e=>{const form=e.target;if(!form.dataset.form)return;e.preventDefault();if(busy)return;busy=true;const submit=form.querySelector('button:not([type=button])');submit.disabled=true;const data=new FormData(form),b=Object.fromEntries(data),mode=form.dataset.form;
 const request=navigationRequest;
 submittingForm=true;
 let submissionFailed=false;
 try{
- if(mode==='email-reset'){
+ if(demo&&!publicForms.has(mode)){
+   await submitDemo(form,data,b);
+ }else if(mode==='email-reset'){
    const result=await send('users/'+form.dataset.id+'/password-reset',{});
    if(form.isConnected){form.closest('dialog').close();toast(result.deliveryUncertain?'Email delivery is uncertain.':'Password reset email sent.');}
  }else if(mode==='reset-password'){
@@ -3267,8 +3570,12 @@ try{
    const now=Date.now(), scenario=Number(b.scenario);
    demoAttempts=sampleAttempts(demoAttempts,now);
    const existing=demoAttempts.length>0;
-   if(!existing)demoAttempts.push([scenario,now]);
-   try {window.sessionStorage.setItem('sample-project-reviews',JSON.stringify(demoAttempts));} catch { /* Keep the in-memory log. */ }
+   if(demo){
+     await saveDemo(state=>{if(!state.attempts.length)state.attempts=[[scenario,now]];});
+   }else{
+     if(!existing)demoAttempts.push([scenario,now]);
+     try {window.sessionStorage.setItem('sample-project-reviews',JSON.stringify(demoAttempts));} catch { /* Keep the in-memory log. */ }
+   }
    loadSampleReviews();
    openReview(reviews[0],existing?'Opened the saved daily review.':'Sample review saved.');
  }else if(mode==='project-review'){

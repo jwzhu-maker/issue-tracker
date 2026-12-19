@@ -1,5 +1,7 @@
 // Line icons and dashboard artwork.
 const paths={
+ play:'<path d="M6 4 20 12 6 20Z" fill="currentColor"/>',
+ images:'<rect x="6" y="3" width="15" height="15" rx="2"/><path d="m6 14 4-4 3 3 2-2 6 5M3 7v12a2 2 0 0 0 2 2h12"/><circle cx="16" cy="7" r="1"/>',
  sparkles:'<path d="m10 4 2.2 5.8L18 12l-5.8 2.2L10 20l-2.2-5.8L2 12l5.8-2.2zM19 2l.9 2.1L22 5l-2.1.9L19 8l-.9-2.1L16 5l2.1-.9z"/>',
  layers:'<path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
  overview:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
