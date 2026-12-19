@@ -965,7 +965,9 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   button.click();await settle();
   assert.deepEqual(written,['https://tracker.test/projects/orchard/login']);
   assert.match(preview.querySelector('[role=status]').textContent,/copied/);
+  assert.ok(button.classList.contains('copied'));
   edit('orchard-store');
+  assert.ok(!button.classList.contains('copied'));
   assert.equal(preview.querySelector('[role=status]').textContent,'');
   t.mock.getter(globalThis,'navigator',()=>({}));
   button.click();await settle();
@@ -1496,6 +1498,26 @@ test('administrator sign-in copy and API errors use the selected language',async
   assert.equal(find('.form-error').textContent,'禁止跨来源更改。');
 });
 
+test('site management copies the selected workspace and sign-in role, with a manual fallback',async t=>{
+  const {action,find,document}=await app(t,'/?workspace=uat',{...tester,workspace:'uat',role:'admin'},route=>{
+    if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'toa',name:'TOA',issueCount:3}];
+  });
+  const written=[];
+  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{written.push(url);}}}));
+  await action('nav-workspaces');
+  const buttons=[...document.querySelectorAll('.workspace-links button')];
+  assert.equal(buttons.length,4);
+  assert.equal(new Set(buttons.map(button=>button.getAttribute('aria-label'))).size,4);
+  for(const button of buttons){button.click();await settle();}
+  assert.deepEqual(written,['uat/login','uat/admin','toa/login','toa/admin'].map(path=>'https://tracker.test/projects/'+path));
+  assert.ok(buttons.every(button=>button.classList.contains('copied')));
+  assert.match(find('.toast').textContent,/link copied/);
+  t.mock.getter(globalThis,'navigator',()=>({}));
+  buttons[3].click();await settle();
+  const field=find('dialog input[readonly]');
+  assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/toa/admin');
+});
+
 test('the built-in UAT workspace and Site management controls use the selected language',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
   const ownerUser={...tester,workspace:'uat',role:'admin'};
@@ -1666,6 +1688,10 @@ test('the owner manages the selected workspace and can return to the directory',
   assert.equal(find('.crumb [aria-current="page"]').textContent,'Manage members');
   assert.match(find('.page-heading p').textContent,/Mobile app/);
   assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
+  const copied=[];
+  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{copied.push(url);}}}));
+  await action('copy-sign-in-link');
+  assert.deepEqual(copied,['https://tracker.test/projects/mobile/login']);
   assert.match(find('tbody tr').textContent,/project-admin/);
   await action('approve-7');
   assert.match(find('tbody tr:nth-child(2)').textContent,/Active/);
@@ -1910,10 +1936,13 @@ for(const available of [true,false]){
     const field=find('input[aria-label="Project sign-in link"]');
     if(available){
       assert.deepEqual(written,['https://tracker.test/projects/mobile/login']);
-      assert.match(find('.toast').textContent,/link copied/);
+      assert.ok(find('dialog .primary.copied'));
+      assert.match(find('dialog .copy-status').textContent,/link copied/);
+      assert.equal(find('.toast.visible'),null);
     }else{
       assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/mobile/login');
-      assert.match(find('.toast').textContent,/Copy it to share/);
+      assert.equal(find('dialog .copied'),null);
+      assert.match(find('dialog .copy-status').textContent,/Copy it to share/);
     }
   });
 }
