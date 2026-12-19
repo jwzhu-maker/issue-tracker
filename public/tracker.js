@@ -1,3 +1,4 @@
+import {descriptionField,enableDescription,renderDescription} from './issue-description.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
 import {sha256} from './vendor/sha256.js';
@@ -1596,6 +1597,7 @@ root.addEventListener('invalid',event=>{
   const field=event.target;
   if(!field.closest('dialog')||!field.validationMessage||!field.form)return;
   event.preventDefault();
+  if(field.name==='description')field.form.querySelector('#write-tab')?.click();
   let error=fieldErrors.get(field);
   if(!error){
     error=document.createElement('span');
@@ -2257,7 +2259,7 @@ function enableMentions(field,loadPeople){
   list.setAttribute('role','listbox');
   list.setAttribute('aria-label',t('Name'));
   list.hidden=true;
-  field.closest('label').after(list);
+  (field.closest('label')||field).after(list);
   field.setAttribute('aria-autocomplete','list');
   field.setAttribute('aria-controls',list.id);
   let people,loading=false,active=0,start=null,end;
@@ -2350,7 +2352,7 @@ function newIssue(){
   modal('Report an issue',`<form data-form="new">
     ${demo?'<p class="demo-note" data-message="info">Use sample data. Brief or inappropriate reports are removed after 3 days.</p>':''}
     ${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}
-    <label>Description<textarea name="description" required maxlength="12000" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."></textarea></label>
+    ${descriptionField()}
     ${demo?'':`<div><button type="button" class="outline" data-analyze>${ic('sparkles',16)}Use AI to analyze the issue and select its work area and priority...</button>
       <p class="help" role="status" data-analysis-status></p></div>`}
     <div class="form-grid">
@@ -2367,6 +2369,7 @@ function newIssue(){
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
+  enableDescription(form);
   enableMentions(fields.description,async()=>(await request).assignees);
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
   // Track the first load separately: an attachment upload also disables the controls.
@@ -2406,6 +2409,7 @@ function newIssue(){
     const title=fields.title.value.trim(), description=fields.description.value.trim();
     if(!title || !description){
       setMessage(status,'warning',t('Enter a title and description first.'));
+      if(title)form.querySelector('#write-tab').click();
       (title?fields.description:fields.title).focus();
       return;
     }
@@ -2628,7 +2632,7 @@ const issueDialogTitle=id=>esc(code(id))+' · '+esc(projectLabel());
 function issueSummary(i){
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
-    <p class="body-copy"${demo?' id="demo-description"':''}>${esc(issueText(i,'description'))}</p>
+    <div class="body-copy" dir="auto"${demo?' id="demo-description"':''}></div>
     <div class="properties">
       <div><small>Reporter</small><span data-no-i18n>${esc(displayPerson(i.reporter))}</span></div>
       <div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</span></div>
@@ -2730,6 +2734,7 @@ function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
   }
   detail=null;
   modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status" data-message="info">Loading…</p></div>`,'issue-detail-modal',keepOpen);
+  if(summary)renderDescription(root.querySelector('#modal .body-copy'),issueText(summary,'description'));
   void loadIssueDetail(id,currentDialog(),draft);
 }
 async function loadIssueDetail(id,isCurrent,draft){
@@ -2773,6 +2778,7 @@ function issueDetailContents(i){
     ${participant()&&!i.awaitingVersion?statusForm(i.status,null,i):''}${me?'':'<p class="help" data-message="info">This issue is part of the sample workspace.</p>'}`;
 }
 function bindIssueDetail(i,draft){
+  renderDescription(root.querySelector('#modal .body-copy'),issueText(i,'description'));
   detail=i;
   if(participant()&&!i.awaitingVersion){
     const form=root.querySelector('#modal form[data-form="update"]');
@@ -3043,13 +3049,15 @@ function openMenuDialog(a){
       <p class="form-intro">Submit a feature request or bug report to the Issue tracker workspace.</p>
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
-      <label>Description<textarea name="description" required maxlength="12000" rows="5"></textarea></label>
+      ${descriptionField()}
       <div class="field-with-help">
         <label>Contact for follow-up <small>Optional</small><input type="text" name="contact" maxlength="200" aria-describedby="feedback-contact-help"></label>
         <p class="help" id="feedback-contact-help">Enter your email for an automatic update when the work is done. You can also leave a handle for questions.</p>
       </div>
       ${attachmentField(limit)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
-    enableAttachments(root.querySelector('form[data-form="feedback"]'),limit);
+    const form=root.querySelector('form[data-form="feedback"]');
+    enableDescription(form);
+    enableAttachments(form,limit);
     return true;
   }
   if(a==='workspace-settings' && projectEditor()){workspaceSettings(workspaceCode);return true;}
@@ -3449,7 +3457,7 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
     ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(issueText(selected,'title'))}"></label>
-    <label>Description<textarea name="description" data-no-i18n ${selected.description?'required':''} maxlength="12000" rows="5">${esc(issueText(selected,'description'))}</textarea></label>`:''}
+    ${descriptionField()}`:''}
     <div class="form-grid">
       <label>Work area<select name="area">${workAreaOptions(areas)}</select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
@@ -3464,6 +3472,7 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
     </div>
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('issue-'+selected.id,'Back','outline')}<button class="primary"${hint('submit')}>Save changes</button></div></form>`);
   const form=root.querySelector('[data-form="triage"]');
+  enableDescription(form,issueText(selected,'description'));
   form.elements.area.value=selected.area;
   form.elements.assignee_id.value=selected.assignee_id??'';
   form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));

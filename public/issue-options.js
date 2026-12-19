@@ -16,3 +16,4 @@ export function templateAreas(projectType) {
 // Older tracker bundles import the software work areas by this name.
 export const moduleChoices = templateAreas(defaultProjectType);
 export const priorities = ['High', 'Medium', 'Low'];
+export const descriptionLimit = 12000;

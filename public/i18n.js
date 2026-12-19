@@ -4252,6 +4252,29 @@ for(const [code,values] of Object.entries(accountTranslations)){
 }
 requiredTranslationKeys.push(...accountKeys);
 
+const markdownKeys=[
+  'Write','Preview','Markdown guide','Nothing to preview yet.','Heading','Bold','Italic','List item','Quote','Link','Code',
+  'Use attachments for images and videos.',
+];
+const markdownTranslations={
+  'zh-CN':['编写','预览','Markdown 指南','暂无可预览的内容。','标题','粗体','斜体','列表项','引用','链接','代码','请通过附件添加图片和视频。'],
+  'zh-TW':['撰寫','預覽','Markdown 指南','目前沒有可預覽的內容。','標題','粗體','斜體','清單項目','引用','連結','程式碼','請透過附件加入圖片和影片。'],
+  de:['Schreiben','Vorschau','Markdown-Hilfe','Noch kein Inhalt für die Vorschau.','Überschrift','Fett','Kursiv','Listeneintrag','Zitat','Link','Code','Fügen Sie Bilder und Videos als Anhänge hinzu.'],
+  fr:['Écrire','Aperçu','Guide Markdown','Rien à prévisualiser pour le moment.','Titre','Gras','Italique','Élément de liste','Citation','Lien','Code','Ajoutez les images et les vidéos en pièces jointes.'],
+  es:['Escribir','Vista previa','Guía de Markdown','Aún no hay contenido para la vista previa.','Encabezado','Negrita','Cursiva','Elemento de lista','Cita','Enlace','Código','Adjunta las imágenes y los vídeos como archivos.'],
+  ms:['Tulis','Pratonton','Panduan Markdown','Belum ada kandungan untuk dipratonton.','Tajuk','Tebal','Condong','Item senarai','Petikan','Pautan','Kod','Tambahkan imej dan video sebagai lampiran.'],
+  ja:['入力','プレビュー','Markdown ガイド','プレビューする内容がありません。','見出し','太字','斜体','リスト項目','引用','リンク','コード','画像や動画は添付ファイルとして追加してください。'],
+  ko:['작성','미리 보기','Markdown 가이드','아직 미리 볼 내용이 없습니다.','제목','굵게','기울임꼴','목록 항목','인용','링크','코드','이미지와 동영상은 첨부 파일로 추가하세요.'],
+  pt:['Escrever','Pré-visualizar','Guia de Markdown','Ainda não há conteúdo para pré-visualizar.','Título','Negrito','Itálico','Item da lista','Citação','Ligação','Código','Adicione as imagens e os vídeos como anexos.'],
+  ar:['كتابة','معاينة','دليل Markdown','لا يوجد محتوى لمعاينته بعد.','عنوان','غامق','مائل','عنصر قائمة','اقتباس','رابط','شفرة','أضف الصور ومقاطع الفيديو كمرفقات.'],
+  hi:['लिखें','पूर्वावलोकन','Markdown गाइड','अभी पूर्वावलोकन के लिए कुछ नहीं है।','शीर्षक','बोल्ड','इटैलिक','सूची आइटम','उद्धरण','लिंक','कोड','चित्र और वीडियो अटैचमेंट के रूप में जोड़ें।'],
+};
+for(const [code,values] of Object.entries(markdownTranslations)){
+  if(values.length!==markdownKeys.length)throw Error(code+' Markdown translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(markdownKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...markdownKeys);
+
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
 

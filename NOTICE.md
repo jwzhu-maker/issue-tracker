@@ -63,6 +63,9 @@ Files from other projects keep their own licenses. These include
 `vendor/shadcn-tailwind-4.13.0.LICENSE.md`) and the npm packages listed in
 `package.json` and `package-lock.json`.
 
+The browser Markdown bundle includes markdown-it, DOMPurify and their runtime
+dependencies. Their license notices are included in the generated module.
+
 The demo statistics export bundles `fflate` and `write-excel-file` on demand.
 The generated browser module includes both MIT licenses.
 
