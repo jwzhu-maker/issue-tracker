@@ -20,7 +20,8 @@ import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
 import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage} from './issue-browser.mjs';
-import {statisticsDownload,statisticsRecords} from './statistics-export.mjs';
+import {statisticsDownload} from './statistics-export.mjs';
+import {statisticsRecords} from './statistics-records.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
