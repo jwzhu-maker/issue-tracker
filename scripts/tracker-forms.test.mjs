@@ -2369,6 +2369,16 @@ test('reset email links hide the secret and require an explicit password submiss
   assert.ok(find('form[data-form="admin"]'));
 });
 
+test('a password reset signs the account out in its other tabs',async t=>{
+  const posted=[];
+  const {find,submit}=await app(t,'/projects/mobile/login#reset-password=2.secret',null,route=>{
+    if(route==='password-reset')return {ok:true,admin:false};
+  },{prepare:window=>{window.BroadcastChannel=function(){return {postMessage:message=>posted.push(message)};};}});
+  find('form[data-form="reset-password"] [name=password]').value='Fresh-password1!';
+  await submit();
+  assert.deepEqual(posted,[2]);
+});
+
 test('adding a reporter with email verification asks only for their name and address',async t=>{
   const admin={...tester,role:'admin'};
   const {find,action,submit,calls}=await app(t,'/projects/mobile',admin,(route,method)=>{
@@ -5836,6 +5846,26 @@ test('a tab pin is kept under the code it opened with and the canonical code',as
   assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'1');
 });
 
+test('a tab that signed out stays signed out when it opens a new link',async t=>{
+  const discovery=[];
+  await app(t,'/?workspace=mobile&issue=1',null,(route,_method,_body,_url,headers)=>{
+    if(route==='session'){discovery.push(headers['X-Tracker-Accounts']);return multiSession(null);}
+  },{prepare:window=>window.sessionStorage.setItem('tracker:account:mobile','signed-out')});
+  assert.deepEqual(discovery,['new']);
+});
+
+test('signing out all accounts on the home page returns to the interactive demo',async t=>{
+  let user={...tester,workspace:'uat'};
+  const {action,find,submit}=await app(t,'/',null,route=>{
+    if(route==='session'||route==='as/1/session')return {user,workspace:{code:'uat',name:'Issue tracker',isDefaultWorkspace:true},browserAccounts:user?[user]:[]};
+    if(route==='as/1/logout-browser'){user=null;return {ok:true};}
+    if(route==='as/1/issues'||route==='as/1/activity')return [];
+  });
+  assert.equal(find('.demo-hero'),null);
+  await action('accounts');await action('confirm-logout-browser');await submit();
+  assert.ok(find('.demo-hero'));
+});
+
 test('another login overrides an inherited selection only in its new tab, including MFA',async t=>{
   const {action,find,submit,calls,window,document}=await app(t,'/projects/mobile/login?account=new',null,(route,_method,body,_url,headers)=>{
     if(route==='session'){
@@ -5861,7 +5891,8 @@ test('another login overrides an inherited selection only in its new tab, includ
   assert.ok(!calls.some(c=>c.route.startsWith('as/1/')));
   await action('accounts');await action('confirm-logout-browser');await submit();
   assert.equal(calls.at(-1).route,'as/42/logout-browser');
-  assert.equal(find('.account-menu'),null);assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),null);
+  // The tab remembers that it signed out, so a new link in it does not adopt another login.
+  assert.equal(find('.account-menu'),null);assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'signed-out');
   assert.doesNotMatch(document.body.textContent,/lee@example/);
 });
 

@@ -47,8 +47,15 @@ const accounts=tabAccounts(workspaceCode,choicesChanged=>{
     return;
   }
   accounts.remember(workspaceCode,null);
-  clearAccount();render();toast('Signed out');
+  void signedOutHere();
 });
+// A sign-out that ends here, not at a sign-in prompt, returns the home page to the interactive demo.
+async function signedOutHere(){
+  clearAccount();render();
+  await enterDemo();
+  if(demo)render();
+  toast('Signed out');
+}
 function setWorkspaceCode(code){
   if(!code||code===workspaceCode)return;
   workspaceCode=code;
@@ -3725,6 +3732,8 @@ try{
  }else if(mode==='reset-password'){
    if(verificationLink?.kind!=='reset-password')throw Error('This password reset link is invalid or expired.');
    const result=await send('password-reset',{token:verificationLink.token,password:b.password});
+   // The reset ended every session of that account, including ones open in other tabs.
+   accounts.ended(workspaceCode,Number(verificationLink.token.split('.')[0]));
    verificationLink=null;
    clearAccount();render();auth(result.admin?'admin':'login');
    document.querySelector('.form-intro').textContent=t('Password reset. Sign in with the new password.');
@@ -3866,7 +3875,7 @@ try{
    toast('Two-step verification removed. Sign in again.');
  }else if(mode==='logout-browser'){
    await send('logout-browser',{});
-   clearAccount();render();toast('Signed out');
+   await signedOutHere();
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth(workspaceDeleteAt?'admin':'login');
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
