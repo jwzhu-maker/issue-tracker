@@ -1183,14 +1183,16 @@ async function checkVisibleIssues(){
     return;
   }
   // Retry a failed total independently, even if a text search is still throttled.
+  // "Issues assigned to me" gets the same change markers as All issues. My reports does not.
+  const liveView=()=>page==='issues'||page==='assigned';
   const refreshTotal=()=>{
-    const available=()=>visible() && page==='issues';
+    const available=()=>visible() && liveView();
     if(load?.pendingTotal && !load.summaryPending && available())void refreshDashboard(load,available);
   };
   refreshTotal();
   if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
   if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
-  const available=()=>visible() && page==='issues' && load.list===list && !list.loading && !list.failed;
+  const available=()=>visible() && liveView() && load.list===list && !list.loading && !list.failed;
   if(!available())return;
   const generation=load.refresh;
   const isCurrent=()=>available() && load.refresh===generation;
@@ -2456,6 +2458,9 @@ function statusRule(currentStatus,subject) {
     help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
   };
 }
+// Under "the assignee fixes, the reporter closes", only the assignee or an administrator changes the fix build.
+const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && handoffRule && Boolean(subject) && Boolean(participant()) &&
+  subject.assignee_id!==participant().id && !isWorkspaceAdmin(participant());
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
@@ -2464,8 +2469,8 @@ function statusForm(currentStatus,issue=null,subject=issue) {
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
     </div>
     <div data-fix-build ${currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
-      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"`:'disabled'}>
-    </label></div>
+      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"${buildLocked(currentStatus,subject)?' readonly aria-describedby="fix-build-rule"':''}`:'disabled'}>
+    </label>${buildLocked(currentStatus,subject)?'<p class="help" id="fix-build-rule">Only the assignee or an administrator can change the fix build.</p>':''}</div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
@@ -2508,7 +2513,7 @@ function issueSummary(i){
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
-      ${i.fixed_in_build_version?`<div><small>Fixed in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
+      ${i.fixed_in_build_version?`<div><small>${['Fixed','Closed'].includes(i.status)?'Fixed in build version':'Previously fixed in build version'}</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
       ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
       ${i.feedback_contact?`<div><small>Contact for follow-up</small><span class="feedback-contact" data-no-i18n>${esc(i.feedback_contact)}</span></div>`:''}
     </div>`;

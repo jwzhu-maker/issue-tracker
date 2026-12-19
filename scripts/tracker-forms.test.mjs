@@ -5342,6 +5342,41 @@ test('Overview background refresh keeps focus and waits while a due-row editor i
   assert.equal(reads(),before+1);
 });
 
+test('Issues assigned to me checks for new assignments in the background',async t=>{
+  let latestNumber=0;
+  const mine={...ticket,assignee_id:tester.id,assignee:tester.name,title:'Newly assigned'};
+  const {action,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:latestNumber?[mine]:[],total:latestNumber,latestNumber,next:null};
+    if(route==='issue-latest')return {latestNumber};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  await action('nav-assigned');
+  latestNumber=1;
+  window.dispatchEvent(new window.Event('focus'));
+  await delay(50);await settle();
+  assert.ok(calls.some(c=>c.route==='issue-latest'));
+  assert.match(find('#results').textContent,/Newly assigned/);
+});
+
+test('direction keys scroll the issue-limit request, not Project settings behind it',async t=>{
+  const ui=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
+    if(route==='workspaces/mobile/settings')return {settingsVersion:2,name:'Mobile',issueLimit:99,minLength:10,usedBytes:0};
+  });
+  const {find,action}=ui,press=keyboard(ui);
+  await action('workspace-settings');
+  const settings=find('#modal');
+  Object.defineProperty(settings,'clientHeight',{value:500});
+  await action('request-issue-limit');
+  const request=find('.limit-request');
+  Object.defineProperty(request,'clientHeight',{value:300});
+  request.querySelector('[data-action="cancel-limit-request"]').focus();
+  await press('ArrowDown');
+  assert.equal(settings.scrollTop,0);
+  assert.ok(request.scrollTop>0);
+});
+
 test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=0;
@@ -5660,6 +5695,15 @@ test('a Fixed issue allows a build correction without another fix comment',async
   assert.equal(save.disabled,false);
   await submit();
   assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
+});
+
+test('a reopened issue labels its last fix build as previous',async t=>{
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,status:'Open',version:3,fixed_in_build_version:'v2',files:[],history:[]};
+  });
+  await action('issue-1');
+  const label=[...find('dialog').querySelectorAll('small')].find(el=>/build version/.test(el.textContent));
+  assert.equal(label?.textContent,'Previously fixed in build version');
 });
 
 test('the owner previews the workspace before uploading its TAR and sees the restored workspace',async t=>{
