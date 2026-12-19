@@ -590,7 +590,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -808,7 +808,17 @@ try {
   assert.ok(named.expires>named.created);
   assert.deepEqual((await (await call('tokens',{headers:{cookie:browserCookie}})).json()).map(({name})=>name),['Verification agent']);
   await json('GET','tokens',undefined,token,403);
-  assert.ok(Array.isArray((await json('GET','issues',undefined,named.access_token)).items));
+  const tokenMetadata=async()=> (await (await call('tokens',{headers:{cookie:browserCookie}})).json())[0];
+  assert.equal((await tokenMetadata()).last_used,null);
+  await json('GET','issues?workspace=other',undefined,named.access_token,403);
+  assert.equal((await tokenMetadata()).last_used,null);
+  const firstUse=Date.now();
+  const page=await json('GET','issues',undefined,named.access_token);
+  assert.ok(Array.isArray(page.items));
+  assert.ok(page.items.every(item=>!Object.hasOwn(item,'tokenUseDue')));
+  assert.ok((await tokenMetadata()).last_used>=firstUse);
+  const resetUsage=()=>db.prepare('UPDATE api_tokens SET last_used=NULL WHERE id=?').bind(named.id).run();
+  await resetUsage();
   await json('GET','users',undefined,token);
   await json('GET','admin/storage',undefined,token,403);
   const emptyStorage = await json('GET','admin/storage',undefined,admin);
@@ -825,6 +835,10 @@ try {
   const upload=new Request('http://localhost/api/issues',{method:'POST',body:form});
   const response=await call('issues',{method:'POST',headers:{Authorization:'Bearer '+named.access_token,'Content-Type':upload.headers.get('Content-Type')},body:await upload.arrayBuffer()});
   const issue=await response.json();assert.equal(response.status,201,issue.error);
+  assert.ok((await tokenMetadata()).last_used>=firstUse);
+  await resetUsage();
+  await json('GET','issues/'+issue.id,undefined,named.access_token);
+  assert.ok((await tokenMetadata()).last_used>=firstUse);
   assert.equal((await call('tokens/'+named.id,{method:'DELETE',headers:{cookie:browserCookie,origin:'http://localhost'}})).status,200);
   await json('GET','issues',undefined,named.access_token,401);
   const path='issues/'+issue.id;
@@ -1924,6 +1938,28 @@ try {
   await json('GET','workspaces/missing/settings',undefined,admin,404);
   const defaults=await json('GET',settingsPath,undefined,admin);
   assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
+  assert.equal(defaults.issueLimit,99);
+  await json('PATCH',settingsPath,{issueLimit:null},webAdmin,403);
+  await json('PATCH',settingsPath,{issueLimit:0},admin,400);
+  await json('PATCH',settingsPath,{issueLimit:1,previous:{issueLimit:99}},admin);
+  await json('PATCH',settingsPath,{issueLimit:null,previous:{issueLimit:99}},admin,409);
+  assert.equal((await json('GET',settingsPath+'?view=editor',undefined,webAdmin)).issueLimit,1);
+  await json('POST','v2/issues',{title:'Over quota',description:'Blocked'},webAdmin,409);
+  const requestLimit={issueLimit:250,reason:'More testing',contact:'team@example.invalid'};
+  await json('POST','issue-limit-requests',requestLimit,returned.access_token,403);
+  for(const invalid of [{issueLimit:1.5},{issueLimit:1},{reason:' '},{contact:''}])
+    await json('POST','issue-limit-requests',{...requestLimit,...invalid},webAdmin,400);
+  assert.equal((await json('POST','issue-limit-requests',requestLimit,webAdmin,201)).emailed,true);
+  const requestIssue=await db.prepare("SELECT workspace,title,description,feedback_contact FROM issues WHERE title LIKE 'Issue limit request%'").first();
+  assert.equal(requestIssue.workspace,'uat');
+  assert.match(requestIssue.title,/web.*250/);
+  assert.match(requestIssue.description,/More testing/);
+  assert.equal(requestIssue.feedback_contact,requestLimit.contact);
+  assert.equal(outbox.at(-1).subject,requestIssue.title);
+  assert.deepEqual(outbox.at(-1).to,[owner.email]);
+  assert.match(outbox.at(-1).text,/team@example.invalid/);
+  await json('PATCH',settingsPath,{issueLimit:null,previous:{issueLimit:1}},admin);
+  await json('PATCH',settingsPath,{issueLimit:99,previous:{issueLimit:null}},admin);
   assert.equal(defaults.deadline,null);assert.equal(defaults.settingsVersion,2);
   // Two editors opened the same settings. A different field can still be saved
   // after the first editor, but stale overlapping changes roll back together.
@@ -2090,6 +2126,7 @@ try {
     body:JSON.stringify({identity:'bulk-lead@example.invalid',password,api:true})});
   assert.equal(bulkLogin.status,200);
   const bulk=await bulkLogin.json();
+  await json('PATCH','workspaces/bulk/settings',{issueLimit:null,previous:{issueLimit:99}},admin);
   await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1205)
     INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
@@ -2188,9 +2225,16 @@ try {
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
   const latestIssue=await bulkRead('issue-latest');
-  assert.deepEqual(latestIssue,{latestNumber:1205});
+  assert.deepEqual(latestIssue,{latestNumber:1205,issueRevision:0});
+  await db.prepare("UPDATE issues SET version=version+1, updated=1235 WHERE workspace='bulk' AND number=1").run();
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:1});
   await bulkRead('issue-latest?workspace=uat',403);
-  assert.equal((await bulkRead('issue-search?status=Closed')).latestNumber,latestIssue.latestNumber);
+  // A slower edit started earlier but commits after the browser saw the first edit.
+  await db.prepare("UPDATE issues SET version=version+1, updated=1234 WHERE workspace='bulk' AND number=3").run();
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:2});
+  const closedPage=await bulkRead('issue-search?status=Closed');
+  assert.equal(closedPage.latestNumber,latestIssue.latestNumber);
+  assert.equal(closedPage.issueRevision,2);
   const openPage=await bulkRead('issue-search?status=Open');
   assert.equal(openPage.items.length,50);
   assert.equal(openPage.total,(await bulkRead(overviewPath)).counts.Open);

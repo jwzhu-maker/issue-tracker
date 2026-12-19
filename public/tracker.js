@@ -104,7 +104,16 @@ function dueBy(issue) {
   return parts.join(' · ')||'—';
 }
 const initial=s=>s.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
-const navs=[['overview','Overview','overview'],['issues','All issues','issues'],['mine','My reports','mine'],['reviews','AI project reviews','bars'],['users','User management','users'],['api','API access','code']];
+const issueViews={
+  issues:['All issues','Track issues across your workspace.'],
+  assigned:['Issues assigned to me','Track issues assigned to you in this workspace.'],
+  mine:['My reports','Issues you have reported to the workspace.']
+};
+const workspaceNav=[['overview','Overview','overview'],
+  ...Object.entries(issueViews).map(([id,[title]])=>[id,title,id]),
+  ['reviews','AI project reviews','bars']];
+const adminNav=[['users','User management','users'],['api','API access','code']];
+const currentAssignment=()=>page==='assigned'?'mine':assignment;
 const emptyFilters=()=>({status:[],priority:[],area:[],due:[]});
 let filters=emptyFilters(), assignment='', ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
@@ -205,7 +214,7 @@ function rememberIssue(issue) {
     }
     load.areas=null;
     void refreshDashboard(load);
-    if(page==='issues'||page==='mine'){
+    if(Object.hasOwn(issueViews,page)){
       // Show the saved row at once, then refresh the pages already read in the background.
       const list=load.list, at=list?.items.findIndex(i=>i.id===issue.id)??-1;
       if(at>=0 && (list.items[at].version??0)<=(issue.version??0)){
@@ -628,7 +637,7 @@ async function refresh(includeFixSummary=false){
     const load=workspaceLoad={paged:!first,before:first?.nextBefore,issues:first?.nextBefore===null?'ready':'loading',activity:'loading'};
     if(load.paged){
       void refreshDashboard(load);
-      if(page==='issues'||page==='mine')startIssueSearch();
+      if(Object.hasOwn(issueViews,page))startIssueSearch();
     }else if(load.issues==='loading')void finishIssues(load);
     void refreshActivity(load);
   }else {
@@ -663,13 +672,13 @@ function render(){
       ${me?action('account-security','Account security','outline')+action('archived-tokens','Your API access tokens','outline')+action('logout','Sign out','outline'):''}</div></main>${dialogAndToast}`;
     translateTree(root);return;
   }
-  const name=page==='health'?'Project health':navs.find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
+  const name=page==='health'?'Project health':[...workspaceNav,...adminNav].find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
   const breadcrumb=rosterProject
     ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
     : `<strong aria-current="page">${name}</strong>`;
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(displayWorkspaceName())}</b><small>${me?'Workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
 const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker<span class="brand-dot">.</span></span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${navs.slice(0,4).map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${navs.slice(4).map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+root.innerHTML=`<div class="shell"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker</span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${me?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${isWorkspaceAdmin(me)?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
 ${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||'Guest user')}</b><small>${me?esc(roleLabel(me.role)):'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${sessionError?'<p class="error" role="alert">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);syncPickers();document.title=t('Issue tracker');watchMoreIssues();}
 function buildFooter(){
@@ -891,8 +900,9 @@ function refreshAreaChoices(){
   }
 }
 function issueView(){
-  const mine=page==='mine', {html,total}=results();
-  return `<div class="page-heading"><div><h1>${mine?'My reports':'All issues'}</h1><p>${mine?'Issues you have reported to the workspace.':'Track issues across your workspace.'}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary"><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
+  const [title,description]=issueViews[page];
+  const {html,total}=results();
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${me&&page!=='assigned'?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary"><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
     <output class="issue-result-count" for="query">${resultCount(total)}</output>
   </div></div><div id="results">${html}</div></section>`;
 }
@@ -920,7 +930,7 @@ function startIssueSearch(delay=0){
     if(key==='status'&&onlyResolved())params.set(key,'Resolved');
     else for(const value of values)params.append(key,value);
   }
-  for(const [key,value] of Object.entries({assignment,q:q.trim()})){
+  for(const [key,value] of Object.entries({assignment:currentAssignment(),q:q.trim()})){
     if(value)params.set(key,value);
   }
   const query=q.trim().toLowerCase();
@@ -953,7 +963,7 @@ async function readSearchPage(load,list){
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
     list.next=result.next;
-    if(!params.has('after'))list.latestNumber=result.latestNumber;
+    if(!params.has('after'))rememberIssueChanges(list,result);
     if(Number.isSafeInteger(result.total))list.total=result.total;
     rememberAreas(load,list.view,result);
   }catch(error){
@@ -968,13 +978,17 @@ async function readSearchPage(load,list){
     if(root.querySelector('#results'))updateResults();
   }
 }
+function rememberIssueChanges(list,{latestNumber,issueRevision}){
+  list.latestNumber=latestNumber;
+  list.issueRevision=issueRevision;
+}
 function rememberAreas(load,view,result){
   if(!result.areas)return;
   load.areas??={};load.areas[view]={items:result.areas,next:result.nextArea};
   refreshAreaChoices();
 }
 // A text search scans every candidate row and counts against the reader's search limit, so while one is
-// shown, new reports are checked for at most every 10 minutes instead of every 30 seconds.
+// shown, issue changes are checked for at most every 10 minutes instead of every 30 seconds.
 const textSearchCheckMs=10*60_000;
 async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
@@ -1003,10 +1017,11 @@ async function checkVisibleIssues(){
   const isCurrent=()=>available() && load.refresh===generation;
   list.checking=true;list.checkedAt=Date.now();
   try{
-    const {latestNumber}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
-    if(isCurrent() && Number.isSafeInteger(latestNumber) && latestNumber!==list.latestNumber){
+    const {latestNumber,issueRevision}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
+    if(isCurrent() && Number.isSafeInteger(latestNumber) &&
+      (latestNumber!==list.latestNumber || issueRevision!==list.issueRevision)){
       // The sidebar shows the workspace total even when the list is filtered.
-      load.pendingTotal={latestNumber};
+      load.pendingTotal={latestNumber,issueRevision};
       refreshTotal();
       await refreshIssueSearch(load,available);
     }
@@ -1035,22 +1050,15 @@ async function refreshIssueSearch(load,available=()=>true){
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
       fresh.next=result.next;
-      if(!read)fresh.latestNumber=result.latestNumber;
+      if(!read)rememberIssueChanges(fresh,result);
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
       rememberAreas(load,shown.view,result);
       if(!fresh.next || fresh.items.length>=shown.items.length)break;
     }
   }catch{return;}
   if(!isCurrent())return;
-  // A refresh reads at most 20 pages. Keep the rows already shown after that point, and
-  // their cursor, so a long list keeps every row and the reader's place.
-  if(fresh.next && fresh.items.length<shown.items.length){
-    const ids=new Set(fresh.items.map(i=>i.id));
-    let boundary=-1;
-    for(let k=fresh.items.length-1;k>=0&&boundary<0;k--)boundary=shown.items.findIndex(i=>i.id===fresh.items[k].id);
-    fresh.items.push(...shown.items.slice(boundary+1).filter(i=>!ids.has(i.id)));
-    fresh.next=shown.next;
-  }
+  // Keep only revalidated rows. The normal pager can reload older results
+  // on demand from the fresh cursor without keeping stale rows after an edit.
   load.list=fresh;
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
@@ -1068,12 +1076,13 @@ function results(){
     return {html:(rows.length||(!loading&&!list.failed)?table(rows):'')+notice,total:list?.total};
   }
   const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
+  const assignmentFilter=currentAssignment();
   const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===me?.id) &&
     (!filters.status.length||filters.status.includes(i.status)) &&
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
     (!filters.due.length||!i.due_date) &&
     (!filters.area.length||filters.area.includes(i.area)) &&
-    (!assignment || (assignment==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
+    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===me?.id : i.assignee_id==null)) &&
     [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),i.reporter,i.assignee]
       .some(s=>s?.toLowerCase().includes(query)));
   rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
@@ -1212,9 +1221,10 @@ function tokenList(){
   const now=Date.now();
   return apiTokens.length?`<div class="token-list">${apiTokens.map(token=>{
     const expired=token.expires<=now;
-    const created=date(token.created,{month:'short',day:'numeric',year:'numeric'});
-    const expires=date(token.expires,{month:'short',day:'numeric',year:'numeric'});
-    return `<div class="token-row"><div class="token-name"><b data-no-i18n>${esc(token.name)}</b><small>${esc(tf('Created {date}',{date:created}))}</small></div><div class="token-expiry"><span class="token-state ${expired?'expired':'active'}">${expired?'Expired':'Active'}</span><small>${esc(tf(expired?'Expired {date}':'Expires {date}',{date:expires}))}</small></div>${action('revoke-token-'+token.id,expired?'Remove':'Revoke','outline')}</div>`;
+    const format={month:'short',day:'numeric',year:'numeric'};
+    const created=date(token.created,format), expires=date(token.expires,format);
+    const lastUsed=token.last_used==null?t('Last used: Not recorded'):tf('Last used {date}',{date:date(token.last_used,format)});
+    return `<div class="token-row"><div class="token-name"><b data-no-i18n>${esc(token.name)}</b><small>${esc(tf('Created {date}',{date:created}))}</small><small>${esc(lastUsed)}</small></div><div class="token-expiry"><span class="token-state ${expired?'expired':'active'}">${expired?'Expired':'Active'}</span><small>${esc(tf(expired?'Expired {date}':'Expires {date}',{date:expires}))}</small></div>${action('revoke-token-'+token.id,expired?'Remove':'Revoke','outline')}</div>`;
   }).join('')}</div>`:`<div class="empty token-empty">${ic('code',28)}<h3>No API access tokens</h3>${workspaceDeleteAt?'':'<p>Create a named token for an AI assistant, script, or development tool.</p>'}</div>`;
 }
 function apiTokenManager(){
@@ -1629,6 +1639,14 @@ function showWorkspaceSettings(project,settings){
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
       `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
+    ${settings.issueLimit===undefined?'':`<div class="issue-limit">
+      <label>Issue limit${fullAccess?
+        `<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}">`:
+        `<input readonly value="${settings.issueLimit??esc(t('Unlimited'))}">`}</label>
+      ${fullAccess?'':action('request-issue-limit','Request change','outline')}
+    </div>
+    <p class="help">${fullAccess?'<span>Leave blank for unlimited issues.</span> ':''}Fixed and closed issues count toward the limit.</p>
+    <p data-limit-result role="status" hidden></p>`}
     ${fullAccess?`<p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
@@ -1655,6 +1673,25 @@ function showWorkspaceSettings(project,settings){
   if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
+}
+function requestIssueLimit(){
+  const dialog=document.createElement('dialog');
+  dialog.className='limit-request';
+  dialog.setAttribute('aria-labelledby','limit-request-title');
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="limit-request-title">Request issue limit change</h2>
+    <button type="button" class="iconbtn" aria-label="Close" data-action="cancel-limit-request">${ic('x')}</button></div>
+    <form data-form="limit-request">
+      <p class="form-intro">Your request and contact details will appear in the Issue tracker workspace and be emailed to the site owner.</p>
+      ${inp('Requested issue limit','issueLimit','number','min="1" step="1"')}
+      <label>Reason<textarea name="reason" required maxlength="4000" rows="4"></textarea></label>
+      ${inp('Contact for follow-up','contact','text',`maxlength="200" value="${esc(me.email??'')}"`)}
+      ${err}<div class="modal-actions">${action('cancel-limit-request','Cancel','outline')}<button class="primary">Submit</button></div>
+    </form>`;
+  translateTree(dialog);
+  document.getElementById('modal').append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.showModal();
+  dialog.querySelector('input').focus();
 }
 let cleanup=null;
 async function showCleanup(project,offset=0) {
@@ -2463,7 +2500,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   if(target==='reviews'&&!publicSample()&&!me){destination='reviews';auth();return;}
   if((target==='workspaces'||project)&&!owner())throw Error('Site owner access required.');
   if(target==='users'&&!me){destination='users';auth('admin');return;}
-  if(target==='mine'&&!me){destination='mine';auth();return;}
+  if((target==='mine'||target==='assigned')&&!me){destination=target;auth();return;}
 
   if(!restoringHistory)recordNavigation(trackerView(target,project));
   navigationRequest++;
@@ -2478,7 +2515,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   if(workspaceLoad?.paged){
     clearTimeout(workspaceLoad.list?.timer);
     workspaceLoad.list=null;
-    if(target==='issues'||target==='mine')startIssueSearch();
+    if(Object.hasOwn(issueViews,target))startIssueSearch();
     if(target==='overview' && workspaceLoad.overview && workspaceLoad.overview.today!==localDateValue(Date.now()))void refreshDashboard(workspaceLoad);
   }
   render();
@@ -2593,6 +2630,8 @@ function openMenuDialog(a){
   return false;
 }
 async function click(a,trigger,shortcut){
+if(a==='request-issue-limit')return requestIssueLimit();
+if(a==='cancel-limit-request')return trigger.closest('dialog').close();
 if(a==='shortcuts')return help();
 if(a==='preview-attachment')return openAttachmentPreview(trigger);
 if(a==='retry-navigation'&&pageLoad?.error){
@@ -3130,7 +3169,7 @@ root.addEventListener('focusout',event=>{
 // Focus can fall back to the document when a dialog replaces its contents.
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return;
-  const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.attachment-viewer[open]')||root.querySelector('#modal[open]');
+  const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.limit-request[open]')||root.querySelector('.attachment-viewer[open]')||root.querySelector('#modal[open]');
   if(!dialog)return;
   event.preventDefault();
   if(event.repeat)return;
@@ -3394,6 +3433,14 @@ try{
    // Reactivating the open project restores what a sign-in shows, including its reminders.
    if(project===workspaceCode){const fixes=await refresh(true);render();startLoginReminders(fixes);}
    else {await navigate('workspaces');workspaceSettings(project);}
+ }else if(mode==='limit-request'){
+   const result=await send('issue-limit-requests',{...b,issueLimit:Number(b.issueLimit)});
+   const message=result.emailed?t('Request submitted and site owner notified.'):t('Request submitted.')+' '+t('Email delivery is uncertain.');
+   const status=form.closest('#modal')?.querySelector('[data-limit-result]');
+   if(status){
+     form.closest('dialog').close();
+     status.hidden=false;status.textContent=message;
+   }else toast(message);
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
    const settings={requireReporterVerification:data.has('requireReporterVerification'),deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
