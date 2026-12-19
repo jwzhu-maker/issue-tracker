@@ -819,7 +819,7 @@ The project administrator reviews the request after you confirm. If you did not 
       const adminUrl=new URL('/projects/'+code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
       const confirmation={to:[pending.email],subject:'Your issue tracker workspace is ready',
         text:`The “${code}” workspace has been created. Its first administrator is ${pending.email}. Administrator sign-in: ${adminUrl.href}`};
-      if (isMailbox(ownerEmail) && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
+      if (isMailbox(ownerEmail) && ownerEmail.toLowerCase() !== pending.email) confirmation.bcc=[ownerEmail];
       const sent=await sendTrackerEmail(env,confirmation,'workspace-created/'+code);
       if (!sent) console.error('Workspace creation confirmation could not be delivered',code);
     } catch {
