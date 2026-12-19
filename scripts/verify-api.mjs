@@ -858,12 +858,25 @@ try {
   const path='issues/'+issue.id;
   assert.equal(issue.id,18);
   assert.equal(issue.status,'Open');
+  assert.equal(issue.attachment_count,4);
+  const withEvidence=await json('GET','v2/dashboard?today=2028-02-29',undefined,token);
+  const summaries=[withEvidence.recent[0],withEvidence.due.items[0]];
+  for(const filter of ['mine=1','assignment=mine','q=Verify+evidence']){
+    const {items}=await json('GET','v2/issue-search?'+filter,undefined,token);
+    summaries.push(items[0]);
+  }
+  for(const item of summaries){
+    assert.equal(item.id,issue.id);
+    assert.equal(item.attachment_count,4);
+    assert.ok(!Object.hasOwn(item,'files')&&!Object.hasOwn(item,'description'));
+  }
   // An older Worker can still write New between the D1 migration and the release.
   await db.prepare("UPDATE issues SET status='New' WHERE id=17").run();
   for(const label of ['Open','New']){
     const list=await json('GET','issues?status='+label,undefined,token);
     const paged=await json('GET','v2/issues?limit=2&status='+label,undefined,token);
     assert.deepEqual(list.items.map(i=>[i.id,i.status]),[[18,'Open'],[17,'Open']]);
+    assert.deepEqual(list.items.map(i=>i.attachment_count),[4,0]);
     assert.equal(list.nextBefore,null);
     assert.deepEqual(paged.items,list.items);
   }
@@ -1249,6 +1262,8 @@ try {
   assert.ok(measure('AI analysis').includes(outlookFixture));
   assert.equal(resolved.history[0].kind,'evidence');
   assert.deepEqual(resolved.files.map(f=>f.event_version),[1,1,1,1,8,8,8,9,9,9,10,10,10]);
+  assert.equal(resolved.attachment_count,resolved.files.length);
+  assert.equal((await json('GET','issue-search?status=Closed',undefined,token)).items[0].attachment_count,13);
   const document=resolved.files.find(f=>f.name==='notes.txt');
   const download=await call('files/'+document.id,{headers:{Authorization:'Bearer '+token}});
   assert.match(download.headers.get('Content-Disposition'),/attachment;.*notes.txt/);
@@ -1604,6 +1619,7 @@ try {
   assert.equal(assigned.due_time,'09:30');
   assert.equal(assigned.historyEntry.actor_id,mobileReporter.id);
   assert.equal(assigned.addedFiles.length,1);
+  assert.equal(assigned.attachment_count,1);
   assert.equal(assigned.addedFiles[0].name,'login.png');
   assert.equal(assigned.addedFiles[0].event_version,2);
   await json('PATCH',triagePath,{version:1,area:'Stale'},activeMobile,409);
@@ -1619,6 +1635,7 @@ try {
   assert.deepEqual(firstPage.items.map(i=>i.id),[2]);assert.equal(firstPage.nextBefore,2);
   const lastPage=await json('GET','issues?limit=1&before='+firstPage.nextBefore,undefined,activeMobile);
   assert.deepEqual(lastPage.items.map(i=>i.id),[1]);assert.equal(lastPage.nextBefore,null);
+  assert.equal(lastPage.items[0].attachment_count,1);
   assert.deepEqual((await json('GET','issues?limit=3',undefined,legacyToken)).items.map(i=>i.id),[18,17]);
   await json('GET','issues?limit=501',undefined,activeMobile,400);
   await json('GET','issues?limit=0',undefined,activeMobile,400);
@@ -2138,9 +2155,16 @@ try {
   const listing=await json('GET',fileList,undefined,admin);
   const trace=listing.items.find(f=>f.name==='trace.bin');
   assert.ok(trace);assert.equal(trace.size,700000);
+  const quotaReport=async()=>(await json('GET','issue-search',undefined,webAdmin)).items.find(i=>i.id===trace.number);
+  assert.equal((await quotaReport()).attachment_count,1);
+  const beforeRemoval=await json('GET','issue-latest',undefined,webAdmin);
+  const otherWorkspace=await json('GET','issue-latest',undefined,admin);
   await json('DELETE','workspaces/uat/attachments/'+trace.id,undefined,admin,404);
+  assert.deepEqual(await json('GET','issue-latest',undefined,admin),otherWorkspace);
   assert.ok(await bucket.head(trace.id));
   await json('DELETE',fileList+'/'+trace.id,undefined,admin);
+  assert.deepEqual(await json('GET','issue-latest',undefined,webAdmin),{...beforeRemoval,issueRevision:beforeRemoval.issueRevision+1});
+  assert.equal((await quotaReport()).attachment_count,0);
   assert.equal(await bucket.head(trace.id),null);
   const cleaned=await json('GET','issues/'+trace.number,undefined,webAdmin);
   assert.equal(cleaned.files.length,0);assert.equal(cleaned.history.length,1);

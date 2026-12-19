@@ -161,6 +161,7 @@ test('the API simulator reflects edits and exposes only the documented sample da
   const result=demoRequest(state,request,now);
   assert.equal(state.tokens[0].last_used,now);
   assert.equal(result.items[0].id,issue.id);
+  assert.equal(result.items[0].attachment_count,1);
   assert.equal(result.items.length,3);
   assert.equal(result.nextBefore,result.items[2].id);
   assert.ok(result.items.every(i=>i.status==='Open'));

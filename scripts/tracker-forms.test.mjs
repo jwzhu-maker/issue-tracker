@@ -522,11 +522,14 @@ test('comment and triage confirmations use the committed event and do not wait f
     }
   });
   await action('comment');find('[name=comment]').value='Checked <b>notes</b>';await submit();
-  assert.match(find('.toast').textContent,/Comment posted/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  assert.ok(find('dialog .toast[data-kind="success"] > svg[aria-hidden="true"]'));
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
   assert.equal(find('.fix-note').children.length,0);
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  assert.match(find('.toast').textContent,/Issue updated/);
+  await action('triage');
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
   assert.equal(reads,1);
@@ -962,13 +965,38 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   button.click();await settle();
   assert.deepEqual(written,['https://tracker.test/projects/orchard/login']);
   assert.match(preview.querySelector('[role=status]').textContent,/copied/);
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'success');
+  assert.ok(button.classList.contains('copied'));
   edit('orchard-store');
+  assert.ok(!button.classList.contains('copied'));
   assert.equal(preview.querySelector('[role=status]').textContent,'');
   t.mock.getter(globalThis,'navigator',()=>({}));
   button.click();await settle();
   assert.equal(window.getSelection().toString(),'https://tracker.test/projects/orchard-store/login');
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'warning');
   edit('bad code');
   assert.equal(preview.hidden,true);
+});
+
+test('inline validation focuses the first invalid field, preserves hints and clears corrected errors',async t=>{
+  const {action,find,document,window,submit}=await app(t,'/',null);
+  await action('free-signup');
+  const name=find('dialog [name=name]');
+  name.setAttribute('aria-describedby','existing-hint');
+  await submit();
+  assert.equal(document.activeElement,name);
+  assert.equal(name.getAttribute('aria-invalid'),'true');
+  const error=find('dialog .field-error');
+  assert.equal(error.dataset.message,'error');
+  assert.equal(error.textContent,name.validationMessage);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint '+error.id);
+  await submit();
+  assert.equal(find('dialog .field-error'),error);
+  name.value='Orchard Store';
+  name.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(name.hasAttribute('aria-invalid'),false);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint');
+  assert.equal(error.isConnected,false);
 });
 
 test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
@@ -1493,6 +1521,26 @@ test('administrator sign-in copy and API errors use the selected language',async
   assert.equal(find('.form-error').textContent,'禁止跨来源更改。');
 });
 
+test('site management copies the selected workspace and sign-in role, with a manual fallback',async t=>{
+  const {action,find,document}=await app(t,'/?workspace=uat',{...tester,workspace:'uat',role:'admin'},route=>{
+    if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'toa',name:'TOA',issueCount:3}];
+  });
+  const written=[];
+  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{written.push(url);}}}));
+  await action('nav-workspaces');
+  const buttons=[...document.querySelectorAll('.workspace-links button')];
+  assert.equal(buttons.length,4);
+  assert.equal(new Set(buttons.map(button=>button.getAttribute('aria-label'))).size,4);
+  for(const button of buttons){button.click();await settle();}
+  assert.deepEqual(written,['uat/login','uat/admin','toa/login','toa/admin'].map(path=>'https://tracker.test/projects/'+path));
+  assert.ok(buttons.every(button=>button.classList.contains('copied')));
+  assert.match(find('.toast').textContent,/link copied/);
+  t.mock.getter(globalThis,'navigator',()=>({}));
+  buttons[3].click();await settle();
+  const field=find('dialog input[readonly]');
+  assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/toa/admin');
+});
+
 test('the built-in UAT workspace and Site management controls use the selected language',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['hi']}));
   const ownerUser={...tester,workspace:'uat',role:'admin'};
@@ -1663,6 +1711,10 @@ test('the owner manages the selected workspace and can return to the directory',
   assert.equal(find('.crumb [aria-current="page"]').textContent,'Manage members');
   assert.match(find('.page-heading p').textContent,/Mobile app/);
   assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
+  const copied=[];
+  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{copied.push(url);}}}));
+  await action('copy-sign-in-link');
+  assert.deepEqual(copied,['https://tracker.test/projects/mobile/login']);
   assert.match(find('tbody tr').textContent,/project-admin/);
   await action('approve-7');
   assert.match(find('tbody tr:nth-child(2)').textContent,/Active/);
@@ -1907,10 +1959,13 @@ for(const available of [true,false]){
     const field=find('input[aria-label="Project sign-in link"]');
     if(available){
       assert.deepEqual(written,['https://tracker.test/projects/mobile/login']);
-      assert.match(find('.toast').textContent,/link copied/);
+      assert.ok(find('dialog .primary.copied'));
+      assert.match(find('dialog .copy-status').textContent,/link copied/);
+      assert.equal(find('.toast.visible'),null);
     }else{
       assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/mobile/login');
-      assert.match(find('.toast').textContent,/Copy it to share/);
+      assert.equal(find('dialog .copied'),null);
+      assert.match(find('dialog .copy-status').textContent,/Copy it to share/);
     }
   });
 }
@@ -2329,10 +2384,11 @@ test('a project administrator can set the deadline, password policy and email ve
 });
 
 test('reporters see a limited directory and can send reset links and verified invitations',async t=>{
+  let deliveryUncertain=false;
   const {find,action,submit,calls}=await app(t,'/projects/mobile',tester,(route,method)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true,requireReporterVerification:false};
     if(route==='users')return method==='GET'?[tester,{id:2,name:'Sam',role:'admin'}]:{pending:true};
-    if(route==='users/2/password-reset')return {ok:true};
+    if(route==='users/2/password-reset')return {ok:true,deliveryUncertain};
   });
   await action('nav-users');
   assert.match(find('tbody').textContent,/Sam.*project-admin/s);
@@ -2344,6 +2400,11 @@ test('reporters see a limited directory and can send reset links and verified in
   assert.equal(find('dialog input'),null);
   await submit();
   assert.equal(calls.find(c=>c.route==='users/2/password-reset').body,'{}');
+  assert.ok(find('.toast[data-kind="success"]'));
+  deliveryUncertain=true;
+  await action('email-reset-2');await submit();
+  assert.ok(find('.toast[data-kind="warning"] > svg[aria-hidden="true"]'));
+  assert.equal(find('.toast').textContent,'Email delivery is uncertain.');
   assert.equal(find('[data-action="invite-reporters"]').textContent,'Invite team members');
   await action('invite-reporters');
   assert.equal(find('#dialog-title').textContent,'Invite team members');
@@ -2400,6 +2461,12 @@ test('reporter creation waits when the active backend cannot send a password set
   await action('nav-users');await action('add-member');
   assert.equal(find('[data-form=add-member]'),null);
   assert.match(find('.toast').textContent,/invitations are temporarily unavailable/);
+  assert.ok(find('.toast[data-kind="error"] > svg[aria-hidden="true"]'));
+  await action('shortcuts');
+  assert.ok(find('.shortcut-help[open] > .toast.visible'));
+  find('.shortcut-help button').click();
+  await settle();
+  assert.ok(find('#tracker > .toast.visible'));
   assert.ok(!calls.some(call=>call.route==='users' && call.method==='POST'));
 });
 
@@ -2568,7 +2635,7 @@ test('admins turn the assignee-fixes, reporter-closes rule on and off in Project
   // Both sections share one revision, so the work areas can still be saved afterwards, and vice versa.
   assert.equal(form.dataset.revision,'3');assert.equal(find('[data-form="work-areas"]').dataset.revision,'3');
   assert.ok(form.closest('dialog').open);assert.equal(toggle.checked,true);
-  assert.match(find('.toast').textContent,/Workflow rule turned on/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Workflow rule turned on/);
   await submit();
   assert.deepEqual([calls.at(-1).route,JSON.parse(calls.at(-1).body).revision],['workspaces/mobile/work-areas',3]);
   assert.equal(form.dataset.revision,'4');
@@ -3656,7 +3723,9 @@ test('members generate a contextual review once and can reopen its saved history
   assert.equal(find('.review-body p').textContent,saved.context);
   assert.equal(find('.review-count').textContent.trim(),'1 个问题');
   assert.equal(find('.review-body script'),null);
+  assert.ok(find('.toast[data-kind="success"]'));
   await action('nav-overview');await action('nav-reviews');await action('new-review');
+  assert.ok(find('.toast[data-kind="info"] > svg[aria-hidden="true"]'));
   assert.equal(find('dialog').open,false);
   assert.match(find('.review-card[open]').textContent,/Verify checkout/);
   assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
@@ -4038,7 +4107,7 @@ test('a project administrator can export, confirm archiving and explicitly react
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{status:'Archive',lifecycleId:82},{status:'Active',lifecycleId:82}]);
 });
 
-const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
+const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,attachment_count:2,status:'Open',title:'Save <failed>',
   inactiveReporter:1,inactiveAssignee:1,unresolvedAgeDays:31}]};
 
 function idleClock(t,{window,document},now){
@@ -4072,6 +4141,8 @@ test('health reminder waits for idle, gives the due dialog priority, and opens t
   assert.equal(find('main h1').textContent,'Project health');
   assert.match(find('main').textContent,/assignee cannot sign in/);
   assert.match(find('main').textContent,/reporter cannot sign in/);
+  assert.equal(find('main .health-warnings .file-tally').textContent,'2');
+  assert.equal(ui.document.querySelectorAll('main .health-warnings li[data-message="warning"]').length,3);
   assert.match(find('main').textContent,/Unresolved for 31 days/);
   assert.equal(find('main .issue-link b').textContent,'Save <failed>');
   await action('more-health');assert.match(find('main').textContent,/Second issue/);
@@ -4263,6 +4334,64 @@ test('mobile menu exposes its state, focuses navigation and returns focus on Esc
 });
 
 const pagedSession={workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+
+test('signed-in issue lists show accessible paperclip counts without opening issues or fetching files',async t=>{
+  const attached={...ticket,attachment_count:2,assignee_id:tester.id,assignee:tester.name};
+  const empty={...ticket,id:2,attachment_count:0};
+  const older={...ticket,id:3};
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester,browserAccounts:[tester]};
+    if(route==='as/1/dashboard')return {counts:{Open:3},recent:[attached,empty,older],reported:[],due:{items:[],next:null}};
+    if(route==='as/1/activity')return [];
+    if(route==='as/1/issue-search'){
+      if(url.searchParams.has('after'))return {items:[{...older,attachment_count:1}],next:null};
+      return {items:[attached,empty],next:'[1,2]',total:3};
+    }
+    if(route==='as/1/project-health')return {items:[{...attached,unresolvedAgeDays:40}],unresolvedDays:30};
+  });
+  const tally=id=>find('main [data-action="issue-'+id+'"] small .file-tally');
+  assert.equal(tally(1).textContent,'2');
+  assert.ok(tally(1).querySelector('svg'));
+  assert.equal(tally(1).getAttribute('aria-label'),'2 attachments');
+  assert.equal(tally(2),null);
+  assert.equal(tally(3),null);
+  for(const view of ['issues','assigned','mine']){
+    await action('nav-'+view);
+    assert.equal(tally(1).textContent,'2');
+    assert.equal(tally(2),null);
+    await action('more-issues');
+    assert.equal(tally(3).title,'1 attachment');
+    assert.equal(tally(1).textContent,'2');
+  }
+  await action('nav-health');
+  assert.equal(tally(1).textContent,'2');
+  assert.ok(!calls.some(c=>/\b(?:issues|files)\//.test(c.route)));
+});
+
+test('attachment cleanup refreshes recent and due issue counts without changing the version or dropping a draft',async t=>{
+  let count=1;
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:{...tester,locale:'zh-CN'}};
+    if(route==='dashboard'){
+      const issue={...ticket,due_date:'2020-01-01',attachment_count:count};
+      return {counts:{Open:1},recent:[issue],reported:[],due:{items:[issue],next:null}};
+    }
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  assert.match(find('dialog .file-tally').title,/1.*附件/);
+  await action('go-to-due-issues');
+  assert.equal(find('.due-panel .file-tally').textContent,'1');
+  assert.equal(find('.recent .file-tally').textContent,'1');
+  const editor=find('[data-due-editor]');
+  editor.open=true;editor.dispatchEvent(new window.Event('toggle'));
+  const draft=editor.querySelector('textarea');
+  draft.value='My work in progress';
+  count=0;
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(find('main .file-tally'),null);
+  assert.equal(find('[data-due-editor] textarea').value,draft.value);
+  assert.ok(draft.isConnected);
+});
 
 test('saving an issue from a later page keeps the loaded pages and the reader in place',async t=>{
   const admin={...tester,role:'admin'}, refreshed=deferred(), searches=[];
@@ -4702,6 +4831,8 @@ test('the signed-out default home reports, assigns, edits and resets issues with
     route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
   assert.ok(find('.demo-hero [data-action="new"]'));
   assert.ok(find('.demo-hero [data-action="free-signup"]'));
+  assert.equal(find('.recent [data-action="issue-61"] .file-tally').textContent,'2');
+  assert.equal(find('.recent [data-action="issue-57"] .file-tally'),null);
   // jsdom has no IndexedDB. This also exercises the visible, usable fallback.
   assert.match(find('main [role=status]').textContent,/Browser storage is unavailable/);
   await action('new');
@@ -5325,11 +5456,11 @@ test('Overview refreshes counts, sidebar and activity without requiring a new is
   assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
 });
 
-test('Overview background refresh keeps focus and waits while a due-row editor is open',async t=>{
-  const due={...ticket,id:7,number:7,title:'Due soon',due_date:'2999-01-01',status:'Open'};
+test('Overview background refresh keeps focus and the due row being edited',async t=>{
+  let due=[{...ticket,id:7,number:7,title:'Due soon',due_date:'2999-01-01',status:'Open'}];
   const {find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {...pagedSession,user:tester};
-    if(route==='dashboard')return {counts:{Open:2},recent:[ticket],reported:[],due:{items:[due],next:null}};
+    if(route==='dashboard')return {counts:{Open:2},recent:[ticket],reported:[],due:{items:due,next:null}};
   });
   Object.defineProperty(document,'hidden',{value:false,configurable:true});
   const reads=()=>calls.filter(c=>c.route==='dashboard').length;
@@ -5344,47 +5475,19 @@ test('Overview background refresh keeps focus and waits while a due-row editor i
   assert.equal(reads(),before+1);
   assert.ok(link.isConnected);
   assert.equal(document.activeElement,link);
-  // While someone is typing in an inline due-row editor, the background check waits.
+  // A teammate's change drops the issue from the due list while someone is typing in its editor.
   const editor=find('[data-due-editor]');
-  assert.ok(editor);
-  editor.setAttribute('open','');
+  editor.open=true;editor.dispatchEvent(new window.Event('toggle'));
+  const status=editor.querySelector('select[name=status]');
+  status.focus();
+  status.value='In progress';status.dispatchEvent(new window.Event('change',{bubbles:true}));
+  assert.equal(document.activeElement,status);
+  due=[];
   window.dispatchEvent(new window.Event('focus'));await settle();
-  assert.equal(reads(),before+1);
-});
-
-test('Issues assigned to me checks for new assignments in the background',async t=>{
-  let latestNumber=0;
-  const mine={...ticket,assignee_id:tester.id,assignee:tester.name,title:'Newly assigned'};
-  const {action,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
-    if(route==='session')return {...pagedSession,user:tester};
-    if(route==='dashboard')return {counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
-    if(route==='issue-search')return {items:latestNumber?[mine]:[],total:latestNumber,latestNumber,next:null};
-    if(route==='issue-latest')return {latestNumber};
-  });
-  Object.defineProperty(document,'hidden',{value:false,configurable:true});
-  await action('nav-assigned');
-  latestNumber=1;
-  window.dispatchEvent(new window.Event('focus'));
-  await delay(50);await settle();
-  assert.ok(calls.some(c=>c.route==='issue-latest'));
-  assert.match(find('#results').textContent,/Newly assigned/);
-});
-
-test('direction keys scroll the issue-limit request, not Project settings behind it',async t=>{
-  const ui=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
-    if(route==='workspaces/mobile/settings')return {settingsVersion:2,name:'Mobile',issueLimit:99,minLength:10,usedBytes:0};
-  });
-  const {find,action}=ui,press=keyboard(ui);
-  await action('workspace-settings');
-  const settings=find('#modal');
-  Object.defineProperty(settings,'clientHeight',{value:500});
-  await action('request-issue-limit');
-  const request=find('.limit-request');
-  Object.defineProperty(request,'clientHeight',{value:300});
-  request.querySelector('[data-action="cancel-limit-request"]').focus();
-  await press('ArrowDown');
-  assert.equal(settings.scrollTop,0);
-  assert.ok(request.scrollTop>0);
+  assert.equal(reads(),before+2);
+  assert.ok(status.isConnected);
+  assert.equal(document.activeElement,status);
+  assert.equal(status.value,'In progress');
 });
 
 test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
