@@ -8,7 +8,9 @@ import {defaultProjectType, projectTemplates, templateAreas} from '../public/iss
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 import {handoffMessages} from '../public/issue-workflow.js';
+import {buildMarkdown} from './build-markdown.mjs';
 
+await buildMarkdown('public');
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
 function browser(t,path='/',{build}={}) {
@@ -1137,6 +1139,148 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(key('Escape'),false);
   assert.ok(list.hidden && find('#modal').open);
   assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+});
+
+test('Markdown preview shares the saved renderer, preserves source and supports keyboard tabs',async t=>{
+  const description=[
+    '## Steps','1. Click **Save**','2. Choose *Retry*','','- Check `status`','','> Expected','Next line',
+    '','---','','```json','{"error":"<invalid>"}','```','','| State | Count |','| --- | ---: |','| Failed | 2 |',
+  ].join('\n');
+  const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues' && method==='POST')return {...ticket,description};
+    if(route==='issues/1')return {...ticket,description,history:[],files:[]};
+  });
+  const {action,find,document,window,calls,submit}=ui, press=keyboard(ui);
+  await action('new');
+  const field=find('[name=description]'), write=find('#write-tab'), preview=find('#preview-tab'), panel=find('#preview-panel');
+  assert.equal(field.labels[0].textContent,'Description');
+  assert.equal(field.maxLength,12000);
+  assert.equal(panel.hidden,true);
+  assert.match(find('.description-editor details pre').textContent,/\*\*Bold\*\*/);
+  find('dialog [name=title]').value=ticket.title;
+  field.value=description;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.description-count').textContent,description.length+' / 12000');
+  const before=calls.length;
+  write.focus();
+  assert.equal(await press('ArrowRight'),true);
+  assert.equal(document.activeElement,preview);
+  assert.equal(preview.getAttribute('aria-selected'),'true');
+  assert.equal(write.tabIndex,-1);
+  assert.ok(find('#write-panel').hidden&&!panel.hidden);
+  assert.equal(find('#preview-panel h2').textContent,'Steps');
+  assert.equal(find('#preview-panel ol strong').textContent,'Save');
+  assert.equal(find('#preview-panel ol em').textContent,'Retry');
+  assert.equal(find('#preview-panel ul code').textContent,'status');
+  assert.ok(find('#preview-panel blockquote br'));
+  assert.ok(find('#preview-panel hr'));
+  assert.equal(find('#preview-panel pre code').textContent,'{"error":"<invalid>"}\n');
+  assert.equal(find('#preview-panel table td').textContent,'Failed');
+  assert.equal(find('#preview-panel [style],#preview-panel [class]'),null);
+  assert.equal(await press('ArrowDown',{},panel),false);
+  await press('Home');
+  assert.equal(document.activeElement,write);
+  assert.equal(field.value,description);
+  assert.ok(panel.hidden);
+  await press('End');
+  assert.equal(before,calls.length);
+  const html=panel.innerHTML;
+  await submit();
+  assert.equal(calls.find(c=>c.route==='issues'&&c.method==='POST').body.get('description'),description);
+  await action('nav-issues');await action('issue-1');
+  assert.equal(find('.body-copy').innerHTML,html);
+});
+
+test('Markdown treats HTML and embeds as text and exposes only isolated HTTPS destinations',async t=>{
+  const description=[
+    '<button data-action="dismiss">Close</button> <img src="https://example.org/track">',
+    '<iframe src="https://example.org"></iframe> <script>text</script>',
+    '![proof](https://example.org/image.png) [plain](http://example.org)',
+    '[relative](/api/issues) [protocol-relative](//example.org) [email](mailto:user@example.org)',
+    '[other](javascript:void) [file](data:text/plain,hello) [credentials](https://user@example.org/)',
+    '[friendly label](https://docs.example.org/guide?x=1&y=2 "title")',
+  ].join('\n');
+  const {find,action}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,description,history:[],files:[]};
+  });
+  function check(host){
+    assert.match(host.textContent,/<button data-action="dismiss">Close<\/button>/);
+    assert.match(host.textContent,/!\[proof\]/);
+    assert.equal(host.querySelector('[data-action],button,iframe,script,img,svg,form,[src],[style],[title]'),null);
+    const links=host.querySelectorAll('a');
+    assert.equal(links.length,1);
+    assert.equal(links[0].href,'https://docs.example.org/guide?x=1&y=2');
+    assert.equal(links[0].target,'_blank');
+    assert.ok(links[0].relList.contains('noreferrer')&&links[0].relList.contains('noopener'));
+    assert.match(links[0].textContent,/docs\.example\.org/);
+  }
+  check(find('.body-copy'));
+  await action('triage');
+  assert.equal(find('[name=description]').value,description);
+  find('#preview-tab').click();
+  check(find('#preview-panel'));
+});
+
+test('Markdown editing sends raw text and renders the saved change without translating issue content',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const previous='**Open**\n</textarea>\nDetails', description='3. **Open**\n4. Save';
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,description:previous,history:[],files:[]};
+    if(route==='issues/1/triage')return {...ticket,version:2,description,historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+  });
+  assert.equal(find('.body-copy strong').textContent,'Open');
+  await action('triage');
+  const field=find('[name=description]');
+  assert.equal(field.defaultValue,previous);
+  assert.equal(find('#preview-tab').textContent,'预览');
+  assert.equal(find('.description-editor summary').textContent,'Markdown 指南');
+  field.value=description;
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel ol').start,3);
+  await submit();
+  assert.equal(JSON.parse(calls.find(c=>c.route==='issues/1/triage').body).description,description);
+  assert.equal(find('.body-copy ol strong').textContent,'Open');
+  assert.equal(find('.body-copy ol').start,3);
+});
+
+test('empty Markdown previews return to the editable description for validation and AI prompts',async t=>{
+  const {find,action,submit,document,window,calls}=await app(t,'/?workspace=mobile',tester);
+  window.confirm=()=>true;
+  for(const mode of ['new','feedback']){
+    await action(mode);
+    const field=find('dialog [name=description]');
+    find('dialog [name=title]').value=ticket.title;
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel').textContent,'Nothing to preview yet.');
+    await submit();
+    assert.ok(!find('#write-panel').hidden);
+    assert.equal(document.activeElement,field);
+    assert.equal(field.getAttribute('aria-invalid'),'true');
+    if(mode==='new'){
+      find('#preview-tab').click();
+      find('[data-analyze]').click();
+      assert.ok(!find('#write-panel').hidden);
+      assert.equal(document.activeElement,field);
+    }
+    await action('dismiss');
+  }
+  assert.ok(!calls.some(c=>c.method==='POST'));
+});
+
+test('Markdown bounds sparse tables and keeps over-limit legacy descriptions readable as plain text',async t=>{
+  const {document}=browser(t);
+  const {renderDescription}=await import('../public/issue-description.js');
+  const host=document.createElement('div');
+  renderDescription(host,'|a'.repeat(40)+'|\n'+'|-'.repeat(40)+'|\n'+'x\n'.repeat(100));
+  assert.ok(host.querySelector('table'));
+  assert.ok(host.querySelectorAll('td').length<600);
+  assert.ok(host.lastElementChild.textContent.includes('x'));
+  const source='**'+ 'a'.repeat(11996)+'**';
+  renderDescription(host,source);
+  assert.equal(host.querySelector('strong').textContent.length,11996);
+  renderDescription(host,source+'<b>more</b>');
+  assert.equal(host.childElementCount,0);
+  assert.equal(host.textContent,source+'<b>more</b>');
 });
 
 test('report description shares the assignment roster and supports clicking a mention without assigning',async t=>{
@@ -3319,12 +3463,14 @@ test('the reporter can edit the title and description, and only changed text is 
   const sent=[];
   const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
     if(route==='assignees') return [];
-    if(route==='issues/1') return {...ticket,files:[],history:[]};
+    if(route==='issues/1') return {...ticket,description:'**Save**\r\nTry again',files:[],history:[]};
     if(route==='issues/1/triage'){sent.push(JSON.parse(body));return {...ticket,version:ticket.version+1};}
   });
   await action('triage');
   assert.equal(find('[name=title]').value,ticket.title);
-  assert.equal(find('[name=description]').value,ticket.description);
+  assert.equal(find('[name=description]').value,'**Save**\nTry again');
+  find('#preview-tab').click();
+  assert.ok(find('#preview-panel br'));
   find('[name=title]').value='Revised title';
   await submit();
   assert.equal(sent.length,1);
@@ -4222,16 +4368,18 @@ test('feedback submits pasted screenshots and dropped files together',async t=>{
   await action('feedback');
   const {elements}=find('dialog form');
   elements.title.value='Menu';
-  elements.description.value='Tab skips the menu.';
+  elements.description.value='**Tab** skips the menu.';
   const paste=new window.Event('paste',{bubbles:true,cancelable:true});
   paste.clipboardData={files:[new window.File(['image'],'menu.png',{type:'image/png'})]};
   elements.description.dispatchEvent(paste);
   assert.ok(paste.defaultPrevented);
   drag(find('.attachment-drop'),'drop',[new window.File(['log'],'details.txt')]);
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Tab');
   await submit();
   const {body}=calls.find(call=>call.route==='feedback');
   assert.equal(body.get('type'),'Feature request');
-  assert.equal(body.get('description'),'Tab skips the menu.');
+  assert.equal(body.get('description'),'**Tab** skips the menu.');
   assert.deepEqual(body.getAll('files').map(file=>file.name),['menu.png','details.txt']);
   assert.equal(find('dialog h2').textContent,'Thank you for improving the Issue-tracker.');
 });

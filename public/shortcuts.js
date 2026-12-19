@@ -92,7 +92,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     dialog.showModal();
   }
 
-  const nativeControls='input,textarea,select,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]';
+  const nativeControls='input,textarea,select,#preview-panel,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]';
   function issueLinks(){
     return [...root.querySelectorAll('main .issue-link:enabled')].filter(link=>!link.closest('[hidden]'));
   }
