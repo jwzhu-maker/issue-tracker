@@ -4351,7 +4351,7 @@ test('a refused search explains why instead of offering a retry',async t=>{
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
-test('refresh keeps rows beyond twenty pages and the reader\'s place',async t=>{
+test('refresh revalidates every loaded page and keeps the reader\'s place',async t=>{
   const pages=22, focused=2000-21*50-3;
   let revision=0;
   const original=Array.from({length:pages*50},(_,k)=>({...ticket,id:2000-k,title:'Row '+(2000-k)}));
@@ -4361,7 +4361,7 @@ test('refresh keeps rows beyond twenty pages and the reader\'s place',async t=>{
     if(route==='issue-latest')return {latestNumber:2000,issueRevision:revision};
     if(route==='issue-search'){
       const offset=Number(url.searchParams.get('after')?.split(':')[1]??0);
-      return {items:original.slice(offset,offset+50).map(row=>revision&&row.id===2000?{...row,title:'Edited'}:row),
+      return {items:original.slice(offset,offset+50).map(row=>revision&&[2000,1001].includes(row.id)?{...row,title:'Edited'}:row),
         next:offset+50<original.length?revision+':'+(offset+50):null,
         total:original.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
     }
@@ -4375,13 +4375,15 @@ test('refresh keeps rows beyond twenty pages and the reader\'s place',async t=>{
   deep.focus();
   const searches=()=>calls.filter(c=>c.route==='issue-search').length;
   const before=searches();
-  // Someone edits another issue. The refresh revalidates the first twenty pages and keeps the rest.
+  // Someone edits issues at both ends. The refresh re-reads every loaded page, so the last rows
+  // are current too, and keeps the reader's place.
   revision=1;
   window.dispatchEvent(new window.Event('focus'));
   await delay(120);await settle();
-  assert.equal(searches()-before,20);
+  assert.equal(searches()-before,pages);
   assert.equal(rows().length,pages*50);
   assert.match(find('[data-action="issue-2000"]').closest('tr').textContent,/Edited/);
+  assert.match(find('[data-action="issue-1001"]').closest('tr').textContent,/Edited/);
   assert.equal(document.activeElement?.dataset.action,'issue-'+focused);
 });
 

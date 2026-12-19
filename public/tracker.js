@@ -1213,6 +1213,7 @@ window.addEventListener('focus',checkVisibleIssues);
 
 // After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.
+const refreshPageLimit=100;
 async function refreshIssueSearch(load,available=()=>true){
   const shown=load.list;
   if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
@@ -1220,7 +1221,8 @@ async function refreshIssueSearch(load,available=()=>true){
   const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view && available();
   const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total,checkedAt:Date.now()};
   try{
-    for(let read=0;read<20;read++){
+    // Re-read as many pages as are shown, so every loaded row is revalidated, up to a ceiling.
+    for(let read=0;read<refreshPageLimit;read++){
       const params=new URLSearchParams(shown.params);
       if(!load.areas?.[shown.view])params.set('areas','1');
       if(fresh.next)params.set('after',fresh.next);
@@ -1236,9 +1238,8 @@ async function refreshIssueSearch(load,available=()=>true){
     }
   }catch{return;}
   if(!isCurrent())return;
-  // A refresh reads at most 20 pages. Keep the rows already shown after that point, and their
-  // keyset cursor, so a long list keeps the reader's place when anyone edits an issue. Rows past
-  // the cap are revalidated the next time the reader loads them.
+  // Past the ceiling (5,000 rows), keep the rows already shown and their keyset cursor, so even
+  // a very long list keeps the reader's place. Only those rows can be out of date.
   if(fresh.next && fresh.items.length<shown.items.length){
     const ids=new Set(fresh.items.map(i=>i.id));
     let boundary=-1;
