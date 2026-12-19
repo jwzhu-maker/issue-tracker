@@ -118,6 +118,10 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
     assert.equal(response.status,200,await response.text());
   };
   const daily=()=>outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Daily issue summary'));
+  // A refused digest is not retried for the rest of the day.
+  const conflict=await account('digest-conflict','reporter');
+  await db.prepare("UPDATE users SET digest_zone='Asia/Singapore' WHERE id=?").bind(conflict.id).run();
+  await json('POST','issues',{title:'Conflict digest',description:'Refused by the provider',assignee_id:conflict.id},lead.token,201);
   const morning=Date.parse('2025-06-15T01:00Z');
   // A zone the runtime rejects, as an edited archive could carry, skips only its own account.
   await db.prepare(`INSERT INTO users(workspace,name,email,role,password,salt,created,digest_zone)
@@ -127,6 +131,7 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   await Promise.all([digest(morning),digest(morning)]);
   await digest(morning+600001);
   assert.equal(daily().length,1);
+  assert.equal(await db.prepare('SELECT digest_day FROM users WHERE id=?').bind(conflict.id).first('digest_day'),'2025-06-15');
   for(const label of ['Outstanding assignments (3)','Due today (1)','Assigned yesterday (1)','Reported yesterday (1)',
     'Fixed by you yesterday (1)','Awaiting your verification (1)','https://tracker.test/?issue='+urgent.id+'&workspace='+project])
     assert.ok(daily()[0].text.includes(label),daily()[0].text);

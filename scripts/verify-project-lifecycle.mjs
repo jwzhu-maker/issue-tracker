@@ -133,6 +133,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   // A review still being generated has no report yet; its archive must still restore.
   await db.prepare(`INSERT INTO project_reviews(workspace,fingerprint,created,author,context,snapshot) VALUES(?,?,?,?,?,?)`)
     .bind(project,'pending-claim',now,'Lifecycle lead','','{"total":1}').run();
+  // A fix count still pending delivery when the project is archived.
+  await db.prepare(`INSERT INTO reporter_fix_days(reporter_id,day,fixed_count,retry_at) SELECT id,'2020-01-01',1,1 FROM users WHERE workspace=? LIMIT 1`).bind(project).run();
   const exportResponse=await exported(archivedAdmin);
   assert.equal(exportResponse.status,200);
   const savedTar=Buffer.from(await exportResponse.arrayBuffer());
@@ -201,6 +203,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const recovered=await restore(savedTar);
   assert.equal(recovered.status,201,await recovered.text());
   assert.equal(await db.prepare("SELECT report FROM project_reviews WHERE workspace=? AND fingerprint='pending-claim'").bind(project).first('report'),null);
+  // Restored fix counts keep their numbers but are not mailed long after the fact.
+  assert.deepEqual(await db.prepare(`SELECT fixed_count,retry_at FROM reporter_fix_days WHERE day='2020-01-01'
+    AND reporter_id IN (SELECT id FROM users WHERE workspace=?)`).bind(project).first(),{fixed_count:1,retry_at:null});
   assert.equal((await row()).delete_at,null);
   assert.equal((await restore(savedTar)).status,409);
   assert.equal((await json('GET',path+'/issues',undefined,owner)).items[0].title,'Backup ticket');
@@ -232,7 +237,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await json('POST',path+'/members',member,owner,201);
   await erase(stale,owner,409);
   await mode('Archive',owner);
-  await erase(await getReceipt(),owner,200);
+  const receipt=await getReceipt();
+  // A scheduled digest run updating its delivery records doesn't invalidate the download.
+  await db.prepare("UPDATE users SET digest_day='2030-01-01',digest_retry=1 WHERE workspace=?").bind(project).run();
+  await erase(receipt,owner,200);
   assert.equal(await row(),null);
   await createAgain();
   await erase(stale,owner,409);

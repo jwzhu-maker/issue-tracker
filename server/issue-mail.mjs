@@ -132,7 +132,10 @@ export async function sendIssueDigests(env,now=Date.now()){
     if(body){
       const result=await deliverTrackerEmail(env,{to:[u.email],subject:`Daily issue summary · ${u.project} · ${c.today}`,
         text:body+'\n\nDates use '+c.zone+'. Manage issue emails in Settings.'},`issue-digest/${id}/${c.today}`);
-      if(result!=='sent'&&result!=='rejected')continue;
+      // Retry only an uncertain delivery. A refused request (for example the provider rejecting a
+      // retry whose body changed under the same idempotency key) would fail the same way all day.
+      if(result==='unknown')continue;
+      if(result==='failed')console.error('Issue digest could not be delivered',id,c.today);
     }
     await db.prepare('UPDATE users SET digest_day=?,digest_retry=0 WHERE id=? AND digest_retry=?').bind(c.today,id,lease).run();
   }

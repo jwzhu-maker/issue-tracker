@@ -141,6 +141,8 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       if(deadlineAttempts.length<=2)return new Response(null,{status:503});
     }
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
+    // A retry whose body changed under the same idempotency key is refused.
+    if(mail.to[0]==='digest-conflict@example.invalid') return Response.json({name:'invalid_idempotent_request'},{status:409});
     // The provider refuses an undeliverable recipient permanently.
     if(mail.to[0].startsWith('rejected-')) return Response.json({name:'validation_error'},{status:422});
     if(mail.subject==='You have been appointed a project administrator'){
