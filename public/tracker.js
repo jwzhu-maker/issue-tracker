@@ -1522,7 +1522,7 @@ function signInLink(code,path,label) {
   const copyLabel=esc([t('Copy link'),t(label),code].join(' · '));
   return `<span class="sign-in-link">
     <a href="${esc(workspaceUrl(path,code))}">${esc(t(label))}</a>
-    <button type="button" class="outline" data-action="copy-sign-in-link" aria-label="${copyLabel}" title="Copy link">${ic('copy',16)}</button>
+    <button type="button" class="iconbtn" data-action="copy-sign-in-link" aria-label="${copyLabel}" title="Copy link">${ic('copy',16)}</button>
   </span>`;
 }
 function workspacesView() {
