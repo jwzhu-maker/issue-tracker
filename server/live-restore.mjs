@@ -1,0 +1,173 @@
+import {readArchive,tables} from './project-archive.mjs';
+import {projectArchiveFields} from './project-export.mjs';
+import {threeMonthsAfter} from './project-lifecycle.mjs';
+import {uploadMetadata} from './attachment-recovery.mjs';
+import {MiB} from '../public/upload-limits.js';
+
+function check(condition){
+  if(!condition)throw Error('Invalid archive');
+}
+
+// Versions 2+ can be read sequentially. Keep only the current attachment in memory.
+function archiveStream(request,size){
+  const reader=request.body.getReader();
+  let chunk=new Uint8Array(),cursor=0;
+  return {
+    stat:()=>({size}),
+    async read(target,start,length,position){
+      check(position===cursor && position+length<=size);
+      if(!chunk.length)chunk=(await reader.read()).value;
+      check(chunk?.length);
+      const bytesRead=Math.min(length,chunk.length);
+      target.set(chunk.subarray(0,bytesRead),start);
+      chunk=chunk.subarray(bytesRead);
+      cursor+=bytesRead;
+      return {bytesRead};
+    },
+    async end(){check(!chunk.length && (await reader.read()).done);},
+  };
+}
+
+function validCode(code){
+  return typeof code==='string' && code!=='uat' && code.length<=32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code);
+}
+
+function validateLinks(rows,project){
+  const members=new Set(),issues=new Map();
+  const validId=id=>Number.isSafeInteger(id)&&id>0;
+  check(rows.lifecycle.length===1 && rows.members.some(member=>member.role==='admin'));
+  for(const row of rows.members){
+    check(validId(row.id) && ['admin','project-admin','sub-admin','reporter'].includes(row.role));
+    members.add(row.id);
+  }
+  for(const row of rows.issues){
+    check(validId(row.id) && members.has(row.reporter_id) && (row.assignee_id===null || members.has(row.assignee_id)));
+    issues.set(row.id,new Set());
+  }
+  for(const row of rows.events){
+    check(validId(row.id) && members.has(row.actor_id) && issues.has(row.issue_id) && validId(row.version));
+    issues.get(row.issue_id).add(row.version);
+  }
+  for(const row of rows.issues){
+    const versions=issues.get(row.id);
+    check(validId(row.version) && versions.has(row.version) && !Array.from(versions).some(v=>v>row.version));
+  }
+  for(const row of rows.files)check(issues.get(row.issue_id)?.has(row.event_version));
+  for(const row of rows.fixDays)check(members.has(row.reporter_id));
+  for(const row of rows.deadlineEmails)check(members.has(row.user_id));
+  for(const row of rows.reviews)check(validId(row.id));
+  const codes=new Set(rows.aliases.map(row=>row.code));
+  check(codes.size===rows.aliases.length && codes.has(project.workspace) && codes.has(project.code));
+  rows.aliases=rows.aliases.filter(row=>row.code!==project.workspace && row.code!==project.code);
+}
+
+function publish(db,project,rows,currentCredential,actorArgs){
+  const {workspace,code,name,created}=project,now=Date.now();
+  const sql=(query,...args)=>db.prepare(query).bind(...args);
+  // A revoked credential must abort the entire batch, including inserts without
+  // workspace foreign keys. The workspace name has a NOT NULL constraint.
+  const commands=[
+    sql(`INSERT INTO workspaces(code,name,created) VALUES(?,CASE WHEN ${currentCredential} THEN ? END,?)`,
+      workspace,...actorArgs,name,created),
+    sql('UPDATE workspaces SET current_code=? WHERE code=?',code,workspace),
+    sql('UPDATE workspace_lifecycle SET activity_at=?,check_at=? WHERE workspace=?',
+      now,threeMonthsAfter(now)-14*86400000,workspace),
+  ];
+  // Apply quotas last, since historical usage can exceed today's limits.
+  for(const section of ['aliases','members','workAreas','reviews','issues','events','files','fixDays','deadlineEmails','settings']){
+    if(section==='fixDays'){
+      // Event triggers reconstructed counts. Replace them with the saved acknowledgements.
+      commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));
+    }
+    const fields=[...projectArchiveFields[section]];
+    const values=fields.map(field=>"json_extract(value,'$."+field+"')");
+    if(section==='members'){
+      fields.push('password','salt');
+      values.push("'!unusable'","'v2:'||hex(randomblob(16))");
+    }
+    const query=`INSERT INTO ${tables[section]}(${fields.join(',')}) SELECT ${values.join(',')} FROM json_each(?)`;
+    // Keep bind values small even for large review snapshots.
+    let page=[],length=0;
+    for(const row of rows[section]){
+      const json=JSON.stringify(row);
+      if(page.length && (page.length===50 || length+json.length>262144)){
+        commands.push(sql(query,'['+page.join(',')+']'));
+        page=[];length=0;
+      }
+      page.push(json);length+=json.length;
+    }
+    if(page.length)commands.push(sql(query,'['+page.join(',')+']'));
+  }
+  return db.batch(commands);
+}
+
+export async function liveRestore(request,env,currentCredential,actorArgs,fail){
+  const size=Number(request.headers.get('content-length'));
+  if(!request.body || !Number.isSafeInteger(size) || size<2048)fail(400,'Select a complete project TAR file.');
+  if(size>100*MiB)fail(413,'The project archive exceeds 100 MiB.');
+  const stream=archiveStream(request,size);
+  const hash=new crypto.DigestStream('SHA-256'),writer=hash.getWriter();
+  const rows=Object.fromEntries(Object.keys(tables).map(key=>[key,[]]));
+  const pending=new Map(),fileIds=new Set(),uploaded=[];
+  let recordBytes=0, publishing=false;
+  try{
+    return await readArchive(stream,{
+      digest:{
+        async write(...parts){for(const part of parts)await writer.write(part);},
+        async hex(){
+          await writer.close();
+          return Array.from(new Uint8Array(await hash.digest),b=>b.toString(16).padStart(2,'0')).join('');
+        },
+      },
+      async start(project){
+        check(validCode(project.workspace) && validCode(project.code) && typeof project.name==='string' &&
+          project.name.trim() && project.name.length<=80);
+        if(await env.DB.prepare('SELECT 1 FROM workspace_codes WHERE code IN (?,?)').bind(project.workspace,project.code).first())
+          fail(409,'A workspace code is in use. If deletion is still running, wait for cleanup and try again.');
+      },
+      records(section,page,bytes){
+        recordBytes+=bytes;
+        if(recordBytes>12*MiB)fail(413,'The archive exceeds the 12 MiB limit for project records.');
+        for(const row of page){
+          check(Object.values(row).every(value=>value===null || typeof value==='string' || Number.isSafeInteger(value)));
+          if(section==='aliases')check(validCode(row.code));
+          if(section==='files'){
+            check(typeof row.id==='string' && !fileIds.has(row.id) && typeof row.type==='string' &&
+              /^[\w.+-]+\/[\w.+-]+$/.test(row.type));
+            fileIds.add(row.id);
+            pending.set(row.id,row);
+          }
+          rows[section].push(row);
+        }
+      },
+      async attachment(id,data){
+        const file=pending.get(id);
+        check(file && file.size===data.length);
+        pending.delete(id);
+        // Never write an archive-supplied key into the shared bucket. The orphan
+        // sweeper can reclaim staged objects even if the Worker is interrupted.
+        file.id=crypto.randomUUID();
+        await env.BUCKET.put(file.id,data,{customMetadata:uploadMetadata});
+        uploaded.push(file.id);
+      },
+      async finish(project,records){
+        await stream.end();
+        check(!pending.size);
+        validateLinks(rows,project);
+        publishing=true;
+        await publish(env.DB,project,rows,currentCredential,actorArgs);
+        return {code:project.code,name:project.name,records};
+      },
+    });
+  }catch(error){
+    // A lost D1 response may mean the commit succeeded. Leave uncertain objects
+    // to the existing manifest-aware orphan sweeper.
+    if(!publishing && uploaded.length)await env.BUCKET.delete(uploaded);
+    if(error.status)throw error;
+    if(/unique constraint/i.test(error.message))fail(409,'A workspace code or record is already in use.');
+    if(/NOT NULL constraint failed: workspaces.name/i.test(error.message))fail(409,'Your access changed. Sign in again.');
+    if(/constraint failed/i.test(error.message))fail(400,'The project archive is invalid, incomplete or unsupported.');
+    if(publishing || /D1_ERROR|R2_/.test(error.message))throw error;
+    fail(400,'The project archive is invalid, incomplete or unsupported.');
+  }
+}

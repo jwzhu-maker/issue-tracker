@@ -1,3 +1,4 @@
+import {liveRestore} from './live-restore.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
@@ -211,10 +212,10 @@ const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4',
 // several large uploads overlap. Admit uploads against a shared budget until each has committed.
 const UPLOAD_BUDGET = 48*MiB;
 let uploadBytesInFlight = 0;
-async function withUploadBudget(req, work) {
-  if(!(req.headers.get('content-type')||'').startsWith('multipart/form-data')) return work();
+async function withUploadBudget(req, work, restore=false) {
+  if(!restore && !(req.headers.get('content-type')||'').startsWith('multipart/form-data')) return work();
   const largest = (batchMiB(maxVideoMiB)+1)*MiB;
-  const reserved = Math.min(largest, Number(req.headers.get('content-length')) || largest);
+  const reserved = restore ? UPLOAD_BUDGET : Math.min(largest, Number(req.headers.get('content-length')) || largest);
   // A lone upload is always admitted, whatever limits the project allows. Others wait their turn.
   if(uploadBytesInFlight > 0 && uploadBytesInFlight + reserved > UPLOAD_BUDGET) fail(503,'The server is busy receiving other uploads. Try again in a few seconds.',{'Retry-After':'5'});
   uploadBytesInFlight += reserved;
@@ -1261,6 +1262,10 @@ The project administrator reviews the request after you confirm. If you did not 
     const {results}=await sql(`SELECT ${publicNumber} AS number,i.title,${issueStatus} AS status
       FROM issues i WHERE i.workspace=? ORDER BY number DESC LIMIT ? OFFSET ?`,project,pageSize+1,offset).all();
     return json({items:results.slice(0,pageSize),hasMore:results.length>pageSize});
+  }
+  if(p==='/api/workspaces/restore' && method==='POST'){
+    if(!isSiteOwner(user))fail(403,'Site owner access required.');
+    return withUploadBudget(req,async()=>json(await liveRestore(req,env,currentCredential,actorArgs,fail),201),true);
   }
   if(p==='/api/workspaces'){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
