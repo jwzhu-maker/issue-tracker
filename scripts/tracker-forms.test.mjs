@@ -652,6 +652,39 @@ test('a newer version seen in an earlier list still hides a saved copy after the
   assert.equal(searches.at(-1).get('q'),'save');
 });
 
+test('an older recheck finishing after Reload issue cannot bring back the earlier version',async t=>{
+  const late=deferred();
+  let reads=0;
+  const {find,change,window}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1'&&method==='GET'){
+      reads++;
+      if(reads===2)return late.promise;
+      return reads===1?{...ticket,title:'Version 1',files:[],history:[]}:{...ticket,version:2,title:'Version 2',files:[],history:[]};
+    }
+    if(route==='issues/1'&&method==='PATCH')return {error:'This issue changed. Reload it and try again.',httpStatus:409};
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  find('[data-action="dismiss"]').click();await settle();
+  // Reopening shows the saved copy, and its recheck is slow.
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.equal(reads,2);
+  change(find('[name=status]'),'In progress');
+  find('form[data-form="update"]').requestSubmit();await settle();
+  // Reloading discards the status change after asking.
+  const prompts=[];
+  window.confirm=message=>{prompts.push(message);return true;};
+  find('#modal [data-reload]').click();await settle();
+  assert.equal(prompts.length,1);
+  assert.equal(find('.details h3').textContent,'Version 2');
+  late.resolve({...ticket,title:'Version 1',files:[],history:[]});await settle();
+  find('[data-action="dismiss"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();
+  assert.equal(find('.details h3').textContent,'Version 2');
+  await settle();
+});
+
 test('a read ahead older than a refreshed list row is replaced by a new read before it is shown',async t=>{
   let version=1;
   const ahead=deferred(), reads=[];
