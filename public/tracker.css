@@ -1137,3 +1137,61 @@ main { --panel-inset: 20px; --section-gap: 18px; }
 .toast[data-kind="error"] > .icon { color: #ff898d; }
 .toast[data-kind="info"] > .icon { color: #80caff; }
 .toast[data-kind="warning"] > .icon { color: #ffda63; }
+
+/* Light surfaces need darker versions of the four toast colors. */
+[data-message="success"] { --symbol: var(--icon-success); --ink: #166343; --accent: #148352; --tint: #edf9f2; }
+[data-message="error"] { --symbol: var(--icon-error); --ink: #922d3b; --accent: #c63948; --tint: #fff0f1; }
+[data-message="info"] { --symbol: var(--icon-info); --ink: #234f86; --accent: #216bc2; --tint: #eff6ff; }
+[data-message="warning"] { --symbol: var(--icon-warning); --ink: #754903; --accent: #ad7400; --tint: #fff8df; }
+
+#tracker [data-message]:not(:empty):not([hidden]) {
+  position: relative;
+  padding: 10px 12px;
+  padding-inline-start: 38px;
+  background: var(--tint);
+  color: var(--ink);
+  border-radius: 7px;
+  border: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+[data-message]:not(:empty)::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 11px;
+  width: 18px;
+  height: 18px;
+  background-color: var(--accent);
+  mask: var(--symbol) center / contain no-repeat;
+}
+#tracker :is(.copy-status, .upload-caption span, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]:not(:empty) {
+  background: transparent;
+  padding: 0;
+  padding-inline-start: 22px;
+  font-size: 12px;
+  line-height: 18px;
+}
+#tracker :is(.copy-status, .upload-caption span, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]::before {
+  inset-inline-start: 0;
+  top: 1px;
+  width: 16px;
+  height: 16px;
+}
+.copy-status { min-height: 18px; }
+.health-warnings .due-row ul { list-style: none; padding-inline-start: 0; }
+.health-warnings [data-message] + [data-message] { margin-top: 5px; }
+[data-status-rule] .help + .help { margin-top: 6px; }
+dialog form > [data-message]:not(:empty), dialog .details > p[data-message]:not(:empty) { margin-block: 0 16px; }
+dialog [data-message]:not([hidden]):not(:empty) + .modal-actions { margin-top: 16px; }
+dialog :is(.dialog-head + [data-message], [data-pending-review]) { margin: 20px; }
+#tracker #dialog-title[data-message], #tracker h1[data-message] { font-size: 18px; font-weight: 650; }
+#tracker #dialog-title[data-message]::before, #tracker h1[data-message]::before { top: 14px; }
+#tracker .due-panel :is([data-due-feedback], [data-due-notice] > .help):not(:empty),
+#tracker :is(#results, .recent, [data-workspace-activity]) > [data-message] { margin: 12px 16px; }
+#tracker .storage [data-message]:not(:empty) { margin-block: 10px; }
+.field-error { display: block; margin-block-start: 9px; }
+dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948; }
