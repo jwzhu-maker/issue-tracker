@@ -134,6 +134,15 @@ function publish(db,project,rows,currentCredential,actorArgs){
   return db.batch(commands);
 }
 
+// R2 deletes at most 1000 keys per call. A failed cleanup must not hide the original error:
+// the orphan sweeper reclaims anything left behind.
+export async function removeStaged(bucket,keys){
+  for(let start=0;start<keys.length;start+=1000){
+    try { await bucket.delete(keys.slice(start,start+1000)); }
+    catch { console.error('Restore cleanup will be finished by the orphan sweeper'); return; }
+  }
+}
+
 export async function liveRestore(request,env,currentCredential,actorArgs,fail){
   const size=Number(request.headers.get('content-length'));
   if(!request.body || !Number.isSafeInteger(size) || size<2048)fail(400,'Select a complete project TAR file.');
@@ -197,14 +206,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
   }catch(error){
     // A lost D1 response may mean the commit succeeded. Leave uncertain objects
     // to the existing manifest-aware orphan sweeper.
-    // R2 deletes at most 1000 keys per call. A failed cleanup must not hide the original error:
-    // the orphan sweeper reclaims anything left behind.
-    if(!publishing){
-      for(let start=0;start<uploaded.length;start+=1000){
-        try { await env.BUCKET.delete(uploaded.slice(start,start+1000)); }
-        catch { console.error('Restore cleanup will be finished by the orphan sweeper'); break; }
-      }
-    }
+    if(!publishing)await removeStaged(env.BUCKET,uploaded);
     if(error.status)throw error;
     if(/unique constraint/i.test(error.message))fail(409,'A workspace code or record is already in use.');
     if(/NOT NULL constraint failed: workspaces.name/i.test(error.message))fail(409,'Your access changed. Sign in again.');

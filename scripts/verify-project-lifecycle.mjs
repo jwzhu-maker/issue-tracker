@@ -194,6 +194,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
     return copy;
   };
   assert.equal((await restore(resign(savedTar,'"digest_zone": "UTC"','"digest_zone": "Mar"'))).status,400);
+  // Assignment roles must be a JSON list, as the write path requires.
+  assert.equal((await restore(resign(savedTar,'"assignment_roles": "[]"','"assignment_roles": "{}"'))).status,400);
   assert.equal(await row(),null);
   const eventSequence=await db.prepare("SELECT seq FROM sqlite_sequence WHERE name='events'").first('seq');
   await db.prepare("UPDATE sqlite_sequence SET seq=1 WHERE name='events'").run();

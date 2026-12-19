@@ -2113,11 +2113,27 @@ try {
     const expiry=await db.prepare('UPDATE attempts SET expires=0 WHERE bucket=?').bind(resetKeys.at(-1).slice('password-reset/'.length)).run();
     assert.equal(expiry.meta.changes,1);
     await json('POST','password-reset'+webParam,{token:expired,password:'Expired-password1!'},null,400);
+    const bucketKey=name=>createHash('sha256').update(name).digest('hex');
+    const seedBucket=(name,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+      .bind(bucketKey(name),total,Date.now()+86400000).run();
+    // Each member has a daily allowance per project. Another workspace's resets to the same
+    // address do not use it up.
+    const firstEmail=(await db.prepare('SELECT email FROM users WHERE id=?').bind(firstWeb.id).first('email')).toLowerCase();
+    await seedBucket('reset-mailbox-day:other-project:'+firstEmail,5);
+    await json('POST','users/'+firstWeb.id+'/password-reset',{},peer);
+    await seedBucket('reset-mailbox-day:web:'+firstEmail,5);
+    assert.match((await json('POST','users/'+firstWeb.id+'/password-reset',{},peer,429)).error,/This member has received several/);
     // Each sender also has a daily allowance, so one member cannot use up the project's resets.
     const peerId=(await json('GET','session',undefined,peer)).user.id;
-    await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
-      .bind(createHash('sha256').update('reset-sender-day:'+peerId).digest('hex'),10,Date.now()+86400000).run();
+    await seedBucket('reset-sender-day:'+peerId,10);
     assert.match((await json('POST','users/'+firstWeb.id+'/password-reset',{},peer,429)).error,/several password reset emails today/);
+    // Reporters' invitations have their own allowances: a full administrator allowance doesn't
+    // stop them, and each reporter has a daily limit.
+    await seedBucket('reporter-invite-project:web',100);
+    assert.deepEqual(await json('POST','users',{name:'Budget peer',email:'budget-peer@example.invalid'},peer,202),{pending:true,verifyEmail:true});
+    await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(bucketKey('reporter-invite-project:web')).run();
+    await seedBucket('reporter-invite-sender:'+peerId,10);
+    assert.match((await json('POST','users',{name:'One more peer',email:'one-more-peer@example.invalid'},peer,429)).error,/several invitations today/);
   }
   await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
   await json('POST','reporter-verification'+webParam,pendingWebInvitation);
