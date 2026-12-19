@@ -287,6 +287,13 @@ const issueCount=()=>workspaceLoad?.overview?.total??issues.length;
 const statusCount=status=>workspaceLoad?.paged?(workspaceLoad.overview?.counts[status]??0):issues.filter(i=>i.status===status).length;
 function rememberIssue(issue) {
   const load=workspaceLoad;
+  if(load&&Number.isSafeInteger(issue.id)&&Number.isSafeInteger(issue.version)){
+    const versions=load.issueVersions??=new Map();
+    versions.set(issue.id,Math.max(versions.get(issue.id)??0,issue.version));
+    const saved=load.details?.get(issue.id);
+    if(saved&&saved.version!==issue.version)load.details.delete(issue.id);
+    saveDetail(load,issue);
+  }
   if(load?.paged){
     const due=load.overview?.due;
     if(due){
@@ -300,6 +307,7 @@ function rememberIssue(issue) {
         }
       }
     }
+    if(load.seen?.has(issue.id))rememberSeenIssues(load,[issue]);
     load.areas=null;
     void refreshDashboard(load);
     if(Object.hasOwn(issueViews,page)){
@@ -1116,7 +1124,7 @@ function startIssueSearch(delay=0){
     if(issueText({area},'area').toLowerCase().includes(query))params.append('areaAlias',area);
   }
   clearTimeout(load.list?.timer);
-  const list=load.list={params,items:[],next:null,loading:true,view:page,checkedAt:Date.now()};
+  const list=load.list={params,items:[],next:null,loading:true,view:page,checkedAt:Date.now(),preview:localMatches(load)};
   if(root.querySelector('#results'))updateResults();
   if(delay)list.timer=setTimeout(()=>readSearchPage(load,list),delay);
   else void readSearchPage(load,list);
@@ -1140,6 +1148,7 @@ async function readSearchPage(load,list){
     if(!isCurrent())return;
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
+    rememberSeenIssues(load,result.items);
     list.next=result.next;
     if(!params.has('after'))rememberIssueChanges(list,result);
     if(Number.isSafeInteger(result.total))list.total=result.total;
@@ -1154,6 +1163,7 @@ async function readSearchPage(load,list){
   if(isCurrent()){
     list.loading=false;
     if(root.querySelector('#results'))updateResults();
+    refreshIssueNavigation(list);
   }
 }
 function rememberIssueChanges(list,{latestNumber,issueRevision}){
@@ -1227,6 +1237,7 @@ async function refreshIssueSearch(load,available=()=>true){
       if(!isCurrent())return;
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
+      rememberSeenIssues(load,result.items);
       fresh.next=result.next;
       if(!read)rememberIssueChanges(fresh,result);
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
@@ -1241,11 +1252,49 @@ async function refreshIssueSearch(load,available=()=>true){
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
   if(root.querySelector('#results'))updateResults();
+  refreshIssueNavigation(fresh);
+}
+// Whether a row belongs in the current view with its filters and search text.
+function issueViewMatcher(){
+  const query=q.trim().toLowerCase(), assignmentFilter=currentAssignment(), person=participant()?.id;
+  return i=>(page!=='mine'||i.reporter_id===person) &&
+    (!filters.status.length||filters.status.includes(i.status)) &&
+    (!filters.priority.length||filters.priority.includes(i.priority)) &&
+    (!filters.due.length||!i.due_date) &&
+    (!filters.area.length||filters.area.includes(i.area)) &&
+    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===person : i.assignee_id==null)) &&
+    [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),displayPerson(i.reporter),displayPerson(i.assignee)]
+      .some(s=>s?.toLowerCase().includes(query));
+}
+const priorityLevels=['High','Medium','Low'];
+function compareIssueRows(a,b){
+  return (ordering==='priority'?priorityLevels.indexOf(a.priority)-priorityLevels.indexOf(b.priority):0) ||
+    (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id;
+}
+// Rows already read in this workspace view. While a new search or filter is read, the ones that
+// match are shown at once, and the server's results replace them. List rows carry no description,
+// so a match in a description appears only with the server's results.
+const seenIssueLimit=1000, localMatchLimit=50;
+function rememberSeenIssues(load,rows){
+  const seen=load.seen??=new Map(), versions=load.issueVersions??=new Map();
+  for(const row of rows){
+    // The highest version any list showed outlives the list, so a saved copy older than it stays hidden.
+    if(Number.isSafeInteger(row.version))versions.set(row.id,Math.max(versions.get(row.id)??0,row.version));
+    if((seen.get(row.id)?.version??0)>(row.version??0))continue;
+    seen.delete(row.id);seen.set(row.id,row);
+  }
+  while(seen.size>seenIssueLimit)seen.delete(seen.keys().next().value);
+}
+function localMatches(load){
+  if(!load.seen?.size)return [];
+  return [...load.seen.values()].filter(issueViewMatcher()).sort(compareIssueRows).slice(0,localMatchLimit);
 }
 function results(){
   if(workspaceLoad?.paged){
     const list=workspaceLoad.list;
-    const rows=list?.items??[];
+    // Until the first page arrives, show the matching rows already read.
+    const preview=list?.loading&&!list.items.length?list.preview:null;
+    const rows=preview??list?.items??[];
     const loading=!list||list.loading;
     const notice=loading?'<p role="status" class="help" tabindex="-1" data-more-pending>Loading…</p>':list.refused?
       '<p role="status" class="help">'+esc(t(list.refused.message))+(list.refused.retry?' '+action('more-issues','Retry','text-btn'):'')+'</p>':list.failed?
@@ -1253,18 +1302,8 @@ function results(){
       list.next?autoMoreIssues():'';
     return {html:(rows.length||(!loading&&!list.failed)?table(rows):'')+notice,total:list?.total};
   }
-  const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
-  const assignmentFilter=currentAssignment();
-  const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===participant()?.id) &&
-    (!filters.status.length||filters.status.includes(i.status)) &&
-    (!filters.priority.length||filters.priority.includes(i.priority)) &&
-    (!filters.due.length||!i.due_date) &&
-    (!filters.area.length||filters.area.includes(i.area)) &&
-    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===participant()?.id : i.assignee_id==null)) &&
-    [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),displayPerson(i.reporter),displayPerson(i.assignee)]
-      .some(s=>s?.toLowerCase().includes(query)));
-  rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
-    (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
+  const rows=issues.filter(issueViewMatcher());
+  rows.sort(compareIssueRows);
   const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
   const html=(incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
   return {html,total:incomplete?undefined:rows.length};
@@ -2540,6 +2579,19 @@ function issueNavigation(id){
     ${control('next-issue',esc(t('Next'))+' &gt;','L / →','l ArrowRight',last)}
   </nav>`;
 }
+// Previous and Next follow rows the open issue's list receives after it opened, such as the first
+// page of a search whose matching loaded rows were shown while it was read.
+function refreshIssueNavigation(list){
+  const nav=root.querySelector('#modal[open] .issue-navigation');
+  if(!nav||issueSequenceSource!==list)return;
+  const html=issueNavigation(Number(nav.dataset.current));
+  if(!html)return;
+  const focused=nav.contains(document.activeElement)?document.activeElement.dataset.action:null;
+  nav.insertAdjacentHTML('afterend',html);
+  const replacement=nav.nextElementSibling;
+  nav.remove();
+  if(focused)(replacement.querySelector(`[data-action="${focused}"]:enabled`)||replacement.querySelector('button:enabled'))?.focus();
+}
 // Notes and files can still be staged even after changing the status back.
 function issueDraftChanged(container){
   return statusDraftChanged(container?.querySelector('form[data-form="update"]'));
@@ -2592,7 +2644,67 @@ async function moveIssue(direction){
   dialog.scrollTop=0;
   (dialog.querySelector(`[data-action="${direction}"]:enabled`)||dialog.querySelector('.issue-navigation button:enabled'))?.focus();
 }
-function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
+// Issue details already read in this workspace view, so Previous, Next and reopening an issue show
+// at once. The copies live only in memory and go with the view, an account change or a refresh.
+// A shown copy is always read again in the background, and a copy is never shown when a list
+// already holds a newer version of the issue.
+const savedDetailLimit=60;
+function knownIssueVersion(load,id){
+  const summary=load===workspaceLoad?findIssue(id):null;
+  return Math.max(load?.issueVersions?.get(id)??0,summary?.version??0);
+}
+function saveDetail(load,issue){
+  if(!load||workspaceLoad!==load||!Number.isSafeInteger(issue?.version)||!Array.isArray(issue.history)||!Array.isArray(issue.files))return;
+  // A read that started before an edit must not bring back the earlier version.
+  if(knownIssueVersion(load,issue.id)>issue.version)return;
+  // A detail read is a version seen too, so a slower, older read cannot replace it later.
+  const versions=load.issueVersions??=new Map();
+  versions.set(issue.id,Math.max(versions.get(issue.id)??0,issue.version));
+  const details=load.details??=new Map();
+  details.delete(issue.id);
+  details.set(issue.id,structuredClone(issue));
+  while(details.size>savedDetailLimit)details.delete(details.keys().next().value);
+}
+function savedDetail(id){
+  const load=workspaceLoad, saved=load?.details?.get(id);
+  if(!saved)return null;
+  if(knownIssueVersion(load,id)>saved.version){load.details.delete(id);return null;}
+  return saved;
+}
+// Each issue has at most one detail read in flight, shared by prefetching, rechecks and opening it.
+function readDetail(load,id){
+  const reads=load.detailReads??=new Map();
+  if(reads.has(id))return reads.get(id);
+  // A background read never signs the account out. The next request the reader makes does.
+  const read=api('issues/'+id,{isCurrent:()=>false}).then(fresh=>{
+    const issue=normalizeIssue(fresh);
+    if(issue.id!==id)throw Error('Issue unavailable.');
+    saveDetail(load,issue);
+    return issue;
+  }).finally(()=>{if(reads.get(id)===read)reads.delete(id);});
+  reads.set(id,read);
+  return read;
+}
+// A read that was already running may predate a newer version a list has seen since. Read again then.
+async function currentDetail(load,id){
+  const issue=await readDetail(load,id);
+  return issue.version<knownIssueVersion(load,id)?readDetail(load,id):issue;
+}
+// Opening an issue reads it again anyway, so only issues without a saved copy are read ahead.
+function prefetchDetail(id){
+  const load=workspaceLoad;
+  if(!me||demo||!load||!Number.isSafeInteger(id)||savedDetail(id))return;
+  readDetail(load,id).catch(()=>{});
+}
+// Read the issues on either side of the open one, so moving to them needs no wait.
+function prefetchNeighbors(id){
+  const sequence=syncIssueSequence(), index=sequence.indexOf(id);
+  if(index<0)return;
+  prefetchDetail(sequence[index+1]);
+  if(index>0)prefetchDetail(sequence[index-1]);
+}
+// reload reads the issue again even when a saved copy is current: Retry and Reload issue ask for that.
+function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null,reload=false){
   issueSequence=sequence;issueSequenceSource=source;
   const summary=findIssue(id);
   if(!me){
@@ -2600,27 +2712,62 @@ function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
     showIssueDetail(summary,keepOpen,draft);
     return;
   }
+  if(reload)workspaceLoad?.details?.delete(id);
+  const saved=reload?null:savedDetail(id);
+  if(saved){
+    showIssueDetail(structuredClone(saved),keepOpen,draft);
+    void recheckIssueDetail(id,currentDialog());
+    prefetchNeighbors(id);
+    return;
+  }
   detail=null;
   modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`,'issue-detail-modal',keepOpen);
-  void loadIssueDetail(id,currentDialog(),draft);
+  void loadIssueDetail(id,currentDialog(),draft,reload);
 }
-async function loadIssueDetail(id,isCurrent,draft){
-  let fresh;
+async function loadIssueDetail(id,isCurrent,draft,reload=false){
+  const load=workspaceLoad;
+  let issue;
   try{
-    fresh=await api('issues/'+id,{isCurrent});
+    // Wait for a prefetch already reading this issue rather than reading it twice.
+    // A reload must not take a read that started before the reason to reload.
+    const pending=reload?null:load?.detailReads?.get(id);
+    if(pending)issue=await pending.catch(()=>null);
+    if(issue&&issue.version<knownIssueVersion(load,id))issue=null;
+    if(!issue){
+      issue=normalizeIssue(await api('issues/'+id,{isCurrent}));
+      saveDetail(load,issue);
+    }
   }catch(error){
     if(isCurrent()){
       const notice=root.querySelector('#modal [role="status"]');
-      notice.innerHTML=esc(t(error.message))+' '+action('issue-'+id,'Retry','text-btn');
+      notice.innerHTML=esc(t(error.message))+' '+reloadIssueButton(id,'Retry');
       translateTree(notice);
     }
     return;
   }
   if(!isCurrent())return;
-  const issue=normalizeIssue(fresh), body=root.querySelector('#modal .details');
+  const body=root.querySelector('#modal .details');
   body.innerHTML=issueDetailContents(issue);
   translateTree(body);
   bindIssueDetail(issue,draft);
+  prefetchNeighbors(id);
+}
+// A saved copy is shown at once and then read again. A newer version replaces it unless the reader
+// has started a status change, comment or file; saving that reports the newer version as a conflict.
+// The same version can still differ: removing an attachment in project settings keeps the version.
+async function recheckIssueDetail(id,isCurrent){
+  const shown=detail, shownText=JSON.stringify(shown);
+  let fresh;
+  try{fresh=await currentDetail(workspaceLoad,id);}catch{return;}
+  if(!isCurrent()||detail!==shown||fresh.version<shown.version||
+    (fresh.version===shown.version&&JSON.stringify(fresh)===shownText))return;
+  const dialog=root.querySelector('#modal');
+  // An open image viewer keeps the attachments it was opened from.
+  if(issueDraftChanged(dialog)||formDraftChanged(dialog)||document.querySelector('.attachment-viewer[open]'))return;
+  const body=dialog.querySelector('.details');
+  body.innerHTML=issueDetailContents(fresh);
+  translateTree(body);
+  bindIssueDetail(fresh,null);
 }
 function showIssueDetail(i,keepOpen=false,draft=null){
   releaseDemoFiles();
@@ -2698,9 +2845,10 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
     if(pending){pending.innerHTML=historyLoadNotice(display);translateTree(pending);}
   }
 }
+const reloadIssueButton=(id,label)=>action('issue-'+id,label,'text-btn').replace('<button ','<button data-reload ');
 function historyLoadNotice(i){
   return i.historyFailed
-    ? esc(t('Could not load the latest issue history.'))+' '+action('issue-'+i.id,'Reload issue','text-btn')
+    ? esc(t('Could not load the latest issue history.'))+' '+reloadIssueButton(i.id,'Reload issue')
     : esc(t('Loading latest issue history…'));
 }
 const menuDialogs=new Set(['feedback','workspace-settings','settings','account-security','switch-workspace']);
@@ -3091,7 +3239,7 @@ if(previewSample||a.startsWith('issue-')){
     if(button)openAttachmentPreview(button);
     return;
   }
-  return openIssue(Number(a.slice(6)),sequence,false,source);
+  return openIssue(Number(a.slice(6)),sequence,false,source,null,trigger.hasAttribute('data-reload'));
 }
 if(menuDialogs.has(a)){
   if(openMenuDialog(a) && trigger?.closest('.sidebar')){
@@ -4190,9 +4338,12 @@ try{
     el.append(' ',reload);
   }
   if(error.status===409 && detail && ['update','comment','triage','delete-issue'].includes(mode)){
+    // The saved copy is out of date, so going back to the issue reads it again too.
+    workspaceLoad?.details?.delete(detail.id);
     const reload=document.createElement('button');
     reload.type='button';reload.className='text-btn';reload.textContent=t('Reload issue');
     reload.dataset.action='issue-'+detail.id;
+    reload.dataset.reload='';
     el.append(' ',reload);
   }
 }finally{

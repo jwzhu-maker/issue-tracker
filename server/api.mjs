@@ -163,6 +163,10 @@ class RequestError extends Error {
   }
 }
 function fail(status,message,headers) { throw new RequestError(status,message,headers); }
+// Saved previews may be kept by the browser for a week. Every response that ends this browser's
+// session (sign-out, password change, two-factor change, handing over administration) clears them.
+export const thumbnailCacheControl='private, max-age=604800, immutable';
+const clearCachedFiles={'Clear-Site-Data':'"cache"'};
 const json = (value,status=200,headers={}) => Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 function validCalendarDate(value) {
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
@@ -534,12 +538,12 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       if(!user)fail(401,'Sign in to access the testing workspace.');
       await revokePresentedSessions(accountId);
     }else if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(p==='/api/logout-browser' && method==='POST') {
     if(!accountId || !user)fail(401,'Use your own signed-in browser session.');
     await revokePresentedSessions();
-    const result=json({ok:true});
+    const result=json({ok:true},200,clearCachedFiles);
     for(const name of cookies.keys())result.headers.append('Set-Cookie',sessionCookie(name,'',0));
     result.headers.append('Set-Cookie','it_device=; Path=/api'+cookieFlags+'; Max-Age=0');
     return result;
@@ -960,7 +964,7 @@ The project administrator reviews the request after you confirm. If you did not 
       if(await passwordHash(passwordInput(value,'current password'),user.salt)!==user.password)fail(403,'Check your current password.');
     };
     const result=await manageMfa({env,fail,sql,digest,db,user,key,body,action,limit,verifyPassword});
-    return json(result,200,action==='confirm'||action==='remove'?clearCookie:{});
+    return json(result,200,action==='confirm'||action==='remove'?{...clearCookie,...clearCachedFiles}:{});
   }
   if(p==='/api/account/settings' && method==='PATCH') {
     const b=await readJSON(req);
@@ -975,7 +979,7 @@ The project administrator reviews the request after you confirm. If you did not 
   }
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(p==='/api/account/password' && method==='POST') {
     const b=await readJSON(req);
@@ -991,7 +995,7 @@ The project administrator reviews the request after you confirm. If you did not 
       sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',user.id,user.id,hash)
     ]);
     if(!result[0].meta.changes) fail(409,'Your account changed. Sign in again.');
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   async function returnToReporter(id, project) {
     const roleFilter = project === defaultWorkspace ? delegatedRoleFilter : "role='admin'";
@@ -1659,7 +1663,7 @@ ${link.href}`
     });
     if(ctx?.waitUntil) ctx.waitUntil(delivery);
     else await delivery;
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(memberAction==='promote' && method==='POST'){
     const first = await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first();
@@ -2148,7 +2152,9 @@ ${link.href}`
     if(file[2]){
       const body=await thumbnail(env,f.id,renderThumbnail);
       if(!body) fail(404,'Thumbnail unavailable.');
-      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store',
+      // A preview never changes for its file id, so the browser may keep it. Only this browser keeps it
+      // (private), and signing out clears it with the rest of the HTTP cache.
+      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':thumbnailCacheControl,
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'}});
     }
     // Browsers, and Safari in particular, play and seek video only through byte ranges.
