@@ -1072,6 +1072,9 @@ try {
   assert.equal((await call(previewPath)).status,401);
   const preview=await call(previewPath,{headers:{Authorization:'Bearer '+token}});
   assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
+  // A preview never changes for its file, so only this browser keeps it, and it is never shared.
+  assert.equal(preview.headers.get('Cache-Control'),'private, max-age=604800, immutable');
+  assert.equal((await call(previewPath)).headers.get('Cache-Control'),'no-store');
   const bytes=Buffer.from(await preview.arrayBuffer());
   assert.equal(bytes.readUInt16BE(0),0xffd8);
   assert.deepEqual(await db.prepare('SELECT size_bytes,preview FROM file_thumbnails WHERE file_id=?').bind(pngId).first(),{size_bytes:bytes.length,preview:null});
@@ -1408,7 +1411,9 @@ try {
   assert.equal((await call('issues/17'+param,{headers:{...cookieHeader,authorization:'Bearer '+legacyToken}})).status,403);
   assert.equal((await call('issues?limit=0',{headers:{...cookieHeader,authorization:'Bearer expired'}})).status,401);
   assert.equal((await call('issues/17',{headers:{cookie:'it_session='+token}})).status,401);
-  await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
+  const signedOut=await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
+  // Signing out also clears saved attachment previews from this browser.
+  assert.equal(signedOut.headers.get('Clear-Site-Data'),'"cache"');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   const assignees=await json('GET','v2/assignees',undefined,mobileToken);

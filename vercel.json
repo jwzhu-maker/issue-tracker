@@ -33,7 +33,12 @@
         {
           "key": "x-vercel-enable-rewrite-caching",
           "value": "0"
-        },
+        }
+      ]
+    },
+    {
+      "source": "/api/:path((?!.*/thumbnail$).*)",
+      "headers": [
         {
           "key": "Cache-Control",
           "value": "private, no-store"
