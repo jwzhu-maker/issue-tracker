@@ -522,11 +522,14 @@ test('comment and triage confirmations use the committed event and do not wait f
     }
   });
   await action('comment');find('[name=comment]').value='Checked <b>notes</b>';await submit();
-  assert.match(find('.toast').textContent,/Comment posted/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  assert.ok(find('dialog .toast[data-kind="success"] > svg[aria-hidden="true"]'));
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
   assert.equal(find('.fix-note').children.length,0);
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  assert.match(find('.toast').textContent,/Issue updated/);
+  await action('triage');
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
   assert.equal(reads,1);
@@ -962,6 +965,7 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   button.click();await settle();
   assert.deepEqual(written,['https://tracker.test/projects/orchard/login']);
   assert.match(preview.querySelector('[role=status]').textContent,/copied/);
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'success');
   assert.ok(button.classList.contains('copied'));
   edit('orchard-store');
   assert.ok(!button.classList.contains('copied'));
@@ -969,8 +973,30 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   t.mock.getter(globalThis,'navigator',()=>({}));
   button.click();await settle();
   assert.equal(window.getSelection().toString(),'https://tracker.test/projects/orchard-store/login');
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'warning');
   edit('bad code');
   assert.equal(preview.hidden,true);
+});
+
+test('inline validation focuses the first invalid field, preserves hints and clears corrected errors',async t=>{
+  const {action,find,document,window,submit}=await app(t,'/',null);
+  await action('free-signup');
+  const name=find('dialog [name=name]');
+  name.setAttribute('aria-describedby','existing-hint');
+  await submit();
+  assert.equal(document.activeElement,name);
+  assert.equal(name.getAttribute('aria-invalid'),'true');
+  const error=find('dialog .field-error');
+  assert.equal(error.dataset.message,'error');
+  assert.equal(error.textContent,name.validationMessage);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint '+error.id);
+  await submit();
+  assert.equal(find('dialog .field-error'),error);
+  name.value='Orchard Store';
+  name.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(name.hasAttribute('aria-invalid'),false);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint');
+  assert.equal(error.isConnected,false);
 });
 
 test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
@@ -2358,10 +2384,11 @@ test('a project administrator can set the deadline, password policy and email ve
 });
 
 test('reporters see a limited directory and can send reset links and verified invitations',async t=>{
+  let deliveryUncertain=false;
   const {find,action,submit,calls}=await app(t,'/projects/mobile',tester,(route,method)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true,requireReporterVerification:false};
     if(route==='users')return method==='GET'?[tester,{id:2,name:'Sam',role:'admin'}]:{pending:true};
-    if(route==='users/2/password-reset')return {ok:true};
+    if(route==='users/2/password-reset')return {ok:true,deliveryUncertain};
   });
   await action('nav-users');
   assert.match(find('tbody').textContent,/Sam.*project-admin/s);
@@ -2373,6 +2400,11 @@ test('reporters see a limited directory and can send reset links and verified in
   assert.equal(find('dialog input'),null);
   await submit();
   assert.equal(calls.find(c=>c.route==='users/2/password-reset').body,'{}');
+  assert.ok(find('.toast[data-kind="success"]'));
+  deliveryUncertain=true;
+  await action('email-reset-2');await submit();
+  assert.ok(find('.toast[data-kind="warning"] > svg[aria-hidden="true"]'));
+  assert.equal(find('.toast').textContent,'Email delivery is uncertain.');
   assert.equal(find('[data-action="invite-reporters"]').textContent,'Invite team members');
   await action('invite-reporters');
   assert.equal(find('#dialog-title').textContent,'Invite team members');
@@ -2419,6 +2451,12 @@ test('reporter creation waits when the active backend cannot send a password set
   await action('nav-users');await action('add-member');
   assert.equal(find('[data-form=add-member]'),null);
   assert.match(find('.toast').textContent,/invitations are temporarily unavailable/);
+  assert.ok(find('.toast[data-kind="error"] > svg[aria-hidden="true"]'));
+  await action('shortcuts');
+  assert.ok(find('.shortcut-help[open] > .toast.visible'));
+  find('.shortcut-help button').click();
+  await settle();
+  assert.ok(find('#tracker > .toast.visible'));
   assert.ok(!calls.some(call=>call.route==='users' && call.method==='POST'));
 });
 
@@ -2587,7 +2625,7 @@ test('admins turn the assignee-fixes, reporter-closes rule on and off in Project
   // Both sections share one revision, so the work areas can still be saved afterwards, and vice versa.
   assert.equal(form.dataset.revision,'3');assert.equal(find('[data-form="work-areas"]').dataset.revision,'3');
   assert.ok(form.closest('dialog').open);assert.equal(toggle.checked,true);
-  assert.match(find('.toast').textContent,/Workflow rule turned on/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Workflow rule turned on/);
   await submit();
   assert.deepEqual([calls.at(-1).route,JSON.parse(calls.at(-1).body).revision],['workspaces/mobile/work-areas',3]);
   assert.equal(form.dataset.revision,'4');
@@ -3675,7 +3713,9 @@ test('members generate a contextual review once and can reopen its saved history
   assert.equal(find('.review-body p').textContent,saved.context);
   assert.equal(find('.review-count').textContent.trim(),'1 个问题');
   assert.equal(find('.review-body script'),null);
+  assert.ok(find('.toast[data-kind="success"]'));
   await action('nav-overview');await action('nav-reviews');await action('new-review');
+  assert.ok(find('.toast[data-kind="info"] > svg[aria-hidden="true"]'));
   assert.equal(find('dialog').open,false);
   assert.match(find('.review-card[open]').textContent,/Verify checkout/);
   assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
@@ -4057,7 +4097,7 @@ test('a project administrator can export, confirm archiving and explicitly react
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{status:'Archive',lifecycleId:82},{status:'Active',lifecycleId:82}]);
 });
 
-const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
+const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,attachment_count:2,status:'Open',title:'Save <failed>',
   inactiveReporter:1,inactiveAssignee:1,unresolvedAgeDays:31}]};
 
 function idleClock(t,{window,document},now){
@@ -4091,6 +4131,8 @@ test('health reminder waits for idle, gives the due dialog priority, and opens t
   assert.equal(find('main h1').textContent,'Project health');
   assert.match(find('main').textContent,/assignee cannot sign in/);
   assert.match(find('main').textContent,/reporter cannot sign in/);
+  assert.equal(find('main .health-warnings .file-tally').textContent,'2');
+  assert.equal(ui.document.querySelectorAll('main .health-warnings li[data-message="warning"]').length,3);
   assert.match(find('main').textContent,/Unresolved for 31 days/);
   assert.equal(find('main .issue-link b').textContent,'Save <failed>');
   await action('more-health');assert.match(find('main').textContent,/Second issue/);
