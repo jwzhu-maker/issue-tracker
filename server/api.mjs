@@ -747,13 +747,21 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!changed.meta.changes) fail(400,invalid);
     return json({ok:true});
   }
+  async function codeTaken(code){
+    const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
+      candidates(code) AS (SELECT rtrim(substr(?1,1,31-length(n)),'-') || '-' || n FROM suffix)
+      SELECT code FROM candidates WHERE NOT EXISTS (
+        SELECT 1 FROM workspace_codes WHERE workspace_codes.code=candidates.code
+      ) LIMIT 3`,code).all();
+    return json({error:'This workspace code is already in use.',suggestions:results.map(row=>row.code)},409);
+  }
   if (p === '/api/workspace-signup' && method === 'POST') {
     if (!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
     await limit('workspace-signup:'+ip,20,600000);
     const b=await readJSON(req), code=workspaceCode(b.code);
     const name=projectLabel(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
     if (!isMailbox(email)) fail(400,'Enter a valid email address.');
-    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
+    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) return codeTaken(code);
     const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
     await limit('workspace-signup-email:'+mailbox(email),3,600000);
     // Each attempt mails an address the requester names. Bound it per mailbox, per client and for the site each day.
@@ -803,7 +811,7 @@ The project administrator reviews the request after you confirm. If you did not 
     } catch (error) {
       const reason=String(error.message)+' '+String(error.cause?.message);
       if (reason.includes('workspaces.name')) fail(400,invalid);
-      if (/workspaces\.code|workspace_codes\.code/.test(reason)) fail(409,'This workspace code is already in use.');
+      if (/workspaces\.code|workspace_codes\.code/.test(reason)) return codeTaken(code);
       throw error;
     }
     try {
@@ -1108,15 +1116,7 @@ The project administrator reviews the request after you confirm. If you did not 
         const siteOwner=isSiteOwner(user);
         const name=b.name===undefined ? undefined : projectLabel(b.name,'project name',80);
         const code=b.code===undefined ? undefined : workspaceCode(b.code);
-        const codeTaken=async()=>{
-          const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
-            candidates(code) AS (SELECT rtrim(substr(?1,1,31-length(n)),'-') || '-' || n FROM suffix)
-            SELECT code FROM candidates WHERE NOT EXISTS (
-              SELECT 1 FROM workspace_codes WHERE workspace_codes.code=candidates.code
-            ) LIMIT 3`,code).all();
-          return json({error:'This workspace code is already in use.',suggestions:results.map(row=>row.code)},409);
-        };
-        if(code && code!==workspace.code && await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace<>?',code,project).first())return codeTaken();
+        if(code && code!==workspace.code && await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace<>?',code,project).first())return codeTaken(code);
         // Earlier codes stay reserved so old links keep working. A project administrator can hold
         // at most maxWorkspaceCodes of them; the site owner can go further and release old codes.
         const capped=Boolean(code) && code!==workspace.code && !siteOwner &&
@@ -1175,7 +1175,7 @@ The project administrator reviews the request after you confirm. If you did not 
         let result;
         try {result=await db.batch(updates);}
         catch(error){
-          if(code && /UNIQUE constraint failed: workspace_codes\.code/i.test(String(error.message)+' '+error.cause?.message))return codeTaken();
+          if(code && /UNIQUE constraint failed: workspace_codes\.code/i.test(String(error.message)+' '+error.cause?.message))return codeTaken(code);
           throw error;
         }
         if(!result[0].meta.changes)fail(409,'These project settings changed. Reopen Project settings and review the latest values.');
@@ -1272,7 +1272,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(method==='GET') return json((await sql('SELECT COALESCE(current_code,code) AS code,name FROM workspaces WHERE code<>? ORDER BY name',defaultWorkspace).all()).results);
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=projectLabel(b.name,'workspace name',80);
-      if(code===defaultWorkspace) fail(409,'This workspace code is already in use.');
+      if(code===defaultWorkspace) return codeTaken(code);
       const firstAdmin=await userInsert(b.admin||{},'admin',code,false,null,null,false,true);
       const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
       let created;
@@ -1280,7 +1280,7 @@ The project administrator reviews the request after you confirm. If you did not 
         code,name,now,...actorArgs),firstAdmin,
         sql('INSERT INTO workspace_limits(workspace,issue_limit) SELECT ?,? WHERE changes()=1',code,freeIssueLimit),
         sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT ?,? WHERE changes()=1',code,projectType)]);}
-      catch(e){if(/unique/i.test(e.message)) fail(409,'This workspace code is already in use.');throw e;}
+      catch(e){if(/unique/i.test(e.message)) return codeTaken(code);throw e;}
       if(!created[0].meta.changes)fail(409,'Your access changed. Sign in again.');
       return json({code,name},201);
     }
