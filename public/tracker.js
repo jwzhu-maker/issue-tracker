@@ -1486,7 +1486,36 @@ function syncExportControls(feedback, preparing, preserveResult=false){
   for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
   if(!preserveResult)feedback.textContent=preparing?t('Preparing your report…'):'';
 }
-function toast(msg){const el=document.querySelector('.toast');el.textContent=t(msg);el.classList.add('visible');setTimeout(()=>el.classList.remove('visible'),3200);}
+let toastTimer, toastObserver;
+function toast(msg){
+  clearTimeout(toastTimer);
+  toastObserver?.disconnect();
+  // A native modal sits above every page z-index. Nested dialogs are appended
+  // after their parent, so keep the message in the last open dialog.
+  let el=root.querySelector('.toast');
+  if(!el){
+    el=document.createElement('div');
+    el.className='toast';
+    el.setAttribute('role','status');
+  }
+  function positionToast(){
+    const host=Array.from(root.querySelectorAll('dialog[open]')).at(-1)??root;
+    if(el.parentElement!==host)host.append(el);
+  }
+  positionToast();
+  el.textContent=t(msg);
+  el.classList.add('visible');
+  // Follow dialogs opened or closed during the notification's lifetime.
+  const modal=root.querySelector('#modal');
+  toastObserver=new window.MutationObserver(()=>{
+    if(modal?.isConnected)positionToast();
+  });
+  toastObserver.observe(root,{subtree:true,attributes:true,attributeFilter:['open']});
+  toastTimer=setTimeout(()=>{
+    toastObserver.disconnect();
+    el.classList.remove('visible');
+  },3200);
+}
 const inp=(label,name,type='text',attrs='')=>{
   const input=`<input name="${name}" type="${type}" required ${attrs}>`;
   if(type!=='password'||name==='setupKey') return `<label>${label}${input}</label>`;
