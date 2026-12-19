@@ -27,7 +27,7 @@ import {accountCookie,browserAccounts,browserCookies,cookieHashes,sessionPath} f
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordTokenUse, statuses} from './issue-reads.mjs';
+import {attachmentCount, canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordTokenUse, statuses} from './issue-reads.mjs';
 export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
@@ -1245,10 +1245,15 @@ The project administrator reviews the request after you confirm. If you did not 
         return json({items:results.slice(0,20),hasMore:results.length>20});
       }
       if(method==='DELETE' && fileId) {
-        const removed=await sql(`DELETE FROM files WHERE (id=? OR bmp_source_id=?) AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
-          AND ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
-            WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL) RETURNING id`,
-          fileId,fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null).first('id');
+        // Cleanup changes the count shown in issue lists without editing the issue's version.
+        const [deletion]=await db.batch([
+          sql(`DELETE FROM files WHERE (id=? OR bmp_source_id=?) AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
+            AND ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+              WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL) RETURNING id`,
+            fileId,fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null),
+          sql('UPDATE workspaces SET issue_revision=issue_revision+1 WHERE code=? AND changes()>0',project),
+        ]);
+        const removed=deletion.results[0]?.id;
         if(!removed) fail(404,'Attachment not found in this workspace.');
         // The deletion trigger durably queues R2 cleanup. An active export can
         // finish reading the object before the scheduled job reclaims its bytes.
@@ -1403,7 +1408,7 @@ The project administrator reviews the request after you confirm. If you did not 
     // A new unresolved period begins at the first status change after the last fix or closure.
     // Tickets without a previous resolution (including legacy tickets) start at creation.
     const {results}=await sql(`WITH checks AS (
-      SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status,
+      SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status,${attachmentCount} AS attachment_count,
         CASE WHEN i.assignee_id IS NOT NULL AND a.id IS NULL THEN 1 ELSE 0 END AS inactiveAssignee,
         r.id IS NULL AS inactiveReporter,
         CASE WHEN i.status!='Fixed' AND i.created<=?2 THEN COALESCE((
@@ -1898,7 +1903,7 @@ ${link.href}`
       if(!row)return null;
       if(row.request_hash!==requestHash)fail(409,'This submission key was used for a different issue. Start a new report.');
       // A retry after later edits still receives the original creation result.
-      return json({id:row.id,title,description,priority,area,status:'Open',reporter_id:reporterId,
+      return json({id:row.id,title,description,priority,area,status:'Open',reporter_id:reporterId,attachment_count:files.length,
         created:row.created,updated:row.created,version:1,reporter:row.reporter,assignee_id:assignee,
         assignee:row.assignee,due_date:dueDate,due_time:dueTime,build_version:buildVersion,web_commit:row.web_commit,api_commit:row.api_commit},status);
     }
