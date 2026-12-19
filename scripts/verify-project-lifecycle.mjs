@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {maintainProjects,threeMonthsAfter} from '../server/project-lifecycle.mjs';
 
 export function readTar(buffer){
@@ -176,6 +177,23 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const damaged=Buffer.from(savedTar);
   damaged[damaged.indexOf(bytes)]^=1;
   assert.equal((await restore(damaged)).status,400);
+  assert.equal(await row(),null);
+  // The checksum is self-attested, so an edited archive can pass it. Restore still refuses values
+  // the write paths would reject, and IDs beyond what this site has issued.
+  const resign=(tar,from,to)=>{
+    const copy=Buffer.from(tar), at=copy.indexOf(from);
+    assert.ok(at>=0);assert.equal(from.length,to.length);
+    copy.write(to,at);
+    const integrity=JSON.parse(readTar(copy).get('integrity.json'));
+    copy.write(createHash('sha256').update(copy.subarray(0,integrity.length)).digest('hex'),copy.indexOf(integrity.sha256));
+    return copy;
+  };
+  assert.equal((await restore(resign(savedTar,'"digest_zone": "UTC"','"digest_zone": "Mar"'))).status,400);
+  assert.equal(await row(),null);
+  const eventSequence=await db.prepare("SELECT seq FROM sqlite_sequence WHERE name='events'").first('seq');
+  await db.prepare("UPDATE sqlite_sequence SET seq=1 WHERE name='events'").run();
+  assert.equal((await restore(savedTar)).status,400);
+  await db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='events'").bind(eventSequence).run();
   assert.equal(await row(),null);
   const recovered=await restore(savedTar);
   assert.equal(recovered.status,201,await recovered.text());

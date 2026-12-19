@@ -4351,42 +4351,38 @@ test('a refused search explains why instead of offering a retry',async t=>{
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
-test('refresh drops stale rows after twenty pages and reloads using the fresh cursor',async t=>{
-  const pages=22, edited=2000-21*50-3;
+test('refresh keeps rows beyond twenty pages and the reader\'s place',async t=>{
+  const pages=22, focused=2000-21*50-3;
   let revision=0;
   const original=Array.from({length:pages*50},(_,k)=>({...ticket,id:2000-k,title:'Row '+(2000-k)}));
   const {action,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {...pagedSession,user:tester};
-    if(route==='dashboard')return {counts:{Open:original.length-revision},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='dashboard')return {counts:{Open:original.length},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-latest')return {latestNumber:2000,issueRevision:revision};
     if(route==='issue-search'){
-      const after=url.searchParams.get('after');
-      if(after)assert.equal(Number(after.split(':')[0]),revision);
-      const offset=Number(after?.split(':')[1]??0);
-      const matching=revision?original.filter(row=>row.id!==edited):original;
-      return {items:matching.slice(offset,offset+50),next:offset+50<matching.length?revision+':'+(offset+50):null,
-        total:matching.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
+      const offset=Number(url.searchParams.get('after')?.split(':')[1]??0);
+      return {items:original.slice(offset,offset+50).map(row=>revision&&row.id===2000?{...row,title:'Edited'}:row),
+        next:offset+50<original.length?revision+':'+(offset+50):null,
+        total:original.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
     }
   });
   Object.defineProperty(document,'hidden',{value:false});
   const rows=()=>find('#results').querySelectorAll('tbody tr');
-  const oldRow=()=>find('[data-action="issue-'+edited+'"]');
   await action('nav-issues');
   for(let n=1;n<pages;n++)await action('more-issues');
   assert.equal(rows().length,pages*50);
-  assert.ok(oldRow());
+  const deep=find('[data-action="issue-'+focused+'"]');
+  deep.focus();
   const searches=()=>calls.filter(c=>c.route==='issue-search').length;
   const before=searches();
+  // Someone edits another issue. The refresh revalidates the first twenty pages and keeps the rest.
   revision=1;
   window.dispatchEvent(new window.Event('focus'));
   await delay(120);await settle();
   assert.equal(searches()-before,20);
-  assert.equal(rows().length,1000);
-  assert.equal(oldRow(),null);
-  await action('more-issues');await action('more-issues');
-  assert.equal(rows().length,pages*50-1);
-  assert.equal(oldRow(),null);
-  assert.equal(find('#results [data-action="more-issues"]'),null);
+  assert.equal(rows().length,pages*50);
+  assert.match(find('[data-action="issue-2000"]').closest('tr').textContent,/Edited/);
+  assert.equal(document.activeElement?.dataset.action,'issue-'+focused);
 });
 
 function keyboard(ui){
@@ -5317,6 +5313,33 @@ test('Overview refreshes counts, sidebar and activity without requiring a new is
   assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
 });
 
+test('Overview background refresh keeps focus and waits while a due-row editor is open',async t=>{
+  const due={...ticket,id:7,number:7,title:'Due soon',due_date:'2999-01-01',status:'Open'};
+  const {find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[ticket],reported:[],due:{items:[due],next:null}};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const reads=()=>calls.filter(c=>c.route==='dashboard').length;
+  // Close the sign-in reminder about the due issue; an open dialog pauses background checks.
+  document.querySelector('dialog[open]')?.close();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  // An unchanged panel is not rebuilt, so a keyboard user's focus stays on the same link.
+  const link=find('[data-recent-issues] [data-action]');
+  link.focus();
+  const before=reads();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads(),before+1);
+  assert.ok(link.isConnected);
+  assert.equal(document.activeElement,link);
+  // While someone is typing in an inline due-row editor, the background check waits.
+  const editor=find('[data-due-editor]');
+  assert.ok(editor);
+  editor.setAttribute('open','');
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads(),before+1);
+});
+
 test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=0;
@@ -5753,6 +5776,18 @@ test('Back followed by Reload cannot switch to an earlier member in the same tab
   assert.equal(window.history.state.trackerAccount.id,null);
   assert.equal(find('.account-menu'),null);
   assert.ok(!calls.some(c=>c.route.startsWith('as/42/')));
+});
+
+test('a tab pin is kept under the code it opened with and the canonical code',async t=>{
+  // `/` opens through the permanent 'uat' alias while the session names the current code, so a
+  // later visit through either one must find the same account.
+  const {window}=await app(t,'/?workspace=old-mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+  });
+  assert.equal(window.sessionStorage.getItem('tracker:account:old-mobile'),'1');
+  assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'1');
 });
 
 test('another login overrides an inherited selection only in its new tab, including MFA',async t=>{
