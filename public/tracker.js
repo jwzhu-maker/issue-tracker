@@ -151,6 +151,25 @@ let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, 
 const {hint,help}=trackerShortcuts(root,{isBusy:()=>busy,runAction,translate:translateTree});
 const openIssueKeys=hint('open');
 const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new"${hint('new')}>${ic('plus',mobile?15:18)}Report issue</button>`;
+const copyTimers=new WeakMap();
+function resetCopy(button){
+  clearTimeout(copyTimers.get(button));
+  copyTimers.delete(button);
+  button.classList.remove('copied');
+}
+function confirmCopy(button,notice,message){
+  resetCopy(button);
+  button.classList.add('copied');
+  if(notice)notice.textContent=t(message);
+  copyTimers.set(button,setTimeout(()=>{
+    resetCopy(button);
+    if(notice)notice.textContent='';
+  },2000));
+}
+function copyButton(actionName='',label='Copy link'){
+  const attrs=actionName?` data-action="${actionName}"`:'';
+  return `<button type="button" class="iconbtn copy-button"${attrs} aria-label="${label}" title="${label}">${ic('copy',16)}</button>`;
+}
 const action=(a,label,cls='',icon='')=>`<button type="button" class="${cls}" data-action="${a}"${hint(a)}>${icon?ic(icon):''}${label}</button>`;
 const option=(s,current)=>`<option value="${esc(s)}" ${s===current?'selected':''}>${esc(s)}</option>`;
 // Real sign-in and registration remain available from the sample. Never send demo actions,
@@ -1528,9 +1547,10 @@ function createApiTokenForm(){
 }
 function showCreatedApiToken(token){
   const name='<b data-no-i18n>'+esc(token.name)+'</b>';
-  modal('API access token created',`<div class="details token-created"><p>${tf('{name} is ready. Copy it now—this secret will not be shown again.',{name})}</p><label>Access token<input readonly spellcheck="false" aria-label="New API access token" value="${esc(token.access_token)}"></label>
+  modal('API access token created',`<div class="details token-created"><p>${tf('{name} is ready. Copy it now—this secret will not be shown again.',{name})}</p><div class="share-link-row"><label>Access token<input readonly spellcheck="false" aria-label="New API access token" value="${esc(token.access_token)}"></label>
+      ${copyButton('copy-api-token','Copy token')}</div><div class="copy-status" role="status"></div>
     <div class="token-warning">${demo?demoTokenNotice:'Store this token in your tool’s secret manager. Anyone with the token can use your workspace access until it expires or is revoked.'}</div>
-    <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
+    <div class="modal-actions">${action('dismiss','Done','primary')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
 const adding=mode==='login' && accounts.choices.length>0;
@@ -1539,7 +1559,7 @@ function signInLink(code,path,label) {
   const copyLabel=esc([t('Copy link'),t(label),code].join(' · '));
   return `<span class="sign-in-link">
     <a href="${esc(workspaceUrl(path,code))}">${esc(t(label))}</a>
-    <button type="button" class="iconbtn" data-action="copy-sign-in-link" aria-label="${copyLabel}" title="Copy link">${ic('copy',16)}</button>
+    <button type="button" class="iconbtn copy-button" data-action="copy-sign-in-link" aria-label="${copyLabel}" title="Copy link">${ic('copy',16)}</button>
   </span>`;
 }
 function workspacesView() {
@@ -2020,7 +2040,7 @@ function projectCreationFields(code='') {
     <p class="help" data-link-preview hidden>
       <span>Sign-in link</span>
       <output dir="ltr" data-no-i18n></output>
-      <button type="button" class="outline" aria-label="Copy link" title="Copy link">${ic('copy',16)}</button>
+      ${copyButton()}
       <span role="status"></span>
     </p>
     ${projectTypeFields()}`;
@@ -2029,12 +2049,15 @@ function setupCreationForm(form) {
   configureProjectType(form);
   const code=form.elements.code, preview=form.querySelector('[data-link-preview]');
   const output=preview.querySelector('output'), notice=preview.querySelector('[role=status]');
-  preview.querySelector('button').addEventListener('click',async()=>{
+  const button=preview.querySelector('button');
+  button.addEventListener('click',async()=>{
+    resetCopy(button);
+    notice.textContent='';
     const url=output.textContent;
     if(!url)return;
     try{
       await navigator.clipboard.writeText(url);
-      if(output.textContent===url)notice.textContent=t('Project link copied');
+      if(output.textContent===url)confirmCopy(button,notice,'Project link copied');
     }catch{
       if(!preview.isConnected||output.textContent!==url)return;
       window.getSelection().selectAllChildren(output);
@@ -2047,6 +2070,7 @@ function setupCreationForm(form) {
     if(error.querySelector('[data-code-choice]') && error.dataset.takenCode!==code.value) error.hidden=true;
     const valid=code.validity.valid && !defaultWorkspaceAliases.has(code.value);
     preview.hidden=!valid;
+    resetCopy(button);
     notice.textContent='';
     output.textContent=valid?new URL(workspaceUrl('/login',code.value),location.origin).href:'';
   }
@@ -3139,12 +3163,14 @@ if(a.startsWith('email-reset-') && me){
 if(a==='invite-reporters'&&me){
   const url=new URL(workspaceUrl('/login',rosterCode()),location.origin).href;
   modal('Invite team members',`<div class="details share-dialog"><p class="share-intro">${esc(tf('Share this link with your team so they can sign in to {workspace} or request access.',{workspace:rosterName()}))}</p><div class="share-link-row"><label>Project sign-in link<input readonly spellcheck="false" value="${esc(url)}" aria-label="Project sign-in link"></label>
-    ${action('copy-project-link','Copy link','primary','copy')}</div>${isWorkspaceAdmin(me)?'':action('add-member','Add user','outline')}</div>`,'share-modal');return;
+    ${action('copy-project-link','Copy link','primary','copy')}</div><div class="copy-status" role="status"></div>${isWorkspaceAdmin(me)?'':action('add-member','Add user','outline')}</div>`,'share-modal');return;
 }
 if(a==='copy-sign-in-link'){
+  resetCopy(trigger);
   const link=trigger.closest('.sign-in-link').querySelector('a');
   try{
     await navigator.clipboard.writeText(link.href);
+    confirmCopy(trigger);
     toast('Project link copied');
   }catch{
     if(!trigger.isConnected||root.querySelector('dialog[open]'))return;
@@ -3156,16 +3182,23 @@ if(a==='copy-sign-in-link'){
   }
   return;
 }
-if(a==='copy-project-link'||a==='copy-issue-link'){
-  const input=document.querySelector('dialog input[readonly]');
-  input.select();try{await navigator.clipboard.writeText(input.value);toast(a==='copy-issue-link'?'Issue link copied':'Project link copied');}catch{toast('Link selected. Copy it to share.');}return;
+if(a==='copy-project-link'||a==='copy-issue-link'||a==='copy-api-token'){
+  const row=trigger.closest('.share-link-row'), input=row.querySelector('input');
+  const notice=row.nextElementSibling, token=a==='copy-api-token';
+  resetCopy(trigger);
+  notice.textContent='';
+  try{
+    await navigator.clipboard.writeText(input.value);
+  }catch{
+    input.select();
+    notice.textContent=t(token?'Token selected. Copy it before closing this window.':'Link selected. Copy it to share.');
+    return;
+  }
+  confirmCopy(trigger,notice,token?'API access token copied':a==='copy-issue-link'?'Issue link copied':'Project link copied');
+  return;
 }
 if(a==='archived-tokens'&&me&&workspaceDeleteAt)return archivedTokens();
 if(a==='create-api-token'&&participant())return createApiTokenForm();
-if(a==='copy-api-token'){
-  const input=document.querySelector('.token-created input[readonly]');
-  input.select();try{await navigator.clipboard.writeText(input.value);toast('API access token copied');}catch{toast('Token selected. Copy it before closing this window.');}return;
-}
 if(a.startsWith('revoke-token-')&&participant()){
   const token=apiTokens.find(item=>item.id===Number(a.slice('revoke-token-'.length)));
   if(!token)throw Error('Refresh API access and choose a token.');
@@ -3287,7 +3320,7 @@ if(['share-issue','delete-issue','comment'].includes(a)&&!mayLeaveIssue(trigger.
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal(esc(tf('Share {issue}',{issue:code(detail.id)})),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(displayWorkspaceName())} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
-    ${action('copy-issue-link','Copy link','primary','copy')}</div></div>`,'share-modal');return;
+    ${action('copy-issue-link','Copy link','primary','copy')}</div><div class="copy-status" role="status"></div></div>`,'share-modal');return;
 }
 if(a==='delete-issue' && detail && canDelete(detail)){
   const title='<b data-no-i18n>'+esc(issueText(detail,'title'))+'</b>', actor='<b data-no-i18n>'+esc(displayPerson(participant().name))+'</b>';
