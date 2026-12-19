@@ -813,10 +813,12 @@ function buildFooter(){
   const label=buildLabel(frontendBuild,backendBuild);
   return label?`<p class="build-label${label.differ?' differ':''}" data-no-i18n title="${esc(label.title)}">${esc(label.text)}</p>`:'';
 }
-function openReview(review, message) {
+function openReview(review, savedMessage) {
   reviews=[review,...reviews.filter(r=>r.id!==review.id)].sort((a,b)=>b.id-a.id);
   expandedReview=review.id;
-  render();toast(message);
+  render();
+  if(savedMessage)toast(savedMessage);
+  else toast('Opened the saved daily review.','info');
 }
 function waitForDailyReview(day) {
   modal('AI project reviews',`<p class="details" data-pending-review role="status">A teammate is generating the review. It will open here when ready.</p>`);
@@ -827,7 +829,7 @@ function waitForDailyReview(day) {
     try {
       const state=await api('project-reviews/daily?day='+encodeURIComponent(day));
       if(!visible()) return;
-      if(state.review) openReview(state.review,'Opened the saved daily review.');
+      if(state.review) openReview(state.review);
       else if(state.pending) setTimeout(poll,2000);
       else status.textContent=t('The review could not be completed. Please try again.');
     } catch(error) {if(visible()) status.textContent=t(error.message);}
@@ -1486,6 +1488,7 @@ function syncExportControls(feedback, preparing, preserveResult=false){
   for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
   if(!preserveResult)feedback.textContent=preparing?t('Preparing your report…'):'';
 }
+const toastIcons={success:'check',error:'xCircle',info:'info',warning:'warning'};
 let toastTimer, toastObserver;
 function toast(msg,kind='success'){
   clearTimeout(toastTimer);
@@ -1505,7 +1508,7 @@ function toast(msg,kind='success'){
   positionToast();
   el.dataset.kind=kind;
   el.textContent=t(msg);
-  if(kind!=='info')el.insertAdjacentHTML('afterbegin',ic(kind==='error'?'xCircle':'check',20));
+  el.insertAdjacentHTML('afterbegin',ic(toastIcons[kind],20));
   el.classList.add('visible');
   // Keep the toast across dialog changes and in-place issue navigation,
   // but never restore an old notification after a full page render.
@@ -1875,7 +1878,7 @@ async function deleteAfterBackup(code,file,isCurrent){
   if(!isCurrent())return;
   await send('workspaces/'+code+'/housekeeping',{receipt});
   if(isCurrent())await navigate('workspaces');
-  toast('Workspace deletion started. Its code becomes available when cleanup finishes.');
+  toast('Workspace deletion started. Its code becomes available when cleanup finishes.','info');
 }
 
 function archiveDeadline(timestamp){
@@ -3167,13 +3170,13 @@ if(a==='invite-reporters'&&me){
 }
 if(a==='copy-project-link'||a==='copy-issue-link'){
   const input=document.querySelector('dialog input[readonly]');
-  input.select();try{await navigator.clipboard.writeText(input.value);toast(a==='copy-issue-link'?'Issue link copied':'Project link copied');}catch{toast('Link selected. Copy it to share.','error');}return;
+  input.select();try{await navigator.clipboard.writeText(input.value);toast(a==='copy-issue-link'?'Issue link copied':'Project link copied');}catch{toast('Link selected. Copy it to share.','warning');}return;
 }
 if(a==='archived-tokens'&&me&&workspaceDeleteAt)return archivedTokens();
 if(a==='create-api-token'&&participant())return createApiTokenForm();
 if(a==='copy-api-token'){
   const input=document.querySelector('.token-created input[readonly]');
-  input.select();try{await navigator.clipboard.writeText(input.value);toast('API access token copied');}catch{toast('Token selected. Copy it before closing this window.','error');}return;
+  input.select();try{await navigator.clipboard.writeText(input.value);toast('API access token copied');}catch{toast('Token selected. Copy it before closing this window.','warning');}return;
 }
 if(a.startsWith('revoke-token-')&&participant()){
   const token=apiTokens.find(item=>item.id===Number(a.slice('revoke-token-'.length)));
@@ -3355,7 +3358,7 @@ if(a==='clear-filters'){
 }
 if(a==='new-review' && publicSample()){
   loadSampleReviews();
-  if(demoAttempts.length) {openReview(reviews[0],'Opened the saved daily review.');return;}
+  if(demoAttempts.length) {openReview(reviews[0]);return;}
   modal('Generate sample review',`<form data-form="sample-review">
     <label>Project scenario<select name="scenario">${sampleScenarios.map((s,i)=>`<option value="${i}">${esc(s.context)}</option>`).join('')}</select></label>
     <p class="help">This demo uses example recommendations and fictional issues. It does not call the AI service.</p>
@@ -3364,7 +3367,7 @@ if(a==='new-review' && publicSample()){
 }
 if(a==='new-review' && me){
   const today=await api('project-reviews/daily');
-  if(today.review) {openReview(today.review,'Opened the saved daily review.');return;}
+  if(today.review) {openReview(today.review);return;}
   if(today.pending) {waitForDailyReview(today.day);return;}
   modal('Generate project review',`<form data-form="project-review">
     <label>Project context (optional)<textarea name="context" data-no-i18n rows="3" maxlength="800" placeholder="Industry, project type, current milestone or review focus">${esc(reviews[0]?.context||'')}</textarea></label>
@@ -3666,7 +3669,8 @@ async function submitDemo(form,data,fields){
     if(!form.isConnected)return;
     if(mode==='new'){
       navigate('issues');
-      toast(issue.expiresAt?'This demo report will be removed after 3 days.':tf('{code} reported as Open',{code:code(issue.id)}));
+      if(issue.expiresAt)toast('This demo report will be removed after 3 days.','info');
+      else toast(tf('{code} reported as Open',{code:code(issue.id)}));
     }else if(due){
       finishDueUpdate(form,issue);
     }else if(mode==='update'){
@@ -3738,7 +3742,7 @@ try{
    await submitDemo(form,data,b);
  }else if(mode==='email-reset'){
    const result=await send('users/'+form.dataset.id+'/password-reset',{});
-   if(form.isConnected){form.closest('dialog').close();if(result.deliveryUncertain)toast('Email delivery is uncertain.','info');else toast('Password reset email sent.');}
+   if(form.isConnected){form.closest('dialog').close();if(result.deliveryUncertain)toast('Email delivery is uncertain.','warning');else toast('Password reset email sent.');}
  }else if(mode==='reset-password'){
    if(verificationLink?.kind!=='reset-password')throw Error('This password reset link is invalid or expired.');
    const result=await send('password-reset',{token:verificationLink.token,password:b.password});
@@ -3774,7 +3778,7 @@ try{
      try {window.sessionStorage.setItem('sample-project-reviews',JSON.stringify(demoAttempts));} catch { /* Keep the in-memory log. */ }
    }
    loadSampleReviews();
-   openReview(reviews[0],existing?'Opened the saved daily review.':'Sample review saved.');
+   openReview(reviews[0],existing?null:'Sample review saved.');
  }else if(mode==='project-review'){
    const feedback=form.querySelector('[data-review-status]');
    feedback.textContent=t('Reviewing project issues…');
@@ -3783,7 +3787,7 @@ try{
    try {result=await send('project-reviews',{context:b.context.trim(),language:locale()});}
    finally {feedback.textContent='';}
    if(result.pending) waitForDailyReview(result.day);
-   else openReview(result.review,result.reused?'Opened the saved daily review.':'Project review saved.');
+   else openReview(result.review,result.reused?null:'Project review saved.');
  }else if(mode==='free-signup'){
    await send('workspace-signup',{name:b.name,code:b.code,email:b.email,projectType:b.typePreset||b.customType});
    freeWorkspaceForm(true,b.code);
@@ -3804,7 +3808,7 @@ try{
    const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
    clearAccount();render();
    const fixes=await refresh(true);
-   if(accounts.enabled && !me){render();auth(mode==='admin'?'admin':'login');toast('Your account changed. Sign in again.','error');return;}
+   if(accounts.enabled && !me){render();auth(mode==='admin'?'admin':'login');toast('Your account changed. Sign in again.','warning');return;}
    if(workspaceDeleteAt){render();return;}
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
@@ -3956,7 +3960,7 @@ try{
    if(status){
      form.closest('dialog').close();
      status.hidden=false;status.textContent=message;
-   }else toast(message,result.emailed?'success':'info');
+   }else toast(message,result.emailed?'success':'warning');
  }else if(mode==='workspace-settings'){
    const project=form.dataset.project;
    const settings={requireReporterVerification:data.has('requireReporterVerification'),deadline:b.deadline||null,storageMiB:b.storageMiB===undefined?undefined:b.storageMiB===''?null:Number(b.storageMiB),
@@ -4142,7 +4146,7 @@ try{
    await send(rosterPath('/'+form.dataset.id),{password:b.password},'PATCH');
    await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
- else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);if(reporter.deliveryUncertain)toast('The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.','info');
+ else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);if(reporter.deliveryUncertain)toast('The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.','warning');
    else toast(reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');

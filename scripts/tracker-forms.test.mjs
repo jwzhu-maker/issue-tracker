@@ -2332,10 +2332,11 @@ test('a project administrator can set the deadline, password policy and email ve
 });
 
 test('reporters see a limited directory and can send reset links and verified invitations',async t=>{
+  let deliveryUncertain=false;
   const {find,action,submit,calls}=await app(t,'/projects/mobile',tester,(route,method)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true,requireReporterVerification:false};
     if(route==='users')return method==='GET'?[tester,{id:2,name:'Sam',role:'admin'}]:{pending:true};
-    if(route==='users/2/password-reset')return {ok:true};
+    if(route==='users/2/password-reset')return {ok:true,deliveryUncertain};
   });
   await action('nav-users');
   assert.match(find('tbody').textContent,/Sam.*project-admin/s);
@@ -2347,6 +2348,11 @@ test('reporters see a limited directory and can send reset links and verified in
   assert.equal(find('dialog input'),null);
   await submit();
   assert.equal(calls.find(c=>c.route==='users/2/password-reset').body,'{}');
+  assert.ok(find('.toast[data-kind="success"]'));
+  deliveryUncertain=true;
+  await action('email-reset-2');await submit();
+  assert.ok(find('.toast[data-kind="warning"] > svg[aria-hidden="true"]'));
+  assert.equal(find('.toast').textContent,'Email delivery is uncertain.');
   assert.equal(find('[data-action="invite-reporters"]').textContent,'Invite team members');
   await action('invite-reporters');
   assert.equal(find('#dialog-title').textContent,'Invite team members');
@@ -3655,7 +3661,9 @@ test('members generate a contextual review once and can reopen its saved history
   assert.equal(find('.review-body p').textContent,saved.context);
   assert.equal(find('.review-count').textContent.trim(),'1 个问题');
   assert.equal(find('.review-body script'),null);
+  assert.ok(find('.toast[data-kind="success"]'));
   await action('nav-overview');await action('nav-reviews');await action('new-review');
+  assert.ok(find('.toast[data-kind="info"] > svg[aria-hidden="true"]'));
   assert.equal(find('dialog').open,false);
   assert.match(find('.review-card[open]').textContent,/Verify checkout/);
   assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
