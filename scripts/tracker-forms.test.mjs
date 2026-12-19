@@ -482,6 +482,113 @@ test('clicking an issue shows its summary before the detail request settles',asy
   assert.equal(calls.filter(c=>c.route==='issues/1').length,1);
 });
 
+test('the issues beside an open one are read ahead, shown at once and rechecked in the background',async t=>{
+  const rows=[1,2,3].map(id=>({...ticket,id,title:'Issue '+id}));
+  const reads={1:0,2:0,3:0}, rechecks={};
+  const {find,change,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const id=Number(route.match(/^issues\/(\d)$/)?.[1]);
+    if(!id)return;
+    reads[id]++;
+    if(rechecks[id]&&reads[id]>1)return rechecks[id].promise;
+    return {...rows[id-1],description:'Details '+id,files:[],history:[]};
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  // Newest first: 3, 2, 1.
+  find('#results [data-action="issue-2"]').click();await settle();
+  assert.equal(find('.details .body-copy').textContent,'Details 2');
+  assert.deepEqual(reads,{1:1,2:1,3:1});
+  rechecks[1]=deferred();
+  find('[data-action="next-issue"]').click();await settle();
+  // The copy read ahead is complete at once: no loading notice, and the status form is ready.
+  assert.equal(find('#modal .issue-navigation').dataset.current,'1');
+  assert.equal(find('.details .body-copy').textContent,'Details 1');
+  assert.equal(find('.details p[role="status"]'),null);
+  assert.ok(find('.details form[data-form="update"]'));
+  // It is still read again, and a newer version replaces it.
+  assert.equal(reads[1],2);
+  rechecks[1].resolve({...rows[0],title:'Issue 1 changed',description:'Details 1',version:2,status:'In progress',files:[],history:[]});
+  await settle();
+  assert.equal(find('.details h3').textContent,'Issue 1 changed');
+  assert.equal(find('.details [name=status]').value,'In progress');
+  // A status change in progress is never replaced by a recheck.
+  rechecks[2]=deferred();
+  find('[data-action="previous-issue"]').click();await settle();
+  assert.equal(find('.details .body-copy').textContent,'Details 2');
+  change(find('[name=status]'),'Fixed');
+  find('[name=comment]').value='Draft fix note';
+  rechecks[2].resolve({...rows[1],title:'Issue 2 changed',description:'Details 2',version:2,files:[],history:[]});
+  await settle();
+  assert.equal(find('.details h3').textContent,'Issue 2');
+  assert.equal(find('[name=comment]').value,'Draft fix note');
+  assert.ok(!calls.some(call=>call.method!=='GET'));
+});
+
+test('a reopened issue never shows a saved copy older than the list row',async t=>{
+  let version=1;
+  const read=deferred();
+  const {find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return {items:[{...ticket,version}],next:null,total:1,latestNumber:1,issueRevision:version};
+    if(route==='issue-latest')return {latestNumber:1,issueRevision:version};
+    if(route==='issues/1')return version===1?{...ticket,title:'Version 1',files:[],history:[]}:read.promise;
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.equal(find('.details h3').textContent,'Version 1');
+  find('[data-action="dismiss"]').click();await settle();
+  // Another tester changes the issue, and the background check refreshes the list row.
+  version=2;
+  window.dispatchEvent(new window.Event('focus'));await settle();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  // The saved version 1 is not shown while version 2 is read.
+  assert.match(find('.details p[role="status"]').textContent,/Loading/);
+  read.resolve({...ticket,version:2,title:'Version 2',files:[],history:[]});await settle();
+  assert.equal(find('.details h3').textContent,'Version 2');
+});
+
+test('a new search shows matching rows already read until the server answers',async t=>{
+  const login={...ticket,id:2,title:'Login crash',created:2};
+  const checkout={...ticket,id:1,title:'Checkout total'};
+  const email={...ticket,id:3,title:'Receipt email',created:3};
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:3},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      const request=deferred();
+      searches.push({params:url.searchParams,request});
+      return searches.length===1?{items:[login,checkout],next:null,total:2}:request.promise;
+    }
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  assert.match(find('#results').textContent,/Login crash[\s\S]*Checkout total/);
+  const query=find('#query');
+  query.value='checkout';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  // Before the delayed request is even sent, the rows already read are filtered.
+  assert.match(find('#results').textContent,/Checkout total/);
+  assert.doesNotMatch(find('#results').textContent,/Login crash/);
+  assert.match(find('#results [role="status"]').textContent,/Loading/);
+  await delay(220);
+  assert.equal(searches.at(-1).params.get('q'),'checkout');
+  // The server also matches descriptions, which list rows do not carry.
+  searches.at(-1).request.resolve({items:[email,checkout],next:null,total:2});await settle();
+  assert.match(find('#results').textContent,/Receipt email[\s\S]*Checkout total/);
+  assert.equal(find('#results [role="status"]'),null);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 2');
+  // A failed search shows no stale preview, only the error and a retry.
+  query.value='login';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.match(find('#results').textContent,/Login crash/);
+  await delay(220);
+  searches.at(-1).request.resolve({error:'Temporarily unavailable',httpStatus:503});await settle();
+  assert.doesNotMatch(find('#results').textContent,/Login crash/);
+  assert.match(find('#results').textContent,/Could not load all issues/);
+});
+
 test('a failed detail read can be retried and a superseded retry cannot replace another issue',async t=>{
   const retry=deferred(),second={...ticket,id:2,title:'Second issue'};
   let attempts=0;
@@ -5287,7 +5394,8 @@ for(const [scenario,draft] of [
     assert.equal(find('.details h3').textContent,'Issue 2');
     assert.equal(find('form[data-form=update]'),form);
     assert.deepEqual([form.elements.status.value,form.elements.comment.value,form.dataset.attachmentCount],original);
-    assert.ok(!calls.some(call=>call.route==='issues/3'));
+    // Issue 3 may be read ahead in the background, but the cancelled move never shows it.
+    assert.equal(find('#modal .issue-navigation').dataset.current,'2');
     await keyboard(ui)('ArrowDown',{},find('#modal'));
     assert.equal(prompts.length,1);
     await keyboard(ui)('l',{},find('#modal'));
