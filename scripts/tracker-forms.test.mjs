@@ -1582,6 +1582,7 @@ test('the owner manages the selected workspace and can return to the directory',
   const {action,find,calls,window}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'mobile',name:'Mobile app',issueCount:0}];
     if(route===base && method==='GET')return mobileMembers;
+    if(route===base+'/4/sessions')return [{kind:'browser',client:'Safari 27',os:'iOS',loginIp:'2001:db8::2',online:true,lastSeen:Date.now()}];
     if(route==='workspaces/mobile/settings')return {minLength:16};
     if(route===base+'/7' && method==='PATCH'){
       assert.deepEqual(JSON.parse(body),{approve:true});
@@ -1601,6 +1602,10 @@ test('the owner manages the selected workspace and can return to the directory',
   assert.match(find('.page-heading p').textContent,/Mobile app/);
   assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
   assert.match(find('tbody tr').textContent,/project-admin/);
+  assert.equal(find('[data-action="member-sessions-7"]'),null);
+  await action('member-sessions-4');
+  assert.match(find('.member-sessions').textContent,/Mobile lead[\s\S]*Safari 27[\s\S]*Online[\s\S]*Web · iOS[\s\S]*2001:db8::2/);
+  await action('dismiss');
   await action('approve-7');
   assert.match(find('tbody tr:nth-child(2)').textContent,/Active/);
   await action('invite-reporters');
@@ -2959,6 +2964,7 @@ test('a UAT project-admin can open User management and export statistics without
   for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
     assert.equal(find(selector),null);
   assert.equal(find('[data-action="member-password-2"]'),null);
+  assert.equal(find('[data-action^="member-sessions-"]'),null);
   assert.equal(find('[data-action="member-password-9"]'),null);
   assert.ok(find('[data-action="member-password-10"]'));
   assert.ok(find('[data-action="member-password-11"]'));

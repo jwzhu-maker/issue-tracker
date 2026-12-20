@@ -3769,7 +3769,25 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
+const sessionKeys=['Sessions','Active sessions','Online','Sign-in IP','Last seen','Online means active in the last 5 minutes.','No active sessions'];
+const sessionTranslations={
+  'zh-CN':['会话','活跃会话','在线','登录 IP','最后活动时间','在线表示过去 5 分钟内有活动。','没有活跃会话'],
+  'zh-TW':['工作階段','有效的工作階段','線上','登入 IP','最後活動時間','線上表示過去 5 分鐘內有活動。','沒有有效的工作階段'],
+  de:['Sitzungen','Aktive Sitzungen','Online','Anmelde-IP','Zuletzt aktiv','Online bedeutet, dass es in den letzten 5 Minuten Aktivität gab.','Keine aktiven Sitzungen'],
+  fr:['Sessions','Sessions actives','En ligne','IP de connexion','Dernière activité','En ligne indique une activité au cours des 5 dernières minutes.','Aucune session active'],
+  es:['Sesiones','Sesiones activas','En línea','IP de inicio de sesión','Última actividad','En línea indica actividad en los últimos 5 minutos.','Sin sesiones activas'],
+  ms:['Sesi','Sesi aktif','Dalam talian','IP log masuk','Kali terakhir aktif','Dalam talian bermaksud aktif dalam 5 minit terakhir.','Tiada sesi aktif'],
+  ja:['セッション','有効なセッション','オンライン','ログイン時のIP','最終アクセス','過去5分以内にアクセスがある場合はオンラインと表示されます。','有効なセッションはありません'],
+  ko:['세션','활성 세션','온라인','로그인 IP','마지막 활동','최근 5분 이내에 활동한 경우 온라인으로 표시됩니다.','활성 세션 없음'],
+  pt:['Sessões','Sessões ativas','Online','IP de início de sessão','Última atividade','Online indica atividade nos últimos 5 minutos.','Sem sessões ativas'],
+  ar:['الجلسات','الجلسات النشطة','متصل','عنوان IP عند تسجيل الدخول','آخر نشاط','متصل يعني وجود نشاط خلال آخر 5 دقائق.','لا توجد جلسات نشطة'],
+  hi:['सत्र','सक्रिय सत्र','ऑनलाइन','साइन इन का IP','पिछली गतिविधि','ऑनलाइन का अर्थ है पिछले 5 मिनट में सक्रिय।','कोई सक्रिय सत्र नहीं'],
+};
+for(const [code,values] of Object.entries(sessionTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(sessionKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...sessionKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

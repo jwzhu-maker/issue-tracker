@@ -590,7 +590,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_member_sessions'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -727,6 +727,8 @@ try {
     db.prepare("DELETE FROM workspaces WHERE code='migration-check'"),
   ]);
   await json('GET','issues',undefined,null,401);
+  // Simulate a session already observed this minute so activity writes are not due.
+  await db.prepare('UPDATE sessions SET last_seen=? WHERE user_id=7').bind(Date.now()+60000).run();
   // Exercise the real handler and D1 SQL. A second storage call fails the regression check.
   for(const route of ['issues?workspace=issue-tracker','issues/17?workspace=uat']){
     let reads=0;
@@ -782,6 +784,25 @@ try {
   await json('PATCH','users/'+reporter.id,{approve:true},admin);
   await json('POST','login',{identity:account.name,password,admin:true},null,401);
   const {access_token:token}=await json('POST','login',{identity:account.email,password,api:true});
+  const sessionsPath='users/'+reporter.id+'/sessions';
+  await json('GET',sessionsPath,undefined,token,403);
+  const login=await call('login',{method:'POST',headers:{origin:'http://localhost','Content-Type':'application/json',
+    'user-agent':'Mozilla/5.0 (Windows NT 10.0) Chrome/158.0 Safari/537.36','cf-connecting-ip':'2001:db8::42','x-client-ip':'192.0.2.1'},
+    body:JSON.stringify({identity:account.email,password})});
+  assert.equal(login.status,200);
+  await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('expired',?,1,'browser')").bind(reporter.id).run();
+  const sessions=await json('GET',sessionsPath,undefined,admin);
+  assert.equal(sessions.length,2);
+  const browser=sessions.find(s=>s.kind==='browser');
+  assert.ok(browser.lastSeen>0);
+  assert.deepEqual(browser,{kind:'browser',client:'Chrome 158',os:'Windows',loginIp:'2001:db8::42',lastSeen:browser.lastSeen,online:true});
+  await db.prepare("UPDATE sessions SET last_seen=1 WHERE user_id=? AND kind='browser'").bind(reporter.id).run();
+  assert.equal((await json('GET',sessionsPath,undefined,admin)).at(-1).online,false);
+  const sessionCookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('issues',{headers:{cookie:sessionCookie}})).status,200);
+  assert.equal((await json('GET',sessionsPath,undefined,admin))[0].online,true);
+  await call('logout',{method:'POST',headers:{cookie:sessionCookie,origin:'http://localhost'}});
+  assert.equal((await json('GET',sessionsPath,undefined,admin)).length,1);
   const cookieWithApiCredential=await call('tokens',{method:'POST',headers:{cookie:'it_session='+token,origin:'http://localhost','Content-Type':'application/json'},
     body:JSON.stringify({name:'Cookie bypass attempt',validity_days:30})});
   assert.equal(cookieWithApiCredential.status,401);
@@ -815,7 +836,7 @@ try {
   const firstUse=Date.now();
   const page=await json('GET','issues',undefined,named.access_token);
   assert.ok(Array.isArray(page.items));
-  assert.ok(page.items.every(item=>!Object.hasOwn(item,'tokenUseDue')));
+  assert.ok(page.items.every(item=>['useDue','namedToken','workspace'].every(key=>!Object.hasOwn(item,key))));
   assert.ok((await tokenMetadata()).last_used>=firstUse);
   const resetUsage=()=>db.prepare('UPDATE api_tokens SET last_used=NULL WHERE id=?').bind(named.id).run();
   await resetUsage();
@@ -1359,6 +1380,8 @@ try {
   const ownerMembers='workspaces/'+project+'/members';
   assert.deepEqual(await json('GET',ownerMembers,undefined,admin),mobileUsers);
   await json('GET',ownerMembers,undefined,subAdmin,403);
+  await json('GET',ownerMembers+'/'+reporter.id+'/sessions',undefined,admin,404);
+  await json('GET','users/'+mobileUsers[0].id+'/sessions',undefined,subAdmin,403);
   await json('GET','workspaces/uat/members',undefined,token,403);
   await json('GET','workspaces/missing/members',undefined,admin,404);
   await json('PATCH',ownerMembers+'/'+reporter.id,{blocked:true},admin,404);

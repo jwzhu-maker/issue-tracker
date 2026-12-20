@@ -1205,7 +1205,36 @@ function usersView(){
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${owner() && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
+    ${owner()&&!u.pending&&!u.blocked?action('member-sessions-'+u.id,'Sessions','outline'):''}
     ${accessControl(u)}</td></tr>`).join('')}</tbody></table></section>`;
+}
+async function memberSessions(member){
+  const title='Active sessions';
+  modal(title,'<div class="details"><p role="status">Loading…</p></div>');
+  const isCurrent=currentDialog();
+  try{
+    const sessions=await api(rosterPath('/'+member.id+'/sessions'),{isCurrent});
+    if(!isCurrent())return;
+    const rows=sessions.map(session=>{
+      const channel=session.kind==='browser'?'Web':'API';
+      const icon=['Android','iOS'].includes(session.os)?'phone':channel==='API'?'code':'monitor';
+      const seen=session.lastSeen==null?'—':new Date(session.lastSeen).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'});
+      return `<li><span class="session-device">${ic(icon,20)}</span><div>
+        <div class="session-heading"><b data-no-i18n>${esc(session.client||channel)}</b>
+          ${session.online?'<span class="token-state active">Online</span>':''}</div>
+        <span data-no-i18n>${esc([session.client&&channel,session.os].filter(Boolean).join(' · '))}</span>
+        <div><span>Sign-in IP</span> · <bdi data-no-i18n>${esc(session.loginIp||'—')}</bdi></div>
+        <div><span>Last seen</span> · <span data-no-i18n>${esc(seen)}</span></div>
+      </div></li>`;
+    }).join('');
+    modal(title,`<div class="details member-sessions"><b data-no-i18n>${esc(member.name)}</b>
+      <div data-no-i18n>${esc(member.email)}</div>
+      ${rows?`<ul>${rows}</ul><small>Online means active in the last 5 minutes.</small>`:'<p>No active sessions</p>'}
+      </div>`,'',true);
+  }catch(error){
+    if(isCurrent())modal(title,`<div class="details"><p role="alert" class="error">${esc(error.message)}</p>
+      ${action('member-sessions-'+member.id,'Retry','outline')}</div>`,'',true);
+  }
 }
 function tokenList(){
   const now=Date.now();
@@ -2767,6 +2796,11 @@ if(a.startsWith('demote-') && owner()){
 if(a.startsWith('member-access-') && rosterProject && owner()){
   const member=members.find(u=>u.id===Number(a.slice('member-access-'.length)));
   if(member && member.id!==me.id && !member.pending && memberAccess(member)!=='deleted')memberAccessForm(member);
+  return;
+}
+if(a.startsWith('member-sessions-') && owner()){
+  const member=members.find(u=>u.id===Number(a.slice('member-sessions-'.length)));
+  if(member)return memberSessions(member);
   return;
 }
 if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
