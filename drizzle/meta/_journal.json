@@ -309,6 +309,13 @@
       "when": 1797560407078,
       "tag": "0043_issue_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1797778874279,
+      "tag": "0044_member_sessions",
+      "breakpoints": true
     }
   ]
 }

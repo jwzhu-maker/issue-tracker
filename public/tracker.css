@@ -798,3 +798,10 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
 .summary-count:hover strong, .summary-count:focus-visible strong { color: var(--purple); text-decoration: underline; }
 .undated-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .toolbar .undated-filter input { width: auto; margin: 0; accent-color: var(--purple); }
+
+.member-sessions { overflow-wrap: anywhere; color: var(--muted); line-height: 1.55; }
+.member-sessions b { color: #2b2536; font-size: 15px; }
+.member-sessions ul { list-style: none; margin: 16px 0; padding: 0; border-bottom: 1px solid var(--line); }
+.member-sessions li { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.session-device { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #f3edf8; color: var(--purple); }
+.session-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }

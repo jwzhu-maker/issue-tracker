@@ -1,3 +1,4 @@
+import {sessionClient} from './session-client.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
@@ -24,7 +25,7 @@ import {buildInfo, isCommit} from './build-info.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordTokenUse, statuses} from './issue-reads.mjs';
+import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordCredentialUse, statuses} from './issue-reads.mjs';
 export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
@@ -56,10 +57,10 @@ const passwordSalt = () => 'v3:'+random();
 // one visitor lock out the rest. A proxy may name the real client, but only together with a
 // secret it shares with this Worker (TRUSTED_PROXY_SECRET); otherwise the connecting address stands.
 async function clientAddress(req, env) {
-  const connecting = clientBucket(req.headers.get('cf-connecting-ip') || 'local');
+  const connecting = req.headers.get('cf-connecting-ip') || null;
   const forwarded = req.headers.get('x-client-ip'), supplied = req.headers.get('x-proxy-secret');
   if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
-  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? clientBucket(forwarded) : connecting;
+  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded : connecting;
 }
 // Client limits count networks, not single addresses. An IPv6 host normally controls at
 // least a /64, so each of its 2^64 addresses would otherwise get a separate allowance.
@@ -367,7 +368,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
-  if(user?.tokenUseDue)await recordTokenUse(db,key,now);
+  if(user?.useDue)await recordCredentialUse(db,key,now,user.namedToken);
   const scope=user?.workspace||selected;
   const currentCredential=`EXISTS (SELECT 1 FROM ${credentialTable} c JOIN users actor ON actor.id=c.user_id
     WHERE c.token=? AND actor.id=? AND c.expires>unixepoch('subsec')*1000 AND actor.blocked=0 AND actor.pending=0 AND actor.role=?)`;
@@ -397,7 +398,9 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     await limit('ai-project:'+project,200,DAY,1,'This project has used today’s AI allowance. Try again tomorrow.');
     await limit('ai-site',aiSiteLimit,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
   }
-  const ip = await clientAddress(req, env);
+  const address = await clientAddress(req, env);
+  const ip = clientBucket(address || 'local');
+  const sessionInfo=()=>[...sessionClient(req.headers.get('user-agent')),address,now];
   if (p==='/api/sample/statistics' && method==='GET') {
     // Building a workbook costs CPU, and anyone can ask for one.
     await limit('sample-statistics:'+ip,30,600000,1,'Too many sample downloads. Try again in a few minutes.');
@@ -424,10 +427,10 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     // Compare the observed enrollment when issuing a session. Enrollment may have
     // changed after password verification, including while the request body was read.
     const checkMfa=isWorkspaceAdmin(u);
-    const insert=sql(`INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,? FROM users
+    const insert=sql(`INSERT INTO sessions(token,user_id,expires,kind,client,os,login_ip,last_seen) SELECT ?,id,?,?,?,?,?,? FROM users
       WHERE id=? AND password IN (?,?) AND role=? AND blocked=0 AND pending=0
       ${checkMfa?'AND (SELECT secret FROM admin_mfa WHERE user_id=users.id) IS ?':''}
-      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,upgradedPassword??u.password,u.role,
+      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',...sessionInfo(),u.id,u.password,upgradedPassword??u.password,u.role,
       ...(checkMfa?[u.mfaSecret??null]:[]));
     const created=claim?(await db.batch([claim,insert]))[1]:await insert.run();
     if(claim && !created.meta.changes)fail(403,'Check your authenticator or recovery code.');
@@ -794,7 +797,7 @@ The project administrator reviews the request after you confirm. If you did not 
         firstAdmin,
         sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT workspace,project_type FROM workspace_verifications WHERE token_hash=?',tokenHash),
         sql('INSERT INTO workspace_limits(workspace,storage_mib,issue_limit) VALUES(?,?,?)',code,freeStorageMiB,freeIssueLimit),
-        sql("INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,'browser' FROM users WHERE workspace=? AND role='admin'",await digest(raw),now+7*DAY,code),
+        sql("INSERT INTO sessions(token,user_id,expires,kind,client,os,login_ip,last_seen) SELECT ?,id,?,'browser',?,?,?,? FROM users WHERE workspace=? AND role='admin'",await digest(raw),now+7*DAY,...sessionInfo(),code),
         sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash)
       ]);
     } catch (error) {
@@ -1305,7 +1308,7 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id ${workspaceFilter('i.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}) +
-      (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
+      (SELECT COALESCE(SUM(length(s.token)+24+COALESCE(length(s.client),0)+COALESCE(length(s.os),0)+COALESCE(length(s.login_ip),0)),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
@@ -1478,7 +1481,7 @@ If you did not ask for this, ignore this email. Your password will stay the same
     }
     return json({ok:true,deliveryUncertain:outcome==='unknown'});
   }
-  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer))?)?$/);
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer|sessions))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
   const reporterDirectory=user.role==='reporter' && p==='/api/users' && (method==='GET'||method==='POST');
@@ -1491,6 +1494,16 @@ If you did not ask for this, ignore this email. Your password will stay the same
       memberWorkspace=project.workspace;
       memberCode=project.code;
     }
+  }
+  if(memberAction==='sessions' && method==='GET'){
+    if(!isSiteOwner(user))fail(403,'Site owner access required.');
+    const {results}=await sql(`SELECT s.kind,s.client,s.os,s.login_ip AS loginIp,s.last_seen AS lastSeen,
+        s.last_seen>=? AS online
+      FROM users u LEFT JOIN sessions s ON s.user_id=u.id AND s.expires>? AND u.blocked=0 AND u.pending=0
+      WHERE u.id=? AND u.workspace=? AND ${currentCredential}
+      ORDER BY s.last_seen DESC`,now-5*60000,now,memberId,memberWorkspace,...actorArgs).all();
+    if(!results.length)fail(404,'Member not found.');
+    return json(results.filter(row=>row.kind).map(row=>({...row,online:Boolean(row.online)})));
   }
   if(memberRoute && !memberId){
     if(method==='GET') {
