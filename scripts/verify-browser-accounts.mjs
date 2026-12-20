@@ -122,6 +122,7 @@ export async function verifyBrowserAccounts({db,call,password}){
   assert.equal((await send(tester,'session')).user.id,tester.id);
   const all=await fetch(logout,{method:'POST'});
   assert.equal(all.status,200);
+  assert.equal(all.headers.get('Clear-Site-Data'),'"cache"');
   for(const name of [first,second,third,named,foreign,'it_device']){
     assert.ok(all.headers.getSetCookie().some(v=>v.startsWith(name+'=;') && v.includes('Max-Age=0')),name);
   }
