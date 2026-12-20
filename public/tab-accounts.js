@@ -2,6 +2,7 @@
 // cookie, including when the tab is restored or storage is unavailable.
 const validId=id=>Number.isSafeInteger(id) && id>0;
 const key=workspace=>'tracker:account:'+workspace;
+const signedOut='signed-out';
 const publicRoute=/^\/api\/v2\/(?:browser|login|register|admin\/(?:setup|recover)|password-reset|reporter-verification|workspace-signup|sample)(?:\/|\?|$)/;
 
 export function tabAccounts(workspace,onLogout){
@@ -9,13 +10,15 @@ export function tabAccounts(workspace,onLogout){
   const fresh=url.searchParams.get('account')==='new';
   const history=window.history;
   const saved=history.state?.trackerAccount;
-  let selected=saved?.workspace===workspace?saved.id:null;
+  let selected=saved?.workspace===workspace?saved.id:null, stored=null;
   if(saved?.workspace!==workspace){
-    try {selected=Number(window.sessionStorage.getItem(key(workspace)));} catch { /* Use this history entry. */ }
+    try {stored=window.sessionStorage.getItem(key(workspace));selected=Number(stored);} catch { /* Use this history entry. */ }
   }
   let id=!fresh && validId(selected)?selected:null;
   let enabled=Boolean(id), choices=[];
-  let newLogin=fresh || (!id && saved?.workspace===workspace && saved.id===null);
+  // A tab the user signed out of stays signed out, also when it opens a new link, instead of
+  // quietly taking over another account's login.
+  let newLogin=fresh || (!id && ((saved?.workspace===workspace && saved.id===null) || stored===signedOut));
   let channel;
   try {
     channel=new window.BroadcastChannel('tracker:logout');
@@ -37,9 +40,13 @@ export function tabAccounts(workspace,onLogout){
     id=value;
     choices=[];
     newLogin=id===null;
+    // Keep the pin under the code this tab opened with as well as the canonical code, so a fresh
+    // visit through either one (for example `/`, which opens through the permanent 'uat' alias)
+    // finds the same account instead of falling back to discovery.
     try {
-      if(id)window.sessionStorage.setItem(key(code),String(id));
-      else window.sessionStorage.removeItem(key(code));
+      for(const name of new Set([workspace,code])){
+        window.sessionStorage.setItem(key(name),id?String(id):signedOut);
+      }
     } catch { /* The history entry also survives reloads. */ }
     const current=new URL(location.href);
     current.searchParams.delete('account');
@@ -74,6 +81,12 @@ export function tabAccounts(workspace,onLogout){
       if(!enabled)return;
       channel?.postMessage(all?'browser':id);
       remember(code,null);
+    },
+    // Tell other tabs that an account's sessions ended elsewhere, for example by a password reset.
+    ended(code,account){
+      if(!validId(account))return;
+      channel?.postMessage(account);
+      if(enabled && id===account)remember(code,null);
     }
   };
 }
