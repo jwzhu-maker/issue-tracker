@@ -854,10 +854,13 @@ try {
     const {items}=await json('GET','v2/issue-search?'+filter,undefined,token);
     summaries.push(items[0]);
   }
-  for(const item of summaries){
+  for(const [index,item] of summaries.entries()){
     assert.equal(item.id,issue.id);
     assert.equal(item.attachment_count,4);
-    assert.ok(!Object.hasOwn(item,'files')&&!Object.hasOwn(item,'description'));
+    assert.ok(!Object.hasOwn(item,'files'));
+    // Dashboard rows leave out the description; search rows carry it in full.
+    if(index<2)assert.ok(!Object.hasOwn(item,'description'));
+    else assert.equal(item.description,issue.description);
   }
   // An older Worker can still write New between the D1 migration and the release.
   await db.prepare("UPDATE issues SET status='New' WHERE id=17").run();
@@ -2242,7 +2245,7 @@ try {
   for(const params of [{q:'ÅNGSTRÖM [*?]'},{q:'bulk-037'},{area:'Work 37'},{q:'custom label',areaAlias:'Work 37'}]){
     const matches=await bulkRead('issue-search?'+new URLSearchParams(params));
     assert.deepEqual(matches.items.map(i=>i.id),[37]);assert.equal(matches.next,null);assert.equal(matches.total,1);
-    assert.ok(!Object.hasOwn(matches.items[0],'description'));
+    assert.equal(typeof matches.items[0].description,'string');
   }
   await bulkRead('issue-search?workspace=uat',403);await bulkRead('issue-search?after=42',400);
   // Searches fold non-ASCII case in either direction. Each distinct letter costs a pass over

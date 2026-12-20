@@ -1306,8 +1306,8 @@ function compareIssueRows(a,b){
     (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id;
 }
 // Rows already read in this workspace view. While a new search or filter is read, the ones that
-// match are shown at once, and the server's results replace them. List rows carry no description,
-// so a match in a description appears only with the server's results.
+// match are shown at once, and the server's results replace them. Search rows carry the description,
+// so the loaded rows are matched on it too; dashboard rows do not.
 const seenIssueLimit=1000, localMatchLimit=50;
 function rememberSeenIssues(load,rows){
   const seen=load.seen??=new Map(), versions=load.issueVersions??=new Map();
