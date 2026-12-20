@@ -1,4 +1,4 @@
-import { sendIssueDigests } from '../server/issue-mail.mjs';
+import { runDigestSchedule } from '../server/digest-schedule.mjs';
 import { backfillBmps } from '../server/bmp-attachments.mjs';
 import { runMaintenanceJobs } from '../server/scheduled-maintenance.mjs';
 import { backfillThumbnails } from '../server/attachment-thumbnails.mjs';
@@ -17,13 +17,18 @@ const shell = stampShell(shellTemplate, buildInfo);
 
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
-    if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
+    console.info('Scheduled Worker invoked', {cron: event.cron, scheduledTime: event.scheduledTime});
+    const issueDigests = () => runDigestSchedule(env, 'cron');
+    if (event.cron === "2-59/5 * * * *") await runMaintenanceJobs({
+      issueDigests, deadlines: () => sendDeadlineReminders(env),
+    });
     else if (event.cron === "3-59/5 * * * *") await runMaintenanceJobs({
+      issueDigests,
       feedback: () => sendFeedbackEmails(env),
       digests: () => sendReporterFixEmails(env),
-      issueDigests: () => sendIssueDigests(env),
     });
     else await runMaintenanceJobs({
+      issueDigests,
       projects: () => maintainProjects(env),
       bmps: () => backfillBmps(env, bmpToJpeg),
       thumbnails: () => backfillThumbnails(env, renderThumbnail),
@@ -31,7 +36,12 @@ const worker = {
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const { pathname } = new URL(request.url);
-    if (pathname.startsWith("/api/")) return api(request, env, ctx, renderThumbnail, bmpToJpeg);
+    if (pathname.startsWith("/api/")) {
+      if (request.method === 'GET') ctx.waitUntil(runDigestSchedule(env, 'api').catch(() => {
+        console.error('Background digest check failed');
+      }));
+      return api(request, env, ctx, renderThumbnail, bmpToJpeg);
+    }
     // The production tracker is a static document. All state changes go through the API.
     // Static asset requests are handled by the Workers Assets binding before this entry.
     if (import.meta.env.PROD) {
