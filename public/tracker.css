@@ -1196,40 +1196,41 @@ dialog :is(.dialog-head + [data-message], [data-pending-review]) { margin: 20px;
 .field-error { display: block; margin-block-start: 9px; }
 dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948; }
 
-/* Issue descriptions and the matching editor preview. */
-.description-editor { margin-bottom: 15px; }
-.description-heading, .description-footer {
+/* Issue descriptions, discussion comments and their shared editor. */
+.markdown-editor { margin-bottom: 15px; }
+.markdown-heading, .markdown-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
 }
-.description-heading { margin-bottom: 6px; }
-.description-heading label { margin: 0; }
-.description-heading [role="tablist"] {
+.markdown-heading { margin-bottom: 6px; }
+.markdown-heading label { margin: 0; }
+.markdown-heading [role="tablist"] {
   display: flex; padding: 3px; background: #f3f0f6; border-radius: 8px; max-width: 100%;
 }
-.description-heading [role="tab"] {
+.markdown-heading [role="tab"] {
   padding: 6px 12px; font-size: 12px; font-weight: 600; color: #655e6c; border-radius: 6px; overflow-wrap: anywhere;
 }
-.description-heading [role="tab"]:hover { color: var(--purple); }
-.description-heading [aria-selected="true"] {
+.markdown-heading [role="tab"]:hover { color: var(--purple); }
+.markdown-heading [aria-selected="true"] {
   color: #593376; background: white; box-shadow: 0 1px 3px #352d3b24;
 }
-.description-editor textarea, #preview-panel {
+.markdown-editor textarea, #preview-panel {
   width: 100%; border: 1px solid #d8d1de; border-radius: 6px; padding: 9px 11px;
   font-size: 14px; line-height: 1.55; color: inherit; background: white;
 }
-.description-editor textarea { display: block; }
+.markdown-editor textarea { display: block; }
 #preview-panel { min-height: calc(5lh + 20px); max-height: 45dvh; overflow: auto; }
+[data-form="comment"] #preview-panel { min-height: calc(4lh + 20px); }
 @media (min-height: 800px) {
   .report-issue-modal #preview-panel { min-height: calc(7lh + 20px); }
 }
-.description-footer { margin-top: 6px; align-items: baseline; color: #655e6c; font-size: 12px; }
-.description-footer details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.description-footer summary { width: fit-content; cursor: pointer; font-weight: 600; color: var(--purple); }
-.description-footer pre { padding: 10px; margin: 8px 0; border-radius: 6px; background: #f7f5f9; white-space: pre-wrap; line-height: 1.5; }
-.description-count { font-variant-numeric: tabular-nums; font-size: 11px; }
-.description-editor #mention-options { margin: 5px 0 0; }
+.markdown-footer { margin-top: 6px; align-items: baseline; color: #655e6c; font-size: 12px; }
+.markdown-footer details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.markdown-footer summary { width: fit-content; cursor: pointer; font-weight: 600; color: var(--purple); }
+.markdown-footer pre { padding: 10px; margin: 8px 0; border-radius: 6px; background: #f7f5f9; white-space: pre-wrap; line-height: 1.5; }
+.markdown-count { font-variant-numeric: tabular-nums; font-size: 11px; }
+.markdown-editor #mention-options { margin: 5px 0 0; }
 .details > .body-copy { margin: 14px 0; }
-.body-copy.markdown { white-space: normal; overflow-wrap: anywhere; line-height: 1.55; }
+.body-copy.markdown, .fix-note.markdown { white-space: normal; overflow-wrap: anywhere; line-height: 1.55; }
 .markdown :is(h1,h2,h3,h4,h5,h6) {
   font-size: 1.05em; margin: 1em 0 .35em; line-height: 1.3; letter-spacing: normal; font-weight: 650;
 }

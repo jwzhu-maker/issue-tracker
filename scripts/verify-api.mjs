@@ -1654,8 +1654,13 @@ try {
   const trend=await json('GET','activity?days=30',undefined,webAdmin);
   assert.equal(trend.reduce((n,day)=>n+day.resolutions,0),1);
   assert.ok(trend.every(day=>day.created%86400000===0));
-  const note='Confirmed on mobile <QA>';
+  // The API stores Markdown source. The comment limit counts the formatting too.
+  const note='## Confirmed on mobile <QA>\n\n**Retry** [log](https://example.org/log)\n\n```\n'.padEnd(3996,'x')+'\n```';
+  assert.equal(note.length,4000);
+  await json('POST',commentsPath,{version:2,comment:note+'!'},activeMobile,400);
   const commented=await json('POST',commentsPath,{version:2,comment:note},activeMobile);
+  assert.equal(commented.historyEntry.kind,'comment');
+  assert.equal(commented.historyEntry.comment,note);
   const released=await json('PATCH',triagePath,{version:3,title:'Submission fails in two windows',priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
   assert.equal(released.assignee,null);assert.equal(released.version,4);
   assert.equal(released.due_date,null);assert.equal(released.due_time,null);

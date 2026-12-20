@@ -14,7 +14,7 @@ import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '.
 import {handoffRefusal} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
-import {defaultProjectType, templateAreas, priorities, descriptionLimit} from '../public/issue-options.js';
+import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
 import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
@@ -2044,7 +2044,7 @@ ${link.href}`
         const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
         const args=[id,scope,i.version,key,user.id];
         if(operation==='comments'){
-          note=field(b.comment,'comment',4000);
+          note=field(b.comment,'comment',commentLimit);
           update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
         }else if(operation==='delete'){
           // Name the reason for a repeat request. The update below still guards a concurrent one.

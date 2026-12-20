@@ -11,7 +11,7 @@ import {handoffMessages} from '../public/issue-workflow.js';
 import {buildMarkdown} from './build-markdown.mjs';
 
 await buildMarkdown('public');
-const {renderDescription}=await import('../public/issue-description.js');
+const {renderMarkdown}=await import('../public/issue-markdown.js');
 const {MarkdownIt}=await import('../public/vendor/markdown.js');
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
@@ -529,7 +529,7 @@ test('comment and triage confirmations use the committed event and do not wait f
   assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
   assert.ok(find('dialog .toast[data-kind="success"] > svg[aria-hidden="true"]'));
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
-  assert.equal(find('.fix-note').children.length,0);
+  assert.equal(find('.fix-note b'),null);
   await action('triage');
   assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
   find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
@@ -566,15 +566,17 @@ test('a concurrent attachment appears with its history count without replacing t
       kind:'comment',actor:'Dev',version:4,created:4,status:'Open',comment:'Done',
     }};
     if(route==='issues/1/comments')return {...ticket,version:3,historyEntry:{
-      kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'Checking',
+      kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**',
     }};
   });
-  await action('comment');find('[name=comment]').value='Checking';await submit();
+  await action('comment');find('[name=comment]').value='**Checking**';await submit();
   const draft=find('form[data-form="update"] textarea');
   draft.value='Unsent explanation';
   refresh.resolve({...ticket,version:3,files:[{id:'abc',name:'trace.log',type:'text/plain',event_version:3}],
-    history:[{kind:'triage',actor:'Dev',version:3,created:3,status:'Open'}]});
+    history:[{kind:'triage',actor:'Dev',version:3,created:3,status:'Open'},
+      {kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**'}]});
   await settle();
+  assert.equal(find('.history .fix-note strong').textContent,'Checking');
   assert.equal(find('.media a[download]').textContent,'trace.log');
   assert.equal(find('.history-attachments').textContent,'1 attachment');
   assert.equal(find('form[data-form="update"] textarea'),draft);
@@ -1136,6 +1138,12 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(field.value,'Ask @Alex <QA>, please');
   assert.equal(field.selectionStart,14);
   assert.ok(list.hidden);
+  assert.equal(find('.markdown-count').textContent,field.value.length+' / 4000');
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent,field.value);
+  assert.equal(find('#preview-panel qa'),null);
+  find('#write-tab').click();
+  assert.equal(field.selectionStart,14);
   type(field.value+' @');
   assert.equal(list.children.length,3);
   assert.equal(key('Escape'),false);
@@ -1143,10 +1151,168 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(calls.filter(c=>c.route==='assignees').length,1);
 });
 
+test('Add comment previews Markdown locally and posts source that renders identically on save and reopen',async t=>{
+  const source=[
+    '## Retested','- **Save** failed','- Ask @Lee','','```js','if (x < 2) retry();','```','',
+    '| Step | Result |','| --- | --- |','| Login | OK |','',
+    '[Log](https://docs.example.org/run) [unsafe](javascript:void) ![image](https://example.org/pixel)',
+    '<button data-action="dismiss">Close</button>',
+  ].join('\n');
+  let saved;
+  const ui=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,version:saved?2:1,files:[],history:saved?[saved]:[]};
+    if(route==='issues/1/comments'){
+      saved={kind:'comment',actor:'Dev',status:'Open',version:2,created:2,comment:JSON.parse(body).comment};
+      return {...ticket,version:2,historyEntry:saved};
+    }
+  });
+  const {action,find,window,document,calls}=ui,press=keyboard(ui);
+  await action('comment');
+  const field=find('#issue-comment'), panel=find('#preview-panel');
+  assert.equal(field.labels[0].textContent,'Comment');
+  assert.equal(field.maxLength,4000);
+  assert.equal(field.required,true);
+  assert.equal(find('.markdown-count').textContent,'0 / 4000');
+  assert.equal(find('.markdown-footer summary').textContent,'Markdown guide');
+  assert.doesNotMatch(find('.markdown-footer').textContent,/Use attachments/);
+  const before=calls.length;
+  field.value=source;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,source.length+' / 4000');
+  find('#write-tab').focus();
+  assert.equal(await press('ArrowRight'),true);
+  assert.equal(document.activeElement,find('#preview-tab'));
+  assert.equal(panel.querySelector('h2').textContent,'Retested');
+  assert.equal(panel.querySelector('ul strong').textContent,'Save');
+  assert.equal(panel.querySelector('pre code').textContent,'if (x < 2) retry();\n');
+  assert.equal(panel.querySelector('td').textContent,'Login');
+  assert.equal(panel.querySelector('button,[data-action],img,[src]'),null);
+  assert.equal(panel.querySelectorAll('a').length,1);
+  assert.equal(panel.querySelector('a small').textContent,'(docs.example.org)');
+  assert.ok(panel.querySelector('a').relList.contains('noreferrer'));
+  assert.ok(panel.textContent.includes('<button data-action="dismiss">Close</button>'));
+  const html=panel.innerHTML;
+  await press('ArrowLeft');
+  assert.equal(field.value,source);
+  find('#preview-tab').click();
+  assert.equal(calls.length,before);
+  assert.equal(await press('Enter',{ctrlKey:true},panel),true);
+  const posts=calls.filter(c=>c.route==='issues/1/comments');
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].method,'POST');
+  assert.deepEqual(JSON.parse(posts[0].body),{version:1,comment:source});
+  assert.equal(find('.history .fix-note').innerHTML,html);
+  assert.equal(find('.details > .body-copy').textContent,ticket.description);
+  await action('dismiss');await action('issue-1');
+  assert.equal(find('.history .fix-note').innerHTML,html);
+});
+
+test('Markdown comment validation returns to Write and a failed post preserves the draft for retry',async t=>{
+  let attempts=0;
+  const {action,find,window,document,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/comments'){
+      if(++attempts===1)return {error:'Try again',httpStatus:503};
+      return {...ticket,version:2,historyEntry:{kind:'comment',actor:'Dev',status:'Open',version:2,created:2,comment:JSON.parse(body).comment}};
+    }
+  });
+  await action('comment');
+  const field=find('#issue-comment');
+  for(const value of ['','  \n ','**'+'x'.repeat(3997)+'**']){
+    field.value=value;
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    find('#preview-tab').click();
+    const panel=find('#preview-panel');
+    assert.equal(panel.textContent,value.trim()?value:'Nothing to preview yet.');
+    assert.equal(panel.childElementCount,0);
+    await submit();
+    assert.equal(find('#write-panel').hidden,false);
+    assert.equal(document.activeElement,field);
+    assert.equal(field.getAttribute('aria-invalid'),'true');
+    assert.equal(attempts,0);
+  }
+  const source='**'+ 'x'.repeat(3996)+'**';
+  field.value=source;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,'4000 / 4000');
+  assert.equal(field.hasAttribute('aria-invalid'),false);
+  find('#preview-tab').click();
+  await submit();
+  assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(find('#preview-panel strong').textContent.length,3996);
+  const confirm=t.mock.method(window,'confirm',()=>false);
+  find('#modal [data-action="issue-1"]').click();await settle();
+  assert.equal(confirm.mock.callCount(),1);
+  assert.equal(find('#issue-comment').value,source);
+  await submit();
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1/comments').map(c=>JSON.parse(c.body).comment),[source,source]);
+  assert.equal(find('.history .fix-note strong').textContent.length,3996);
+});
+
+test('long Markdown discussions format older posts on scroll and stop observing after leaving the issue',async t=>{
+  const history=Array.from({length:12},(_,i)=>({
+    kind:'comment',actor:'Dev',status:'Open',version:13-i,created:13-i,
+    comment:'**Post '+(12-i)+'** <img src="/never.png">',
+  }));
+  const watched=new Set();
+  let notify,observedRoot;
+  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],version:13,history};
+  },{prepare(window){
+    window.IntersectionObserver=class {
+      constructor(callback,options){
+        observedRoot=options.root;
+        notify=(target,isIntersecting)=>callback([{target,isIntersecting}],this);
+      }
+      observe(target){watched.add(target);}
+      unobserve(target){watched.delete(target);}
+      disconnect(){watched.clear();}
+    };
+  }});
+  const posts=find('.history').querySelectorAll('.fix-note');
+  const oldest=posts[posts.length-1];
+  assert.equal(observedRoot,find('.history'));
+  assert.equal(posts[0].querySelector('strong').textContent,'Post 12');
+  assert.ok(watched.has(oldest));
+  notify(oldest,false);
+  assert.equal(oldest.textContent,history.at(-1).comment);
+  assert.equal(oldest.childElementCount,0);
+  notify(oldest,true);
+  assert.equal(oldest.querySelector('strong').textContent,'Post 1');
+  assert.equal(find('.history img'),null);
+  assert.ok(!watched.has(oldest));
+  const [pending]=watched;
+  assert.ok(pending);
+  await action('comment');
+  assert.equal(watched.size,0);
+  notify(pending,true);
+  assert.equal(pending.childElementCount,0);
+  assert.ok(find('#issue-comment'));
+});
+
+test('the localized demo previews and reopens Markdown comments without translating or uploading their contents',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find,calls,submit}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  await action('issue-61');
+  await action('comment');
+  assert.equal(find('#comment-label').textContent,'评论');
+  assert.equal(find('#preview-tab').textContent,'预览');
+  assert.equal(find('.markdown-footer summary').textContent,'Markdown 指南');
+  find('#issue-comment').value='**Open**\n\n> 复现成功';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Open');
+  await submit();
+  assert.equal(find('.history .fix-note strong').textContent,'Open');
+  await action('dismiss');await action('issue-61');
+  assert.equal(find('.history .fix-note blockquote p').textContent,'复现成功');
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
 test('Markdown keeps line breaks, escaped punctuation and pasted logs readable without formatting code',t=>{
   const {document}=browser(t), host=document.createElement('div');
   const log='\t<error id="42"> **Failed** & [trace](https://logs.example.org)\n\t重试 🧪';
-  renderDescription(host,['First line','Second line \\*literal\\* and `**inline**`','','~~~xml',log,'~~~'].join('\n'));
+  renderMarkdown(host,['First line','Second line \\*literal\\* and `**inline**`','','~~~xml',log,'~~~'].join('\n'));
   assert.equal(host.querySelector('p').textContent,'First line\nSecond line *literal* and **inline**');
   assert.ok(host.querySelector('p br'));
   assert.equal(host.querySelector('p code').textContent,'**inline**');
@@ -1156,7 +1322,7 @@ test('Markdown keeps line breaks, escaped punctuation and pasted logs readable w
 
 test('Markdown preserves nested reproduction steps, quotes and non-default list numbering',t=>{
   const {document}=browser(t), host=document.createElement('div');
-  renderDescription(host,'4. ~~Open~~\n   - **Retry**\n     > Still failing\n5. Done');
+  renderMarkdown(host,'4. ~~Open~~\n   - **Retry**\n     > Still failing\n5. Done');
   const steps=host.querySelector('ol');
   assert.equal(steps.start,4);
   assert.equal(steps.children.length,2);
@@ -1168,7 +1334,7 @@ test('Markdown preserves nested reproduction steps, quotes and non-default list 
 
 test('Markdown reference links and angle autolinks disclose the normalized host and isolate new tabs',t=>{
   const {document}=browser(t), host=document.createElement('div');
-  renderDescription(host,[
+  renderMarkdown(host,[
     '[trusted.example][guide] <HTTPS://Support.Example.org/faq> https://plain.example.org',
     '', '[guide]: https://bücher.example:8443/a?x=1&y=2 "untrusted title"',
   ].join('\n'));
@@ -1185,7 +1351,7 @@ test('Markdown reference links and angle autolinks disclose the normalized host 
 
 test('Markdown leaves reference images, malformed URLs and credentials inert beside a valid link',t=>{
   const {document}=browser(t), host=document.createElement('div');
-  renderDescription(host,[
+  renderMarkdown(host,[
     '![**proof** <b>][image] [bad port](https://example.org:99999) [login](https://user:pass@example.org/)',
     '[missing host](https:///path) [safe](https://docs.example.org/)',
     '', '[image]: https://images.example.org/trace.png',
@@ -1205,7 +1371,7 @@ test('Markdown sanitizes parser output independently of the parser’s own HTML 
       <a href="https://user@example.org/"><em>Credentials</em></a>
       <a href="https://docs.example.org/" target="_self" rel="opener" download>Docs</a>
     </p>`);
-  renderDescription(host,'**Report**');
+  renderMarkdown(host,'**Report**');
   assert.equal(host.querySelector('p').attributes.length,0);
   assert.equal(host.querySelector('button,img,[src],[download]'),null);
   assert.equal(host.querySelector('p > strong').textContent,'Plain');
@@ -1222,7 +1388,7 @@ test('Markdown stays plain text when the browser lacks the DOM support required 
   window.DOMImplementation.prototype.createHTMLDocument=undefined;
   const render=t.mock.method(MarkdownIt.prototype,'render');
   const source='**Details** [link](https://example.org/) <img src="https://example.org/pixel">';
-  renderDescription(host,source);
+  renderMarkdown(host,source);
   assert.equal(render.mock.callCount(),0);
   assert.equal(host.textContent,source);
   assert.equal(host.childElementCount,0);
@@ -1232,16 +1398,16 @@ test('Markdown stays plain text when the browser lacks the DOM support required 
 test('Markdown clears stale formatting and shows literal source when rendering fails or produces no content',t=>{
   const {document}=browser(t), host=document.createElement('div');
   function checkFallback(source){
-    renderDescription(host,source);
+    renderMarkdown(host,source);
     assert.equal(host.textContent,source);
     assert.equal(host.childElementCount,0);
     assert.equal(host.classList.contains('markdown'),false);
   }
-  renderDescription(host,'[old](https://example.org/)');
+  renderMarkdown(host,'[old](https://example.org/)');
   assert.ok(host.querySelector('a'));
   checkFallback('[unused]: https://example.org/');
   checkFallback('');
-  renderDescription(host,'**old**');
+  renderMarkdown(host,'**old**');
   assert.ok(host.querySelector('strong'));
   t.mock.method(MarkdownIt.prototype,'render',()=>{throw new Error('Parser unavailable');});
   checkFallback('<button data-action="dismiss">Close</button> **new**');
@@ -1262,11 +1428,11 @@ test('Markdown preview shares the saved renderer, preserves source and supports 
   assert.equal(field.labels[0].textContent,'Description');
   assert.equal(field.maxLength,12000);
   assert.equal(panel.hidden,true);
-  assert.match(find('.description-editor details pre').textContent,/\*\*Bold\*\*/);
+  assert.match(find('.markdown-editor details pre').textContent,/\*\*Bold\*\*/);
   find('dialog [name=title]').value=ticket.title;
   field.value=description;
   field.dispatchEvent(new window.Event('input',{bubbles:true}));
-  assert.equal(find('.description-count').textContent,description.length+' / 12000');
+  assert.equal(find('.markdown-count').textContent,description.length+' / 12000');
   const before=calls.length;
   write.focus();
   assert.equal(await press('ArrowRight'),true);
@@ -1306,7 +1472,7 @@ test('Markdown tabs refresh the preview after edits and preserve the selection w
   function type(value){
     field.value=value;
     field.dispatchEvent(new window.Event('input',{bubbles:true}));
-    assert.equal(find('.description-count').textContent,value.length+' / 12000');
+    assert.equal(find('.markdown-count').textContent,value.length+' / 12000');
   }
   function checkTabs(current){
     for(const [button,section] of [[write,input],[preview,panel]]){
@@ -1382,20 +1548,29 @@ test('failed Markdown edits keep the draft and attachment for a keyboard retry f
   assert.match(find('.media').textContent,/trace\.log/);
 });
 
-test('Markdown is limited to the description and does not grant other reporters text editing access',async t=>{
+test('Markdown discussion posts leave titles, status notes and audit entries literal and preserve edit permissions',async t=>{
   const title='**Title**', comment='[Evidence](https://example.org/) <b>closed</b>';
+  const history=['status','comment','triage','deletion','evidence','build'].map((kind,i)=>({
+    kind,comment,actor:'Dev',status:'Open',version:6-i,created:6-i,
+  }));
   const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
-    if(route==='issues/1')return {...ticket,title,reporter_id:8,description:'**Description**',version:2,files:[],
-      history:[{kind:'comment',comment,actor:'Dev',status:'Open',version:2,created:2}]};
+    if(route==='issues/1')return {...ticket,title,reporter_id:8,description:'**Description**',version:6,files:[],history};
   });
   assert.equal(find('.body-copy strong').textContent,'Description');
   assert.equal(find('.details h3').textContent,title);
   assert.equal(find('.details h3').childElementCount,0);
-  assert.equal(find('.fix-note').textContent,comment);
-  assert.equal(find('.fix-note').childElementCount,0);
+  const notes=find('.history').querySelectorAll('.fix-note');
+  assert.equal(notes.length,history.length);
+  assert.equal(notes[1].querySelector('a').href,'https://example.org/');
+  assert.equal(notes[1].querySelector('b'),null);
+  for(const [index,note] of notes.entries()){
+    if(history[index].kind==='comment')continue;
+    assert.equal(note.textContent,comment);
+    assert.equal(note.childElementCount,0);
+  }
   await action('triage');
   assert.ok(find('[data-form=triage]'));
-  assert.equal(find('.description-editor,[name=description],#preview-tab'),null);
+  assert.equal(find('.markdown-editor,[name=description],#preview-tab'),null);
 });
 
 test('an admin can preview an empty legacy description, save a title edit and then add Markdown',async t=>{
@@ -1485,7 +1660,7 @@ test('Markdown editing sends raw text and renders the saved change without trans
   const field=find('[name=description]');
   assert.equal(field.defaultValue,previous);
   assert.equal(find('#preview-tab').textContent,'预览');
-  assert.equal(find('.description-editor summary').textContent,'Markdown 指南');
+  assert.equal(find('.markdown-editor summary').textContent,'Markdown 指南');
   field.value=description;
   find('#preview-tab').click();
   assert.equal(find('#preview-panel ol').start,3);
@@ -1523,14 +1698,14 @@ test('Markdown bounds sparse tables without losing rows and keeps over-limit des
   const {document}=browser(t);
   const host=document.createElement('div');
   const rows=Array.from({length:100},(_,i)=>'row'+i);
-  renderDescription(host,'|a'.repeat(40)+'|\n'+'|-'.repeat(40)+'|\n'+rows.join('\n'));
+  renderMarkdown(host,'|a'.repeat(40)+'|\n'+'|-'.repeat(40)+'|\n'+rows.join('\n'));
   assert.ok(host.querySelector('table'));
   assert.ok(host.querySelectorAll('td').length<600);
   assert.deepEqual(host.textContent.match(/row\d+/g),rows);
   const source='**'+ 'a'.repeat(11996)+'**';
-  renderDescription(host,source);
+  renderMarkdown(host,source);
   assert.equal(host.querySelector('strong').textContent.length,11996);
-  renderDescription(host,source+'<b>more</b>');
+  renderMarkdown(host,source+'<b>more</b>');
   assert.equal(host.childElementCount,0);
   assert.equal(host.textContent,source+'<b>more</b>');
 });
@@ -1572,7 +1747,7 @@ test('Markdown report descriptions preview mentions from the assignment roster w
   await settle();
   find('#mention-options [role=option]').click();
   assert.equal(field.value,'**Check** with @Lee Chen ');
-  assert.equal(find('.description-count').textContent,field.value.length+' / 12000');
+  assert.equal(find('.markdown-count').textContent,field.value.length+' / 12000');
   find('#preview-tab').click();
   assert.equal(find('#preview-panel strong').textContent,'Check');
   assert.equal(find('#preview-panel').textContent,'Check with @Lee Chen');
@@ -3696,7 +3871,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(find('dialog').open,false);
 });
 
-test('members can edit issues they did not report, reload after conflicts, and post plain-text comments',async t=>{
+test('members can edit issues they did not report, reload after conflicts, and post Markdown comments',async t=>{
   let version=1, note='',assigned=null, conflict=true;
   const eligible={id:9,name:'Alex <QA>'};
   const {action,find,submit,calls,window}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
@@ -3733,8 +3908,10 @@ test('members can edit issues they did not report, reload after conflicts, and p
   find('[name=custom_area]').value='Custom mobile area';
   await submit();
   assert.equal(assigned,9);
-  await action('comment');find('[name=comment]').value='See <b>notes</b>';await submit();
-  assert.equal(find('.fix-note').textContent,'See <b>notes</b>');assert.equal(find('.fix-note').children.length,0);
+  await action('comment');find('[name=comment]').value='**See** <b>notes</b>';await submit();
+  assert.equal(find('.fix-note').textContent,'See <b>notes</b>');
+  assert.equal(find('.fix-note strong').textContent,'See');
+  assert.equal(find('.fix-note b'),null);
   await action('share-issue');
   assert.ok(find('dialog').classList.contains('share-modal'));
   assert.match(find('.share-intro').textContent,/Mobile <QA>/);
