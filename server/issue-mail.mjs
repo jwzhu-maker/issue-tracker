@@ -117,11 +117,14 @@ export async function sendIssueDigests(env,now=Date.now()){
     ORDER BY u.digest_retry,u.id LIMIT 8) RETURNING id,digest_zone,digest_hour`)
     .bind(lease,now,JSON.stringify([...clocks.values()]),now-3*day).all();
   console.info('Issue digest batch',{claimed:results.length});
-  for(const {id,digest_zone,digest_hour} of results){
+  // HTTP waitUntil has 30s. Overlap slow deliveries (two 5s attempts each)
+  // while spacing the eight starts over 7s to avoid a burst at the provider.
+  const outcomes=await Promise.allSettled(results.map(async ({id,digest_zone,digest_hour},index)=>{
+    if(index)await new Promise(resolve=>setTimeout(resolve,index*1000));
     const c=clocks.get(digest_zone);
     const u=await db.prepare(`${recipient} AND ${daily} AND u.id=? AND u.digest_retry=? AND u.digest_zone=? AND u.digest_hour=?`)
       .bind(id,lease,digest_zone,digest_hour).first();
-    if(!u)continue;
+    if(!u)return;
     const body=await summary(env,u,c,now);
     const context={workspace:u.code,day:c.today};
     if(body){
@@ -129,8 +132,10 @@ export async function sendIssueDigests(env,now=Date.now()){
         text:body+'\n\nDates use '+c.zone+'. Manage issue emails in Settings.'},`issue-digest/${id}/${c.today}`);
       if(result==='sent')console.info('Issue digest accepted',context);
       else console.error('Issue digest delivery problem',{...context,result});
-      if(result!=='sent'&&result!=='rejected')continue;
+      if(result!=='sent'&&result!=='rejected')return;
     } else console.info('Issue digest empty',context);
     await db.prepare('UPDATE users SET digest_day=?,digest_retry=0 WHERE id=? AND digest_retry=?').bind(c.today,id,lease).run();
-  }
+  }));
+  const errors=outcomes.filter(item=>item.status==='rejected').map(item=>item.reason);
+  if(errors.length)throw new AggregateError(errors,'Digest processing failed');
 }
