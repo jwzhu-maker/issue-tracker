@@ -96,7 +96,11 @@ async function summary(env,u,c,now){
 }
 
 export async function sendIssueDigests(env,now=Date.now()){
-  if(!env.RESEND_API_KEY||!env.WORKSPACE_EMAIL_FROM||!env.TRUSTED_FRONTEND_ORIGIN)return;
+  const missing=['RESEND_API_KEY','WORKSPACE_EMAIL_FROM','TRUSTED_FRONTEND_ORIGIN'].filter(key=>!env[key]);
+  if(missing.length){
+    console.warn('Issue digest skipped',{missing});
+    return;
+  }
   const db=env.DB,lease=now+600000;
   const {results:zones}=await db.prepare(`SELECT DISTINCT u.digest_zone ${active} AND ${daily}`).all();
   const clocks=new Map(zones.map(({digest_zone:z})=>[z,clock(z,now)]));
@@ -112,17 +116,21 @@ export async function sendIssueDigests(env,now=Date.now()){
       AND u.digest_hour<=c.value->>'hour' AND coalesce(u.digest_day,'')<c.value->>'today')
     ORDER BY u.digest_retry,u.id LIMIT 8) RETURNING id,digest_zone,digest_hour`)
     .bind(lease,now,JSON.stringify([...clocks.values()]),now-3*day).all();
+  console.info('Issue digest batch',{claimed:results.length});
   for(const {id,digest_zone,digest_hour} of results){
     const c=clocks.get(digest_zone);
     const u=await db.prepare(`${recipient} AND ${daily} AND u.id=? AND u.digest_retry=? AND u.digest_zone=? AND u.digest_hour=?`)
       .bind(id,lease,digest_zone,digest_hour).first();
     if(!u)continue;
     const body=await summary(env,u,c,now);
+    const context={workspace:u.code,day:c.today};
     if(body){
       const result=await deliverTrackerEmail(env,{to:[u.email],subject:`Daily issue summary · ${u.project} · ${c.today}`,
         text:body+'\n\nDates use '+c.zone+'. Manage issue emails in Settings.'},`issue-digest/${id}/${c.today}`);
+      if(result==='sent')console.info('Issue digest accepted',context);
+      else console.error('Issue digest delivery problem',{...context,result});
       if(result!=='sent'&&result!=='rejected')continue;
-    }
+    } else console.info('Issue digest empty',context);
     await db.prepare('UPDATE users SET digest_day=?,digest_retry=0 WHERE id=? AND digest_retry=?').bind(c.today,id,lease).run();
   }
 }
