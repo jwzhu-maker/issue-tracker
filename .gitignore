@@ -11,6 +11,7 @@
 
 # Generated builds and framework state
 /dist/
+/public/vendor/demo-export.js
 /.next/
 /.vinext/
 /out/
