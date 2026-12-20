@@ -76,6 +76,23 @@ export async function verifyIssueBuilds({db,call,apiCommit}) {
   assert.equal(uploaded.build_version,'1.5 (37)');
   assert.deepEqual([uploaded.web_commit,uploaded.api_commit],[webCommit,apiCommit]);
 
+  // Under "the assignee fixes, the reporter closes", only the assignee or an administrator
+  // changes a Fixed issue's build. Adding evidence stays open to every member.
+  const reporter=await sql("INSERT INTO users(workspace,name,email,password,salt,role,created) VALUES(?,'Build Reporter','build-reporter@example.org','','','reporter',?) RETURNING id",
+    workspace,now).first('id');
+  const reporterToken=randomBytes(32).toString('hex');
+  await sql("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'api')",createHash('sha256').update(reporterToken).digest('hex'),reporter,now+day).run();
+  const asReporter=async(target,body,expected)=>{
+    const response=await call(target,{method:'PATCH',body:JSON.stringify(body),headers:{authorization:'Bearer '+reporterToken,'content-type':'application/json'}});
+    assert.equal(response.status,expected,(await response.json()).error);
+  };
+  await sql("INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule) VALUES(?,'Software engineering',1)",workspace).run();
+  await asReporter(path,{status:'Fixed',version:6,fixed_in_build_version:'v9'},403);
+  assert.equal((await send(path,'GET',undefined,200)).fixed_in_build_version,null);
+  await send(path,'PATCH',{status:'Fixed',version:6,fixed_in_build_version:'v4'},200);
+  await sql('DELETE FROM workspace_work_areas WHERE workspace=?',workspace).run();
+  await asReporter(path,{status:'Fixed',version:7,fixed_in_build_version:'v4.1'},200);
+
   const count=await sql('SELECT COUNT(*) AS n FROM issues WHERE workspace=?',workspace).first('n');
   for(const web_commit of ['fedcba9','F'.repeat(40),webCommit+'-dirty',42,true])
     await send('issues','POST',{title:'Refused build',description:'Not a full SHA.',web_commit},400);

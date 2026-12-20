@@ -23,6 +23,8 @@ export const issueJoins = `FROM issues i JOIN users u ON u.id=i.reporter_id
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 const columns=fields=>fields.map(([name,expr])=>expr+' AS '+name).join(',');
 const issueColumns=columns(Object.entries(issueFields));
+// Dashboard rows leave out the description. Search rows keep it (projection below), so an issue opened
+// from search results shows its full text at once and the browser can match it before the server answers.
 export const summaryProjection='SELECT '+columns(Object.entries(issueFields).filter(([name])=>name!=='description'))+' '+issueJoins;
 export const projection = 'SELECT '+issueColumns+' '+issueJoins;
 

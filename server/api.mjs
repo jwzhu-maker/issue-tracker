@@ -163,6 +163,10 @@ class RequestError extends Error {
   }
 }
 function fail(status,message,headers) { throw new RequestError(status,message,headers); }
+// Saved previews may be kept by the browser for a week. Every response that ends this browser's
+// session (sign-out, password change, two-factor change, handing over administration) clears them.
+export const thumbnailCacheControl='private, max-age=604800, immutable';
+const clearCachedFiles={'Clear-Site-Data':'"cache"'};
 const json = (value,status=200,headers={}) => Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 function validCalendarDate(value) {
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
@@ -212,7 +216,10 @@ const publicUser = (u,code=u.workspace) => ({
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
 // A multipart upload is buffered and then parsed, so one isolate could run out of memory when
 // several large uploads overlap. Admit uploads against a shared budget until each has committed.
+const buildHandoffMessage = 'Only the assignee or an administrator can change the fix build.';
 const UPLOAD_BUDGET = 48*MiB;
+// Daily bytes of feedback attachments, stored in the built-in workspace.
+const feedbackBytes = {user:50*MiB, project:200*MiB, site:1024*MiB};
 let uploadBytesInFlight = 0;
 async function withUploadBudget(req, work, restore=false) {
   if(!restore && !(req.headers.get('content-type')||'').startsWith('multipart/form-data')) return work();
@@ -534,16 +541,16 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings),build:buildInfo});
   }
   if(p==='/api/logout'&&method==='POST') {
-    if(accountId){
-      if(!user)fail(401,'Sign in to access the testing workspace.');
-      await revokePresentedSessions(accountId);
-    }else if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
-    return json({ok:true},200,clearCookie);
+    // Signing out always ends this browser's own session for the account, even when it no longer
+    // authenticates (expired, or a reporter of an archived workspace), so it cannot come back later.
+    if(accountId)await revokePresentedSessions(accountId);
+    else if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(p==='/api/logout-browser' && method==='POST') {
     if(!accountId || !user)fail(401,'Use your own signed-in browser session.');
     await revokePresentedSessions();
-    const result=json({ok:true});
+    const result=json({ok:true},200,clearCachedFiles);
     for(const name of cookies.keys())result.headers.append('Set-Cookie',sessionCookie(name,'',0));
     result.headers.append('Set-Cookie','it_device=; Path=/api'+cookieFlags+'; Max-Age=0');
     return result;
@@ -964,22 +971,26 @@ The project administrator reviews the request after you confirm. If you did not 
       if(await passwordHash(passwordInput(value,'current password'),user.salt)!==user.password)fail(403,'Check your current password.');
     };
     const result=await manageMfa({env,fail,sql,digest,db,user,key,body,action,limit,verifyPassword});
-    return json(result,200,action==='confirm'||action==='remove'?clearCookie:{});
+    return json(result,200,action==='confirm'||action==='remove'?{...clearCookie,...clearCachedFiles}:{});
   }
   if(p==='/api/account/settings' && method==='PATCH') {
     const b=await readJSON(req);
     const locale=b.locale===null?null:b.locale;
     if(locale!==null && !locales.includes(locale)) fail(400,'Choose a supported display language.');
     const prefs=Object.hasOwn(b,'issueMail')?mailSettings(b.issueMail,fail):null;
-    const changed=await sql('UPDATE users SET locale=?'+(prefs?',issue_mail=?,digest_hour=?,digest_zone=?':'')+
+    const update=sql('UPDATE users SET locale=?'+(prefs?',issue_mail=?,digest_hour=?,digest_zone=?':'')+
       ' WHERE id=? AND workspace=? AND blocked=0 AND pending=0',locale,
-      ...(prefs?[prefs.issue_mail,prefs.digest_hour,prefs.digest_zone]:[]),user.id,scope).run();
+      ...(prefs?[prefs.issue_mail,prefs.digest_hour,prefs.digest_zone]:[]),user.id,scope);
+    // Personal settings replace the project fix-count email, so release fix days already armed for it.
+    const [changed]=prefs?await db.batch([update,sql(`UPDATE reporter_fix_days SET retry_at=NULL
+      WHERE reporter_id=? AND retry_at IS NOT NULL AND EXISTS (SELECT 1 FROM users WHERE id=? AND issue_mail IS NOT NULL)`,user.id,user.id)])
+      :[await update.run()];
     if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
     return json({user:publicUser({...user,locale,...prefs},(await projectRecord(scope))?.code)});
   }
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(p==='/api/account/password' && method==='POST') {
     const b=await readJSON(req);
@@ -995,7 +1006,7 @@ The project administrator reviews the request after you confirm. If you did not 
       sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',user.id,user.id,hash)
     ]);
     if(!result[0].meta.changes) fail(409,'Your account changed. Sign in again.');
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   async function returnToReporter(id, project) {
     const roleFilter = project === defaultWorkspace ? delegatedRoleFilter : "role='admin'";
@@ -1529,10 +1540,17 @@ The project administrator reviews the request after you confirm. If you did not 
     const recipient=await sql(`SELECT id,workspace,email,role,password FROM users
       WHERE id=? AND workspace=? AND blocked=0 AND pending=0`,resetRequest[1],scope).first();
     if(!recipient)fail(404,'Project member not found.');
+    // The site owner's password is reset only with the setup key (owner recovery).
+    if(isSiteOwner(recipient))fail(403,'The site owner resets their password through owner recovery.');
     if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !isMailbox(recipient.email))
       fail(503,'Password reset email is unavailable. Please try again later.');
+    // Bound each sender per day, so one member cannot use up the project's allowance, and key the
+    // mailbox allowance by project, so another workspace cannot flood an address or block its resets.
     await limit('reset-sender:'+user.id,10,600000);
-    await limit('reset-mailbox:'+mailbox(recipient.email),3,600000);
+    await limit('reset-sender-day:'+user.id,10,DAY,1,'You have sent several password reset emails today. Try again tomorrow.');
+    const recipientMailbox=scope+':'+mailbox(recipient.email);
+    await limit('reset-mailbox:'+recipientMailbox,3,600000);
+    await limit('reset-mailbox-day:'+recipientMailbox,5,DAY,1,'This member has received several password reset emails today. Try again tomorrow.');
     await limit('reset-project:'+scope,100,DAY,1,'Too many password reset requests. Try again later.');
     const project=await projectRecord(scope);
     const link=new URL('/projects/'+project.code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
@@ -1550,6 +1568,36 @@ If you did not ask for this, ignore this email. Your password will stay the same
       fail(503,'Password reset email is unavailable. Please try again later.');
     }
     return json({ok:true,deliveryUncertain:outcome==='unknown'});
+  }
+  // A reporter's invitation is an access request made for someone else: the invitee confirms the
+  // address and chooses a password, then an administrator approves it, as with any other request.
+  // It has its own allowances, so reporters cannot use up the administrators' invitations, and the
+  // answer is the same whether or not the address already has an account.
+  async function inviteForApproval(b,workspace,code){
+    const {email}=memberIdentity(b);
+    await limit('reporter-invite-sender:'+user.id,10,DAY,1,'You have sent several invitations today. Try again tomorrow.');
+    await limit('reporter-request-mailbox:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
+    await limit('reporter-member-invite-project:'+workspace,50,DAY,1,'This project cannot accept more invitations from members today. Try again tomorrow.');
+    const proof=random(), proofHash=await requestProofHash(proof);
+    let invitee;
+    try { invitee=await createUser(b,'reporter',workspace,awaitingRequestEmail,proofHash,true); }
+    catch(e) { if(e instanceof RequestError && e.status===409 && /already in use/.test(e.message)) return json({pending:true,verifyEmail:true},202); throw e; }
+    const link=new URL('/projects/'+code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+    link.hash='verify-request=v1.'+invitee.id+'.'+proof;
+    const deliver=async()=>{
+      const outcome=await deliverTrackerEmail(env,{to:[invitee.email],subject:'Confirm your reporter access request',
+        text:`A member of the “${code}” project invited you to request reporter access with this email address. Open this single-use link within 24 hours to confirm it and choose your password:
+${link.href}
+
+The project administrator reviews the request after you confirm. If you were not expecting this, ignore this email and the request expires.`},
+        'reporter-request/'+proofHash);
+      if(outcome==='rejected'||outcome==='failed')
+        await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',invitee.id,awaitingRequestEmail,proofHash).run();
+    };
+    // Answer before mailing, so the response time does not reveal an existing account either.
+    if(ctx?.waitUntil) ctx.waitUntil(deliver().catch(()=>console.error('Member invitation email could not be sent')));
+    else await deliver();
+    return json({pending:true,verifyEmail:true},202);
   }
   const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
@@ -1580,6 +1628,7 @@ If you did not ask for this, ignore this email. Your password will stay the same
       if(!reporterDirectory && (await limitsFor(memberWorkspace)).requireReporterVerification===0)
         return json(publicUser(await createUser(b,'reporter',memberWorkspace,false,null,true),memberCode),201);
       if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
+      if(reporterDirectory)return inviteForApproval(b,memberWorkspace,memberCode);
       const email=field(b.email,'email',254);
       if(!isMailbox(email)) fail(400,'Enter a single email address.');
       // Every invitation is mail from the site's sender. Bound it per recipient mailbox and per
@@ -1668,7 +1717,7 @@ ${link.href}`
     });
     if(ctx?.waitUntil) ctx.waitUntil(delivery);
     else await delivery;
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(memberAction==='promote' && method==='POST'){
     const first = await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first();
@@ -1805,6 +1854,8 @@ ${link.href}`
     ${limitRequest?"AND u.role IN ('admin','project-admin','sub-admin')":''}
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
   function notifyAssignment(ref,version,assignee,reopened=false){
+    // People don't need an alert about their own assignment or reopen.
+    if(assignee===user?.id)return;
     const delivery=alertAssignee(env,ref,version,assignee,reopened,url.origin)
       .catch(()=>console.error('Issue notification failed',ref,version));
     if(ctx?.waitUntil)ctx.waitUntil(delivery);
@@ -1998,6 +2049,16 @@ ${link.href}`
       const webCommit=reportedWebCommit(b.web_commit);
       const feedbackContact=b.contact==null || (typeof b.contact==='string' && !b.contact.trim())
         ? null : field(b.contact,'contact',200);
+      // Feedback attachments are stored in the built-in workspace, which usually has no storage
+      // quota, and any workspace can send them. Bound their bytes per sender, per source project
+      // and for the whole site.
+      const bytes=files.reduce((total,file)=>total+file.size,0);
+      if(bytes){
+        const full='Today’s feedback attachment allowance has been reached. Send the feedback without files or try again tomorrow.';
+        await limit('feedback-bytes-user:'+user.id,feedbackBytes.user,DAY,bytes,full);
+        await limit('feedback-bytes-project:'+scope,feedbackBytes.project,DAY,bytes,full);
+        await limit('feedback-bytes-site',feedbackBytes.site,DAY,bytes,full);
+      }
       const reporterId=await feedbackReporter();
       return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit,feedbackContact},files);
     });
@@ -2134,7 +2195,11 @@ ${link.href}`
         }
         // The project's optional handoff rule. The version guard below keeps the assignee and reporter
         // checked here; a change the rule would refuse also requires the rule to still be off when written.
-        const refusal=sameStatus?null:handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
+        // Under the rule, the fix build belongs to whoever may mark the issue Fixed: the assignee,
+        // or an administrator correcting it.
+        const refusal=sameStatus
+          ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
+          : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
         if(refusal && await handoffRuleOn(scope)) fail(403,refusal);
         const ruleGuard=refusal?' AND NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)':'';
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
@@ -2157,7 +2222,9 @@ ${link.href}`
     if(file[2]){
       const body=await thumbnail(env,f.id,renderThumbnail);
       if(!body) fail(404,'Thumbnail unavailable.');
-      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store',
+      // A preview never changes for its file id, so the browser may keep it. Only this browser keeps it
+      // (private), and signing out clears it with the rest of the HTTP cache.
+      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':thumbnailCacheControl,
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'}});
     }
     // Browsers, and Safari in particular, play and seek video only through byte ranges.

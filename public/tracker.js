@@ -48,8 +48,15 @@ const accounts=tabAccounts(workspaceCode,choicesChanged=>{
     return;
   }
   accounts.remember(workspaceCode,null);
-  clearAccount();render();toast('Signed out');
+  void signedOutHere();
 });
+// A sign-out that ends here, not at a sign-in prompt, returns the home page to the interactive demo.
+async function signedOutHere(){
+  clearAccount();render();
+  await enterDemo();
+  if(demo)render();
+  toast('Signed out');
+}
 function setWorkspaceCode(code){
   if(!code||code===workspaceCode)return;
   workspaceCode=code;
@@ -307,6 +314,13 @@ const issueCount=()=>workspaceLoad?.overview?.total??issues.length;
 const statusCount=status=>workspaceLoad?.paged?(workspaceLoad.overview?.counts[status]??0):issues.filter(i=>i.status===status).length;
 function rememberIssue(issue) {
   const load=workspaceLoad;
+  if(load&&Number.isSafeInteger(issue.id)&&Number.isSafeInteger(issue.version)){
+    const versions=load.issueVersions??=new Map();
+    versions.set(issue.id,Math.max(versions.get(issue.id)??0,issue.version));
+    const saved=load.details?.get(issue.id);
+    if(saved&&saved.version!==issue.version)load.details.delete(issue.id);
+    saveDetail(load,issue);
+  }
   if(load?.paged){
     const due=load.overview?.due;
     if(due){
@@ -320,6 +334,7 @@ function rememberIssue(issue) {
         }
       }
     }
+    if(load.seen?.has(issue.id))rememberSeenIssues(load,[issue]);
     load.areas=null;
     void refreshDashboard(load);
     if(Object.hasOwn(issueViews,page)){
@@ -348,30 +363,29 @@ function updateWorkspacePanels() {
   const examples=root.querySelector('[data-examples]');
   if(examples){examples.innerHTML=demoExamples();translateTree(examples);}
   const recent=root.querySelector('[data-recent-issues]');
-  if(recent){
-    recent.innerHTML=recentIssues();
-    translateTree(recent);
-  }
+  if(recent)setPanel(recent,recentIssues());
   const overview=root.querySelector('[data-workspace-metrics]');
-  if(overview){
-    overview.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?loadNotice('issues'):metrics();
-    translateTree(overview);
-  }
+  if(overview)setPanel(overview,workspaceLoad?.issues!=='ready'&&workspaceLoad?loadNotice('issues'):metrics());
   const breakdown=root.querySelector('[data-workspace-breakdown]');
-  if(breakdown){
-    breakdown.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut();
-    translateTree(breakdown);
-  }
+  if(breakdown)setPanel(breakdown,workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut());
   refreshAreaChoices();
   if(root.querySelector('#results'))updateResults();
   updateActivityPanel();
 }
 function updateActivityPanel(){
   const element=root.querySelector('[data-workspace-activity]');
-  if(element){
-    element.innerHTML=activityPanel();
-    translateTree(element);
-  }
+  if(element)setPanel(element,activityPanel());
+}
+// Background refreshes rebuild these panels every 30 seconds. Leave a panel alone when nothing in
+// it changed, and otherwise return keyboard focus to the same control, so readers keep their place.
+const panelHtml=new WeakMap();
+function setPanel(element,html){
+  if(panelHtml.get(element)===html)return;
+  const focused=element.contains(document.activeElement)?document.activeElement:null;
+  element.innerHTML=html;
+  translateTree(element);
+  panelHtml.set(element,html);
+  keepFocus(element,focused);
 }
 function loadNotice(type){
   const state=workspaceLoad?.[type];
@@ -567,10 +581,14 @@ function refreshDueSection(section) {
   section.querySelector('.due-scroll')?.classList.toggle('expanded',dueExpanded);
   const notice=section.querySelector('[data-due-notice]');
   const focused=notice.contains(document.activeElement)?document.activeElement:null, before=new Set(list.children);
+  const typing=list.contains(document.activeElement)?document.activeElement:null;
   const existing=new Map([...list.children].map(row=>[Number(row.dataset.dueId),row]));
   const wanted=new Set(rows.map(issue=>issue.id));
   for(const [id,row] of existing)if(!wanted.has(id)){
     const form=row.querySelector('form');
+    // A background refresh never removes the row someone is editing. It goes on a later refresh,
+    // once the editor is closed; saving it meanwhile reports any conflict.
+    if(row.contains(typing) && row.querySelector('[data-due-editor][open]'))continue;
     if(statusDraftChanged(form))recoverDueDraft(section,form,id);
     row.remove();
   }
@@ -594,6 +612,8 @@ function refreshDueSection(section) {
     row.hidden=dueHidden(index);
   }
   list.dataset.day=today;
+  // Moving a row takes focus from the field inside it. Give it back so typing continues there.
+  if(typing?.isConnected && document.activeElement!==typing)typing.focus({preventScroll:true});
   notice.innerHTML=dueListNotice(rows.length);
   translateTree(notice);
   keepFocus(notice,focused,[...list.children].find(row=>!before.has(row)&&!row.hidden));
@@ -1151,7 +1171,7 @@ function startIssueSearch(delay=0){
     if(issueText({area},'area').toLowerCase().includes(query))params.append('areaAlias',area);
   }
   clearTimeout(load.list?.timer);
-  const list=load.list={params,items:[],next:null,loading:true,view:page,checkedAt:Date.now()};
+  const list=load.list={params,items:[],next:null,loading:true,view:page,checkedAt:Date.now(),preview:localMatches(load)};
   if(root.querySelector('#results'))updateResults();
   if(delay)list.timer=setTimeout(()=>readSearchPage(load,list),delay);
   else void readSearchPage(load,list);
@@ -1175,6 +1195,7 @@ async function readSearchPage(load,list){
     if(!isCurrent())return;
     const seen=new Set(list.items.map(i=>i.id));
     list.items.push(...result.items.filter(i=>!seen.has(i.id)));
+    rememberSeenIssues(load,result.items);
     list.next=result.next;
     if(!params.has('after'))rememberIssueChanges(list,result);
     if(Number.isSafeInteger(result.total))list.total=result.total;
@@ -1189,6 +1210,7 @@ async function readSearchPage(load,list){
   if(isCurrent()){
     list.loading=false;
     if(root.querySelector('#results'))updateResults();
+    refreshIssueNavigation(list);
   }
 }
 function rememberIssueChanges(list,{latestNumber,issueRevision}){
@@ -1217,14 +1239,16 @@ async function checkVisibleIssues(){
     return;
   }
   // Retry a failed total independently, even if a text search is still throttled.
+  // "Issues assigned to me" gets the same change markers as All issues. My reports does not.
+  const liveView=()=>page==='issues'||page==='assigned';
   const refreshTotal=()=>{
-    const available=()=>visible() && page==='issues';
+    const available=()=>visible() && liveView();
     if(load?.pendingTotal && !load.summaryPending && available())void refreshDashboard(load,available);
   };
   refreshTotal();
   if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
   if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
-  const available=()=>visible() && page==='issues' && load.list===list && !list.loading && !list.failed;
+  const available=()=>visible() && liveView() && load.list===list && !list.loading && !list.failed;
   if(!available())return;
   const generation=load.refresh;
   const isCurrent=()=>available() && load.refresh===generation;
@@ -1247,6 +1271,7 @@ window.addEventListener('focus',checkVisibleIssues);
 
 // After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.
+const refreshPageLimit=100;
 async function refreshIssueSearch(load,available=()=>true){
   const shown=load.list;
   if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
@@ -1254,7 +1279,8 @@ async function refreshIssueSearch(load,available=()=>true){
   const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view && available();
   const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total,checkedAt:Date.now()};
   try{
-    for(let read=0;read<20;read++){
+    // Re-read as many pages as are shown, so every loaded row is revalidated, up to a ceiling.
+    for(let read=0;read<refreshPageLimit;read++){
       const params=new URLSearchParams(shown.params);
       if(!load.areas?.[shown.view])params.set('areas','1');
       if(fresh.next)params.set('after',fresh.next);
@@ -1262,6 +1288,7 @@ async function refreshIssueSearch(load,available=()=>true){
       if(!isCurrent())return;
       const seen=new Set(fresh.items.map(i=>i.id));
       fresh.items.push(...result.items.filter(i=>!seen.has(i.id)));
+      rememberSeenIssues(load,result.items);
       fresh.next=result.next;
       if(!read)rememberIssueChanges(fresh,result);
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
@@ -1270,17 +1297,62 @@ async function refreshIssueSearch(load,available=()=>true){
     }
   }catch{return;}
   if(!isCurrent())return;
-  // Keep only revalidated rows. The normal pager can reload older results
-  // on demand from the fresh cursor without keeping stale rows after an edit.
+  // Past the ceiling (5,000 rows), keep the rows already shown and their keyset cursor, so even
+  // a very long list keeps the reader's place. Only those rows can be out of date.
+  if(fresh.next && fresh.items.length<shown.items.length){
+    const ids=new Set(fresh.items.map(i=>i.id));
+    let boundary=-1;
+    for(let k=fresh.items.length-1;k>=0&&boundary<0;k--)boundary=shown.items.findIndex(i=>i.id===fresh.items[k].id);
+    fresh.items.push(...shown.items.slice(boundary+1).filter(i=>!ids.has(i.id)));
+    fresh.next=shown.next;
+  }
   load.list=fresh;
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
   if(root.querySelector('#results'))updateResults();
+  refreshIssueNavigation(fresh);
+}
+// Whether a row belongs in the current view with its filters and search text.
+function issueViewMatcher(){
+  const query=q.trim().toLowerCase(), assignmentFilter=currentAssignment(), person=participant()?.id;
+  return i=>(page!=='mine'||i.reporter_id===person) &&
+    (!filters.status.length||filters.status.includes(i.status)) &&
+    (!filters.priority.length||filters.priority.includes(i.priority)) &&
+    (!filters.due.length||!i.due_date) &&
+    (!filters.area.length||filters.area.includes(i.area)) &&
+    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===person : i.assignee_id==null)) &&
+    [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),displayPerson(i.reporter),displayPerson(i.assignee)]
+      .some(s=>s?.toLowerCase().includes(query));
+}
+const priorityLevels=['High','Medium','Low'];
+function compareIssueRows(a,b){
+  return (ordering==='priority'?priorityLevels.indexOf(a.priority)-priorityLevels.indexOf(b.priority):0) ||
+    (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id;
+}
+// Rows already read in this workspace view. While a new search or filter is read, the ones that
+// match are shown at once, and the server's results replace them. Search rows carry the description,
+// so the loaded rows are matched on it too; dashboard rows do not.
+const seenIssueLimit=1000, localMatchLimit=50;
+function rememberSeenIssues(load,rows){
+  const seen=load.seen??=new Map(), versions=load.issueVersions??=new Map();
+  for(const row of rows){
+    // The highest version any list showed outlives the list, so a saved copy older than it stays hidden.
+    if(Number.isSafeInteger(row.version))versions.set(row.id,Math.max(versions.get(row.id)??0,row.version));
+    if((seen.get(row.id)?.version??0)>(row.version??0))continue;
+    seen.delete(row.id);seen.set(row.id,row);
+  }
+  while(seen.size>seenIssueLimit)seen.delete(seen.keys().next().value);
+}
+function localMatches(load){
+  if(!load.seen?.size)return [];
+  return [...load.seen.values()].filter(issueViewMatcher()).sort(compareIssueRows).slice(0,localMatchLimit);
 }
 function results(){
   if(workspaceLoad?.paged){
     const list=workspaceLoad.list;
-    const rows=list?.items??[];
+    // Until the first page arrives, show the matching rows already read.
+    const preview=list?.loading&&!list.items.length?list.preview:null;
+    const rows=preview??list?.items??[];
     const loading=!list||list.loading;
     const notice=loading?'<p role="status" class="help" data-message="info" tabindex="-1" data-more-pending>Loading…</p>':list.refused?
       '<p role="status" class="help" data-message="error">'+esc(t(list.refused.message))+(list.refused.retry?' '+action('more-issues','Retry','text-btn'):'')+'</p>':list.failed?
@@ -1288,18 +1360,8 @@ function results(){
       list.next?autoMoreIssues():'';
     return {html:(rows.length||(!loading&&!list.failed)?table(rows):'')+notice,total:list?.total};
   }
-  const query=q.trim().toLowerCase(), levels=['High','Medium','Low'];
-  const assignmentFilter=currentAssignment();
-  const rows=issues.filter(i=>(page!=='mine'||i.reporter_id===participant()?.id) &&
-    (!filters.status.length||filters.status.includes(i.status)) &&
-    (!filters.priority.length||filters.priority.includes(i.priority)) &&
-    (!filters.due.length||!i.due_date) &&
-    (!filters.area.length||filters.area.includes(i.area)) &&
-    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===participant()?.id : i.assignee_id==null)) &&
-    [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),displayPerson(i.reporter),displayPerson(i.assignee)]
-      .some(s=>s?.toLowerCase().includes(query)));
-  rows.sort((a,b)=>(ordering==='priority'?levels.indexOf(a.priority)-levels.indexOf(b.priority):0) ||
-    (ordering==='updated'?b.updated-a.updated:b.created-a.created) || b.id-a.id);
+  const rows=issues.filter(issueViewMatcher());
+  rows.sort(compareIssueRows);
   const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
   const html=(incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
   return {html,total:incomplete?undefined:rows.length};
@@ -1405,7 +1467,7 @@ function reporterDirectoryView(){
     <tbody>${members.map(u=>`<tr><td class="member-name" data-no-i18n>${esc(u.name)}</td>
       <td data-label="${esc(t('Role'))}">${esc(roleLabel(u.role,rosterCode()))}</td>
       <td class="member-actions">${u.id===me.id?action('account-security','Change password','outline'):''}
-        ${action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
+        ${isDefaultProject(rosterCode()) && u.role==='admin'?'':action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
 }
 function usersView(){
   if(!projectEditor())return reporterDirectoryView();
@@ -2615,6 +2677,9 @@ function statusRule(currentStatus,subject) {
     help:[...new Set(refusals.values())].map(reason=>`<p class="help" data-message="info">${esc(reason)}</p>`).join(''),
   };
 }
+// Under "the assignee fixes, the reporter closes", only the assignee or an administrator changes the fix build.
+const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && handoffRule && Boolean(subject) && Boolean(participant()) &&
+  subject.assignee_id!==participant().id && !isWorkspaceAdmin(participant());
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
@@ -2623,8 +2688,8 @@ function statusForm(currentStatus,issue=null,subject=issue) {
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
     </div>
     <div data-fix-build ${currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
-      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"`:'disabled'}>
-    </label></div>
+      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"${buildLocked(currentStatus,subject)?' readonly aria-describedby="fix-build-rule"':''}`:'disabled'}>
+    </label>${buildLocked(currentStatus,subject)?'<p class="help" id="fix-build-rule">Only the assignee or an administrator can change the fix build.</p>':''}</div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
@@ -2667,7 +2732,7 @@ function issueSummary(i){
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
-      ${i.fixed_in_build_version?`<div><small>Fixed in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
+      ${i.fixed_in_build_version?`<div><small>${['Fixed','Closed'].includes(i.status)?'Fixed in build version':'Previously fixed in build version'}</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
       ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
       ${i.feedback_contact?`<div><small>Contact for follow-up</small><span class="feedback-contact" data-no-i18n>${esc(i.feedback_contact)}</span></div>`:''}
     </div>`;
@@ -2699,6 +2764,19 @@ function issueNavigation(id){
     <span aria-live="polite">${index+1} / ${total}</span>
     ${control('next-issue',esc(t('Next'))+' &gt;','L / →','l ArrowRight',last)}
   </nav>`;
+}
+// Previous and Next follow rows the open issue's list receives after it opened, such as the first
+// page of a search whose matching loaded rows were shown while it was read.
+function refreshIssueNavigation(list){
+  const nav=root.querySelector('#modal[open] .issue-navigation');
+  if(!nav||issueSequenceSource!==list)return;
+  const html=issueNavigation(Number(nav.dataset.current));
+  if(!html)return;
+  const focused=nav.contains(document.activeElement)?document.activeElement.dataset.action:null;
+  nav.insertAdjacentHTML('afterend',html);
+  const replacement=nav.nextElementSibling;
+  nav.remove();
+  if(focused)(replacement.querySelector(`[data-action="${focused}"]:enabled`)||replacement.querySelector('button:enabled'))?.focus();
 }
 // Notes and files can still be staged even after changing the status back.
 function issueDraftChanged(container){
@@ -2752,7 +2830,67 @@ async function moveIssue(direction){
   dialog.scrollTop=0;
   (dialog.querySelector(`[data-action="${direction}"]:enabled`)||dialog.querySelector('.issue-navigation button:enabled'))?.focus();
 }
-function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
+// Issue details already read in this workspace view, so Previous, Next and reopening an issue show
+// at once. The copies live only in memory and go with the view, an account change or a refresh.
+// A shown copy is always read again in the background, and a copy is never shown when a list
+// already holds a newer version of the issue.
+const savedDetailLimit=60;
+function knownIssueVersion(load,id){
+  const summary=load===workspaceLoad?findIssue(id):null;
+  return Math.max(load?.issueVersions?.get(id)??0,summary?.version??0);
+}
+function saveDetail(load,issue){
+  if(!load||workspaceLoad!==load||!Number.isSafeInteger(issue?.version)||!Array.isArray(issue.history)||!Array.isArray(issue.files))return;
+  // A read that started before an edit must not bring back the earlier version.
+  if(knownIssueVersion(load,issue.id)>issue.version)return;
+  // A detail read is a version seen too, so a slower, older read cannot replace it later.
+  const versions=load.issueVersions??=new Map();
+  versions.set(issue.id,Math.max(versions.get(issue.id)??0,issue.version));
+  const details=load.details??=new Map();
+  details.delete(issue.id);
+  details.set(issue.id,structuredClone(issue));
+  while(details.size>savedDetailLimit)details.delete(details.keys().next().value);
+}
+function savedDetail(id){
+  const load=workspaceLoad, saved=load?.details?.get(id);
+  if(!saved)return null;
+  if(knownIssueVersion(load,id)>saved.version){load.details.delete(id);return null;}
+  return saved;
+}
+// Each issue has at most one detail read in flight, shared by prefetching, rechecks and opening it.
+function readDetail(load,id){
+  const reads=load.detailReads??=new Map();
+  if(reads.has(id))return reads.get(id);
+  // A background read never signs the account out. The next request the reader makes does.
+  const read=api('issues/'+id,{isCurrent:()=>false}).then(fresh=>{
+    const issue=normalizeIssue(fresh);
+    if(issue.id!==id)throw Error('Issue unavailable.');
+    saveDetail(load,issue);
+    return issue;
+  }).finally(()=>{if(reads.get(id)===read)reads.delete(id);});
+  reads.set(id,read);
+  return read;
+}
+// A read that was already running may predate a newer version a list has seen since. Read again then.
+async function currentDetail(load,id){
+  const issue=await readDetail(load,id);
+  return issue.version<knownIssueVersion(load,id)?readDetail(load,id):issue;
+}
+// Opening an issue reads it again anyway, so only issues without a saved copy are read ahead.
+function prefetchDetail(id){
+  const load=workspaceLoad;
+  if(!me||demo||!load||!Number.isSafeInteger(id)||savedDetail(id))return;
+  readDetail(load,id).catch(()=>{});
+}
+// Read the issues on either side of the open one, so moving to them needs no wait.
+function prefetchNeighbors(id){
+  const sequence=syncIssueSequence(), index=sequence.indexOf(id);
+  if(index<0)return;
+  prefetchDetail(sequence[index+1]);
+  if(index>0)prefetchDetail(sequence[index-1]);
+}
+// reload reads the issue again even when a saved copy is current: Retry and Reload issue ask for that.
+function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null,reload=false){
   issueSequence=sequence;issueSequenceSource=source;
   const summary=findIssue(id);
   if(!me){
@@ -2760,29 +2898,64 @@ function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
     showIssueDetail(summary,keepOpen,draft);
     return;
   }
+  if(reload)workspaceLoad?.details?.delete(id);
+  const saved=reload?null:savedDetail(id);
+  if(saved){
+    showIssueDetail(structuredClone(saved),keepOpen,draft);
+    void recheckIssueDetail(id,currentDialog());
+    prefetchNeighbors(id);
+    return;
+  }
   detail=null;
   modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status" data-message="info">Loading…</p></div>`,'issue-detail-modal',keepOpen);
   if(summary)renderMarkdown(root.querySelector('#modal .body-copy'),issueText(summary,'description'));
-  void loadIssueDetail(id,currentDialog(),draft);
+  void loadIssueDetail(id,currentDialog(),draft,reload);
 }
-async function loadIssueDetail(id,isCurrent,draft){
-  let fresh;
+async function loadIssueDetail(id,isCurrent,draft,reload=false){
+  const load=workspaceLoad;
+  let issue;
   try{
-    fresh=await api('issues/'+id,{isCurrent});
+    // Wait for a prefetch already reading this issue rather than reading it twice.
+    // A reload must not take a read that started before the reason to reload.
+    const pending=reload?null:load?.detailReads?.get(id);
+    if(pending)issue=await pending.catch(()=>null);
+    if(issue&&issue.version<knownIssueVersion(load,id))issue=null;
+    if(!issue){
+      issue=normalizeIssue(await api('issues/'+id,{isCurrent}));
+      saveDetail(load,issue);
+    }
   }catch(error){
     if(isCurrent()){
       const notice=root.querySelector('#modal [role="status"]');
       notice.dataset.message='error';
-      notice.innerHTML=esc(t(error.message))+' '+action('issue-'+id,'Retry','text-btn');
+      notice.innerHTML=esc(t(error.message))+' '+reloadIssueButton(id,'Retry');
       translateTree(notice);
     }
     return;
   }
   if(!isCurrent())return;
-  const issue=normalizeIssue(fresh), body=root.querySelector('#modal .details');
+  const body=root.querySelector('#modal .details');
   body.innerHTML=issueDetailContents(issue);
   translateTree(body);
   bindIssueDetail(issue,draft);
+  prefetchNeighbors(id);
+}
+// A saved copy is shown at once and then read again. A newer version replaces it unless the reader
+// has started a status change, comment or file; saving that reports the newer version as a conflict.
+// The same version can still differ: removing an attachment in project settings keeps the version.
+async function recheckIssueDetail(id,isCurrent){
+  const shown=detail, shownText=JSON.stringify(shown);
+  let fresh;
+  try{fresh=await currentDetail(workspaceLoad,id);}catch{return;}
+  if(!isCurrent()||detail!==shown||fresh.version<shown.version||
+    (fresh.version===shown.version&&JSON.stringify(fresh)===shownText))return;
+  const dialog=root.querySelector('#modal');
+  // An open image viewer keeps the attachments it was opened from.
+  if(issueDraftChanged(dialog)||formDraftChanged(dialog)||document.querySelector('.attachment-viewer[open]'))return;
+  const body=dialog.querySelector('.details');
+  body.innerHTML=issueDetailContents(fresh);
+  translateTree(body);
+  bindIssueDetail(fresh,null);
 }
 function showIssueDetail(i,keepOpen=false,draft=null){
   releaseIssueResources();
@@ -2862,9 +3035,10 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
     if(pending){pending.dataset.message='error';pending.innerHTML=historyLoadNotice(display);translateTree(pending);}
   }
 }
+const reloadIssueButton=(id,label)=>action('issue-'+id,label,'text-btn').replace('<button ','<button data-reload ');
 function historyLoadNotice(i){
   return i.historyFailed
-    ? esc(t('Could not load the latest issue history.'))+' '+action('issue-'+i.id,'Reload issue','text-btn')
+    ? esc(t('Could not load the latest issue history.'))+' '+reloadIssueButton(i.id,'Reload issue')
     : esc(t('Loading latest issue history…'));
 }
 const menuDialogs=new Set(['feedback','workspace-settings','settings','account-security','switch-workspace']);
@@ -3257,7 +3431,7 @@ if(previewSample||a.startsWith('issue-')){
     if(button)openAttachmentPreview(button);
     return;
   }
-  return openIssue(Number(a.slice(6)),sequence,false,source);
+  return openIssue(Number(a.slice(6)),sequence,false,source,null,trigger.hasAttribute('data-reload'));
 }
 if(menuDialogs.has(a)){
   if(openMenuDialog(a) && trigger?.closest('.sidebar')){
@@ -3843,7 +4017,8 @@ async function submitDemo(form,data,fields){
     }else{
       updateWorkspacePanels();
       if(page==='health')updateNavigationPanel();
-      showIssueDetail(issue,true);
+      // Never reopen an issue the visitor closed while the save was running.
+      if(form.closest('dialog')?.open)showIssueDetail(issue,true);
       toast(mode==='comment'?'Comment posted':mode==='triage'?'Issue updated':'Issue deleted and closed');
     }
     return;
@@ -3911,6 +4086,8 @@ try{
  }else if(mode==='reset-password'){
    if(verificationLink?.kind!=='reset-password')throw Error('This password reset link is invalid or expired.');
    const result=await send('password-reset',{token:verificationLink.token,password:b.password});
+   // The reset ended every session of that account, including ones open in other tabs.
+   accounts.ended(workspaceCode,Number(verificationLink.token.split('.')[0]));
    verificationLink=null;
    clearAccount();render();auth(result.admin?'admin':'login');
    setMessage(document.querySelector('.form-intro'),'success',t('Password reset. Sign in with the new password.'));
@@ -4052,7 +4229,7 @@ try{
    toast('Two-step verification removed. Sign in again.');
  }else if(mode==='logout-browser'){
    await send('logout-browser',{});
-   clearAccount();render();toast('Signed out');
+   await signedOutHere();
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth(workspaceDeleteAt?'admin':'login');
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
@@ -4314,7 +4491,7 @@ try{
    await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
  else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);if(reporter.deliveryUncertain)toast('The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.','warning');
-   else toast(reporter.pending?'Verification email sent':'Reporter created');}
+   else toast(reporter.verifyEmail?'Invitation sent. An administrator approves access after the email is confirmed.':reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
    forgetIssueChoices();await refreshRoster(request);toast('Account access updated');
@@ -4371,9 +4548,12 @@ try{
     el.append(' ',reload);
   }
   if(error.status===409 && detail && ['update','comment','triage','delete-issue'].includes(mode)){
+    // The saved copy is out of date, so going back to the issue reads it again too.
+    workspaceLoad?.details?.delete(detail.id);
     const reload=document.createElement('button');
     reload.type='button';reload.className='text-btn';reload.textContent=t('Reload issue');
     reload.dataset.action='issue-'+detail.id;
+    reload.dataset.reload='';
     el.append(' ',reload);
   }
 }finally{
