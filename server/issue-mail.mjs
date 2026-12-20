@@ -95,7 +95,11 @@ async function summary(env,u,c,now){
 }
 
 export async function sendIssueDigests(env,now=Date.now()){
-  if(!env.RESEND_API_KEY||!env.WORKSPACE_EMAIL_FROM||!env.TRUSTED_FRONTEND_ORIGIN)return;
+  const missing=['RESEND_API_KEY','WORKSPACE_EMAIL_FROM','TRUSTED_FRONTEND_ORIGIN'].filter(key=>!env[key]);
+  if(missing.length){
+    console.warn('Issue digest skipped',{missing});
+    return;
+  }
   const db=env.DB,lease=now+600000;
   const {results:zones}=await db.prepare(`SELECT DISTINCT u.digest_zone ${active} AND ${daily}`).all();
   // A zone the runtime rejects (for example from an edited archive) only skips its own accounts.
@@ -117,20 +121,57 @@ export async function sendIssueDigests(env,now=Date.now()){
       AND u.digest_hour<=c.value->>'hour' AND coalesce(u.digest_day,'')<c.value->>'today')
     ORDER BY coalesce(u.digest_day,''),u.digest_retry,u.id LIMIT 8) RETURNING id,digest_zone,digest_hour`)
     .bind(lease,now,JSON.stringify([...clocks.values()]),now-3*day).all();
-  for(const {id,digest_zone,digest_hour} of results){
+  console.info('Issue digest batch',{claimed:results.length});
+  // HTTP waitUntil has 30s. Overlap slow deliveries (two 5s attempts each)
+  // while spacing the eight starts over 7s to avoid a burst at the provider.
+  const outcomes=await Promise.allSettled(results.map(async ({id,digest_zone,digest_hour},index)=>{
+    if(index)await new Promise(resolve=>setTimeout(resolve,index*1000));
     const c=clocks.get(digest_zone);
     const u=await db.prepare(`${recipient} AND ${daily} AND u.id=? AND u.digest_retry=? AND u.digest_zone=? AND u.digest_hour=?`)
       .bind(id,lease,digest_zone,digest_hour).first();
-    if(!u)continue;
+    if(!u)return;
     const body=await summary(env,u,c,now);
+    const context={workspace:u.code,day:c.today};
     if(body){
       const result=await deliverTrackerEmail(env,{to:[u.email],subject:`Daily issue summary · ${u.project} · ${c.today}`,
         ...body},`issue-digest/${id}/${c.today}`);
-      // Retry only an uncertain delivery. A refused request (for example the provider rejecting a
-      // retry whose body changed under the same idempotency key) would fail the same way all day.
-      if(result==='unknown')continue;
-      if(result==='failed')console.error('Issue digest could not be delivered',id,c.today);
-    }
+      if(result==='sent')console.info('Issue digest accepted',context);
+      else console.error('Issue digest delivery problem',{...context,result});
+      // Only uncertain deliveries should be retried.
+      if(result==='unknown')return;
+    } else console.info('Issue digest empty',context);
     await db.prepare('UPDATE users SET digest_day=?,digest_retry=0 WHERE id=? AND digest_retry=?').bind(c.today,id,lease).run();
+  }));
+  const errors=outcomes.filter(item=>item.status==='rejected').map(item=>item.reason);
+  if(errors.length)throw new AggregateError(errors,'Digest processing failed');
+}
+
+// Only deployment configuration can request a preview. Never accept a recipient
+// from HTTP or change the member's regular delivery day, lease or preferences.
+export async function sendConfiguredPreview(env,now=Date.now()){
+  const config=env.DIGEST_PREVIEW_ONCE;
+  if(!config||!env.RESEND_API_KEY||!env.WORKSPACE_EMAIL_FROM||!env.TRUSTED_FRONTEND_ORIGIN)return;
+  const [workspace,id,stamp,...extra]=config.split(':');
+  const issued=Number(stamp);
+  if(extra.length||!workspace||!/^\d+$/.test(id)||!Number.isSafeInteger(issued)||
+    issued>now||now-issued>3600000)return;
+  const claim=await env.DB.prepare(`INSERT INTO digest_schedule(job,slot,source)
+    VALUES('preview',?,'config') ON CONFLICT(job) DO UPDATE SET
+    slot=excluded.slot,source=excluded.source,finished_at=NULL
+    WHERE digest_schedule.slot<excluded.slot RETURNING slot`).bind(issued).first();
+  if(!claim)return;
+  const u=await env.DB.prepare(`SELECT u.id,u.email,u.workspace,u.digest_zone,w.name AS project,
+    coalesce(w.current_code,w.code) AS code ${active} AND ${daily} AND u.id=? AND u.workspace=?`)
+    .bind(Number(id),workspace).first();
+  let result='ineligible';
+  if(u){
+    const c=clock(u.digest_zone,now);
+    const body=await summary(env,u,c,now);
+    result=body?await deliverTrackerEmail(env,{to:[u.email],
+      subject:`[Test] Daily issue summary · ${u.project} · ${c.today}`,...body},
+      `issue-preview/${u.id}/${issued}`):'empty';
   }
+  console.info('Issue digest preview',{workspace,result});
+  await env.DB.prepare("UPDATE digest_schedule SET source=?,finished_at=? WHERE job='preview' AND slot=?")
+    .bind(result,Date.now(),issued).run();
 }
