@@ -182,7 +182,7 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 
 @media (min-width: 761px) {
   dialog.issue-detail-modal { width: min(640px, 94vw); }
-  dialog.report-issue-modal { width: min(680px, 94vw); }
+  dialog.comment-modal, dialog.report-issue-modal { width: min(680px, 94vw); }
 }
 
 .project-settings-modal > .dialog-head {
