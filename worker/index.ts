@@ -21,6 +21,10 @@ const worker = {
     else if (event.cron === "3-59/5 * * * *") await runMaintenanceJobs({
       feedback: () => sendFeedbackEmails(env),
       digests: () => sendReporterFixEmails(env),
+    });
+    // Personal digests get their own invocation: with the two jobs above they would exceed the
+    // 50-subrequest budget that those jobs are sized for (server/reporter-fixes.mjs).
+    else if (event.cron === "4-59/5 * * * *") await runMaintenanceJobs({
       issueDigests: () => sendIssueDigests(env),
     });
     else await runMaintenanceJobs({

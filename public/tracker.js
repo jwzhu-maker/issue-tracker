@@ -47,8 +47,15 @@ const accounts=tabAccounts(workspaceCode,choicesChanged=>{
     return;
   }
   accounts.remember(workspaceCode,null);
-  clearAccount();render();toast('Signed out');
+  void signedOutHere();
 });
+// A sign-out that ends here, not at a sign-in prompt, returns the home page to the interactive demo.
+async function signedOutHere(){
+  clearAccount();render();
+  await enterDemo();
+  if(demo)render();
+  toast('Signed out');
+}
 function setWorkspaceCode(code){
   if(!code||code===workspaceCode)return;
   workspaceCode=code;
@@ -347,30 +354,29 @@ function updateWorkspacePanels() {
   const examples=root.querySelector('[data-examples]');
   if(examples){examples.innerHTML=demoExamples();translateTree(examples);}
   const recent=root.querySelector('[data-recent-issues]');
-  if(recent){
-    recent.innerHTML=recentIssues();
-    translateTree(recent);
-  }
+  if(recent)setPanel(recent,recentIssues());
   const overview=root.querySelector('[data-workspace-metrics]');
-  if(overview){
-    overview.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?loadNotice('issues'):metrics();
-    translateTree(overview);
-  }
+  if(overview)setPanel(overview,workspaceLoad?.issues!=='ready'&&workspaceLoad?loadNotice('issues'):metrics());
   const breakdown=root.querySelector('[data-workspace-breakdown]');
-  if(breakdown){
-    breakdown.innerHTML=workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut();
-    translateTree(breakdown);
-  }
+  if(breakdown)setPanel(breakdown,workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut());
   refreshAreaChoices();
   if(root.querySelector('#results'))updateResults();
   updateActivityPanel();
 }
 function updateActivityPanel(){
   const element=root.querySelector('[data-workspace-activity]');
-  if(element){
-    element.innerHTML=activityPanel();
-    translateTree(element);
-  }
+  if(element)setPanel(element,activityPanel());
+}
+// Background refreshes rebuild these panels every 30 seconds. Leave a panel alone when nothing in
+// it changed, and otherwise return keyboard focus to the same control, so readers keep their place.
+const panelHtml=new WeakMap();
+function setPanel(element,html){
+  if(panelHtml.get(element)===html)return;
+  const focused=element.contains(document.activeElement)?document.activeElement:null;
+  element.innerHTML=html;
+  translateTree(element);
+  panelHtml.set(element,html);
+  keepFocus(element,focused);
 }
 function loadNotice(type){
   const state=workspaceLoad?.[type];
@@ -566,10 +572,14 @@ function refreshDueSection(section) {
   section.querySelector('.due-scroll')?.classList.toggle('expanded',dueExpanded);
   const notice=section.querySelector('[data-due-notice]');
   const focused=notice.contains(document.activeElement)?document.activeElement:null, before=new Set(list.children);
+  const typing=list.contains(document.activeElement)?document.activeElement:null;
   const existing=new Map([...list.children].map(row=>[Number(row.dataset.dueId),row]));
   const wanted=new Set(rows.map(issue=>issue.id));
   for(const [id,row] of existing)if(!wanted.has(id)){
     const form=row.querySelector('form');
+    // A background refresh never removes the row someone is editing. It goes on a later refresh,
+    // once the editor is closed; saving it meanwhile reports any conflict.
+    if(row.contains(typing) && row.querySelector('[data-due-editor][open]'))continue;
     if(statusDraftChanged(form))recoverDueDraft(section,form,id);
     row.remove();
   }
@@ -593,6 +603,8 @@ function refreshDueSection(section) {
     row.hidden=dueHidden(index);
   }
   list.dataset.day=today;
+  // Moving a row takes focus from the field inside it. Give it back so typing continues there.
+  if(typing?.isConnected && document.activeElement!==typing)typing.focus({preventScroll:true});
   notice.innerHTML=dueListNotice(rows.length);
   translateTree(notice);
   keepFocus(notice,focused,[...list.children].find(row=>!before.has(row)&&!row.hidden));
@@ -1216,14 +1228,16 @@ async function checkVisibleIssues(){
     return;
   }
   // Retry a failed total independently, even if a text search is still throttled.
+  // "Issues assigned to me" gets the same change markers as All issues. My reports does not.
+  const liveView=()=>page==='issues'||page==='assigned';
   const refreshTotal=()=>{
-    const available=()=>visible() && page==='issues';
+    const available=()=>visible() && liveView();
     if(load?.pendingTotal && !load.summaryPending && available())void refreshDashboard(load,available);
   };
   refreshTotal();
   if(!Number.isSafeInteger(list?.latestNumber)||list.checking)return;
   if(list.params.has('q') && Date.now()-list.checkedAt<textSearchCheckMs)return;
-  const available=()=>visible() && page==='issues' && load.list===list && !list.loading && !list.failed;
+  const available=()=>visible() && liveView() && load.list===list && !list.loading && !list.failed;
   if(!available())return;
   const generation=load.refresh;
   const isCurrent=()=>available() && load.refresh===generation;
@@ -1246,6 +1260,7 @@ window.addEventListener('focus',checkVisibleIssues);
 
 // After an edit or new report, read again as many results as are on screen without clearing them, so
 // the reader keeps their place. A newer search, refresh or page change supersedes this one.
+const refreshPageLimit=100;
 async function refreshIssueSearch(load,available=()=>true){
   const shown=load.list;
   if(!shown || shown.view!==page || (shown.loading && !shown.items.length))return startIssueSearch();
@@ -1253,7 +1268,8 @@ async function refreshIssueSearch(load,available=()=>true){
   const isCurrent=()=>workspaceLoad===load && load.list===shown && load.refresh===refresh && page===shown.view && available();
   const fresh={params:shown.params,items:[],next:null,loading:false,view:shown.view,total:shown.total,checkedAt:Date.now()};
   try{
-    for(let read=0;read<20;read++){
+    // Re-read as many pages as are shown, so every loaded row is revalidated, up to a ceiling.
+    for(let read=0;read<refreshPageLimit;read++){
       const params=new URLSearchParams(shown.params);
       if(!load.areas?.[shown.view])params.set('areas','1');
       if(fresh.next)params.set('after',fresh.next);
@@ -1269,8 +1285,15 @@ async function refreshIssueSearch(load,available=()=>true){
     }
   }catch{return;}
   if(!isCurrent())return;
-  // Keep only revalidated rows. The normal pager can reload older results
-  // on demand from the fresh cursor without keeping stale rows after an edit.
+  // Past the ceiling (5,000 rows), keep the rows already shown and their keyset cursor, so even
+  // a very long list keeps the reader's place. Only those rows can be out of date.
+  if(fresh.next && fresh.items.length<shown.items.length){
+    const ids=new Set(fresh.items.map(i=>i.id));
+    let boundary=-1;
+    for(let k=fresh.items.length-1;k>=0&&boundary<0;k--)boundary=shown.items.findIndex(i=>i.id===fresh.items[k].id);
+    fresh.items.push(...shown.items.slice(boundary+1).filter(i=>!ids.has(i.id)));
+    fresh.next=shown.next;
+  }
   load.list=fresh;
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
@@ -1404,7 +1427,7 @@ function reporterDirectoryView(){
     <tbody>${members.map(u=>`<tr><td class="member-name" data-no-i18n>${esc(u.name)}</td>
       <td data-label="${esc(t('Role'))}">${esc(roleLabel(u.role,rosterCode()))}</td>
       <td class="member-actions">${u.id===me.id?action('account-security','Change password','outline'):''}
-        ${action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
+        ${isDefaultProject(rosterCode()) && u.role==='admin'?'':action('email-reset-'+u.id,'Send password reset email','outline')}</td></tr>`).join('')}</tbody></table></section>`;
 }
 function usersView(){
   if(!projectEditor())return reporterDirectoryView();
@@ -2583,6 +2606,9 @@ function statusRule(currentStatus,subject) {
     help:[...new Set(refusals.values())].map(reason=>`<p class="help" data-message="info">${esc(reason)}</p>`).join(''),
   };
 }
+// Under "the assignee fixes, the reporter closes", only the assignee or an administrator changes the fix build.
+const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && handoffRule && Boolean(subject) && Boolean(participant()) &&
+  subject.assignee_id!==participant().id && !isWorkspaceAdmin(participant());
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
   return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
@@ -2591,8 +2617,8 @@ function statusForm(currentStatus,issue=null,subject=issue) {
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
     </div>
     <div data-fix-build ${currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
-      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"`:'disabled'}>
-    </label></div>
+      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"${buildLocked(currentStatus,subject)?' readonly aria-describedby="fix-build-rule"':''}`:'disabled'}>
+    </label>${buildLocked(currentStatus,subject)?'<p class="help" id="fix-build-rule">Only the assignee or an administrator can change the fix build.</p>':''}</div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
     </label></div>
@@ -2635,7 +2661,7 @@ function issueSummary(i){
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
-      ${i.fixed_in_build_version?`<div><small>Fixed in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
+      ${i.fixed_in_build_version?`<div><small>${['Fixed','Closed'].includes(i.status)?'Fixed in build version':'Previously fixed in build version'}</small><span class="issue-build-version" data-no-i18n>${esc(i.fixed_in_build_version)}</span></div>`:''}
       ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
       ${i.feedback_contact?`<div><small>Contact for follow-up</small><span class="feedback-contact" data-no-i18n>${esc(i.feedback_contact)}</span></div>`:''}
     </div>`;
@@ -3804,7 +3830,8 @@ async function submitDemo(form,data,fields){
     }else{
       updateWorkspacePanels();
       if(page==='health')updateNavigationPanel();
-      showIssueDetail(issue,true);
+      // Never reopen an issue the visitor closed while the save was running.
+      if(form.closest('dialog')?.open)showIssueDetail(issue,true);
       toast(mode==='comment'?'Comment posted':mode==='triage'?'Issue updated':'Issue deleted and closed');
     }
     return;
@@ -3872,6 +3899,8 @@ try{
  }else if(mode==='reset-password'){
    if(verificationLink?.kind!=='reset-password')throw Error('This password reset link is invalid or expired.');
    const result=await send('password-reset',{token:verificationLink.token,password:b.password});
+   // The reset ended every session of that account, including ones open in other tabs.
+   accounts.ended(workspaceCode,Number(verificationLink.token.split('.')[0]));
    verificationLink=null;
    clearAccount();render();auth(result.admin?'admin':'login');
    setMessage(document.querySelector('.form-intro'),'success',t('Password reset. Sign in with the new password.'));
@@ -4013,7 +4042,7 @@ try{
    toast('Two-step verification removed. Sign in again.');
  }else if(mode==='logout-browser'){
    await send('logout-browser',{});
-   clearAccount();render();toast('Signed out');
+   await signedOutHere();
  }else if(mode==='password'||mode==='logout-all'){
    await send('account/'+mode,b);clearAccount();render();auth(workspaceDeleteAt?'admin':'login');
    toast(mode==='password'?'Password changed. Sign in again.':'Signed out everywhere.');
@@ -4275,7 +4304,7 @@ try{
    await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
  else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);if(reporter.deliveryUncertain)toast('The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.','warning');
-   else toast(reporter.pending?'Verification email sent':'Reporter created');}
+   else toast(reporter.verifyEmail?'Invitation sent. An administrator approves access after the email is confirmed.':reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
    forgetIssueChoices();await refreshRoster(request);toast('Account access updated');

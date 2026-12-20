@@ -2430,6 +2430,16 @@ test('reset email links hide the secret and require an explicit password submiss
   assert.ok(find('form[data-form="admin"]'));
 });
 
+test('a password reset signs the account out in its other tabs',async t=>{
+  const posted=[];
+  const {find,submit}=await app(t,'/projects/mobile/login#reset-password=2.secret',null,route=>{
+    if(route==='password-reset')return {ok:true,admin:false};
+  },{prepare:window=>{window.BroadcastChannel=function(){return {postMessage:message=>posted.push(message)};};}});
+  find('form[data-form="reset-password"] [name=password]').value='Fresh-password1!';
+  await submit();
+  assert.deepEqual(posted,[2]);
+});
+
 test('adding a reporter with email verification asks only for their name and address',async t=>{
   const admin={...tester,role:'admin'};
   const {find,action,submit,calls}=await app(t,'/projects/mobile',admin,(route,method)=>{
@@ -4480,42 +4490,40 @@ test('a refused search explains why instead of offering a retry',async t=>{
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
-test('refresh drops stale rows after twenty pages and reloads using the fresh cursor',async t=>{
-  const pages=22, edited=2000-21*50-3;
+test('refresh revalidates every loaded page and keeps the reader\'s place',async t=>{
+  const pages=22, focused=2000-21*50-3;
   let revision=0;
   const original=Array.from({length:pages*50},(_,k)=>({...ticket,id:2000-k,title:'Row '+(2000-k)}));
   const {action,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {...pagedSession,user:tester};
-    if(route==='dashboard')return {counts:{Open:original.length-revision},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='dashboard')return {counts:{Open:original.length},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-latest')return {latestNumber:2000,issueRevision:revision};
     if(route==='issue-search'){
-      const after=url.searchParams.get('after');
-      if(after)assert.equal(Number(after.split(':')[0]),revision);
-      const offset=Number(after?.split(':')[1]??0);
-      const matching=revision?original.filter(row=>row.id!==edited):original;
-      return {items:matching.slice(offset,offset+50),next:offset+50<matching.length?revision+':'+(offset+50):null,
-        total:matching.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
+      const offset=Number(url.searchParams.get('after')?.split(':')[1]??0);
+      return {items:original.slice(offset,offset+50).map(row=>revision&&[2000,1001].includes(row.id)?{...row,title:'Edited'}:row),
+        next:offset+50<original.length?revision+':'+(offset+50):null,
+        total:original.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
     }
   });
   Object.defineProperty(document,'hidden',{value:false});
   const rows=()=>find('#results').querySelectorAll('tbody tr');
-  const oldRow=()=>find('[data-action="issue-'+edited+'"]');
   await action('nav-issues');
   for(let n=1;n<pages;n++)await action('more-issues');
   assert.equal(rows().length,pages*50);
-  assert.ok(oldRow());
+  const deep=find('[data-action="issue-'+focused+'"]');
+  deep.focus();
   const searches=()=>calls.filter(c=>c.route==='issue-search').length;
   const before=searches();
+  // Someone edits issues at both ends. The refresh re-reads every loaded page, so the last rows
+  // are current too, and keeps the reader's place.
   revision=1;
   window.dispatchEvent(new window.Event('focus'));
   await delay(120);await settle();
-  assert.equal(searches()-before,20);
-  assert.equal(rows().length,1000);
-  assert.equal(oldRow(),null);
-  await action('more-issues');await action('more-issues');
-  assert.equal(rows().length,pages*50-1);
-  assert.equal(oldRow(),null);
-  assert.equal(find('#results [data-action="more-issues"]'),null);
+  assert.equal(searches()-before,pages);
+  assert.equal(rows().length,pages*50);
+  assert.match(find('[data-action="issue-2000"]').closest('tr').textContent,/Edited/);
+  assert.match(find('[data-action="issue-1001"]').closest('tr').textContent,/Edited/);
+  assert.equal(document.activeElement?.dataset.action,'issue-'+focused);
 });
 
 function keyboard(ui){
@@ -4995,6 +5003,45 @@ test('the demo supports issue shortcuts without copying private links or writing
   assert.deepEqual(ui.calls.map(c=>c.route),['session']);
 });
 
+test('a slow demo save never reopens an issue the visitor closed',async t=>{
+  // A browser database whose write finishes only when the test allows it.
+  let gate=null;
+  const store={};
+  const db={close(){},transaction(){
+    const tx={objectStore:()=>({
+      get(){
+        const request={};
+        queueMicrotask(()=>{
+          request.result=store.value;request.onsuccess();
+          const done=()=>tx.oncomplete();
+          if(gate)gate.promise.then(done);else queueMicrotask(done);
+        });
+        return request;
+      },
+      put(value){store.value=value;},
+    })};
+    return tx;
+  }};
+  const ui=await app(t,'/?workspace=uat',null,()=>undefined,{prepare:window=>{
+    window.indexedDB={open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}};
+  }});
+  await ui.action('nav-issues');
+  await ui.action('issue-56');
+  const press=keyboard(ui);
+  await press('c',{},ui.find('#modal'));
+  ui.find('textarea[name=comment]').value='Saved while the dialog closes.';
+  gate=deferred();
+  ui.find('dialog form').requestSubmit();
+  await settle();
+  // The visitor closes the issue while the save is still running.
+  ui.window.confirm=()=>true;
+  await press('Escape',{},ui.find('#modal'));
+  assert.equal(ui.find('#modal').open,false);
+  gate.resolve();
+  await settle();await settle();
+  assert.equal(ui.find('#modal').open,false);
+});
+
 test('a signed-out project login page has no issue changes or private links',async t=>{
   const ui=await app(t,'/login?workspace=uat',null);
   await ui.action('dismiss');
@@ -5448,6 +5495,40 @@ test('Overview refreshes counts, sidebar and activity without requiring a new is
   assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
 });
 
+test('Overview background refresh keeps focus and the due row being edited',async t=>{
+  let due=[{...ticket,id:7,number:7,title:'Due soon',due_date:'2999-01-01',status:'Open'}];
+  const {find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[ticket],reported:[],due:{items:due,next:null}};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const reads=()=>calls.filter(c=>c.route==='dashboard').length;
+  // Close the sign-in reminder about the due issue; an open dialog pauses background checks.
+  document.querySelector('dialog[open]')?.close();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  // An unchanged panel is not rebuilt, so a keyboard user's focus stays on the same link.
+  const link=find('[data-recent-issues] [data-action]');
+  link.focus();
+  const before=reads();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads(),before+1);
+  assert.ok(link.isConnected);
+  assert.equal(document.activeElement,link);
+  // A teammate's change drops the issue from the due list while someone is typing in its editor.
+  const editor=find('[data-due-editor]');
+  editor.open=true;editor.dispatchEvent(new window.Event('toggle'));
+  const status=editor.querySelector('select[name=status]');
+  status.focus();
+  status.value='In progress';status.dispatchEvent(new window.Event('change',{bubbles:true}));
+  assert.equal(document.activeElement,status);
+  due=[];
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads(),before+2);
+  assert.ok(status.isConnected);
+  assert.equal(document.activeElement,status);
+  assert.equal(status.value,'In progress');
+});
+
 test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=0;
@@ -5768,6 +5849,15 @@ test('a Fixed issue allows a build correction without another fix comment',async
   assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
 });
 
+test('a reopened issue labels its last fix build as previous',async t=>{
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,status:'Open',version:3,fixed_in_build_version:'v2',files:[],history:[]};
+  });
+  await action('issue-1');
+  const label=[...find('dialog').querySelectorAll('small')].find(el=>/build version/.test(el.textContent));
+  assert.equal(label?.textContent,'Previously fixed in build version');
+});
+
 test('the owner previews the workspace before uploading its TAR and sees the restored workspace',async t=>{
   const metadata=JSON.stringify({code:'saved',name:'Saved <QA>',formatVersion:9});
   const archive=new Blob([('project.json'.padEnd(124,'\0')+metadata.length.toString(8)).padEnd(512,'\0'),metadata]);
@@ -5886,6 +5976,38 @@ test('Back followed by Reload cannot switch to an earlier member in the same tab
   assert.ok(!calls.some(c=>c.route.startsWith('as/42/')));
 });
 
+test('a tab pin is kept under the code it opened with and the canonical code',async t=>{
+  // `/` opens through the permanent 'uat' alias while the session names the current code, so a
+  // later visit through either one must find the same account.
+  const {window}=await app(t,'/?workspace=old-mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+  });
+  assert.equal(window.sessionStorage.getItem('tracker:account:old-mobile'),'1');
+  assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'1');
+});
+
+test('a tab that signed out stays signed out when it opens a new link',async t=>{
+  const discovery=[];
+  await app(t,'/?workspace=mobile&issue=1',null,(route,_method,_body,_url,headers)=>{
+    if(route==='session'){discovery.push(headers['X-Tracker-Accounts']);return multiSession(null);}
+  },{prepare:window=>window.sessionStorage.setItem('tracker:account:mobile','signed-out')});
+  assert.deepEqual(discovery,['new']);
+});
+
+test('signing out all accounts on the home page returns to the interactive demo',async t=>{
+  let user={...tester,workspace:'uat'};
+  const {action,find,submit}=await app(t,'/',null,route=>{
+    if(route==='session'||route==='as/1/session')return {user,workspace:{code:'uat',name:'Issue tracker',isDefaultWorkspace:true},browserAccounts:user?[user]:[]};
+    if(route==='as/1/logout-browser'){user=null;return {ok:true};}
+    if(route==='as/1/issues'||route==='as/1/activity')return [];
+  });
+  assert.equal(find('.demo-hero'),null);
+  await action('accounts');await action('confirm-logout-browser');await submit();
+  assert.ok(find('.demo-hero'));
+});
+
 test('another login overrides an inherited selection only in its new tab, including MFA',async t=>{
   const {action,find,submit,calls,window,document}=await app(t,'/projects/mobile/login?account=new',null,(route,_method,body,_url,headers)=>{
     if(route==='session'){
@@ -5911,7 +6033,8 @@ test('another login overrides an inherited selection only in its new tab, includ
   assert.ok(!calls.some(c=>c.route.startsWith('as/1/')));
   await action('accounts');await action('confirm-logout-browser');await submit();
   assert.equal(calls.at(-1).route,'as/42/logout-browser');
-  assert.equal(find('.account-menu'),null);assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),null);
+  // The tab remembers that it signed out, so a new link in it does not adopt another login.
+  assert.equal(find('.account-menu'),null);assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'signed-out');
   assert.doesNotMatch(document.body.textContent,/lee@example/);
 });
 
