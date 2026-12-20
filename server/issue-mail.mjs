@@ -1,4 +1,5 @@
-import {deliverTrackerEmail,emailSubject} from './email.mjs';
+import {issueMessage} from './issue-email-template.mjs';
+import {deliverTrackerEmail} from './email.mjs';
 
 const day=86400000;
 const active=`FROM users u JOIN workspaces w ON w.code=u.workspace
@@ -6,7 +7,8 @@ const active=`FROM users u JOIN workspaces w ON w.code=u.workspace
   WHERE u.blocked=0 AND u.pending=0 AND l.delete_at IS NULL`;
 const recipient=`SELECT u.id,u.email,u.workspace,w.name AS project,coalesce(w.current_code,w.code) AS code ${active}`;
 const daily="coalesce(u.issue_mail,'hybrid') IN ('hybrid','daily')";
-const fields='coalesce(i.number,i.id) AS number,i.title,i.priority,i.due_date,i.due_time,i.status';
+const fields='coalesce(i.number,i.id) AS number,i.title,i.priority,i.due_date,i.due_time,i.status,r.name AS reporter';
+const reporterJoin='LEFT JOIN users r ON r.id=i.reporter_id AND r.workspace=i.workspace';
 
 export const mailModes=['hybrid','daily','instant','off'];
 export const validDigestHour=hour=>Number.isInteger(hour)&&hour>=0&&hour<=23;
@@ -24,18 +26,10 @@ export function mailSettings(input,fail){
   return {issue_mail:mode,digest_hour:hour,digest_zone:zone};
 }
 
-function line(origin,u,i){
-  const url=new URL('/',origin);
-  url.searchParams.set('issue',i.number);
-  url.searchParams.set('workspace',u.code);
-  const due=[i.due_date,i.due_time].filter(Boolean).join(' ');
-  return `#${i.number} ${emailSubject(i.title)} · ${i.priority} · ${i.status}${due?' · Due '+due:''}\n${url.href}`;
-}
-
 export async function alertAssignee(env,ref,version,assignee,reopened,origin){
   if(!assignee||!env.RESEND_API_KEY||!env.WORKSPACE_EMAIL_FROM)return;
   const row=await env.DB.prepare(`SELECT u.id,u.email,w.name AS project,coalesce(w.current_code,w.code) AS code,${fields}
-    FROM issues i JOIN users u ON u.id=i.assignee_id AND u.workspace=i.workspace
+    FROM issues i ${reporterJoin} JOIN users u ON u.id=i.assignee_id AND u.workspace=i.workspace
     JOIN workspaces w ON w.code=u.workspace LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace
     WHERE i.ref=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND l.delete_at IS NULL
     AND (u.issue_mail='instant' OR (coalesce(u.issue_mail,'hybrid')='hybrid' AND (i.priority='High' OR ?=1)))`)
@@ -43,7 +37,7 @@ export async function alertAssignee(env,ref,version,assignee,reopened,origin){
   if(!row)return;
   const action=reopened?'Issue reopened':'Assigned to you';
   const result=await deliverTrackerEmail(env,{to:[row.email],subject:`${action} · ${row.project} #${row.number}`,
-    text:line(env.TRUSTED_FRONTEND_ORIGIN||origin,row,row)+'\n\nManage issue emails in Settings.'},
+    ...issueMessage(env.TRUSTED_FRONTEND_ORIGIN||origin,row,action,[['',[row]]])},
     `issue-alert/${ref}/${version}`);
   if(result!=='sent')console.error('Issue alert failed',ref,version,result);
 }
@@ -68,7 +62,7 @@ async function summary(env,u,c,now){
   )
   SELECT ${fields},i.reporter_id,i.assignee_id,i.assigned_at,i.created,
     (SELECT json_group_array(f.created) FROM fixes f WHERE f.issue_id=i.id) AS fixes
-  FROM issues i WHERE i.workspace=?3 AND (
+  FROM issues i ${reporterJoin} WHERE i.workspace=?3 AND (
     (i.assignee_id=?1 AND (i.status NOT IN ('Fixed','Closed') OR i.assigned_at>=?2))
     OR (i.reporter_id=?1 AND (i.status='Fixed' OR i.created>=?2))
     OR i.id IN (SELECT issue_id FROM fixes))
@@ -80,7 +74,7 @@ async function summary(env,u,c,now){
   for(const i of results){
     const add=key=>{
       if(!groups.has(key))groups.set(key,[]);
-      groups.get(key).push(line(env.TRUSTED_FRONTEND_ORIGIN,u,i));
+      groups.get(key).push(i);
     };
     if(i.assignee_id===u.id){
       if(yesterday(i.assigned_at))add('Assigned yesterday');
@@ -97,7 +91,7 @@ async function summary(env,u,c,now){
     }
     if(JSON.parse(i.fixes).some(yesterday))add('Fixed by you yesterday');
   }
-  return [...groups].map(([name,items])=>name+' ('+items.length+')\n'+items.join('\n')).join('\n\n');
+  return groups.size?issueMessage(env.TRUSTED_FRONTEND_ORIGIN,u,'Daily issue summary',groups,c):null;
 }
 
 export async function sendIssueDigests(env,now=Date.now()){
@@ -131,7 +125,7 @@ export async function sendIssueDigests(env,now=Date.now()){
     const body=await summary(env,u,c,now);
     if(body){
       const result=await deliverTrackerEmail(env,{to:[u.email],subject:`Daily issue summary · ${u.project} · ${c.today}`,
-        text:body+'\n\nDates use '+c.zone+'. Manage issue emails in Settings.'},`issue-digest/${id}/${c.today}`);
+        ...body},`issue-digest/${id}/${c.today}`);
       // Retry only an uncertain delivery. A refused request (for example the provider rejecting a
       // retry whose body changed under the same idempotency key) would fail the same way all day.
       if(result==='unknown')continue;
