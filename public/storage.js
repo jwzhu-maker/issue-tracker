@@ -24,7 +24,7 @@ export function storagePanel(usage, state='ready') {
   const loading=state==='loading', failed=state==='failed'||(!usage&&!loading);
   const feedback=loading?'Loading storage usage…':failed?'Usage could not be loaded.':'';
   const button=`<button type="button" class="outline" data-action="refresh-storage" ${loading?'disabled':''}>${failed?t('Retry'):t('Refresh usage')}</button>`;
-  if (!usage) return `<section class="panel storage"><h2>${t('Storage summary')}</h2><p role="status">${t(feedback)}</p>${failed?button:''}</section>`;
+  if (!usage) return `<section class="panel storage"><h2>${t('Storage summary')}</h2><p role="status" data-message="${failed?'error':'info'}">${t(feedback)}</p>${failed?button:''}</section>`;
   const cards = [
     ['Database', usage.databaseBytes, 'Estimated row data'],
     ['Screenshots and images', usage.imageBytes, tf(usage.imageCount === 1 ? '{count} file' : '{count} files',{count:usage.imageCount})],
@@ -35,7 +35,7 @@ export function storagePanel(usage, state='ready') {
   return `<section class="panel storage" aria-labelledby="storage-title">
     <div class="storage-heading"><h2 id="storage-title">Storage summary</h2>
     ${button}</div>
-    <p data-storage-refresh-state role="status" ${feedback?'':'hidden'}>${t(feedback)}</p>
+    <p data-storage-refresh-state role="status" data-message="${failed?'error':'info'}" ${feedback?'':'hidden'}>${t(feedback)}</p>
     <p data-storage-measured>${tf('Attachment sizes and estimated database usage across all workspaces as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})})}</p>
     <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${t(name)}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
     <section class="storage-forecast" aria-labelledby="forecast-title">
@@ -61,10 +61,12 @@ export function updateEstimate(usage) {
   const fields = ['requests','allowance','price'].map(name => document.getElementById('storage-' + name));
   const [requests, allowance, price] = fields;
   if (fields.some(input => !input.validity.valid) || !requests.value || !allowance.value) {
+    out.dataset.message='error';
     out.textContent = t('Enter nonnegative values for requests and available credits.'); return;
   }
   const estimate = storageEstimate(usage, Number(requests.value), Number(allowance.value), Number(price.value));
-  if (!estimate) { out.textContent = t('The database measurement is unavailable. Refresh usage to calculate a forecast.'); return; }
+  if (!estimate) { out.dataset.message='warning'; out.textContent = t('The database measurement is unavailable. Refresh usage to calculate a forecast.'); return; }
+  delete out.dataset.message;
   const formatted = n => credits.format(n);
   const costs = [tf('{total} credits/month',{total:formatted(estimate.total)}), tf('{storage} for storage and base fee',{storage:formatted(estimate.storage)}), tf('{overage} above allowance',{overage:formatted(estimate.overage)})];
   if (price.value || estimate.overage === 0) costs.push(tf('US${dollars} estimated overage',{dollars:estimate.dollars.toFixed(2)}));

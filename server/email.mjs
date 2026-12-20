@@ -19,7 +19,8 @@ export const emailText = text => String(text).replace(hiddenCharactersGlobal, ch
 // code or link for an 'unknown' outcome lets a message that does arrive still work.
 export async function deliverTrackerEmail(env, message, idempotencyKey, {retry=true}={}) {
   // Check stored addresses too, including accounts created before mailbox validation.
-  if(!message.to.every(isMailbox) || (message.cc && !message.cc.every(isMailbox)))return 'rejected';
+  if(!message.to.every(isMailbox) || (message.cc && !message.cc.every(isMailbox))
+    || (message.bcc && !message.bcc.every(isMailbox)))return 'rejected';
   message = {...message, subject: emailSubject(message.subject), text: emailText(message.text)};
   const headers = {Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'};
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
