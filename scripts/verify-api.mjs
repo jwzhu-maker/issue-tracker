@@ -865,10 +865,13 @@ try {
     const {items}=await json('GET','v2/issue-search?'+filter,undefined,token);
     summaries.push(items[0]);
   }
-  for(const item of summaries){
+  for(const [index,item] of summaries.entries()){
     assert.equal(item.id,issue.id);
     assert.equal(item.attachment_count,4);
-    assert.ok(!Object.hasOwn(item,'files')&&!Object.hasOwn(item,'description'));
+    assert.ok(!Object.hasOwn(item,'files'));
+    // Dashboard rows leave out the description; search rows carry it in full.
+    if(index<2)assert.ok(!Object.hasOwn(item,'description'));
+    else assert.equal(item.description,issue.description);
   }
   // An older Worker can still write New between the D1 migration and the release.
   await db.prepare("UPDATE issues SET status='New' WHERE id=17").run();
@@ -1096,6 +1099,9 @@ try {
   assert.equal((await call(previewPath)).status,401);
   const preview=await call(previewPath,{headers:{Authorization:'Bearer '+token}});
   assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
+  // A preview never changes for its file, so only this browser keeps it, and it is never shared.
+  assert.equal(preview.headers.get('Cache-Control'),'private, max-age=604800, immutable');
+  assert.equal((await call(previewPath)).headers.get('Cache-Control'),'no-store');
   const bytes=Buffer.from(await preview.arrayBuffer());
   assert.equal(bytes.readUInt16BE(0),0xffd8);
   assert.deepEqual(await db.prepare('SELECT size_bytes,preview FROM file_thumbnails WHERE file_id=?').bind(pngId).first(),{size_bytes:bytes.length,preview:null});
@@ -1434,7 +1440,9 @@ try {
   assert.equal((await call('issues/17'+param,{headers:{...cookieHeader,authorization:'Bearer '+legacyToken}})).status,403);
   assert.equal((await call('issues?limit=0',{headers:{...cookieHeader,authorization:'Bearer expired'}})).status,401);
   assert.equal((await call('issues/17',{headers:{cookie:'it_session='+token}})).status,401);
-  await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
+  const signedOut=await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
+  // Signing out also clears saved attachment previews from this browser.
+  assert.equal(signedOut.headers.get('Clear-Site-Data'),'"cache"');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   const assignees=await json('GET','v2/assignees',undefined,mobileToken);
@@ -1671,7 +1679,12 @@ try {
   assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,200);
   const replacementPassword=' rotated-'+password+' ';
   await json('POST','account/password',{currentPassword:'incorrect',password:replacementPassword},activeMobile,403);
-  await json('POST','account/password',{currentPassword:password,password:replacementPassword},activeMobile);
+  const rotated=await call('account/password',{method:'POST',headers:{'Content-Type':'application/json',
+    ...(scenarioAddress?{'cf-connecting-ip':scenarioAddress}:{}),Authorization:'Bearer '+activeMobile},
+    body:JSON.stringify({currentPassword:password,password:replacementPassword})});
+  assert.equal(rotated.status,200);
+  // A password change ends this browser's session, so it also clears saved attachment previews.
+  assert.equal(rotated.headers.get('Clear-Site-Data'),'"cache"');
   await json('GET','issues',undefined,activeMobile,401);
   assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,401);
   assert.equal((await cookieRequest('issues',otherCookie)).status,200);
@@ -2279,7 +2292,7 @@ try {
   for(const params of [{q:'ÅNGSTRÖM [*?]'},{q:'bulk-037'},{area:'Work 37'},{q:'custom label',areaAlias:'Work 37'}]){
     const matches=await bulkRead('issue-search?'+new URLSearchParams(params));
     assert.deepEqual(matches.items.map(i=>i.id),[37]);assert.equal(matches.next,null);assert.equal(matches.total,1);
-    assert.ok(!Object.hasOwn(matches.items[0],'description'));
+    assert.equal(typeof matches.items[0].description,'string');
   }
   await bulkRead('issue-search?workspace=uat',403);await bulkRead('issue-search?after=42',400);
   // Searches fold non-ASCII case in either direction. Each distinct letter costs a pass over
