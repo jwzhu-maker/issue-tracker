@@ -11,6 +11,8 @@ import {handoffMessages} from '../public/issue-workflow.js';
 import {buildMarkdown} from './build-markdown.mjs';
 
 await buildMarkdown('public');
+const {renderDescription}=await import('../public/issue-description.js');
+const {MarkdownIt}=await import('../public/vendor/markdown.js');
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
 function browser(t,path='/',{build}={}) {
@@ -1141,6 +1143,110 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(calls.filter(c=>c.route==='assignees').length,1);
 });
 
+test('Markdown keeps line breaks, escaped punctuation and pasted logs readable without formatting code',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  const log='\t<error id="42"> **Failed** & [trace](https://logs.example.org)\n\t重试 🧪';
+  renderDescription(host,['First line','Second line \\*literal\\* and `**inline**`','','~~~xml',log,'~~~'].join('\n'));
+  assert.equal(host.querySelector('p').textContent,'First line\nSecond line *literal* and **inline**');
+  assert.ok(host.querySelector('p br'));
+  assert.equal(host.querySelector('p code').textContent,'**inline**');
+  assert.equal(host.querySelector('pre code').textContent,log+'\n');
+  assert.equal(host.querySelector('error,em,strong,a,[class]'),null);
+});
+
+test('Markdown preserves nested reproduction steps, quotes and non-default list numbering',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderDescription(host,'4. ~~Open~~\n   - **Retry**\n     > Still failing\n5. Done');
+  const steps=host.querySelector('ol');
+  assert.equal(steps.start,4);
+  assert.equal(steps.children.length,2);
+  assert.equal(steps.querySelector('li s').textContent,'Open');
+  assert.equal(steps.querySelector('ul li strong').textContent,'Retry');
+  assert.equal(steps.querySelector('ul li blockquote p').textContent,'Still failing');
+  assert.equal(steps.lastElementChild.textContent,'Done');
+});
+
+test('Markdown reference links and angle autolinks disclose the normalized host and isolate new tabs',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderDescription(host,[
+    '[trusted.example][guide] <HTTPS://Support.Example.org/faq> https://plain.example.org',
+    '', '[guide]: https://bücher.example:8443/a?x=1&y=2 "untrusted title"',
+  ].join('\n'));
+  const links=[...host.querySelectorAll('a')];
+  assert.deepEqual(links.map(link=>link.href),['https://xn--bcher-kva.example:8443/a?x=1&y=2','https://support.example.org/faq']);
+  for(const link of links){
+    assert.equal(link.querySelector('small[dir=ltr]').textContent,'('+link.host+')');
+    assert.equal(link.target,'_blank');
+    assert.deepEqual([...link.relList].sort(),['nofollow','noopener','noreferrer','ugc']);
+    assert.equal(link.hasAttribute('title'),false);
+  }
+  assert.ok(host.textContent.includes('https://plain.example.org'));
+});
+
+test('Markdown leaves reference images, malformed URLs and credentials inert beside a valid link',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderDescription(host,[
+    '![**proof** <b>][image] [bad port](https://example.org:99999) [login](https://user:pass@example.org/)',
+    '[missing host](https:///path) [safe](https://docs.example.org/)',
+    '', '[image]: https://images.example.org/trace.png',
+  ].join('\n'));
+  assert.equal(host.querySelector('img,[src],b,strong'),null);
+  assert.ok(host.textContent.includes('![**proof** <b>](https://images.example.org/trace.png)'));
+  assert.deepEqual([...host.querySelectorAll('a')].map(link=>link.href),['https://docs.example.org/']);
+});
+
+test('Markdown sanitizes parser output independently of the parser’s own HTML and link restrictions',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  // Simulate an extension emitting markup that the default parser would never produce.
+  t.mock.method(MarkdownIt.prototype,'render',()=>`
+    <p id="modal" class="body-copy" data-action="dismiss" aria-label="Close" style="display:none" onclick="noop()">
+      <button>Control</button><img src="https://images.example.org/pixel">
+      <a href="http://example.org"><strong>Plain</strong></a>
+      <a href="https://user@example.org/"><em>Credentials</em></a>
+      <a href="https://docs.example.org/" target="_self" rel="opener" download>Docs</a>
+    </p>`);
+  renderDescription(host,'**Report**');
+  assert.equal(host.querySelector('p').attributes.length,0);
+  assert.equal(host.querySelector('button,img,[src],[download]'),null);
+  assert.equal(host.querySelector('p > strong').textContent,'Plain');
+  assert.equal(host.querySelector('p > em').textContent,'Credentials');
+  assert.equal(host.querySelectorAll('a').length,1);
+  const link=host.querySelector('a');
+  assert.equal(link.href,'https://docs.example.org/');
+  assert.equal(link.target,'_blank');
+  assert.ok(link.relList.contains('noopener')&&!link.relList.contains('opener'));
+});
+
+test('Markdown stays plain text when the browser lacks the DOM support required for sanitizing',t=>{
+  const {window,document}=browser(t), host=document.createElement('div');
+  window.DOMImplementation.prototype.createHTMLDocument=undefined;
+  const render=t.mock.method(MarkdownIt.prototype,'render');
+  const source='**Details** [link](https://example.org/) <img src="https://example.org/pixel">';
+  renderDescription(host,source);
+  assert.equal(render.mock.callCount(),0);
+  assert.equal(host.textContent,source);
+  assert.equal(host.childElementCount,0);
+  assert.equal(host.classList.contains('markdown'),false);
+});
+
+test('Markdown clears stale formatting and shows literal source when rendering fails or produces no content',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  function checkFallback(source){
+    renderDescription(host,source);
+    assert.equal(host.textContent,source);
+    assert.equal(host.childElementCount,0);
+    assert.equal(host.classList.contains('markdown'),false);
+  }
+  renderDescription(host,'[old](https://example.org/)');
+  assert.ok(host.querySelector('a'));
+  checkFallback('[unused]: https://example.org/');
+  checkFallback('');
+  renderDescription(host,'**old**');
+  assert.ok(host.querySelector('strong'));
+  t.mock.method(MarkdownIt.prototype,'render',()=>{throw new Error('Parser unavailable');});
+  checkFallback('<button data-action="dismiss">Close</button> **new**');
+});
+
 test('Markdown preview shares the saved renderer, preserves source and supports keyboard tabs',async t=>{
   const description=[
     '## Steps','1. Click **Save**','2. Choose *Retry*','','- Check `status`','','> Expected','Next line',
@@ -1189,6 +1295,152 @@ test('Markdown preview shares the saved renderer, preserves source and supports 
   assert.equal(calls.find(c=>c.route==='issues'&&c.method==='POST').body.get('description'),description);
   await action('nav-issues');await action('issue-1');
   assert.equal(find('.body-copy').innerHTML,html);
+});
+
+test('Markdown tabs refresh the preview after edits and preserve the selection when returning to Write',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester);
+  const {action,find,window,document}=ui, press=keyboard(ui);
+  await action('new');
+  const field=find('#issue-description'), write=find('#write-tab'), preview=find('#preview-tab');
+  const panel=find('#preview-panel'), input=find('#write-panel');
+  function type(value){
+    field.value=value;
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    assert.equal(find('.description-count').textContent,value.length+' / 12000');
+  }
+  function checkTabs(current){
+    for(const [button,section] of [[write,input],[preview,panel]]){
+      assert.equal(button.getAttribute('aria-controls'),section.id);
+      assert.equal(section.getAttribute('aria-labelledby'),button.id);
+      assert.equal(button.getAttribute('aria-selected'),String(button===current));
+      assert.equal(button.tabIndex,button===current?0:-1);
+      assert.equal(section.hidden,button!==current);
+    }
+  }
+  checkTabs(write);
+  type('[old](https://example.org/)');
+  field.setSelectionRange(1,4);
+  write.focus();
+  assert.equal(await press('ArrowLeft',{ctrlKey:true}),false);
+  assert.equal(await press('Tab'),false);
+  checkTabs(write);
+  assert.equal(await press('ArrowLeft'),true);
+  assert.equal(document.activeElement,preview);
+  checkTabs(preview);
+  assert.ok(panel.querySelector('a'));
+  panel.scrollTop=100;
+  find('#description-label').click();
+  checkTabs(write);
+  assert.deepEqual([field.selectionStart,field.selectionEnd],[1,4]);
+  type('**Updated 🐞**');
+  preview.click();
+  assert.equal(panel.scrollTop,0);
+  assert.equal(panel.querySelector('a'),null);
+  assert.equal(panel.querySelector('strong').textContent,'Updated 🐞');
+  assert.equal(await press('ArrowRight',{},preview),true);
+  checkTabs(write);
+  type('  \n ');
+  preview.click();
+  assert.equal(panel.childElementCount,0);
+  assert.equal(panel.textContent,'Nothing to preview yet.');
+});
+
+test('failed Markdown edits keep the draft and attachment for a keyboard retry from Preview',async t=>{
+  const description='## Repro\n\nSee `trace.log` and **retry**.';
+  const added={id:'trace',name:'trace.log',type:'text/plain',event_version:2};
+  let attempts=0;
+  const ui=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      if(++attempts===1)return {error:'Try again',httpStatus:503};
+      return {...ticket,description,version:2,addedFiles:[added],historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+    }
+  });
+  const {action,find,drag,window,submit,calls}=ui, press=keyboard(ui);
+  await action('triage');
+  find('#issue-description').value=description;
+  find('#preview-tab').click();
+  const confirm=t.mock.method(window,'confirm',()=>false);
+  await action('dismiss');
+  assert.equal(confirm.mock.callCount(),1);
+  assert.equal(find('#preview-panel h2').textContent,'Repro');
+  drag(find('.attachment-drop'),'drop',[new window.File(['details'],added.name)]);
+  await submit();
+  assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(find('#issue-description').value,description);
+  assert.equal(find('#preview-panel').hidden,false);
+  assert.equal(await press('Enter',{ctrlKey:true},find('#preview-panel')),true);
+  const saves=calls.filter(c=>c.route==='issues/1/triage');
+  assert.equal(saves.length,2);
+  for(const {method,body} of saves){
+    assert.equal(method,'PATCH');
+    assert.deepEqual(body.getAll('description'),[description]);
+    assert.equal(body.get('version'),'1');
+    assert.deepEqual(body.getAll('files').map(file=>file.name),[added.name]);
+  }
+  assert.equal(find('.body-copy strong').textContent,'retry');
+  assert.match(find('.media').textContent,/trace\.log/);
+});
+
+test('Markdown is limited to the description and does not grant other reporters text editing access',async t=>{
+  const title='**Title**', comment='[Evidence](https://example.org/) <b>closed</b>';
+  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,title,reporter_id:8,description:'**Description**',version:2,files:[],
+      history:[{kind:'comment',comment,actor:'Dev',status:'Open',version:2,created:2}]};
+  });
+  assert.equal(find('.body-copy strong').textContent,'Description');
+  assert.equal(find('.details h3').textContent,title);
+  assert.equal(find('.details h3').childElementCount,0);
+  assert.equal(find('.fix-note').textContent,comment);
+  assert.equal(find('.fix-note').childElementCount,0);
+  await action('triage');
+  assert.ok(find('[data-form=triage]'));
+  assert.equal(find('.description-editor,[name=description],#preview-tab'),null);
+});
+
+test('an admin can preview an empty legacy description, save a title edit and then add Markdown',async t=>{
+  let current={...ticket,reporter_id:8,description:''};
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...current,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      current={...current,...JSON.parse(body),version:current.version+1};
+      return {...current,historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:current.version,created:2}};
+    }
+  });
+  await action('triage');
+  assert.equal(find('#issue-description').required,false);
+  find('[name=title]').value='Legacy report';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent,'Nothing to preview yet.');
+  await submit();
+  assert.equal(Object.hasOwn(JSON.parse(calls.find(c=>c.method==='PATCH').body),'description'),false);
+  assert.equal(find('.details h3').textContent,'Legacy report');
+  await action('triage');
+  find('#issue-description').value='**Added by admin**';
+  find('#preview-tab').click();
+  await submit();
+  assert.equal(find('.details h3').textContent,'Legacy report');
+  assert.equal(find('.body-copy strong').textContent,'Added by admin');
+});
+
+test('Markdown renders the cached summary safely and ignores a late response for the previous issue',async t=>{
+  const pending=deferred();
+  const first={...ticket,id:2,description:'**Cached** <img src="https://example.org/pixel">'};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [first,ticket];
+    if(route==='issues/2')return pending.promise;
+    if(route==='issues/1')return {...ticket,description:'## Current',files:[],history:[]};
+  });
+  await action('nav-issues');
+  await action('issue-2');
+  assert.equal(find('.body-copy strong').textContent,'Cached');
+  assert.equal(find('.body-copy img'),null);
+  await action('next-issue');
+  assert.equal(find('.body-copy h2').textContent,'Current');
+  pending.resolve({...first,description:'[Stale](https://example.org/)',files:[],history:[]});
+  await settle();
+  assert.equal(find('.body-copy h2').textContent,'Current');
+  assert.equal(find('.body-copy a'),null);
 });
 
 test('Markdown treats HTML and embeds as text and exposes only isolated HTTPS destinations',async t=>{
@@ -1267,14 +1519,14 @@ test('empty Markdown previews return to the editable description for validation 
   assert.ok(!calls.some(c=>c.method==='POST'));
 });
 
-test('Markdown bounds sparse tables and keeps over-limit legacy descriptions readable as plain text',async t=>{
+test('Markdown bounds sparse tables without losing rows and keeps over-limit descriptions readable',t=>{
   const {document}=browser(t);
-  const {renderDescription}=await import('../public/issue-description.js');
   const host=document.createElement('div');
-  renderDescription(host,'|a'.repeat(40)+'|\n'+'|-'.repeat(40)+'|\n'+'x\n'.repeat(100));
+  const rows=Array.from({length:100},(_,i)=>'row'+i);
+  renderDescription(host,'|a'.repeat(40)+'|\n'+'|-'.repeat(40)+'|\n'+rows.join('\n'));
   assert.ok(host.querySelector('table'));
   assert.ok(host.querySelectorAll('td').length<600);
-  assert.ok(host.lastElementChild.textContent.includes('x'));
+  assert.deepEqual(host.textContent.match(/row\d+/g),rows);
   const source='**'+ 'a'.repeat(11996)+'**';
   renderDescription(host,source);
   assert.equal(host.querySelector('strong').textContent.length,11996);
@@ -1283,18 +1535,47 @@ test('Markdown bounds sparse tables and keeps over-limit legacy descriptions rea
   assert.equal(host.textContent,source+'<b>more</b>');
 });
 
-test('report description shares the assignment roster and supports clicking a mention without assigning',async t=>{
+test('Markdown in the private demo survives creating, previewing, editing and reopening a report locally',async t=>{
+  const {action,find,submit,calls}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  const original='## خطوات\n\n1. **Save**', edited='> Retry\n\n`<failed>`';
+  await action('new');
+  find('dialog [name=title]').value='Retry in demo';
+  find('#issue-description').value=original;
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel h2').textContent,'خطوات');
+  await submit();
+  await action('issue-62');
+  assert.equal(find('#demo-description ol strong').textContent,'Save');
+  await action('triage');
+  assert.equal(find('#issue-description').value,original);
+  find('#issue-description').value=edited;
+  await submit();
+  await action('dismiss');
+  await action('issue-62');
+  assert.equal(find('#demo-description blockquote p').textContent,'Retry');
+  assert.equal(find('#demo-description code').textContent,'<failed>');
+  await action('triage');
+  assert.equal(find('#issue-description').value,edited);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Markdown report descriptions preview mentions from the assignment roster without assigning',async t=>{
   const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='assignees')return [{id:2,name:'Lee Chen',assignment_roles:['Tester']}];
   });
   await action('new');
   const field=find('textarea[name=description]');
   field.focus();
-  field.value='Check with @che';
+  field.value='**Check** with @che';
   field.dispatchEvent(new window.Event('input',{bubbles:true}));
   await settle();
   find('#mention-options [role=option]').click();
-  assert.equal(field.value,'Check with @Lee Chen ');
+  assert.equal(field.value,'**Check** with @Lee Chen ');
+  assert.equal(find('.description-count').textContent,field.value.length+' / 12000');
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Check');
+  assert.equal(find('#preview-panel').textContent,'Check with @Lee Chen');
   assert.equal(field.form.elements.assignee_id.value,'');
   assert.equal(calls.filter(c=>c.route==='assignees').length,1);
 });
@@ -1327,7 +1608,7 @@ test('report form submits preset and custom modules, project assignees and optio
   }
 });
 
-test('AI selects editable presets from the draft and leaves issue submission to the reporter',async t=>{
+test('AI receives the Markdown source from Preview and leaves editable presets and submission to the reporter',async t=>{
   const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route==='issues/analyze')return {area:'Cache/Redis',priority:'High'};
     if(route==='issues' && method==='POST')return ticket;
@@ -1336,16 +1617,20 @@ test('AI selects editable presets from the draft and leaves issue submission to 
   const button=find('[data-analyze]'), fields=button.form.elements;
   button.click();await settle();
   assert.equal(calls.some(c=>c.route==='issues/analyze'),false);
-  fields.title.value='Stale cart';fields.description.value='Redis returns the old quantity.';
+  const description='**Redis** returns the old quantity.\n\n[Log](https://example.org/cart)';
+  fields.title.value='Stale cart';fields.description.value=description;
   change(fields.area,'');fields.custom_area.value='Cart';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Redis');
   button.click();await settle();
-  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description:fields.description.value});
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description});
   assert.equal(calls.at(-1).workspace,'mobile');
   assert.equal(fields.area.value,'Cache/Redis');assert.equal(fields.priority.value,'High');
   assert.ok(fields.custom_area.disabled);assert.equal(find('[data-custom-module]').hidden,true);
   assert.equal(calls.some(c=>c.route==='issues' && c.method==='POST'),false);
   change(fields.priority,'Medium');await submit();
   const body=calls.find(c=>c.route==='issues' && c.method==='POST').body;
+  assert.equal(body.get('description'),description);
   assert.equal(body.get('priority'),'Medium');assert.equal(body.get('area'),'Cache/Redis');
 });
 
