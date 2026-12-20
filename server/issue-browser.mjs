@@ -1,6 +1,6 @@
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
-import {canonicalStatus, issueJoins, issueStatus, publicNumber, statuses, summaryProjection} from './issue-reads.mjs';
+import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, statuses, summaryProjection} from './issue-reads.mjs';
 
 const pageSize=50, day=86400000;
 const positiveId=n=>Number.isSafeInteger(n)&&n>0;
@@ -153,7 +153,8 @@ export async function searchIssuePage(db,sql,user,params,fail){
   // The first page also counts every match, so issue navigation can show a position in the whole result.
   const count=after?null:sql('SELECT count(*) AS n '+issueJoins+' WHERE '+where.join(' AND '),...args);
   if(after)where.push('('+fields.join(',')+')<('+after.map(bind).join(',')+')');
-  const statements=[sql(summaryProjection+' WHERE '+where.join(' AND ')+' ORDER BY '+fields.map(f=>f+' DESC').join(',')+
+  // Search rows include the description (up to 12,000 characters each); see issue-reads.mjs.
+  const statements=[sql(projection+' WHERE '+where.join(' AND ')+' ORDER BY '+fields.map(f=>f+' DESC').join(',')+
     ' LIMIT '+(pageSize+1),...args)];
   if(count)statements.push(count);
   if(!after&&!mine)statements.push(latestIssueQuery(sql,user));

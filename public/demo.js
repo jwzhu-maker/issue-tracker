@@ -1,0 +1,251 @@
+import {people, sample, states} from './sample.js';
+import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
+import {handoffRefusal} from './issue-workflow.js';
+import {projectAdminLimit} from './project-admins.js';
+import {selectionError} from './attachments.js';
+import {sampleAttempts} from './sample-reviews.js';
+
+const day=86400000;
+export const guest={id:people.length+1,name:'Guest user',email:'guest@example.test',role:'project-admin'};
+export const demoAreas=['Checkout','Authentication','Dashboard','Reporting','User profile','Calendar','Search'];
+const roles=['Tester','Backend developer','Web developer','PM (Project Manager)','Mobile developer','Developer'];
+
+// Only these shipped files can be addressed by a sample ticket. Visitor files are local Blobs.
+export const sampleMedia={
+  61:['mobile-checkout.webp','checkout-taps.mp4'],
+  60:['reset-email.webp'],
+  59:['dashboard-filters.webp','filters-reset.mp4'],
+  58:['report-total.webp','corrected-total.webp'],
+};
+export function newDemo(now=Date.now()){
+  return {
+    name:'',deadline:'',unresolvedDays:7,revision:0,generation:0,lastToken:1,
+    areaSettings:{revision:1,projectType:defaultProjectType,
+      workAreas:[...templateAreas(defaultProjectType),...demoAreas],handoffRule:false},
+    members:[{...guest,assignment_roles:['Tester']},...people.map((name,i)=>({
+      id:i+1,name,email:name.toLowerCase().replace(' ','.')+'@example.test',role:'reporter',assignment_roles:[roles[i]],
+    }))],
+    tokens:[{id:1,name:'Release assistant',created:now-2*day,expires:now+28*day,last_used:now-day}],
+    attempts:[], changes:[], lastNumber:sample(now).issues[0].id,
+  };
+}
+
+// Keep rolling dates for untouched fixtures and stable issue numbers and histories for saved changes.
+export function demoIssues(state,now=Date.now()){
+  const {issues}=sample(now);
+  const changed=new Map(state.changes.map(i=>[i.id,i]));
+  for(const [index,issue] of issues.entries()){
+    if(changed.has(issue.id))continue;
+    if(index%7===1){
+      issue.reporter=guest.name;issue.reporter_id=guest.id;
+      issue.history.forEach(event=>{event.actor=guest.name;});
+    }
+    const assignee=index%5===0?guest:index%4===3?null:state.members.find(m=>m.id===(index+2)%people.length+1);
+    issue.assignee_id=assignee?.id??null;
+    issue.assignee=assignee?.name??null;
+    issue.files=(sampleMedia[issue.id]??[]).map((name,n)=>({
+      id:name,name,type:name.endsWith('.mp4')?'video/mp4':'image/webp',event_version:issue.id===58&&n===1?2:1,
+    }));
+    changed.set(issue.id,issue);
+  }
+  const rows=[...changed.values()].sort((a,b)=>b.created-a.created||b.id-a.id);
+  return {issues:rows,events:rows.flatMap(i=>i.history)};
+}
+
+// This is a local retention heuristic, never a decision to publish a visitor's writing.
+// Count letters and digits rather than words so languages without spaces work too.
+const placeholder=/^(?:test(?:ing)?|demo|example|sample|hello|hi|asdf|qwerty|foo|bar|blah|lorem|ipsum|xxx|abc|bug|issue|title|description|测试|測試|テスト|테스트|prueba|essai|teste|ujian|اختبار|परीक्षण|[0-9])+$/i;
+// Match whole insults, so ordinary words such as "shiitake" or a "Buy now" button and
+// phrases such as 进去死机 ("enters and freezes") are not mistaken for abuse.
+const abuse=/\b(?:f+u+c+k+\w*|shit(?:s|ty|head|hole)?|bullshit|assholes?|bitches|bitch|idiot[as]?|morons?|dumbass|porn|kill yourself|go die|viagra|free money|arschloch|connard|imbécil|bodoh)\b|傻[逼比]|(?<![进進出过過回])去死(?![机機循])|操你|他妈的|他媽的|死ね|씨발|اخرس|कमीने/iu;
+function meaningful(text,minimum){
+  const words=text.replace(/https?:\/\/\S+/gi,'').match(/[\p{L}\p{N}]+/gu)??[];
+  // Repeating the same word or pasting the same fragment many times doesn't add detail.
+  const content=[...new Set(words)].filter(word=>!placeholder.test(word)).join('').replace(/(.{1,12}?)\1{2,}/gu,'$1');
+  return [...content].length>=minimum && new Set(content).size>=Math.min(4,minimum);
+}
+export function temporaryReport(issue){
+  const clean=value=>String(value??'').normalize('NFKC').replace(/\p{Cf}/gu,'').trim().toLowerCase();
+  const title=clean(issue.title), description=clean(issue.description);
+  const dense=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(title+description);
+  const combined=[title,description,issue.area,issue.build_version,issue.fixed_in_build_version].map(clean).join(' ');
+  const informative=meaningful(title,dense?3:5)&&meaningful(description,dense?8:15);
+  const detailed=meaningful(title,3)&&meaningful(description,dense?14:35);
+  return !(informative||detailed) || title===description ||
+    abuse.test(combined) || (combined.match(/https?:\/\//g)??[]).length>2 ||
+    issue.history?.some(event=>abuse.test(clean(event.comment)))===true;
+}
+
+export function cleanDemo(state,now){
+  // Removing an expired edit to a fixture restores the original. Its uploaded files and history
+  // disappear with the edit. Never recycle an expired report's number.
+  const changes=state.changes.filter(i=>!i.expiresAt||i.expiresAt>now);
+  const attempts=sampleAttempts(state.attempts,now);
+  if(changes.length===state.changes.length && attempts.length===state.attempts.length)return false;
+  state.changes=changes;state.attempts=attempts;
+  return true;
+}
+
+function required(value,message){
+  if(!value?.trim())throw Error(message);
+  return value.trim();
+}
+
+export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.now()){
+  const creating=mode==='new';
+  const previous=creating?null:demoIssues(state,now).issues.find(i=>i.id===id);
+  if(!creating&&!previous)throw Object.assign(Error('Issue unavailable.'),{status:404});
+  if(previous&&previous.version!==version)
+    throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
+  const issue=creating?{
+    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status:'Open',created:now,
+    build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
+  }:{...previous};
+  let kind='status', comment='';
+  if(creating||mode==='triage'){
+    const title=required(fields.title,'Enter a valid title (up to 160 characters).');
+    const description=required(fields.description,'Enter a valid description (up to 12000 characters).');
+    const area=required(fields.custom_area??fields.area,'Enter a valid work area (up to 60 characters).');
+    if(!priorities.includes(fields.priority))throw Error('Choose a listed priority.');
+    const assigned=fields.assignee_id?Number(fields.assignee_id):null;
+    const member=state.members.find(u=>u.id===assigned);
+    if(assigned!=null && (!member || (member.blocked && issue.assignee_id!==assigned)))throw Error('Choose an active workspace member.');
+    if(issue.sample && (title!==issue.title||description!==issue.description||area!==issue.area))issue.sample=false;
+    Object.assign(issue,{title,description,area,priority:fields.priority,assignee_id:assigned,assignee:member?.name??null,
+      due_date:fields.due_date||null,due_time:fields.due_time||null});
+    if(!creating)kind='triage';
+  }else if(mode==='comment'){
+    kind='comment';comment=required(fields.comment,'Enter a valid comment (up to 4000 characters).');
+  }else if(mode==='delete-issue'){
+    kind='deletion';issue.status='Closed';
+    comment='This issue does not need a fix because it was deleted by '+guest.name+'.';
+  }else if(mode==='update'||mode==='due-update'){
+    if(!states.includes(fields.status))throw Error('Unknown status.');
+    if(state.areaSettings.handoffRule){
+      const refusal=handoffRefusal(issue,fields.status,{id:guest.id,admin:true});
+      if(refusal)throw Error(refusal);
+    }
+    comment=fields.comment?.trim()||'';
+    const previousBuild=issue.fixed_in_build_version??null;
+    if(fields.status==='Fixed'){
+      if(issue.status!=='Fixed'&&!comment)throw Error('Explain how the issue was fixed or what caused it.');
+      // As on the server, an update without the build field keeps the current build.
+      if(issue.status!=='Fixed'||Object.hasOwn(fields,'fixed_in_build_version'))
+        issue.fixed_in_build_version=fields.fixed_in_build_version?.trim()||null;
+    }
+    if(issue.status===fields.status)kind=(issue.fixed_in_build_version??null)!==previousBuild?'build':'evidence';
+    if(['Fixed','Closed'].includes(issue.status)&&!['Fixed','Closed'].includes(fields.status))issue.reopened=now;
+    issue.status=fields.status;
+  }else throw Error('Unsupported issue operation.');
+  const problem=selectionError(files);
+  if(problem)throw Error(problem);
+  issue.version++;issue.updated=now;
+  issue.files=[...issue.files,...files.map((blob,n)=>({
+    id:issue.version+'-'+n,name:blob.name,type:blob.type,blob,event_version:issue.version,
+  }))];
+  issue.history=[{issue_id:issue.id,version:issue.version,actor:guest.name,status:issue.status,
+    created:now,kind,comment,fixed_in_build_version:fields.status==='Fixed'&&kind!=='evidence'?issue.fixed_in_build_version:null},...issue.history];
+  // Reassess edited text, but don't extend the deadline for another low-quality edit or status change.
+  issue.expiresAt=temporaryReport(issue)?issue.expiresAt??now+3*day:null;
+  if(creating)state.lastNumber=issue.id;
+  state.changes=[issue,...state.changes.filter(i=>i.id!==issue.id)];
+  return issue;
+}
+
+export function demoHealth(state,issues,now=Date.now()){
+  const blocked=new Set(state.members.filter(m=>m.blocked).map(m=>m.id));
+  const items=[];
+  for(const i of issues){
+    if(i.status==='Closed')continue;
+    const age=Math.floor((now-(i.reopened??i.created))/day);
+    const unresolvedAgeDays=i.status!=='Fixed'&&age>=state.unresolvedDays?age:null;
+    const inactiveAssignee=blocked.has(i.assignee_id),inactiveReporter=blocked.has(i.reporter_id);
+    if(inactiveAssignee||inactiveReporter||unresolvedAgeDays!==null)
+      items.push({...i,inactiveAssignee,inactiveReporter,unresolvedAgeDays});
+  }
+  const days=Math.floor(Date.parse(state.deadline)/day)-Math.floor(now/day);
+  return {items,unresolvedDays:state.unresolvedDays,deadlineNotice:days>0?{days,deadline:state.deadline}:null};
+}
+
+export function editDemoMember(state,mode,id,fields){
+  if(mode==='add-member'){
+    const name=required(fields.name,'Enter a valid name (up to 60 characters).');
+    const nextId=Math.max(...state.members.map(m=>m.id))+1;
+    let email=fields.email?.trim().toLowerCase();
+    if(!email){
+      let number=nextId;
+      do{email='member'+number+++'@example.test';}while(state.members.some(m=>m.email===email));
+    }
+    if(state.members.some(m=>m.email===email||m.name.toLowerCase()===name.toLowerCase()))throw Error('This name or email is already in use.');
+    state.members.push({id:nextId,name,email,role:'reporter',assignment_roles:[]});
+    return;
+  }
+  const member=state.members.find(m=>m.id===id);
+  if(!member||id===guest.id)throw Error('Choose a project member.');
+  if(mode==='block' && member.role==='reporter')member.blocked=fields.blocked??!member.blocked;
+  else if(mode==='promote'){
+    if(member.blocked||member.role!=='reporter'||state.members.filter(m=>m.role==='project-admin').length>=projectAdminLimit)throw Error('Choose an approved, active reporter.');
+    member.role='project-admin';
+  }else if(mode==='demote')member.role='reporter';
+  else throw Error('Choose an approved, active reporter.');
+}
+
+export function createDemoToken(state,fields,now=Date.now()){
+  const name=required(fields.name,'Enter a valid token name (up to 80 characters).');
+  if(state.tokens.filter(t=>t.expires>now).length>=20)throw Error('You can keep up to 20 active API access tokens. Revoke one or wait for it to expire.');
+  const expires=fields.expiryMode==='date'?Date.parse(fields.expiry_date+'T23:59:59.999Z'):now+Number(fields.validity_days)*day;
+  if(!(expires>now&&expires<now+366*day))throw Error('Choose a valid expiry date.');
+  const token={id:++state.lastToken,name,created:now,expires,last_used:null};
+  state.tokens.unshift(token);
+  // Deliberately incompatible with the live API's bearer format. The example value isn't saved.
+  return {...token,access_token:'demo_only_'+crypto.randomUUID()};
+}
+
+// Mirror the two documented reads using only public response fields. Leave out local File
+// objects, retention metadata, email addresses and any other data the live API omits.
+export function demoRequest(state,{token,endpoint},now=Date.now()){
+  const current=state.tokens.find(item=>item.id===Number(token)&&item.expires>now);
+  if(!current)throw Error('Refresh API access and choose a token.');
+  current.last_used=now;
+  if(endpoint==='assignees')return state.members.filter(m=>!m.blocked)
+    .map(({id,name,assignment_roles})=>({id,name,assignment_roles}))
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  const open=demoIssues(state,now).issues.filter(i=>i.status==='Open').sort((a,b)=>b.id-a.id);
+  const columns=['id','title','description','priority','area','status','reporter_id','created','updated',
+    'version','reporter','assignee_id','assignee','due_date','due_time','build_version','fixed_in_build_version','web_commit','api_commit'];
+  return {items:open.slice(0,3).map(i=>({...Object.fromEntries(columns.map(key=>[key,i[key]??null])),attachment_count:i.files.length})),
+    nextBefore:open.length>3?open[2].id:null};
+}
+
+export function editDemoSettings(state,mode,fields,roles=[]){
+  const settings=state.areaSettings;
+  if(mode==='member-roles'){
+    const member=state.members.find(u=>u.id===Number(fields.member));
+    if(!member)throw Error('Choose a project member.');
+    const custom=fields.custom_roles.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    const names=[...new Set([...roles,...custom])];
+    if(names.length>24)throw Error('Choose up to 24 assignment roles.');
+    if(names.some(s=>s.length>60))throw Error('Enter a valid assignment role (up to 60 characters).');
+    member.assignment_roles=names;
+    return member;
+  }
+  if(mode==='workspace-settings'){
+    state.name=required(fields.name,'Enter a valid project name (up to 80 characters).');
+    state.unresolvedDays=Number(fields.unresolvedDays);
+    state.deadline=fields.deadline;
+    return;
+  }
+  if(fields.revision!=null&&Number(fields.revision)!==settings.revision)
+    throw Object.assign(Error('Work areas changed. Reopen Project settings to load the latest list.'),{status:409});
+  if(mode==='work-areas'){
+    const lines=fields.workAreas.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    if(lines.length>100)throw Error('Choose up to 100 work areas.');
+    if(lines.some(s=>s.length>60))throw Error('Enter a valid work area (up to 60 characters).');
+    settings.projectType=required(fields.typePreset||fields.customType,'Enter a valid project type (up to 60 characters).');
+    settings.workAreas=[...new Set(['General',...lines])];
+  }else if(mode==='issue-workflow'){
+    settings.handoffRule=Boolean(fields.handoffRule);
+  }
+  settings.revision++;
+  return settings;
+}
