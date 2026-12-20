@@ -3,6 +3,8 @@ import {accountCookie,browserCookies,cookieHashes} from './browser-sessions.mjs'
 
 // All issue data is selected through the authorized workspace in the same SQLite snapshot.
 export const publicNumber = 'COALESCE(i.number,i.id)';
+// files_issue indexes the internal issue ID. Public issue numbers repeat across workspaces.
+export const attachmentCount = '(SELECT COUNT(*) FROM files f WHERE f.issue_id=i.id)';
 export const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
 export const canonicalStatus = value => value==='New' ? 'Open' : value;
 export const statuses = ['Open','In progress','Fixed','Closed'];
@@ -12,6 +14,7 @@ const issueFields = {
   status:issueStatus, reporter_id:'i.reporter_id', created:'i.created', updated:'i.updated',
   version:'i.version', reporter:'u.name', assignee_id:'i.assignee_id', assignee:'a.name',
   due_date:'i.due_date', due_time:'i.due_time', build_version:'i.build_version', fixed_in_build_version:'i.fixed_in_build_version',
+  attachment_count:attachmentCount,
   // The page the reporter used and the API that received the report, each a full commit SHA or null.
   web_commit:'i.web_commit', api_commit:'i.api_commit',
 };
