@@ -1016,6 +1016,18 @@ test('a page without a full build commit sends none',async t=>{
   assert.equal(find('.build-label'),null);
 });
 
+test('history highlights full member mentions only and preserves surrounding comment text',async t=>{
+  const comment='@Evan Zhang, ask (@李明) and @Evan.\nDev@Evan.com @Evan.other @Evan_1 @Evans @unknown <img>';
+  const {find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'comment',actor:'Dev',created:1,status:'Open',comment}]};
+    if(route==='assignees')return [{name:'Evan'},{name:'Evan Zhang'},{name:'李明'}];
+  });
+  const note=find('.history .fix-note');
+  assert.deepEqual([...note.querySelectorAll('.history-mention')].map(el=>el.textContent),['Evan Zhang','李明','Evan']);
+  assert.equal(note.textContent,'Evan Zhang, ask (李明) and Evan.\nDev@Evan.com @Evan.other @Evan_1 @Evans @unknown <img>');
+  assert.equal(note.querySelector('img'),null);
+});
+
 test('comments load active members on @, filter while loading and insert at the caret',async t=>{
   const roster=deferred();
   const {action,find,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
