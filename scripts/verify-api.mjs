@@ -56,9 +56,10 @@ const bundle=await build({
     import {maintainProjects} from './project-lifecycle.mjs';
     import {sendDeadlineReminders} from './project-deadlines.mjs';
     import {sendFeedbackEmails,sendReporterFixEmails} from './reporter-fixes.mjs';
-    import {sendIssueDigests} from './issue-mail.mjs';
+    import {runDigestSchedule} from './digest-schedule.mjs';
     const jobs={feedback:sendFeedbackEmails,
-      'issue-mail':(env,now)=>sendIssueDigests({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},now),
+      'issue-mail':(env,now)=>runDigestSchedule({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},'cron',now),
+      'api-digest':(env,now)=>runDigestSchedule({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},'api',now),
       bmps:env=>backfillBmps(env,bmpToJpeg),thumbnails:env=>backfillThumbnails(env,renderThumbnail),'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
     export default {async fetch(req,env,ctx){
       ${coverageDir?"if(req.url==='http://coverage.invalid/')return Response.json(globalThis.__coverage__);":''}
@@ -602,7 +603,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){

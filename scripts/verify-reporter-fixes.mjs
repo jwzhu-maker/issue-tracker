@@ -113,8 +113,8 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
     .bind(noon,project,urgent.id).run();
   await db.prepare("UPDATE issues SET created=?,status='Fixed' WHERE id=?").bind(noon,third).run();
   await db.prepare("UPDATE events SET actor_id=? WHERE issue_id=? AND status='Fixed'").bind(bob.id,third).run();
-  const digest=async time=>{
-    const response=await call('test-maintenance',{headers:{'x-test-job':'issue-mail','x-test-time':String(time)}});
+  const digest=async (time,job='issue-mail')=>{
+    const response=await call('test-maintenance',{headers:{'x-test-job':job,'x-test-time':String(time)}});
     assert.equal(response.status,200,await response.text());
   };
   const daily=()=>outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Daily issue summary'));
@@ -128,7 +128,12 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
     VALUES(?,'digest-mars','mars@example.invalid','reporter','','',?,'Mars/Olympus')`).bind(project,noon).run();
   await digest(morning-1);
   assert.equal(daily().length,0);
-  await Promise.all([digest(morning),digest(morning)]);
+  await Promise.all([digest(morning,'api-digest'),digest(morning)]);
+  const schedule=await db.prepare("SELECT * FROM digest_schedule WHERE job='issue-mail'").first();
+  assert.equal(schedule.slot,morning);
+  assert.ok(schedule.finished_at);
+  await digest(morning-1);
+  assert.equal((await db.prepare("SELECT slot FROM digest_schedule WHERE job='issue-mail'").first()).slot,morning);
   await digest(morning+600001);
   assert.equal(daily().length,1);
   assert.equal(await db.prepare('SELECT digest_day FROM users WHERE id=?').bind(conflict.id).first('digest_day'),'2025-06-15');
