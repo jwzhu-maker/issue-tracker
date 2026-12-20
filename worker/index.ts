@@ -1,4 +1,5 @@
 import { runDigestSchedule } from '../server/digest-schedule.mjs';
+import { sendConfiguredPreview } from '../server/issue-mail.mjs';
 import { backfillBmps } from '../server/bmp-attachments.mjs';
 import { runMaintenanceJobs } from '../server/scheduled-maintenance.mjs';
 import { backfillThumbnails } from '../server/attachment-thumbnails.mjs';
@@ -18,17 +19,17 @@ const shell = stampShell(shellTemplate, buildInfo);
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
     console.info('Scheduled Worker invoked', {cron: event.cron, scheduledTime: event.scheduledTime});
-    const issueDigests = () => runDigestSchedule(env, 'cron');
-    if (event.cron === "2-59/5 * * * *") await runMaintenanceJobs({
-      issueDigests, deadlines: () => sendDeadlineReminders(env),
-    });
+    if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
     else if (event.cron === "3-59/5 * * * *") await runMaintenanceJobs({
-      issueDigests,
       feedback: () => sendFeedbackEmails(env),
       digests: () => sendReporterFixEmails(env),
     });
+    // Personal digests get their own invocation: with the two jobs above they would exceed the
+    // 50-subrequest budget that those jobs are sized for (server/reporter-fixes.mjs).
+    else if (event.cron === "4-59/5 * * * *") await runMaintenanceJobs({
+      issueDigests: () => runDigestSchedule(env, 'cron'),
+    });
     else await runMaintenanceJobs({
-      issueDigests,
       projects: () => maintainProjects(env),
       bmps: () => backfillBmps(env, bmpToJpeg),
       thumbnails: () => backfillThumbnails(env, renderThumbnail),
@@ -36,12 +37,14 @@ const worker = {
   },
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const { pathname } = new URL(request.url);
-    if (pathname.startsWith("/api/")) {
-      if (request.method === 'GET') ctx.waitUntil(runDigestSchedule(env, 'api').catch(() => {
-        console.error('Background digest check failed');
-      }));
-      return api(request, env, ctx, renderThumbnail, bmpToJpeg);
+    if (request.method === 'GET' && pathname === '/api/version') {
+      ctx.waitUntil(sendConfiguredPreview(env).catch(() => console.error('Digest preview failed')));
     }
+    // Use lightweight requests only. Exports and uploads need their own subrequest budget.
+    if (request.method === 'GET' && (pathname === '/api/version' || pathname.endsWith('/session') && pathname.startsWith('/api/'))) {
+      ctx.waitUntil(runDigestSchedule(env, 'api').catch(() => console.error('Background digest check failed')));
+    }
+    if (pathname.startsWith("/api/")) return api(request, env, ctx, renderThumbnail, bmpToJpeg);
     // The production tracker is a static document. All state changes go through the API.
     // Static asset requests are handled by the Workers Assets binding before this entry.
     if (import.meta.env.PROD) {
