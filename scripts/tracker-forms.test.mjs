@@ -1024,6 +1024,8 @@ test('comments load active members on @, filter while loading and insert at the 
   });
   await action('comment');
   const field=find('textarea[name=comment]');
+  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
+  assert.equal(find('#comment-mention-help').textContent,'Type @ to mention a team member.');
   field.focus();
   const type=(text,pos=text.length)=>{
     field.value=text;
