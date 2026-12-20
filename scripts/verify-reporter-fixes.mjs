@@ -135,6 +135,13 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   for(const label of ['Outstanding assignments (3)','Due today (1)','Assigned yesterday (1)','Reported yesterday (1)',
     'Fixed by you yesterday (1)','Awaiting your verification (1)','https://tracker.test/?issue='+urgent.id+'&workspace='+project])
     assert.ok(daily()[0].text.includes(label),daily()[0].text);
+  for(const mail of [alerts()[0],daily()[0]]){
+    for(const label of ['Digest project (reporter-digests)','Raised by digest-lead','View issue #'+urgent.id]){
+      assert.ok(mail.text.includes(label),label);
+      assert.ok(mail.html.includes(label),label);
+    }
+    assert.ok(mail.html.includes('?issue='+urgent.id+'&amp;workspace='+project+'"'));
+  }
   assert.equal(alerts().length,1);
   await prefs('hybrid');
   await json('PATCH','issues/'+urgent.id,{version:1,status:'Fixed',comment:'Resolved'},lead.token);
