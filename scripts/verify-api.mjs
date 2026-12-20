@@ -1445,7 +1445,9 @@ try {
   await json('PATCH',rolesPath,{...memberRoles,assignment_roles:[],previous_roles:expectedRoles},subAdmin);
   await json('GET','v2/assignees',undefined,null,401);
   await json('POST','issues',{title:'Invalid assignment',description:'Details',assignee_id:reporter.id},mobileToken,400);
-  const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
+  const originalDescription='## Mobile only\n\n1. **Sign in**\n2. Choose `保存` 🐞\n\n[Guide](https://example.org/help)';
+  const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:originalDescription,due_date:'2028-02-29',due_time:''},mobileToken,201)));
+  assert.ok(createdIssues.every(i=>i.description===originalDescription));
   assert.ok(createdIssues.every(i=>i.due_date==='2028-02-29' && i.due_time===null && i.assignee_id===null));
   assert.deepEqual(createdIssues.map(i=>i.id).sort(),[1,2]);
   await verifyProjectHealth(db,project,subAdmin,mobileToken,admin,mobileReporter.id);
@@ -1556,7 +1558,7 @@ try {
   assert.equal((await json('GET','v2/issues/1',undefined,webAdmin)).title,'Independent one');
   assert.equal((await json('GET','activity',undefined,mobileToken)).length,2);
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
-  assert.ok((await json('GET','issues',undefined,token)).items.every(i=>i.description!=='Mobile only'));
+  assert.ok((await json('GET','issues',undefined,token)).items.every(i=>i.description!==originalDescription));
   await json('PATCH','users/'+reporter.id,{blocked:true},admin);
   assert.equal((await json('GET','issues',undefined,mobileToken)).items.length,2);
   await json('GET','issues',undefined,token,401);
@@ -1587,7 +1589,7 @@ try {
   await json('PATCH',triagePath,{version:1,due_date:'2027-02-29'},activeMobile,400);
   await json('PATCH',triagePath,{version:1,title:' '},activeMobile,400);
   await json('PATCH',triagePath,{version:1,description:'x'.repeat(12001)},activeMobile,400);
-  const editedText={title:'Submission fails',description:'Open two windows.\r\nTry submitting.'};
+  const editedText={title:'Submission fails',description:'- Open **two windows**.\r\n- Try "Submit" again.'};
   const editForm=new FormData();
   for(const [name,value] of Object.entries({...triage,...editedText,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
     editForm.set(name,String(value));
@@ -1601,7 +1603,7 @@ try {
   assert.equal(assigned.description,editedText.description);
   // The history keeps the replaced title and description.
   assert.match(assigned.historyEntry.comment,/^Title: (One|Two) → Submission fails\n/);
-  assert.match(assigned.historyEntry.comment,/\nDescription changed\. Previous description:\nMobile only$/);
+  assert.ok(assigned.historyEntry.comment.endsWith('\nDescription changed. Previous description:\n'+originalDescription));
   assert.equal(assigned.status,'Open');
   assert.equal(assigned.area,'Mobile login');
   assert.equal(assigned.due_date,'2028-02-29');
@@ -1611,12 +1613,31 @@ try {
   assert.equal(assigned.attachment_count,1);
   assert.equal(assigned.addedFiles[0].name,'login.png');
   assert.equal(assigned.addedFiles[0].event_version,2);
-  await json('PATCH',triagePath,{version:1,area:'Stale'},activeMobile,409);
+  await json('PATCH',triagePath,{version:1,area:'Stale',description:'**Stale**'},activeMobile,409);
   assert.equal(assigned.assignee_id,mobileReporter.id);
   assert.equal(assigned.assignee,mobileReporter.name);
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
   const unchanged=await json('PATCH',triagePath,{...triage,...editedText,version:2},subAdmin);
   assert.equal(unchanged.version,2);assert.equal(unchanged.historyEntry,null);
+  // Search current Markdown source, excluding the replaced description kept in history.
+  for(const [q,expected] of [['**Sign in**',[2]],['**two windows**',[1]],['<strong>two windows',[]]]){
+    const result=await json('GET','v2/issue-search?'+new URLSearchParams({q}),undefined,activeMobile);
+    assert.deepEqual(result.items.map(i=>i.id),expected,q);
+  }
+  const exportIssues=async format=>{
+    const response=await call('v2/statistics?includeReviews=1&format='+format,{headers:{Authorization:'Bearer '+subAdmin}});
+    assert.equal(response.status,200);
+    return response;
+  };
+  const csvIssues=(await csvZip(await exportIssues('csv')))['issues.csv'];
+  assert.ok(csvIssues.includes('"'+originalDescription+'"'));
+  // A Markdown bullet starts with a spreadsheet formula prefix. Preserve CSV quoting and protection.
+  assert.ok(csvIssues.includes(`"'- Open **two windows**.\r\n- Try ""Submit"" again."`));
+  const excel=await exportIssues('xlsx');
+  const workbook=unzipSync(new Uint8Array(await excel.arrayBuffer()));
+  const strings=strFromU8(workbook['xl/sharedStrings.xml']);
+  assert.ok(strings.includes(originalDescription));
+  assert.ok(strings.includes(editedText.description));
   await json('POST',commentsPath,{version:2,comment:'   '},activeMobile,400);
   await json('POST',commentsPath,{version:1,comment:'Old view'},activeMobile,409);
   await json('POST',commentsPath+'?workspace=web',{version:2,comment:'Wrong scope'},activeMobile,403);
@@ -1643,6 +1664,7 @@ try {
   assert.doesNotMatch(released.historyEntry.comment,/Description changed/);
   assert.equal(released.description,editedText.description);
   const discussed=await json('GET','issues/1',undefined,activeMobile);
+  assert.equal(discussed.description,editedText.description);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
   assert.deepEqual(discussed.files,assigned.addedFiles);
   for(const change of [assigned,commented,released])assert.deepEqual(change.files,discussed.files);
