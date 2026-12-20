@@ -1,4 +1,4 @@
-import {descriptionField,enableDescription,renderDescription} from './issue-description.js';
+import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
 import {sha256} from './vendor/sha256.js';
@@ -18,7 +18,7 @@ let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaul
 let handoffRule=false;
 import {ic,iconMask,brand,artwork} from './visuals.js';
 import {buildLabel, pageBuild} from './build-label.js';
-import {defaultProjectType, projectTemplates, moduleChoices, priorities} from './issue-options.js';
+import {defaultProjectType, projectTemplates, moduleChoices, priorities, commentLimit} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,states,colors} from './sample.js';
 import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
@@ -246,7 +246,7 @@ async function refreshDemo(onFocus=false){
     const current=detail&&findIssue(detail.id);
     if(detail?.expiresAt && detail.expiresAt<=Date.now() && (!current||current.version<detail.version)
        && root.querySelector('#modal[open] :is([data-issue-files],form[data-form="comment"],form[data-form="triage"],form[data-form="delete-issue"])')){
-      releaseDemoFiles();
+      releaseIssueResources();
       detail=null;
       const modal=root.querySelector('#modal');
       modal.querySelector('.attachment-viewer[open]')?.close();
@@ -266,7 +266,7 @@ async function enterDemo(){
 function clearAccount() {
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
-  releaseDemoFiles();
+  releaseIssueResources();
   if(window.history.state?.trackerView && (me || !savedTrackerView()))window.history.replaceState({...window.history.state,trackerView:null},'');
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;sessionLapsed=false;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
@@ -780,7 +780,7 @@ async function refresh(includeFixSummary=false){
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}"${hint('nav-'+id)} ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issueCount())+'</small>':''}</button>`;}
 const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="status"></div>';
 function render(){
-  releaseDemoFiles();
+  releaseIssueResources();
   modalRevision++;
   renderPage();
   if(me && me.id===accounts.id)displayAccount();
@@ -1516,7 +1516,7 @@ function transferDialog(id,final=false){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="${final?'primary danger':'primary'}">${final?'Transfer my admin role':'Continue'}</button></div></form>`);
 }
 
-function modal(title,body,dialogClass='',keepOpen=false){if(dialogClass!=='issue-detail-modal')releaseDemoFiles();modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen){d.showModal();d.scrollTop=0;}else d.scrollTop=scrollTop;}
+function modal(title,body,dialogClass='',keepOpen=false){if(dialogClass!=='issue-detail-modal')releaseIssueResources();modalRevision++;const d=document.getElementById('modal'),alreadyOpen=d.open,scrollTop=d.scrollTop;if(alreadyOpen&&!keepOpen)d.close();d.className=dialogClass;d.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="iconbtn" aria-label="Close" data-action="dismiss"${hint('dismiss')}>${ic('x')}</button></div>${body}`;d.setAttribute('aria-labelledby','dialog-title');translateTree(d);if(!alreadyOpen||!keepOpen){d.showModal();d.scrollTop=0;}else d.scrollTop=scrollTop;}
 function syncExportControls(feedback, preparing, preserveResult=false){
   if(!feedback)return;
   for(const button of feedback.closest('dialog').querySelectorAll('.export-options button'))button.disabled=preparing;
@@ -1597,7 +1597,7 @@ root.addEventListener('invalid',event=>{
   const field=event.target;
   if(!field.closest('dialog')||!field.validationMessage||!field.form)return;
   event.preventDefault();
-  if(field.name==='description')field.form.querySelector('#write-tab')?.click();
+  field.closest('.markdown-editor')?.querySelector('#write-tab').click();
   let error=fieldErrors.get(field);
   if(!error){
     error=document.createElement('span');
@@ -2352,7 +2352,7 @@ function newIssue(){
   modal('Report an issue',`<form data-form="new">
     ${demo?'<p class="demo-note" data-message="info">Use sample data. Brief or inappropriate reports are removed after 3 days.</p>':''}
     ${inp('Issue title','title','text','maxlength="160" placeholder="Summarize the issue"')}
-    ${descriptionField()}
+    ${markdownField('description')}
     ${demo?'':`<div><button type="button" class="outline" data-analyze>${ic('sparkles',16)}Use AI to analyze the issue and select its work area and priority...</button>
       <p class="help" role="status" data-analysis-status></p></div>`}
     <div class="form-grid">
@@ -2369,7 +2369,7 @@ function newIssue(){
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
-  enableDescription(form);
+  enableMarkdown(fields.description);
   enableMentions(fields.description,async()=>(await request).assignees);
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
   // Track the first load separately: an attachment upload also disables the controls.
@@ -2433,9 +2433,12 @@ function newIssue(){
     }
   });
 }
-// Create object URLs only for the open detail and drop references when the dialog goes away.
+// These belong to the open issue, including when its dialog is reused.
 const demoFileUrls=[];
-function releaseDemoFiles(){
+let commentObserver;
+function releaseIssueResources(){
+  commentObserver?.disconnect();
+  commentObserver=null;
   for(const url of demoFileUrls)URL.revokeObjectURL(url);
   demoFileUrls.length=0;
 }
@@ -2564,13 +2567,38 @@ const canEditText=issue=>projectEditor() || (me && me.id===issue.reporter_id);
 function historyEntry(event,files) {
   const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
-  const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
+  // Status notes and generated audit entries also use the comment field.
+  const note = !event.comment ? '' : event.kind==='comment'
+    ? `<div class="fix-note" dir="auto" data-discussion>${esc(event.comment)}</div>`
+    : `<p class="fix-note">${esc(event.comment)}</p>`;
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
   return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
     ${note}${attachments}</div>`;
+}
+function renderHistory(region,{history,files}){
+  commentObserver?.disconnect();
+  commentObserver=null;
+  region.innerHTML=history.map(event=>historyEntry(event,files)).join('');
+  const posts=[...region.querySelectorAll('[data-discussion]')];
+  const format=post=>renderMarkdown(post,post.textContent,commentLimit);
+  // Histories have no page limit. Leave older comments readable as text until
+  // they approach the visible portion of the 320px history pane.
+  const immediate=4;
+  if(posts.length>immediate && typeof window.IntersectionObserver==='function'){
+    commentObserver=new window.IntersectionObserver((entries,observer)=>{
+      if(observer!==commentObserver)return;
+      for(const {target,isIntersecting} of entries){
+        if(!isIntersecting)continue;
+        observer.unobserve(target);
+        if(target.isConnected)format(target);
+      }
+    },{root:region,rootMargin:'320px 0px'});
+    for(const post of posts.splice(immediate))commentObserver.observe(post);
+  }
+  posts.forEach(format);
 }
 // With the project's handoff rule on, a status the member may not set stays listed but disabled, and
 // the reasons are shown under the control. The server enforces the same rule.
@@ -2734,7 +2762,7 @@ function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null){
   }
   detail=null;
   modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status" data-message="info">Loading…</p></div>`,'issue-detail-modal',keepOpen);
-  if(summary)renderDescription(root.querySelector('#modal .body-copy'),issueText(summary,'description'));
+  if(summary)renderMarkdown(root.querySelector('#modal .body-copy'),issueText(summary,'description'));
   void loadIssueDetail(id,currentDialog(),draft);
 }
 async function loadIssueDetail(id,isCurrent,draft){
@@ -2757,7 +2785,7 @@ async function loadIssueDetail(id,isCurrent,draft){
   bindIssueDetail(issue,draft);
 }
 function showIssueDetail(i,keepOpen=false,draft=null){
-  releaseDemoFiles();
+  releaseIssueResources();
   modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'issue-detail-modal',keepOpen);
   bindIssueDetail(i,draft);
 }
@@ -2774,11 +2802,12 @@ function issueDetailContents(i){
     </div>`:''}
     <h4 id="activity-history-title">Activity history</h4>
     ${i.historyPending||i.historyFailed?`<p class="help" role="status" data-message="${i.historyFailed?'error':'info'}" data-history-pending>`+historyLoadNotice(i)+'</p>':''}
-    <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0">${i.history.map(event=>historyEntry(event,i.files)).join('')}</div>
+    <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0"></div>
     ${participant()&&!i.awaitingVersion?statusForm(i.status,null,i):''}${me?'':'<p class="help" data-message="info">This issue is part of the sample workspace.</p>'}`;
 }
 function bindIssueDetail(i,draft){
-  renderDescription(root.querySelector('#modal .body-copy'),issueText(i,'description'));
+  renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'));
+  renderHistory(root.querySelector('#modal .history'),i);
   detail=i;
   if(participant()&&!i.awaitingVersion){
     const form=root.querySelector('#modal form[data-form="update"]');
@@ -2823,7 +2852,7 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
       files.innerHTML=issueFiles(display.files);
       translateTree(files);
       files.dispatchEvent(new window.Event('attachments-refreshed'));
-      history.innerHTML=display.history.map(event=>historyEntry(event,display.files)).join('');
+      renderHistory(history,display);
       const actions=root.querySelector('.issue-actions'), remove=actions?.querySelector('[data-action="delete-issue"]');
       if(!canDelete(display))remove?.remove();
       else if(actions&&!remove)actions.insertAdjacentHTML('beforeend',action('delete-issue',t('Delete issue'),'outline'));
@@ -2871,7 +2900,7 @@ function dismissDialog(dialog){
     if(!mayLeaveIssue(dialog))return;
   }else if(formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
   recordDialogDismissal();
-  releaseDemoFiles();
+  releaseIssueResources();
   if(demo)detail=null;
   modalRevision++;
   const current=dialog.querySelector('.issue-navigation')?.dataset.current;
@@ -3049,14 +3078,14 @@ function openMenuDialog(a){
       <p class="form-intro">Submit a feature request or bug report to the Issue tracker workspace.</p>
       <label>Feedback type<select name="type">${option('Feature request')}${option('Bug report')}</select></label>
       ${inp('Issue title','title','text','maxlength="160"')}
-      ${descriptionField()}
+      ${markdownField('description')}
       <div class="field-with-help">
         <label>Contact for follow-up <small>Optional</small><input type="text" name="contact" maxlength="200" aria-describedby="feedback-contact-help"></label>
         <p class="help" id="feedback-contact-help">Enter your email for an automatic update when the work is done. You can also leave a handle for questions.</p>
       </div>
       ${attachmentField(limit)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')}>Submit</button></div></form>`);
     const form=root.querySelector('form[data-form="feedback"]');
-    enableDescription(form);
+    enableMarkdown(form.elements.description);
     enableAttachments(form,limit);
     return true;
   }
@@ -3441,9 +3470,10 @@ if(a==='delete-issue' && detail && canDelete(detail)){
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary danger">Delete issue</button></div></form>`);return;
 }
 if(a==='comment' && detail && participant()){
-  modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
+  modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment">${markdownField('comment')}
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`);
   const comment=root.querySelector('[data-form="comment"] textarea');
+  enableMarkdown(comment);
   enableMentions(comment,()=>demo?loadIssueChoices().then(choices=>choices.assignees):api('assignees'));
   if(shortcut==='comment')comment.focus();
   return;
@@ -3457,7 +3487,7 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
     ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(issueText(selected,'title'))}"></label>
-    ${descriptionField()}`:''}
+    ${markdownField('description')}`:''}
     <div class="form-grid">
       <label>Work area<select name="area">${workAreaOptions(areas)}</select></label>
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
@@ -3472,7 +3502,7 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
     </div>
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('issue-'+selected.id,'Back','outline')}<button class="primary"${hint('submit')}>Save changes</button></div></form>`);
   const form=root.querySelector('[data-form="triage"]');
-  enableDescription(form,issueText(selected,'description'));
+  enableMarkdown(form.elements.description,issueText(selected,'description'));
   form.elements.area.value=selected.area;
   form.elements.assignee_id.value=selected.assignee_id??'';
   form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));
