@@ -2619,10 +2619,41 @@ const isDeleted=issue=>issue.status==='Closed' && issue.history?.find(e=>e.kind=
 const canDelete=issue=>canEditText(issue)&&!isDeleted(issue);
 // Only the reporter or an administrator may change an issue's title and description. The server enforces this.
 const canEditText=issue=>projectEditor() || (me && me.id===issue.reporter_id);
+async function mentionPeople(options){
+  return demo?(await loadIssueChoices()).assignees:api('assignees',options);
+}
+async function highlightHistoryMentions(history){
+  if(!participant())return;
+  const notes=[...history.querySelectorAll('[data-history-comment]')].filter(note=>/(?:^|[\s([{])@/u.test(note.textContent));
+  if(!notes.length)return;
+  // Comments store plain text. Keep it intact if the workspace directory is unavailable.
+  let people;
+  try{people=await mentionPeople({isCurrent:()=>history.isConnected});}
+  catch{return;}
+  if(!history.isConnected)return;
+  const names=people.map(person=>person.name).sort((a,b)=>b.length-a.length);
+  for(const note of notes){
+    const text=note.textContent, parts=[];
+    let end=0;
+    for(const match of text.matchAll(/(?:^|[\s([{])@/gu)){
+      const start=match.index+match[0].length;
+      if(start-1<end)continue;
+      const name=names.find(name=>text.startsWith(name,start) &&
+        /^(?:$|[\s,!?;:。！？、，；：\p{Pe}\p{Pf}]|\.(?![\p{L}\p{N}]))/u.test(text.slice(start+name.length)));
+      if(!name)continue;
+      const span=document.createElement('span');
+      span.className='history-mention';
+      span.textContent=name;
+      parts.push(text.slice(end,start-1),span);
+      end=start+name.length;
+    }
+    if(parts.length)note.replaceChildren(...parts,text.slice(end));
+  }
+}
 function historyEntry(event,files) {
   const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
-  const note = event.comment ? `<p class="fix-note">${esc(event.comment)}</p>` : '';
+  const note = event.comment ? `<p class="fix-note" data-history-comment>${esc(event.comment)}</p>` : '';
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
   return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
@@ -2946,6 +2977,7 @@ function issueDetailContents(i){
     ${participant()&&!i.awaitingVersion?statusForm(i.status,null,i):''}${me?'':'<p class="help" data-message="info">This issue is part of the sample workspace.</p>'}`;
 }
 function bindIssueDetail(i,draft){
+  void highlightHistoryMentions(root.querySelector('#modal .history'));
   detail=i;
   if(participant()&&!i.awaitingVersion){
     const form=root.querySelector('#modal form[data-form="update"]');
@@ -2991,6 +3023,7 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
       translateTree(files);
       files.dispatchEvent(new window.Event('attachments-refreshed'));
       history.innerHTML=display.history.map(event=>historyEntry(event,display.files)).join('');
+      void highlightHistoryMentions(history);
       const actions=root.querySelector('.issue-actions'), remove=actions?.querySelector('[data-action="delete-issue"]');
       if(!canDelete(display))remove?.remove();
       else if(actions&&!remove)actions.insertAdjacentHTML('beforeend',action('delete-issue',t('Delete issue'),'outline'));
@@ -3607,10 +3640,11 @@ if(a==='delete-issue' && detail && canDelete(detail)){
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary danger">Delete issue</button></div></form>`);return;
 }
 if(a==='comment' && detail && participant()){
-  modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="4"></textarea></label>
-    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`);
+  modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment"><label>Comment<textarea name="comment" required maxlength="4000" rows="8" aria-describedby="comment-mention-help"></textarea></label>
+    <p class="help" id="comment-mention-help">Type @ to mention a team member.</p>
+    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`,'comment-modal');
   const comment=root.querySelector('[data-form="comment"] textarea');
-  enableMentions(comment,()=>demo?loadIssueChoices().then(choices=>choices.assignees):api('assignees'));
+  enableMentions(comment,mentionPeople);
   if(shortcut==='comment')comment.focus();
   return;
 }
