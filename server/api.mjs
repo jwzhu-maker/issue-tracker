@@ -895,7 +895,9 @@ The project administrator reviews the request after you confirm. If you did not 
   const lifecycleRoute=projectPath && p==='/api/workspaces/'+projectPath[1]+'/lifecycle';
   const apiToken=p.match(/^\/api\/tokens(?:\/(\d+))?$/);
   const mfaPath=p.match(/^\/api\/account\/mfa(?:\/(begin|confirm|remove))?$/);
-  const securingOwnAccount=(method==='POST' && mfaPath) || (method==='DELETE' && apiToken?.[1]) ||
+  const accountSessions=p.match(/^\/api\/account\/sessions(?:\/(all|[a-f0-9]{64}))?$/);
+  const securingOwnAccount=(method==='DELETE' && accountSessions) ||
+    (method==='POST' && mfaPath) || (method==='DELETE' && apiToken?.[1]) ||
     (method==='POST' && (p==='/api/account/password' || p==='/api/account/logout-all'));
   const ownerHousekeeping=projectPath && projectPath[2]==='housekeeping' && isSiteOwner(user) && method==='POST';
   if(method!=='GET' && !lifecycleRoute && !ownerHousekeeping && !securingOwnAccount){
@@ -986,6 +988,35 @@ The project administrator reviews the request after you confirm. If you did not 
       :[await update.run()];
     if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
     return json({user:publicUser({...user,locale,...prefs},(await projectRecord(scope))?.code)});
+  }
+  if(accountSessions){
+    if(authorization!==null)fail(403,'Use your own signed-in browser session.');
+    return manageSessions(user.id,scope,accountSessions[1]);
+  }
+  async function manageSessions(memberId,memberWorkspace,target){
+    if(method!==(target?'DELETE':'GET'))fail(405,'Method not allowed.');
+    const {results}=await sql(`SELECT s.token,s.kind,s.client,s.os,s.login_ip AS loginIp,s.last_seen AS lastSeen,
+        s.last_seen>=? AS online
+      FROM users u LEFT JOIN sessions s ON s.user_id=u.id AND s.expires>? AND u.blocked=0 AND u.pending=0
+      WHERE u.id=? AND u.workspace=? AND ${currentCredential}
+      ORDER BY s.last_seen DESC`,now-5*60000,now,memberId,memberWorkspace,...actorArgs).all();
+    if(!results.length)fail(404,'Member not found.');
+    // Give the UI a stable handle without disclosing the stored credential or a reusable row ID.
+    const active=results.filter(row=>row.kind);
+    const sessions=await Promise.all(active.map(async ({token,...row})=>({
+      ...row,id:await digest('member-session:'+token),current:token===key,online:Boolean(row.online),
+    })));
+    if(!target)return json(sessions);
+    const all=target==='all';
+    const index=sessions.findIndex(session=>session.id===target);
+    if(!all && (index<0 || sessions[index].current))fail(404,'Session not found.');
+    // Recheck authority and membership at the write, and preserve the caller's login.
+    const result=await sql(`DELETE FROM sessions WHERE user_id IN
+      (SELECT id FROM users WHERE id=? AND workspace=?) AND expires>? AND token<>?
+      ${all?'':'AND token=?'} AND ${currentCredential}`,
+      memberId,memberWorkspace,now,key,...(all?[]:[active[index].token]),...actorArgs).run();
+    if(!result.meta.changes)fail(404,'Session not found.');
+    return json({terminated:result.meta.changes});
   }
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
@@ -1613,31 +1644,8 @@ The project administrator reviews the request after you confirm. If you were not
     }
   }
   if(memberAction==='sessions' || memberAction?.startsWith('sessions/')){
-    const target=memberAction.split('/')[1];
-    if(method!==(target?'DELETE':'GET'))fail(405,'Method not allowed.');
     if(!isSiteOwner(user))fail(403,'Site owner access required.');
-    const {results}=await sql(`SELECT s.token,s.kind,s.client,s.os,s.login_ip AS loginIp,s.last_seen AS lastSeen,
-        s.last_seen>=? AS online
-      FROM users u LEFT JOIN sessions s ON s.user_id=u.id AND s.expires>? AND u.blocked=0 AND u.pending=0
-      WHERE u.id=? AND u.workspace=? AND ${currentCredential}
-      ORDER BY s.last_seen DESC`,now-5*60000,now,memberId,memberWorkspace,...actorArgs).all();
-    if(!results.length)fail(404,'Member not found.');
-    // Give the UI a stable handle without disclosing the stored credential or a reusable row ID.
-    const active=results.filter(row=>row.kind);
-    const sessions=await Promise.all(active.map(async ({token,...row})=>({
-      ...row,id:await digest('member-session:'+token),current:token===key,online:Boolean(row.online),
-    })));
-    if(!target)return json(sessions);
-    const all=target==='all';
-    const index=sessions.findIndex(session=>session.id===target);
-    if(!all && (index<0 || sessions[index].current))fail(404,'Session not found.');
-    // Recheck authority and membership at the write, and preserve the caller's login.
-    const result=await sql(`DELETE FROM sessions WHERE user_id IN
-      (SELECT id FROM users WHERE id=? AND workspace=?) AND expires>? AND token<>?
-      ${all?'':'AND token=?'} AND ${currentCredential}`,
-      memberId,memberWorkspace,now,key,...(all?[]:[active[index].token]),...actorArgs).run();
-    if(!result.meta.changes)fail(404,'Session not found.');
-    return json({terminated:result.meta.changes});
+    return manageSessions(memberId,memberWorkspace,memberAction.split('/')[1]);
   }
   if(memberRoute && !memberId){
     if(method==='GET') {

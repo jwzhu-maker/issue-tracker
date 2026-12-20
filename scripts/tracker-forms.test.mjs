@@ -1975,6 +1975,37 @@ for(const user of [tester,null]){
   });
 }
 
+test('reporters can manage other logins from Account security while preserving this session',async t=>{
+  const current={id:'a'.repeat(64),kind:'browser',client:'Safari 27',current:true,online:true};
+  const desktop={id:'b'.repeat(64),kind:'browser',client:'Chrome 158',current:false};
+  let sessions=[desktop,current,{id:'c'.repeat(64),kind:'api',current:false}];
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='account/sessions')return [...sessions];
+    if(method==='DELETE' && route.startsWith('account/sessions/')){
+      const target=route.split('/').pop();
+      sessions=sessions.filter(s=>s.current || (target!=='all' && s.id!==target));
+      return {ok:true};
+    }
+  });
+  await action('account-security');
+  await action('account-sessions');
+  assert.match(find('.member-sessions li').textContent,/Safari 27[\s\S]*This session/);
+  assert.equal(find('.member-sessions li:first-child button'),null);
+  assert.equal(find('[data-terminate="all"]').textContent,'Terminate all other sessions');
+  find('[data-terminate="1"]').click();
+  await action('account-sessions');
+  assert.equal(sessions.length,3);
+  find('[data-terminate="1"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.doesNotMatch(find('.member-sessions').textContent,/Chrome 158/);
+  find('[data-terminate="all"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.route),['account/sessions/'+desktop.id,'account/sessions/all']);
+  assert.deepEqual(sessions,[current]);
+  assert.equal(find('[data-terminate]'),null);
+  assert.match(find('.member-sessions').textContent,/This session/);
+});
+
 test('the owner manages the selected workspace and can return to the directory',async t=>{
   const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
   const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
