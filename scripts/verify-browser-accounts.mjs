@@ -88,7 +88,8 @@ export async function verifyBrowserAccounts({db,call,password}){
   await send(developer,settings,'GET',undefined,403);
   const wrong={cookie:second+'='+jar.get(third)+'; '+first+'='+jar.get(first)};
   for(const route of [path,'issues','assignees'])await send(developer,route,'GET',undefined,401,wrong);
-  await send(developer,'logout','POST',{},401,wrong);
+  // Signing out ends only this account's sessions that the browser presents, never another account's.
+  await send(developer,'logout','POST',{},200,wrong);
   await send(developer,'issues','POST',{title:'Wrong',description:'Must fail'},401,wrong);
   assert.equal((await send(admin,'session')).user.id,admin.id);
   await sql('UPDATE users SET blocked=1 WHERE id=?',admin.id).run();
@@ -98,6 +99,9 @@ export async function verifyBrowserAccounts({db,call,password}){
   assert.equal((await discovery()).user.id,tester.id);
   assert.equal((await send(developer,'session')).user,null);
   await send(developer,path,'GET',undefined,401);
+  // A lapsed account still signs out: its session is revoked and the cookie cleared.
+  await send(developer,'logout','POST',{});
+  assert.equal(await sql('SELECT 1 FROM sessions WHERE user_id=?',developer.id).first(),null);
   await send(developer,'issues','POST',{title:'Stale',description:'Must fail'},401);
   await login(developer);
   const signedOut=await fetch(as(tester,'logout'),{method:'POST'});

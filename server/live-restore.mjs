@@ -3,6 +3,7 @@ import {projectArchiveFields} from './project-export.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
 import {uploadMetadata} from './attachment-recovery.mjs';
 import {MiB} from '../public/upload-limits.js';
+import {mailModes,supportedZone,validDigestHour} from './issue-mail.mjs';
 
 function check(condition){
   if(!condition)throw Error('Invalid archive');
@@ -26,6 +27,26 @@ function archiveStream(request,size){
     },
     async end(){check(!chunk.length && (await reader.read()).done);},
   };
+}
+
+function parsed(text,valid){
+  if(typeof text!=='string')return false;
+  try { return valid(JSON.parse(text)); } catch { return false; }
+}
+const stringList=value=>Array.isArray(value) && value.every(item=>typeof item==='string');
+const object=value=>value!==null && typeof value==='object';
+
+// Restored rows go straight into the shared database, so hold them to the rules the
+// write paths apply. One bad time zone, for example, used to stop every digest on the site.
+function validRecord(section,row){
+  if(section==='members')return parsed(row.assignment_roles,stringList) &&
+    (row.issue_mail===null || mailModes.includes(row.issue_mail)) && validDigestHour(row.digest_hour) &&
+    supportedZone(row.digest_zone) && (row.digest_day===null || /^\d{4}-\d{2}-\d{2}$/.test(row.digest_day)) &&
+    Number.isSafeInteger(row.digest_retry);
+  if(section==='workAreas')return !row.work_areas || parsed(row.work_areas,stringList);
+  // A review being generated when the archive was made has no report yet.
+  if(section==='reviews')return parsed(row.snapshot,object) && (row.report===null || parsed(row.report,object));
+  return true;
 }
 
 function validCode(code){
@@ -61,6 +82,16 @@ function validateLinks(rows,project){
   rows.aliases=rows.aliases.filter(row=>row.code!==project.workspace && row.code!==project.code);
 }
 
+// Archive IDs are kept, and an explicit ID moves an AUTOINCREMENT sequence forward for the
+// whole site. Accept only IDs this site has already issued, so an edited archive cannot push
+// every later account, issue or event past JavaScript's exact integer range.
+async function checkIssuedIds(db,rows){
+  const {results}=await db.prepare(`SELECT name,seq FROM sqlite_sequence WHERE name IN ('users','issues','events','project_reviews')`).all();
+  const issued=Object.fromEntries(results.map(({name,seq})=>[name,seq]));
+  for(const [section,table] of [['members','users'],['issues','issues'],['events','events'],['reviews','project_reviews']])
+    check(rows[section].every(row=>row.id<=(issued[table]??0)));
+}
+
 function publish(db,project,rows,currentCredential,actorArgs){
   const {workspace,code,name,created}=project,now=Date.now();
   const sql=(query,...args)=>db.prepare(query).bind(...args);
@@ -80,7 +111,9 @@ function publish(db,project,rows,currentCredential,actorArgs){
       commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));
     }
     const fields=[...projectArchiveFields[section]];
-    const values=fields.map(field=>"json_extract(value,'$."+field+"')");
+    // Fix counts are kept for sign-in summaries, but delivery is not resumed: a count that was
+    // pending when the project was archived would otherwise be mailed long after the fact.
+    const values=fields.map(field=>section==='fixDays' && field==='retry_at'?'NULL':"json_extract(value,'$."+field+"')");
     if(section==='members'){
       fields.push('password','salt');
       values.push("'!unusable'","'v2:'||hex(randomblob(16))");
@@ -99,6 +132,15 @@ function publish(db,project,rows,currentCredential,actorArgs){
     if(page.length)commands.push(sql(query,'['+page.join(',')+']'));
   }
   return db.batch(commands);
+}
+
+// R2 deletes at most 1000 keys per call. A failed cleanup must not hide the original error:
+// the orphan sweeper reclaims anything left behind.
+export async function removeStaged(bucket,keys){
+  for(let start=0;start<keys.length;start+=1000){
+    try { await bucket.delete(keys.slice(start,start+1000)); }
+    catch { console.error('Restore cleanup will be finished by the orphan sweeper'); return; }
+  }
 }
 
 export async function liveRestore(request,env,currentCredential,actorArgs,fail){
@@ -130,6 +172,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
         if(recordBytes>12*MiB)fail(413,'The archive exceeds the 12 MiB limit for project records.');
         for(const row of page){
           check(Object.values(row).every(value=>value===null || typeof value==='string' || Number.isSafeInteger(value)));
+          check(validRecord(section,row));
           if(section==='aliases')check(validCode(row.code));
           if(section==='files'){
             check(typeof row.id==='string' && !fileIds.has(row.id) && typeof row.type==='string' &&
@@ -154,6 +197,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
         await stream.end();
         check(!pending.size);
         validateLinks(rows,project);
+        await checkIssuedIds(env.DB,rows);
         publishing=true;
         await publish(env.DB,project,rows,currentCredential,actorArgs);
         return {code:project.code,name:project.name,records};
@@ -162,7 +206,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
   }catch(error){
     // A lost D1 response may mean the commit succeeded. Leave uncertain objects
     // to the existing manifest-aware orphan sweeper.
-    if(!publishing && uploaded.length)await env.BUCKET.delete(uploaded);
+    if(!publishing)await removeStaged(env.BUCKET,uploaded);
     if(error.status)throw error;
     if(/unique constraint/i.test(error.message))fail(409,'A workspace code or record is already in use.');
     if(/NOT NULL constraint failed: workspaces.name/i.test(error.message))fail(409,'Your access changed. Sign in again.');
