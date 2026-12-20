@@ -1425,6 +1425,23 @@ for(const [code,values] of Object.entries(fixSummaryTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(fixSummaryKeys.map((key,index)=>[key,values[index]])));
 }
 
+const commentMentionHelp={
+  'zh-CN':'输入 @ 即可提及团队成员。',
+  'zh-TW':'輸入 @ 即可提及團隊成員。',
+  de:'Geben Sie @ ein, um ein Teammitglied zu erwähnen.',
+  fr:'Tapez @ pour mentionner un membre de votre équipe.',
+  es:'Escribe @ para mencionar a un miembro del equipo.',
+  ms:'Taip @ untuk menyebut ahli pasukan.',
+  ja:'@ を入力するとチームメンバーにメンションできます。',
+  ko:'@를 입력하여 팀원을 멘션하세요.',
+  pt:'Digite @ para mencionar um membro da equipe.',
+  ar:'اكتب @ للإشارة إلى أحد أعضاء الفريق.',
+  hi:'टीम के किसी सदस्य का ज़िक्र करने के लिए @ टाइप करें।',
+};
+for(const [code,text] of Object.entries(commentMentionHelp)){
+  dictionaries[code]['Type @ to mention a team member.']=text;
+}
+
 const feedbackKeys=['Improve Issue-tracker','Submit a feature request or bug report to the Issue tracker workspace.','Feedback type','Feature request','Bug report','Submit','Thank you for improving the Issue-tracker.','Choose a feedback type.','Contact for follow-up','Enter your email for an automatic update when the work is done. You can also leave a handle for questions.'];
 const feedbackTranslations={
   'zh-CN':['改进问题跟踪器','向 Issue tracker 工作区提交功能建议或错误报告。','反馈类型','功能建议','错误报告','提交','感谢您帮助改进问题跟踪器。','请选择反馈类型。','联系方式','留下邮箱，处理完成后我们会自动发邮件通知你。也可以留下社交账号，方便我们联系你了解详情。'],
