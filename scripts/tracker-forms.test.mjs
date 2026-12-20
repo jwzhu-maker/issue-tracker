@@ -575,7 +575,7 @@ test('a new search shows matching rows already read until the server answers',as
   assert.match(find('#results [role="status"]').textContent,/Loading/);
   await delay(220);
   assert.equal(searches.at(-1).params.get('q'),'checkout');
-  // The server also matches descriptions, which list rows do not carry.
+  // The server searches every issue, including ones not loaded yet.
   searches.at(-1).request.resolve({items:[email,checkout],next:null,total:2});await settle();
   assert.match(find('#results').textContent,/Receipt email[\s\S]*Checkout total/);
   assert.equal(find('#results [role="status"]'),null);
@@ -728,6 +728,48 @@ test('a saved issue shows a removed attachment as gone even when the version is 
   await settle();
   assert.doesNotMatch(find('.media').textContent,/run\.log/);
   assert.match(find('.media').textContent,/screen\.png/);
+});
+
+test('an issue opened from search results shows its description at once in a dialog of fixed height',async t=>{
+  const read=deferred();
+  const row={...ticket,description:'Steps: open the cart, then pay.'};
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return {items:[row],next:null,total:1};
+    if(route==='issues/1')return read.promise;
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  // The search row carries the description, so only history and attachments are still loading.
+  assert.equal(find('.details .body-copy').textContent,row.description);
+  assert.match(find('.details p[role="status"]').textContent,/Loading/);
+  const dialog=find('#modal');
+  assert.equal(window.getComputedStyle(dialog).height,'90dvh');
+  read.resolve({...row,files:[],history:[]});await settle();
+  assert.equal(window.getComputedStyle(dialog).height,'90dvh');
+  // Forms opened from the issue keep fitting their content.
+  find('[data-action="comment"]').click();await settle();
+  assert.notEqual(window.getComputedStyle(dialog).height,'90dvh');
+});
+
+test('loaded search rows are matched on their description while the server searches',async t=>{
+  const rows=[{...ticket,id:2,title:'Login crash',description:'Happens after the token expires.',created:2},
+    {...ticket,id:1,title:'Checkout total',description:'The receipt rounds the tax twice.'}];
+  let searches=0;
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return ++searches===1?{items:rows,next:null,total:2}:new Promise(()=>{});
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  const query=find('#query');
+  query.value='rounds the tax';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.match(find('#results').textContent,/Checkout total/);
+  assert.doesNotMatch(find('#results').textContent,/Login crash/);
+  await delay(220);
 });
 
 test('a failed detail read can be retried and a superseded retry cannot replace another issue',async t=>{
