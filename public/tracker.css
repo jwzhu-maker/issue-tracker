@@ -73,7 +73,7 @@ dialog form > h3 { margin: 15px 0 8px; font-size: 15px; }
 dialog form > :is(label, .issue-limit):has(+ :is(.help, .password-help):not([hidden])),
 .password-rules > .rule-options:has(+ .help) { margin-bottom: 8px; }
 dialog form > :is(.help, .password-help) { margin: 0 0 15px; }
-dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bottom: 4px; }
+dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bottom: 6px; }
 .password-help { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .dialog-head + .assignment-settings { margin-top: 20px; }
 .assignment-settings .password-rules { margin-block: 0 15px; }
@@ -101,8 +101,11 @@ dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bot
 
 .field-with-help { display: grid; gap: 8px; margin-bottom: 15px; }
 .field-with-help > label, .field-with-help .help { margin: 0; }
-.field-with-help .help + .help { margin-top: 4px; }
-[data-evidence] { margin-bottom: 15px; }
+.field-with-help .help + .help { margin-top: 6px; }
+.field-with-help:has(> [data-status-rule]), [data-evidence] { margin-bottom: 20px; }
+[data-fix-build]:has(#fix-build-rule) label { margin-bottom: 8px; }
+.details #fix-build-rule { margin: 0 0 15px; }
+.details .sample-workspace-note { margin: 16px 0 0; }
 .attachments { border: 0; min-width: 0; margin: 0; padding: 0; }
 .attachments legend { padding: 0; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
 .attachments legend small { color: var(--muted); font-weight: 400; }
@@ -994,7 +997,8 @@ dialog.tour-modal { width: min(96vw, 1180px); }
 [data-form=demo-request] :is(label,select) { min-width: 0; max-width: 100%; }
 .demo-response pre { max-height: 45dvh; overflow: auto; padding: 15px; background: #f7f5fa; font-size: 12px; border-radius: 6px; }
 .demo-response :is(pre,code) { direction: ltr; display: block; overflow-wrap: anywhere; }
-.demo-note { font-size: 13px; line-height: 1.5; color: #5b3476; background: #f7f2fb; padding: 10px 12px; margin: 0 0 16px; border-radius: 7px; }
+.demo-note, .loading-note { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0 0 16px; }
+.details > .loading-note:only-child, .details.loading-note { margin: 0; }
 .project-settings-modal .details .demo-note { margin: 0; }
 .project-settings-modal [data-action=reset-demo] { margin-inline-end: auto; }
 .file-tally { display: inline-flex; gap: 2px; align-items: center; margin-inline-start: 4px; color: #77518c; }
@@ -1171,14 +1175,14 @@ main { --panel-inset: 20px; --section-gap: 18px; }
   background-color: var(--accent);
   mask: var(--symbol) center / contain no-repeat;
 }
-#tracker :is(.copy-status, .upload-caption span, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]:not(:empty) {
+#tracker :is(.copy-status, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]:not(:empty) {
   background: transparent;
   padding: 0;
   padding-inline-start: 22px;
   font-size: 12px;
   line-height: 18px;
 }
-#tracker :is(.copy-status, .upload-caption span, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]::before {
+#tracker :is(.copy-status, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]::before {
   inset-inline-start: 0;
   top: 1px;
   width: 16px;
@@ -1187,7 +1191,7 @@ main { --panel-inset: 20px; --section-gap: 18px; }
 .copy-status { min-height: 18px; }
 .health-warnings .due-row ul { list-style: none; padding-inline-start: 0; }
 .health-warnings [data-message] + [data-message] { margin-top: 5px; }
-[data-status-rule] .help + .help { margin-top: 6px; }
+
 dialog form > [data-message]:not(:empty), dialog .details > p[data-message]:not(:empty) { margin-block: 0 16px; }
 dialog [data-message]:not([hidden]):not(:empty) + .modal-actions { margin-top: 16px; }
 dialog :is(.dialog-head + [data-message], [data-pending-review]) { margin: 20px; }
