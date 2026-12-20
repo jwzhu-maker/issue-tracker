@@ -6,7 +6,9 @@ import instrumentation from 'istanbul-lib-instrument';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const sourceFiles = ['public','server'].flatMap(directory => {
   const base = path.join(root,directory);
-  return readdirSync(base,{recursive:true}).filter(file=>/\.m?js$/.test(file)).map(file=>path.join(base,file));
+  // The generated browser export contains third-party bundles and a second copy of the server writer.
+  return readdirSync(base,{recursive:true}).filter(file=>/\.m?js$/.test(file)&&file!==path.join('vendor','demo-export.js'))
+    .map(file=>path.join(base,file));
 });
 
 export function instrument(source, filename) {

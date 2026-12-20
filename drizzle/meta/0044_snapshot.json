@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "50049b5b-215e-4ed5-a33a-19f59aca57e7",
+  "id": "e3a99073-468f-40c0-ad0c-4150a37d02de",
   "prevId": "4713a0ca-bcbe-4830-814f-0639186eff8f",
   "tables": {
     "admin_mfa": {
@@ -1304,34 +1304,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'api'"
-        },
-        "client": {
-          "name": "client",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "os": {
-          "name": "os",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "login_ip": {
-          "name": "login_ip",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "last_seen": {
-          "name": "last_seen",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
