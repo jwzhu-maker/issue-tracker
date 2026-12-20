@@ -733,6 +733,27 @@ try {
   assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=-7').first(),{password:v3Of(oldPassword,'v3:upgrade'),salt:'v3:upgrade'});
   assert.equal((await v2Login()).status,200);
   await json('POST','account/password',{currentPassword:oldPassword,password:'newshort'},oldLogin.access_token,400);
+  // A reporter manages only their own logins from a signed-in browser.
+  const selfSecret=randomBytes(32).toString('hex');
+  await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,-7,?,'browser')")
+    .bind(createHash('sha256').update(selfSecret).digest('hex'),Date.now()+600000).run();
+  const selfSessions=(target='')=>call('account/sessions'+target+'?workspace=migration-check',{
+    method:target?'DELETE':'GET',headers:{cookie:'it_session_migration-check='+selfSecret,origin:'http://localhost'},
+  });
+  await json('GET','account/sessions',undefined,oldLogin.access_token,403);
+  await json('DELETE','account/sessions/all',undefined,oldLogin.access_token,403);
+  const ownLogins=await (await selfSessions()).json();
+  assert.equal(ownLogins.length,4);
+  const currentLogin=ownLogins.find(row=>row.current);
+  assert.equal(currentLogin.kind,'browser');
+  assert.equal((await selfSessions('/'+currentLogin.id)).status,404);
+  const handle=raw=>createHash('sha256').update('member-session:'+createHash('sha256').update(raw).digest('hex')).digest('hex');
+  assert.equal((await selfSessions('/'+handle(legacyToken))).status,404);
+  assert.deepEqual(await (await selfSessions('/'+handle(oldLogin.access_token))).json(),{terminated:1});
+  await json('GET','issues',undefined,oldLogin.access_token,401);
+  assert.deepEqual(await (await selfSessions('/all')).json(),{terminated:2});
+  assert.deepEqual((await (await selfSessions()).json()).map(row=>row.id),[currentLogin.id]);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM api_tokens WHERE user_id=-7').first('n'),1);
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE user_id=-7'),db.prepare('DELETE FROM api_tokens WHERE user_id=-7'),
     db.prepare('DELETE FROM users WHERE id=-7'),db.prepare("DELETE FROM workspace_limits WHERE workspace='migration-check'"),
@@ -814,6 +835,8 @@ try {
   const sessionCookie=login.headers.get('set-cookie').split(';')[0];
   assert.equal((await call('issues',{headers:{cookie:sessionCookie}})).status,200);
   assert.equal((await json('GET',sessionsPath,undefined,admin))[0].online,true);
+  const personalSessions=await call('as/'+reporter.id+'/account/sessions',{headers:{cookie:sessionCookie}});
+  assert.equal((await personalSessions.json()).find(s=>s.current).id,browser.id);
   await json('DELETE',sessionsPath+'/all',undefined,token,403);
   const ownerPath='users/'+(await json('GET','session',undefined,admin)).user.id+'/sessions';
   const ownerCurrent=(await json('GET',ownerPath,undefined,admin)).find(s=>s.current);

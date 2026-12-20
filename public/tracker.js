@@ -1508,13 +1508,14 @@ function sessionRow(session,index){
     <div><span>Last seen</span> · <span data-no-i18n>${esc(seen)}</span></div>
   </div>${session.current?'<strong>This session</strong>':index==null?'':`<button type="button" class="outline" data-terminate="${index}">Terminate</button>`}</li>`;
 }
-function confirmTermination(member,path,identity,session,bulk){
+function confirmTermination(view,identity,session,bulk){
+  const {path,returnAction}=view;
   const label=session?'Terminate session':bulk;
   modal(label,`<div class="details member-sessions">${identity}
     ${session?`<ul>${sessionRow(session)}</ul>`:''}
     <p>${session?'This session will end immediately.':'Affected devices will need to sign in again.'}</p>
     <p>Named API tokens remain active.</p>${err}
-    <div class="modal-actions">${action('member-sessions-'+member.id,'Cancel','outline')}
+    <div class="modal-actions">${action(returnAction,'Cancel','outline')}
       <button class="primary danger" data-confirm-termination>${label}</button></div></div>`,'session-dialog');
   const current=currentDialog();
   const confirm=document.querySelector('[data-confirm-termination]');
@@ -1522,7 +1523,7 @@ function confirmTermination(member,path,identity,session,bulk){
     confirm.disabled=true;
     try{
       await api(path+'/'+(session?session.id:'all'),{method:'DELETE',isCurrent:current});
-      if(current())await memberSessions(member);
+      if(current())await showSessions(view);
     }catch(error){
       if(!current())return;
       const message=document.querySelector('#modal .form-error');
@@ -1532,14 +1533,16 @@ function confirmTermination(member,path,identity,session,bulk){
     }
   };
 }
-async function memberSessions(member){
-  const title='Active sessions', path=rosterPath('/'+member.id+'/sessions');
+async function showSessions(view){
+  const {member,path,returnAction}=view;
+  const title='Active sessions';
   modal(title,'<div class="details"><p role="status">Loading…</p></div>');
   const isCurrent=currentDialog();
   try{
     const sessions=await api(path,{isCurrent});
     if(!isCurrent())return;
     const identity=`<b data-no-i18n>${esc(member.name)}</b><div data-no-i18n>${esc(member.email)}</div>`;
+    sessions.sort((a,b)=>Number(b.current)-Number(a.current));
     const bulk=sessions.some(s=>s.current)?'Terminate all other sessions':'Terminate all sessions';
     modal(title,`<div class="details member-sessions">${identity}
       ${sessions.length?`<ul>${sessions.map(sessionRow).join('')}</ul><small>Online means active in the last 5 minutes.</small>`:'<p>No active sessions</p>'}
@@ -1549,11 +1552,11 @@ async function memberSessions(member){
       const target=button.dataset.terminate;
       const session=target==='all'?null:sessions[target];
       if(session===undefined || session?.current)continue;
-      button.onclick=()=>confirmTermination(member,path,identity,session,bulk);
+      button.onclick=()=>confirmTermination(view,identity,session,bulk);
     }
   }catch(error){
     if(isCurrent())modal(title,`<div class="details"><p role="alert" class="error">${esc(error.message)}</p>
-      ${action('member-sessions-'+member.id,'Retry','outline')}</div>`,'',true);
+      ${action(returnAction,'Retry','outline')}</div>`,'',true);
   }
 }
 function tokenList(){
@@ -3303,6 +3306,7 @@ function openMenuDialog(a){
   }
   if(a==='account-security'&&me){
     modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>
+      ${action('account-sessions','Active sessions','outline','monitor')}
       ${inp('Current password','currentPassword','password','maxlength="256" autocomplete="current-password"')}
       ${inp('New password','password','password',newPasswordAttrs())}
       <p class="password-help">${passwordHelp(passwordPolicy)}</p>
@@ -3573,9 +3577,12 @@ if(a.startsWith('member-access-') && rosterProject && owner()){
   if(member && member.id!==me.id && !member.pending && memberAccess(member)!=='deleted')memberAccessForm(member);
   return;
 }
+if(a==='account-sessions' && me){
+  return showSessions({member:me,path:'account/sessions',returnAction:a});
+}
 if(a.startsWith('member-sessions-') && owner()){
   const member=members.find(u=>u.id===Number(a.slice('member-sessions-'.length)));
-  if(member)return memberSessions(member);
+  if(member)return showSessions({member,path:rosterPath('/'+member.id+'/sessions'),returnAction:a});
   return;
 }
 if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){

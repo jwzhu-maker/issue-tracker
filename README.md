@@ -151,6 +151,8 @@ The browser stores a non-secret member ID per workspace in session storage and t
 
 ### Account security controls
 
+Open **Account security → Active sessions** to review your own logins for the current workspace. Choose **Terminate** beside a login or **Terminate all other sessions** and confirm. Your current browser session and named API tokens remain active.
+
 Use **Account security** to change your password or **Sign out everywhere** to revoke every browser session and bearer token for the current workspace account. API clients can POST `currentPassword` and `password` to `/api/account/password`, or POST `/api/account/logout-all`. Sign in again after either operation. New passwords preserve leading and trailing spaces. Existing accounts keep their original password matching until rotation.
 
 Administrators can enable an authenticator in **Account security → Two-step verification**. Enter the current password, add the displayed setup key to an authenticator app using a six-digit time-based code (SHA-1, 30 seconds), and confirm with the current code. Store the eight one-time recovery codes offline. Enabling or removing an authenticator revokes every existing browser session and API token for that account. Removal requires a browser session, the current password and an authenticator or recovery code. Password resets retain the enrolled authenticator. Accounts that have yet to enroll continue to use their existing sign-in.

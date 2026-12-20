@@ -648,6 +648,7 @@ select:dir(rtl):not([multiple]):is(:not([size]), [size="1"]) { background-positi
 .workspaces-panel .panel-head { padding-bottom: 14px; }
 .health-warnings .due-row ul { margin: 6px 0 0; padding-inline-start: 18px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 0; }
+form[data-form="password"] [data-action="account-sessions"] { margin-bottom: 18px; color: var(--purple); background: #f5effa; }
 .rule-options > label:only-child { grid-column: 1 / -1; }
 /* Link buttons carry 5px of padding; pull the row out so their text lines up with the fields above. */
 .form-links { margin-inline: -5px; }
