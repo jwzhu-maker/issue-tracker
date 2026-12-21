@@ -2304,7 +2304,7 @@ function loadIssueChoices(){
 }
 function prefetchIssueChoices(){if(me&&!cachedIssueChoices())loadIssueChoices().catch(()=>{});}
 const workAreaOptions=workAreas=>workAreas.map(area=>`<option value="${esc(area)}" data-no-i18n>${esc(workAreaLabel(area,workAreas))}</option>`).join('')+`<option value="">${esc(t('Other…'))}</option>`;
-const assigneeOptions=assignees=>`<option value="">${esc(t('Not assigned'))}</option>`+assignees.map(u=>`<option value="${esc(u.id)}" data-no-i18n>${esc(assigneeLabel(u))}</option>`).join('');
+const assigneeOptions=(assignees,selected)=>`<option value="">${esc(t('Not assigned'))}</option>`+assignees.map(u=>`<option value="${esc(u.id)}"${u.id===selected?' selected':''} data-no-i18n>${esc(assigneeLabel(u))}</option>`).join('');
 const loadingOption=()=>`<option value="">${esc(t('Loading…'))}</option>`;
 function syncCustomWorkArea(form){
   const custom=form.elements.area.value==='';
@@ -2405,7 +2405,7 @@ function enableMentions(field,loadPeople){
     }
   });
 }
-function newIssue(){
+function newIssue(previous=null){
   if(!participant()){destination='new';auth();return;}
   const cached=cachedIssueChoices(), request=loadIssueChoices();
   let workAreas=cached?.workAreas||[];
@@ -2421,14 +2421,17 @@ function newIssue(){
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
     <label>Reported in build version <small>Optional</small><input type="text" name="build_version" maxlength="100" placeholder="2.4.1 (123)"></label>
-    <label>Assigned to <small>Optional</small><select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees):loadingOption()}</select></label>
+    <label>Assigned to <small>Optional</small><select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees,previous?.assignee_id):loadingOption()}</select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31"></label>
       <label>Due by time <small>Optional</small><input type="time" name="due_time"></label>
     </div>
-    ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
+    ${attachmentField(videoMiB)}${err}<div class="modal-actions">
+      <label class="report-another"><input type="checkbox" data-report-another ${previous?'checked':''}>Create another issue</label>
+      ${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
+  if(previous)fields.title.focus();
   enableMentions(fields.description,async()=>(await request).assignees);
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
   // Track the first load separately: an attachment upload also disables the controls.
@@ -2437,11 +2440,11 @@ function newIssue(){
     const next=JSON.stringify(choices);
     if(next===shown) return;
     shown=next;workAreas=choices.workAreas;
-    for(const [select,html] of [[fields.area,workAreaOptions(workAreas)],[fields.assignee_id,assigneeOptions(choices.assignees)]]){
-      const previous=loading?null:select.value;
+    for(const [select,html] of [[fields.area,workAreaOptions(workAreas)],[fields.assignee_id,assigneeOptions(choices.assignees,loading?previous?.assignee_id:null)]]){
+      const selection=select.value;
       select.innerHTML=html;
       if(loading) select.disabled=false;
-      else if([...select.options].some(o=>o.value===previous)) select.value=previous;
+      else if([...select.options].some(o=>o.value===selection)) select.value=selection;
     }
     if(loading) form.querySelector('button:not([type=button])').disabled=false;
     loading=false;
@@ -2937,6 +2940,30 @@ async function loadIssueDetail(id,isCurrent,draft,reload=false){
   translateTree(body);
   bindIssueDetail(issue,draft);
   prefetchNeighbors(id);
+}
+function updateOpenIssue(form,previous,updated,epoch){
+  const {id,version}=previous;
+  const {historyEntry,addedFiles=[],...fields}=updated??{};
+  const hasSummary=fields.id===id&&typeof fields.status==='string'&&Number.isSafeInteger(fields.version);
+  if(hasSummary)rememberIssue(normalizeIssue(fields));
+  const visible=form.isConnected&&form.closest('dialog')?.open&&detail===previous;
+  const complete=hasSummary&&!previous.historyPending&&!previous.historyFailed&&(historyEntry===null&&fields.version===version||
+    historyEntry?.version===version+1&&fields.version===historyEntry.version);
+  if(visible){
+    const display={...previous,...(hasSummary?fields:{}),historyFailed:false,historyPending:false,awaitingVersion:false};
+    if(complete&&historyEntry){
+      display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
+      display.files=fields.files??[...previous.files,...addedFiles];
+    }
+    if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
+    showIssueDetail(display,true);
+    if(!complete)void reconcileIssueDetail(display,epoch,hasSummary);
+  }else if(!hasSummary){
+    // An older Worker returned only an acknowledgement. Update the list from
+    // the authoritative detail without reopening an issue the user closed.
+    void reconcileIssueDetail({id},epoch,false);
+  }
+  if(hasSummary)updateWorkspacePanels();
 }
 // A saved copy is shown at once and then read again. A newer version replaces it unless the reader
 // has started a status change, comment or file; saving that reports the newer version as a conflict.
@@ -4003,6 +4030,7 @@ async function submitDemo(form,data,fields){
     if(!form.isConnected)return;
     if(mode==='new'){
       navigate('issues');
+      if(form.querySelector('[data-report-another]').checked)newIssue(issue);
       if(issue.expiresAt)toast('This demo report will be removed after 3 days.','info');
       else toast(tf('{code} reported as Open',{code:code(issue.id)}));
     }else if(due){
@@ -4175,27 +4203,7 @@ try{
      }else updated=await send('issues/'+id+'/triage',payload,'PATCH');
    }
    if(epoch!==accountEpoch)return;
-   const {historyEntry,addedFiles=[],...fields}=updated??{};
-   const hasSummary=fields.id===id&&typeof fields.status==='string'&&Number.isSafeInteger(fields.version);
-   if(hasSummary)rememberIssue(normalizeIssue(fields));
-   const visible=form.isConnected&&form.closest('dialog')?.open&&detail===previous;
-   const complete=hasSummary&&!previous.historyPending&&!previous.historyFailed&&(historyEntry===null&&fields.version===version||
-     historyEntry?.version===version+1&&fields.version===historyEntry.version);
-   if(visible){
-     const display={...previous,...(hasSummary?fields:{}),historyFailed:false,historyPending:false,awaitingVersion:false};
-     if(complete&&historyEntry){
-       display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
-       display.files=fields.files??[...previous.files,...addedFiles];
-     }
-     if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
-     showIssueDetail(display,true);
-     if(!complete)void reconcileIssueDetail(display,epoch,hasSummary);
-   }else if(!hasSummary){
-     // An older Worker returned only an acknowledgement. Update the list from
-     // the authoritative detail without reopening an issue the user closed.
-     void reconcileIssueDetail({id},epoch,false);
-   }
-   if(hasSummary)updateWorkspacePanels();
+   updateOpenIssue(form,previous,updated,epoch);
    if(mode==='triage')void refreshVisibleHealth();
    toast(mode==='comment'?'Comment posted':'Issue updated');
  }else if(mode==='settings'){
@@ -4249,6 +4257,7 @@ try{
    selected.dataset.roles=JSON.stringify(saved.assignment_roles);
    selectRoleMember(form);
    if(form.dataset.project===workspaceCode){
+     if(me.id===saved.id)me.assignment_roles=saved.assignment_roles;
      const member=members.find(u=>u.id===saved.id);
      if(member) member.assignment_roles=saved.assignment_roles;
      const cell=root.querySelector('[data-member-roles="'+saved.id+'"]');
@@ -4395,6 +4404,7 @@ try{
    const confirmationOpen=currentDialog();
    window.setTimeout(()=>{if(confirmationOpen())click('dismiss');},4000);
  }else if(mode==='new'){
+  const another=form.querySelector('[data-report-another]').checked;
   // Keep the same submission identity when a connection drops after commit.
   form.dataset.submissionKey??=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   data.set('idempotency_key',form.dataset.submissionKey);
@@ -4408,13 +4418,14 @@ try{
   rememberIssue(issue);
   if(!events.some(e=>e.issue_id===issue.id && e.version===issue.version))
     events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
-  await navigate('issues');
+  navigate('issues');
+  if(another)newIssue(issue);
   toast(code(issue.id) + ' reported as Open');
  }else if(mode==='update'||mode==='due-update'){
-  const onHome=mode==='due-update';
+  const onHome=mode==='due-update', previous=detail;
   const {id,version,status:currentStatus}=onHome
     ? {id:Number(form.dataset.id),version:Number(form.dataset.version),status:form.dataset.currentStatus}
-    : detail;
+    : previous;
   const epoch=accountEpoch;
   const saveBuild=b.status==='Fixed' && fixBuildChanged(form);
   if(b.status===currentStatus&&!data.has('files')&&!saveBuild)return;
@@ -4447,7 +4458,13 @@ try{
     finishDueUpdate(form,issue,conflict);
     void refreshActivity();
   }else{
-    await applyIssueChange(updated);detail=null;render();void refreshVisibleHealth();toast('Status saved');
+    if(me.assignment_roles?.some(role=>/\bdeveloper$/i.test(role))){
+      updateOpenIssue(form,previous,updated,epoch);
+      void refreshActivity();
+    }else{
+      await applyIssueChange(updated);detail=null;render();
+    }
+    void refreshVisibleHealth();toast('Status saved');
   }
  }
  else if(mode==='demote'){
