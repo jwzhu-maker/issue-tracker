@@ -113,8 +113,8 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
     .bind(noon,project,urgent.id).run();
   await db.prepare("UPDATE issues SET created=?,status='Fixed' WHERE id=?").bind(noon,third).run();
   await db.prepare("UPDATE events SET actor_id=? WHERE issue_id=? AND status='Fixed'").bind(bob.id,third).run();
-  const digest=async time=>{
-    const response=await call('test-maintenance',{headers:{'x-test-job':'issue-mail','x-test-time':String(time)}});
+  const digest=async (time,job='issue-mail')=>{
+    const response=await call('test-maintenance',{headers:{'x-test-job':job,'x-test-time':String(time)}});
     assert.equal(response.status,200,await response.text());
   };
   const daily=()=>outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Daily issue summary'));
@@ -128,13 +128,25 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
     VALUES(?,'digest-mars','mars@example.invalid','reporter','','',?,'Mars/Olympus')`).bind(project,noon).run();
   await digest(morning-1);
   assert.equal(daily().length,0);
-  await Promise.all([digest(morning),digest(morning)]);
+  await Promise.all([digest(morning,'api-digest'),digest(morning)]);
+  const schedule=await db.prepare("SELECT * FROM digest_schedule WHERE job='issue-mail'").first();
+  assert.equal(schedule.slot,morning);
+  assert.ok(schedule.finished_at);
+  await digest(morning-1);
+  assert.equal((await db.prepare("SELECT slot FROM digest_schedule WHERE job='issue-mail'").first()).slot,morning);
   await digest(morning+600001);
   assert.equal(daily().length,1);
   assert.equal(await db.prepare('SELECT digest_day FROM users WHERE id=?').bind(conflict.id).first('digest_day'),'2025-06-15');
   for(const label of ['Outstanding assignments (3)','Due today (1)','Assigned yesterday (1)','Reported yesterday (1)',
     'Fixed by you yesterday (1)','Awaiting your verification (1)','https://tracker.test/?issue='+urgent.id+'&workspace='+project])
     assert.ok(daily()[0].text.includes(label),daily()[0].text);
+  for(const mail of [alerts()[0],daily()[0]]){
+    for(const label of ['Digest project (reporter-digests)','Raised by digest-lead','View issue #'+urgent.id]){
+      assert.ok(mail.text.includes(label),label);
+      assert.ok(mail.html.includes(label),label);
+    }
+    assert.ok(mail.html.includes('?issue='+urgent.id+'&amp;workspace='+project+'"'));
+  }
   assert.equal(alerts().length,1);
   await prefs('hybrid');
   await json('PATCH','issues/'+urgent.id,{version:1,status:'Fixed',comment:'Resolved'},lead.token);

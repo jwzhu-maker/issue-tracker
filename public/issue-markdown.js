@@ -61,7 +61,7 @@ export function renderMarkdown(host,source,limit=descriptionLimit){
 export function markdownField(name){
   const comment=name==='comment';
   const settings=comment
-    ? `maxlength="${commentLimit}" rows="4"`
+    ? `maxlength="${commentLimit}" rows="8" aria-describedby="comment-mention-help"`
     : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."`;
   return `<div class="markdown-editor">
     <div class="markdown-heading">
@@ -73,6 +73,7 @@ export function markdownField(name){
     </div>
     <div id="write-panel" role="tabpanel" aria-labelledby="write-tab">
       <textarea name="${name}" id="issue-${name}" dir="auto" data-no-i18n required ${settings}></textarea>
+      ${comment?'<p class="help" id="comment-mention-help">Type @ to mention a team member.</p>':''}
     </div>
     <div id="preview-panel" role="tabpanel" aria-labelledby="preview-tab" class="body-copy" dir="auto" tabindex="0" hidden></div>
     <div class="markdown-footer">

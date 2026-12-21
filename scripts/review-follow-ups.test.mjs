@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readdir,readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
-import {sendIssueDigests} from '../server/issue-mail.mjs';
+import {sendIssueDigests,sendConfiguredPreview} from '../server/issue-mail.mjs';
 import {removeStaged} from '../server/live-restore.mjs';
 
 // A D1-shaped wrapper over an in-memory SQLite database built from the real migrations.
@@ -57,6 +57,32 @@ test('personal digests run on their own cron, apart from the other mail jobs',as
   const worker=await readFile('worker/index.ts','utf8'), config=await readFile('vite.config.ts','utf8');
   assert.match(config,/"4-59\/5 \* \* \* \*"/);
   const branch=cron=>worker.slice(worker.indexOf(`event.cron === "${cron}"`)).split('else ')[0];
-  assert.match(branch('4-59/5 * * * *'),/issueDigests: \(\) => sendIssueDigests\(env\)/);
-  assert.doesNotMatch(branch('3-59/5 * * * *'),/sendIssueDigests/);
+  assert.match(branch('4-59/5 * * * *'),/issueDigests: \(\) => runDigestSchedule\(env, 'cron'\)/);
+  assert.doesNotMatch(branch('3-59/5 * * * *'),/runDigestSchedule/);
+});
+
+test('a configured preview goes once to its active member without consuming the daily digest',async t=>{
+  const {DB,raw}=await database();
+  t.after(()=>raw.close());
+  raw.exec(`INSERT INTO workspaces(code,name,created) VALUES('example','Example',0);
+    INSERT INTO users(workspace,name,email,password,salt,role,created,digest_hour,id)
+    VALUES('example','Reporter','member@example.invalid','','','reporter',0,9,1);
+    INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,assignee_id,created,updated,version)
+    VALUES('example',34,'example:34','Test issue','Open work','Medium','General','Open',1,1,0,0,1)`);
+  const sent=[];
+  t.mock.method(globalThis,'fetch',async(_url,init)=>{sent.push(JSON.parse(init.body));return Response.json({id:'fixture'});});
+  const now=Date.now();
+  const env={DB,RESEND_API_KEY:'key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',TRUSTED_FRONTEND_ORIGIN:'https://tracker.test',
+    DIGEST_PREVIEW_ONCE:'example:1:'+now};
+  await sendConfiguredPreview(env,now+3600001);
+  await sendConfiguredPreview({...env,DIGEST_PREVIEW_ONCE:'other:1:'+(now-1)},now);
+  assert.equal(sent.length,0);
+  await Promise.all([sendConfiguredPreview(env,now),sendConfiguredPreview(env,now)]);
+  assert.equal(sent.length,1);
+  assert.deepEqual(sent[0].to,['member@example.invalid']);
+  assert.match(sent[0].subject,/^\[Test\] Daily issue summary/);
+  assert.match(sent[0].html,/View issue #34/);
+  assert.match(sent[0].text,/Raised by Reporter/);
+  assert.equal(raw.prepare('SELECT digest_day FROM users').get().digest_day,null);
+  assert.equal(raw.prepare("SELECT source FROM digest_schedule WHERE job='preview'").get().source,'sent');
 });

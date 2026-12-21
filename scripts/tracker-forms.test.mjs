@@ -1400,6 +1400,59 @@ test('a page without a full build commit sends none',async t=>{
   assert.equal(find('.build-label'),null);
 });
 
+test('history highlights full member mentions only and preserves surrounding comment text',async t=>{
+  const comment='@Evan Zhang, ask (@李明) and @Evan.\nDev@Evan.com @Evan.other @Evan_1 @Evans @unknown <img>';
+  const {find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'comment',actor:'Dev',created:1,status:'Open',comment}]};
+    if(route==='assignees')return [{name:'Evan'},{name:'Evan Zhang'},{name:'李明'}];
+  });
+  const note=find('.history .fix-note');
+  assert.deepEqual([...note.querySelectorAll('.history-mention')].map(el=>el.textContent),['Evan Zhang','李明','Evan']);
+  assert.equal(note.textContent,'Evan Zhang, ask (李明) and Evan.\nDev@Evan.com @Evan.other @Evan_1 @Evans @unknown <img>');
+  assert.equal(note.querySelector('img'),null);
+});
+
+test('history highlights mentions inside Markdown without changing links, code or literal status notes',async t=>{
+  const roster=deferred();
+  const comment='- **@Alex <QA>** and @Dev\n- `@Dev` [@Dev](https://example.org/log)\n\n~~~\n@Dev\n~~~';
+  const history=[
+    {kind:'comment',actor:'Dev',created:2,status:'Open',comment},
+    {kind:'status',actor:'Dev',created:1,status:'Open',comment:'**Checked** by @Dev'},
+  ];
+  const {find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history};
+    if(route==='assignees')return roster.promise;
+  });
+  const [post,status]=find('.history').querySelectorAll('.fix-note');
+  assert.equal(post.querySelector('li strong').textContent,'@Alex <QA>');
+  const link=post.querySelector('a'), code=post.querySelector('pre code');
+  roster.resolve([{name:'Dev'},{name:'Alex <QA>'}]);
+  await settle();
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+  assert.equal(post.querySelector('li strong .history-mention').textContent,'Alex <QA>');
+  assert.equal(post.querySelector('li > .history-mention').textContent,'Dev');
+  assert.equal(post.querySelector('qa,code .history-mention,a .history-mention'),null);
+  assert.equal(post.querySelector('li code').textContent,'@Dev');
+  assert.equal(post.querySelector('pre code'),code);
+  assert.equal(code.textContent,'@Dev\n');
+  assert.equal(post.querySelector('a'),link);
+  assert.equal(link.textContent,'@Dev (example.org)');
+  assert.equal(link.href,'https://example.org/log');
+  assert.equal(status.textContent,'**Checked** by Dev');
+  assert.equal(status.querySelector('strong'),null);
+  assert.equal(status.querySelector('.history-mention').textContent,'Dev');
+});
+
+test('mentions in Markdown code, links and email addresses alone do not load the directory',async t=>{
+  const comment='dev@example.org `@Dev` [@Dev](https://example.org)\n\n~~~\n@Dev\n~~~';
+  const {find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'comment',actor:'Dev',created:1,status:'Open',comment}]};
+  });
+  assert.equal(find('.history pre code').textContent,'@Dev\n');
+  assert.equal(find('.history a').textContent,'@Dev (example.org)');
+  assert.equal(calls.some(c=>c.route==='assignees'),false);
+});
+
 test('comments load active members on @, filter while loading and insert at the caret',async t=>{
   const roster=deferred();
   const {action,find,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
@@ -1408,6 +1461,10 @@ test('comments load active members on @, filter while loading and insert at the 
   });
   await action('comment');
   const field=find('textarea[name=comment]');
+  assert.ok(find('dialog.comment-modal'));
+  assert.equal(field.rows,8);
+  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
+  assert.equal(find('#comment-mention-help').textContent,'Type @ to mention a team member.');
   field.focus();
   const type=(text,pos=text.length)=>{
     field.value=text;
@@ -1526,6 +1583,7 @@ test('Markdown comment validation returns to Write and a failed post preserves t
   field.dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.equal(find('.markdown-count').textContent,'4000 / 4000');
   assert.equal(field.hasAttribute('aria-invalid'),false);
+  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
   find('#preview-tab').click();
   await submit();
   assert.match(find('.form-error').textContent,/Try again/);
@@ -1542,12 +1600,13 @@ test('Markdown comment validation returns to Write and a failed post preserves t
 test('long Markdown discussions format older posts on scroll and stop observing after leaving the issue',async t=>{
   const history=Array.from({length:12},(_,i)=>({
     kind:'comment',actor:'Dev',status:'Open',version:13-i,created:13-i,
-    comment:'**Post '+(12-i)+'** <img src="/never.png">',
+    comment:'**Post '+(12-i)+'** @Dev <img src="/never.png">',
   }));
   const watched=new Set();
   let notify,observedRoot;
-  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+  const {action,find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
     if(route==='issues/1')return {...ticket,files:[],version:13,history};
+    if(route==='assignees')return [{name:'Dev'}];
   },{prepare(window){
     window.IntersectionObserver=class {
       constructor(callback,options){
@@ -1563,12 +1622,16 @@ test('long Markdown discussions format older posts on scroll and stop observing 
   const oldest=posts[posts.length-1];
   assert.equal(observedRoot,find('.history'));
   assert.equal(posts[0].querySelector('strong').textContent,'Post 12');
+  assert.equal(posts[0].querySelector('.history-mention').textContent,'Dev');
   assert.ok(watched.has(oldest));
   notify(oldest,false);
   assert.equal(oldest.textContent,history.at(-1).comment);
   assert.equal(oldest.childElementCount,0);
   notify(oldest,true);
+  await settle();
   assert.equal(oldest.querySelector('strong').textContent,'Post 1');
+  assert.equal(oldest.querySelector('.history-mention').textContent,'Dev');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
   assert.equal(find('.history img'),null);
   assert.ok(!watched.has(oldest));
   const [pending]=watched;
@@ -1587,6 +1650,7 @@ test('the localized demo previews and reopens Markdown comments without translat
   await action('issue-61');
   await action('comment');
   assert.equal(find('#comment-label').textContent,'评论');
+  assert.equal(find('#comment-mention-help').textContent,'输入 @ 即可提及团队成员。');
   assert.equal(find('#preview-tab').textContent,'预览');
   assert.equal(find('.markdown-footer summary').textContent,'Markdown 指南');
   find('#issue-comment').value='**Open**\n\n> 复现成功';
