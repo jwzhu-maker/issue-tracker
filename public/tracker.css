@@ -60,6 +60,7 @@
 .history-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .history-entry .fix-note, .history-attachments { grid-column: 2 / -1; }
 .history-entry .fix-note { margin: 0; white-space: pre-wrap; }
+.history-mention { color: #1d4ed8; font-weight: 600; }
 .history{max-height:320px;max-height:min(35dvh,320px);overflow-y:auto;overscroll-behavior:contain}.history:focus-visible{outline:3px solid #bba1dc;outline-offset:2px}
 /* Dialog fields share the same spacing whether hints are grouped or adjacent. */
 .dialog-head { gap: 12px; }
@@ -241,7 +242,7 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 dialog.issue-detail-modal { height: 90dvh; }
 @media (min-width: 761px) {
   dialog.issue-detail-modal { width: min(640px, 94vw); }
-  dialog.report-issue-modal { width: min(680px, 94vw); }
+  dialog.comment-modal, dialog.report-issue-modal { width: min(680px, 94vw); }
 }
 
 .project-settings-modal > .dialog-head {
@@ -1222,7 +1223,8 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 }
 .markdown-editor textarea { display: block; }
 #preview-panel { min-height: calc(5lh + 20px); max-height: 45dvh; overflow: auto; }
-[data-form="comment"] #preview-panel { min-height: calc(4lh + 20px); }
+[data-form="comment"] #preview-panel { min-height: calc(8lh + 20px); }
+#comment-mention-help { margin: 8px 0 0; }
 @media (min-height: 800px) {
   .report-issue-modal #preview-panel { min-height: calc(7lh + 20px); }
 }

@@ -2626,13 +2626,47 @@ const isDeleted=issue=>issue.status==='Closed' && issue.history?.find(e=>e.kind=
 const canDelete=issue=>canEditText(issue)&&!isDeleted(issue);
 // Only the reporter or an administrator may change an issue's title and description. The server enforces this.
 const canEditText=issue=>projectEditor() || (me && me.id===issue.reporter_id);
+async function mentionPeople(options){
+  return demo?(await loadIssueChoices()).assignees:api('assignees',options);
+}
+async function highlightHistoryMentions(note,loadNames){
+  if(!participant()||!note.textContent.includes('@'))return;
+  // Work on rendered text only. Keep Markdown structure, literal code and link labels intact.
+  const walker=document.createTreeWalker(note,window.NodeFilter.SHOW_TEXT);
+  const nodes=[];
+  for(let node=walker.nextNode();node;node=walker.nextNode()){
+    if(/(?:^|[\s([{])@/u.test(node.data)&&!node.parentElement.closest('a,code,pre'))nodes.push(node);
+  }
+  if(!nodes.length)return;
+  let names;
+  try{names=await loadNames();}
+  catch{return;}
+  if(!note.isConnected)return;
+  for(const node of nodes){
+    const text=node.data, parts=[];
+    let end=0;
+    for(const match of text.matchAll(/(?:^|[\s([{])@/gu)){
+      const start=match.index+match[0].length;
+      if(start-1<end)continue;
+      const name=names.find(name=>text.startsWith(name,start) &&
+        /^(?:$|[\s,!?;:。！？、，；：\p{Pe}\p{Pf}]|\.(?![\p{L}\p{N}]))/u.test(text.slice(start+name.length)));
+      if(!name)continue;
+      const span=document.createElement('span');
+      span.className='history-mention';
+      span.textContent=name;
+      parts.push(text.slice(end,start-1),span);
+      end=start+name.length;
+    }
+    if(parts.length)node.replaceWith(...parts,text.slice(end));
+  }
+}
 function historyEntry(event,files) {
   const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   // Status notes and generated audit entries also use the comment field.
   const note = !event.comment ? '' : event.kind==='comment'
-    ? `<div class="fix-note" dir="auto" data-discussion>${esc(event.comment)}</div>`
-    : `<p class="fix-note">${esc(event.comment)}</p>`;
+    ? `<div class="fix-note" dir="auto" data-history-comment data-discussion>${esc(event.comment)}</div>`
+    : `<p class="fix-note" data-history-comment>${esc(event.comment)}</p>`;
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
   return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
@@ -2644,8 +2678,19 @@ function renderHistory(region,{history,files}){
   commentObserver?.disconnect();
   commentObserver=null;
   region.innerHTML=history.map(event=>historyEntry(event,files)).join('');
-  const posts=[...region.querySelectorAll('[data-discussion]')];
-  const format=post=>renderMarkdown(post,post.textContent,commentLimit);
+  // Share one directory lookup across immediate and scroll-triggered rendering.
+  let names;
+  const loadNames=()=>names??=mentionPeople({isCurrent:()=>region.isConnected})
+    .then(people=>people.map(person=>person.name).sort((a,b)=>b.length-a.length));
+  const posts=[];
+  for(const note of region.querySelectorAll('[data-history-comment]')){
+    if(note.hasAttribute('data-discussion'))posts.push(note);
+    else void highlightHistoryMentions(note,loadNames);
+  }
+  const format=post=>{
+    renderMarkdown(post,post.textContent,commentLimit);
+    void highlightHistoryMentions(post,loadNames);
+  };
   // Histories have no page limit. Leave older comments readable as text until
   // they approach the visible portion of the 320px history pane.
   const immediate=4;
@@ -3645,10 +3690,10 @@ if(a==='delete-issue' && detail && canDelete(detail)){
 }
 if(a==='comment' && detail && participant()){
   modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment">${markdownField('comment')}
-    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`);
+    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`,'comment-modal');
   const comment=root.querySelector('[data-form="comment"] textarea');
   enableMarkdown(comment);
-  enableMentions(comment,()=>demo?loadIssueChoices().then(choices=>choices.assignees):api('assignees'));
+  enableMentions(comment,mentionPeople);
   if(shortcut==='comment')comment.focus();
   return;
 }

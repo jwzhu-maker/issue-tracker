@@ -104,6 +104,10 @@ Configure `TRUSTED_FRONTEND_ORIGIN` for links in scheduled digests, along with t
 
 ### Project fix counts
 
+The dedicated cron and background checks on GET requests to the version and session endpoints share one D1 claim per five-minute interval. A scheduled GET to `/api/version` can wake the job on hosts without native cron. Check `digest_schedule` for completion and Worker logs for provider outcomes.
+
+For a one-time format check, set the Worker secret `DIGEST_PREVIEW_ONCE` to the internal workspace code, numeric member ID and current Unix milliseconds separated by colons. Publish and GET `/api/version` within one hour, then remove the secret. The preview goes only to the active subscribed account, uses a separate claim and leaves normal notifications unchanged. The preview row records the provider result in `source`.
+
 The separate project fix-count email applies until a member saves personal settings. In projects that enable this count, it can arrive alongside the personal digest. Saving settings gives the personal choice precedence over the separate count. Sign-in summaries remain available.
 
 **Daily fix email to reporters (UTC)** in **Project settings** sets the hour when each active reporter receives the previous UTC day’s fix count. It is **Off** for new and existing workspaces until an administrator chooses an hour. Days with no fixes produce no email. No past counts are emailed: if a reporter's first fix that day was recorded while email was off, their count for that day appears only at sign-in. Turning email off cancels pending digests without clearing sign-in counts. Each issue counts once on a day it moves to **Fixed**, even if it is reopened, fixed again or closed later that day. At sign-in, reporters see unread daily counts for their own reports, including fixes already made today. **My reports** lets them verify the fixes and close the issues.
