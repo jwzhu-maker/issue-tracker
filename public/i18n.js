@@ -4269,6 +4269,29 @@ for(const [code,values] of Object.entries(accountTranslations)){
 }
 requiredTranslationKeys.push(...accountKeys);
 
+const markdownKeys=[
+  'Write','Preview','Markdown guide','Nothing to preview yet.','Heading','Bold','Italic','List item','Quote','Link','Code',
+  'Use attachments for images and videos.',
+];
+const markdownTranslations={
+  'zh-CN':['编写','预览','Markdown 指南','暂无可预览的内容。','标题','粗体','斜体','列表项','引用','链接','代码','请通过附件添加图片和视频。'],
+  'zh-TW':['撰寫','預覽','Markdown 指南','目前沒有可預覽的內容。','標題','粗體','斜體','清單項目','引用','連結','程式碼','請透過附件加入圖片和影片。'],
+  de:['Schreiben','Vorschau','Markdown-Hilfe','Noch kein Inhalt für die Vorschau.','Überschrift','Fett','Kursiv','Listeneintrag','Zitat','Link','Code','Fügen Sie Bilder und Videos als Anhänge hinzu.'],
+  fr:['Écrire','Aperçu','Guide Markdown','Rien à prévisualiser pour le moment.','Titre','Gras','Italique','Élément de liste','Citation','Lien','Code','Ajoutez les images et les vidéos en pièces jointes.'],
+  es:['Escribir','Vista previa','Guía de Markdown','Aún no hay contenido para la vista previa.','Encabezado','Negrita','Cursiva','Elemento de lista','Cita','Enlace','Código','Adjunta las imágenes y los vídeos como archivos.'],
+  ms:['Tulis','Pratonton','Panduan Markdown','Belum ada kandungan untuk dipratonton.','Tajuk','Tebal','Condong','Item senarai','Petikan','Pautan','Kod','Tambahkan imej dan video sebagai lampiran.'],
+  ja:['入力','プレビュー','Markdown ガイド','プレビューする内容がありません。','見出し','太字','斜体','リスト項目','引用','リンク','コード','画像や動画は添付ファイルとして追加してください。'],
+  ko:['작성','미리 보기','Markdown 가이드','아직 미리 볼 내용이 없습니다.','제목','굵게','기울임꼴','목록 항목','인용','링크','코드','이미지와 동영상은 첨부 파일로 추가하세요.'],
+  pt:['Escrever','Pré-visualizar','Guia de Markdown','Ainda não há conteúdo para pré-visualizar.','Título','Negrito','Itálico','Item da lista','Citação','Ligação','Código','Adicione as imagens e os vídeos como anexos.'],
+  ar:['كتابة','معاينة','دليل Markdown','لا يوجد محتوى لمعاينته بعد.','عنوان','غامق','مائل','عنصر قائمة','اقتباس','رابط','شفرة','أضف الصور ومقاطع الفيديو كمرفقات.'],
+  hi:['लिखें','पूर्वावलोकन','Markdown गाइड','अभी पूर्वावलोकन के लिए कुछ नहीं है।','शीर्षक','बोल्ड','इटैलिक','सूची आइटम','उद्धरण','लिंक','कोड','चित्र और वीडियो अटैचमेंट के रूप में जोड़ें।'],
+};
+for(const [code,values] of Object.entries(markdownTranslations)){
+  if(values.length!==markdownKeys.length)throw Error(code+' Markdown translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(markdownKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...markdownKeys);
+
 // Strings added by the review follow-ups: personal issue email settings, keyboard shortcut help,
 // live restore errors, copy confirmations, and reporter invitation and reset allowances.
 const reviewFollowUpKeys=["Issue emails", "Daily digest + urgent alerts", "Daily digest only", "Immediate assignments and reopens only", "Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.", "Daily digest hour", "Time zone", "Keyboard shortcuts", "Issue list", "Issue dialog", "Image preview", "Pages and dialogs", "Forms and help", "Select next issue", "Select previous issue", "Open issue", "Scroll issue down", "Scroll issue up", "Previous issue", "Next issue", "Previous image", "Next image", "Scroll image down", "Scroll image up", "Scroll down", "Scroll up", "Page up or previous page", "Page down or next page", "Collapse focused section", "Expand focused section", "Submit issue or feedback form", "The project archive exceeds 100 MiB.", "Select a complete project TAR file.", "The archive exceeds the 12 MiB limit for project records.", "Project link copied", "Issue link copied", "Invitation sent. An administrator approves access after the email is confirmed.", "The site owner resets their password through owner recovery.", "You have sent several password reset emails today. Try again tomorrow.", "This member has received several password reset emails today. Try again tomorrow.", "You have sent several invitations today. Try again tomorrow.", "This project cannot accept more invitations from members today. Try again tomorrow.", "Today’s feedback attachment allowance has been reached. Send the feedback without files or try again tomorrow.", "Previously fixed in build version", "Only the assignee or an administrator can change the fix build."];

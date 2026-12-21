@@ -14,7 +14,7 @@ import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '.
 import {handoffRefusal} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
-import {defaultProjectType, templateAreas, priorities} from '../public/issue-options.js';
+import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
 import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
@@ -316,6 +316,10 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
     fail(400,'Use a valid multipart form.');
   }
   const b=Object.fromEntries(data);
+  // Multipart expands textarea newlines to CRLF. Preserve existing line endings unless
+  // the expansion exceeds the editor limit. Larger bodies cannot fit even after normalization.
+  if(typeof b.description==='string' && b.description.length<=2*descriptionLimit && b.description.trim().length>descriptionLimit)
+    b.description=b.description.replaceAll('\r\n','\n');
   if(typeof b.version==='string' && /^\d+$/.test(b.version)) b.version=Number(b.version);
   if(typeof b.assignee_id==='string' && /^\d+$/.test(b.assignee_id)) b.assignee_id=Number(b.assignee_id);
   const files=data.getAll('files').filter(f=>typeof f!=='string' && (f.size||f.name));
@@ -1899,7 +1903,7 @@ ${link.href}`
   }
   if(p==='/api/issues/analyze' && method==='POST'){
     const draft=await readJSON(req,80000);
-    const title=field(draft.title,'title',160), description=field(draft.description,'description',12000);
+    const title=field(draft.title,'title',160), description=field(draft.description,'description',descriptionLimit);
     if(!env.OPENAI_API_KEY) fail(503,'AI analysis is unavailable. Please try again later.');
     if(!aiSiteLimit) fail(503,'AI features are turned off for this site.');
     await limit('issue-analyze:'+user.id,20,600000);
@@ -2040,7 +2044,7 @@ ${link.href}`
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
       const {b,files}=await readIssueBody(defaultWorkspace);
-      const title=field(b.title,'title',160), description=field(b.description,'description',12000);
+      const title=field(b.title,'title',160), description=field(b.description,'description',descriptionLimit);
       if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
       const webCommit=reportedWebCommit(b.web_commit);
       const feedbackContact=b.contact==null || (typeof b.contact==='string' && !b.contact.trim())
@@ -2063,7 +2067,7 @@ ${link.href}`
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
       const {b,files}=await readIssueBody();
-      const title=field(b.title,'title',160),description=field(b.description,'description',12000),priority=b.priority||'Medium',area=field(b.area||'General','work area',60);
+      const title=field(b.title,'title',160),description=field(b.description,'description',descriptionLimit),priority=b.priority||'Medium',area=field(b.area||'General','work area',60);
       if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
       const assignee=b.assignee_id===''?null:b.assignee_id??null;
       if(assignee!==null && !Number.isSafeInteger(assignee)) {
@@ -2101,7 +2105,7 @@ ${link.href}`
         const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
         const args=[id,scope,i.version,key,user.id];
         if(operation==='comments'){
-          note=field(b.comment,'comment',4000);
+          note=field(b.comment,'comment',commentLimit);
           update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
         }else if(operation==='delete'){
           // Name the reason for a repeat request. The update below still guards a concurrent one.
@@ -2117,7 +2121,7 @@ ${link.href}`
               ORDER BY version DESC LIMIT 1) IS NOT 'deletion'`,now,...args);
         }else{
           const title=Object.hasOwn(b,'title')?field(b.title,'title',160):i.title;
-          const description=Object.hasOwn(b,'description')?field(b.description,'description',12000):i.description;
+          const description=Object.hasOwn(b,'description')?field(b.description,'description',descriptionLimit):i.description;
           const priority=Object.hasOwn(b,'priority')?b.priority:i.priority;
           if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
           const area=Object.hasOwn(b,'area')?field(b.area,'work area',60):i.area;
