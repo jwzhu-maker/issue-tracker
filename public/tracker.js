@@ -29,7 +29,8 @@ document.addEventListener('error',event=>{
 },true);
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-const projectRoute = location.pathname.match(/^\/projects\/([^/]+)\/(login|admin)\/?$/);
+const projectPath = /^\/projects\/([^/]+)\/(login|admin)\/?$/;
+const projectRoute = location.pathname.match(projectPath);
 // Bootstrap through the permanent alias so the home page works across public code changes.
 let workspaceCode = (projectRoute?.[1] || new URLSearchParams(location.search).get('workspace'))?.trim().toLowerCase() || 'uat';
 const defaultWorkspaceAliases=new Set(['uat','issue-tracker']);
@@ -1330,7 +1331,16 @@ function showCreatedApiToken(token){
     <div class="modal-actions">${action('dismiss','Done','outline')}${action('copy-api-token','Copy token','primary','copy')}</div></div>`,'token-modal');
 }
 function auth(mode='login'){const recover=mode==='recover',admin=mode==='admin'||mode==='setup'||recover,signup=mode==='register',setup=mode==='setup',creating=signup||setup;
-modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><p class="form-intro"><b data-no-i18n>${esc(displayWorkspaceName())}</b><br>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${action('switch-workspace','Open another workspace','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
+modal(creating?(setup?'Set up administrator':'Request reporter access'):recover?'Recover administrator access':admin?'Administrator sign in':'Reporter sign in',`<form data-form="${mode}"><div class="form-intro">
+  <p>${setup?'Use your private setup key to create the first administrator.':recover?'Use your private setup key to choose a new password for the site owner. Every session of that account is signed out.':signup?'Request reporter access. This project’s administrator must approve your account before you can sign in.':admin?'Manage users and monitor workspace testing statistics.':'Sign in to report issues and update their status.'}</p>
+  <div class="auth-workspace" role="group" aria-labelledby="workspace-label">
+    <span id="workspace-label">Workspace</span>
+    <div class="auth-workspace-value">
+      <div data-no-i18n><b>${esc(displayWorkspaceName())}</b>${displayWorkspaceName()===workspaceCode?'':'<small>'+esc(workspaceCode)+'</small>'}</div>
+      ${action('switch-workspace','Change','text-btn')}
+    </div>
+  </div>
+</div>${creating?inp('Name','name','text','maxlength="60" autocomplete="username"')+inp('Email','email','email','maxlength="254" autocomplete="email"'):inp('Name or email','identity','text','autocomplete="username" maxlength="254"')}${signup&&requestEmailVerification?'':inp(recover?'New password':'Password','password','password',creating||recover?newPasswordAttrs():'autocomplete="current-password" maxlength="256"')+(creating||recover?`<p class="password-help">${passwordHelp(passwordPolicy)}</p>`:'')}${setup||recover?inp('Administrator setup key','setupKey','password','autocomplete="off"'):''}${!creating&&!recover?'<div hidden data-login-factor><label>Authenticator or recovery code<input name="factor" disabled autocomplete="one-time-code" spellcheck="false" maxlength="64"></label></div>':''}${err}<button type="submit" class="primary large">${setup?'Create account':recover?'Reset password':signup?'Request access':'Sign in'} ${ic('arrow',16)}</button><div class="form-links">${admin?(isDefaultProject(workspaceCode)?(mode==='admin'?action('setup','First-time administrator setup','text-btn')+action('recover','Forgot the administrator password?','text-btn'):action('admin','Back to sign in','text-btn')):''):action(signup?'login':'register',signup?'Already have an account? Sign in':'Request reporter access','text-btn')}${action(admin?'login':'admin',admin?'Reporter sign in':'Administrator sign in','text-btn')}${isDefaultProject(workspaceCode)?action('free-signup','Create free workspace','text-btn'):''}</div></form>`);}
 function workspacesView() {
   return `<div class="page-heading"><div><h1>Site management</h1><p>Manage workspace access, attachment storage and upload limits.</p></div>
     ${action('create-workspace','Create workspace','primary','plus')}</div>
@@ -2553,7 +2563,7 @@ async function refreshStorageSummary(){
   }
   updateStorageSummary();
 }
-function openMenuDialog(a){
+function openMenuDialog(a,sourceMode){
   if(a==='feedback' && me){
     const limit=feedbackVideoMiB??videoMiB;
     modal('Improve Issue-tracker',`<form data-form="feedback">
@@ -2568,7 +2578,13 @@ function openMenuDialog(a){
     return true;
   }
   if(a==='workspace-settings' && isWorkspaceAdmin(me)){workspaceSettings(workspaceCode);return true;}
-  if(a==='switch-workspace'){modal('Open workspace',`<form data-form="switch-workspace">${inp('Workspace code','code','text','maxlength="32" placeholder="Enter your project code"')}${err}<button class="primary">Open workspace</button></form>`);return true;}
+  if(a==='switch-workspace'){
+    const target=sourceMode==='register'?'register':['admin','setup','recover'].includes(sourceMode)?'admin':'login';
+    modal('Open workspace',`<form data-form="switch-workspace" data-target="${target}">
+      ${inp('Workspace code or link','code','text','maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="mobile-app"')}
+      ${err}<button class="primary">Open workspace</button></form>`);
+    return true;
+  }
   if(a==='settings'&&me){
     const browser=languages.find(([code])=>code===browserLocale())?.[1]||'English';
     const mail=me.issueMail??{mode:'hybrid',hour:9,zone:'UTC'};
@@ -2679,7 +2695,7 @@ if(a.startsWith('issue-')){
   return openIssue(Number(a.slice(6)),sequence,false,source);
 }
 if(menuDialogs.has(a)){
-  if(openMenuDialog(a) && trigger?.closest('.sidebar')){
+  if(openMenuDialog(a,trigger?.closest('form')?.dataset.form) && trigger?.closest('.sidebar')){
     navigationRequest++;
     recordNavigation(visiblePage(a));
   }
@@ -3460,9 +3476,16 @@ try{
    await send('workspaces',{name:b.name,code:b.code,projectType:b.typePreset||b.customType,admin:{name:b.adminName,email:b.adminEmail,password:b.adminPassword}});
    await navigate('workspaces');toast('Workspace created');
  }else if(mode==='switch-workspace'){
-   const code=b.code.trim().toLowerCase();
-   if(!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code))throw Error('Enter a valid workspace code.');
-   location.assign(workspaceUrl('/login',code));
+   let code=b.code.trim();
+   if(/^https?:\/\//i.test(code)||code.startsWith('/projects/')){
+     let url;
+     try{url=new URL(code,location.origin);}catch{throw Error('Enter a valid workspace code.');}
+     code=url.origin===location.origin ? url.pathname.match(projectPath)?.[1] || '' : '';
+   }
+   code=code.toLowerCase();
+   if(code.length>32||!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code))throw Error('Enter a valid workspace code.');
+   const target=form.dataset.target;
+   location.assign(workspaceUrl(target==='admin'?'/admin':'/login',code)+(target==='register'?'?request=access':''));
  }else if(mode==='feedback'){
    const isCurrent=currentDialog(), epoch=accountEpoch;
    if(frontendBuild.commit)data.set('web_commit',frontendBuild.commit);
@@ -3580,6 +3603,9 @@ try{
   if(!form.isConnected){toast(error.message);return;}
   const el=form.querySelector('.form-error');
   el.hidden=false;el.textContent=t(error.message);
+  if((mode==='login'||mode==='admin') && error.message==='Check your credentials and workspace access.'){
+    el.textContent=t('Check your workspace, name or email, and password.');
+  }
   if(error.status===401 && sessionLapsed){
     el.textContent=t('Your session has expired. Sign in again in a new tab to keep this form, then submit it again.');
     const link=document.createElement('a');
@@ -3669,7 +3695,7 @@ try{
   if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
-  }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth();}
+  }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(route==='/login'||!isDefaultProject(workspaceCode))){auth(new URLSearchParams(location.search).get('request')==='access'?'register':'login');}
 }finally{
   startLoginReminders(fixes);
 }

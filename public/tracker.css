@@ -798,3 +798,9 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
 .summary-count:hover strong, .summary-count:focus-visible strong { color: var(--purple); text-decoration: underline; }
 .undated-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .toolbar .undated-filter input { width: auto; margin: 0; accent-color: var(--purple); }
+
+.auth-workspace { color: inherit; font-size: 12px; font-weight: 600; }
+.auth-workspace-value { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; }
+.auth-workspace-value div { min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.auth-workspace-value small { display: block; font-weight: 400; }
+.auth-workspace-value button { flex-shrink: 0; min-height: 32px; }
