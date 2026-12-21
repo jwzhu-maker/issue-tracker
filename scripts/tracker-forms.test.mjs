@@ -2260,7 +2260,7 @@ test('a signed-out project preserves its display name in the clickable sign-in c
   assert.equal(find('.hero h1').textContent,'UAT workspace का अवलोकन');
   await action('dismiss');await action('login');
   assert.equal(find('dialog form').dataset.form,'login');
-  assert.equal(find('.form-intro b').textContent,'UAT workspace');
+  assert.equal(find('.auth-workspace b').textContent,'UAT workspace');
 });
 
 test('a custom workspace name matching a system label stays verbatim in administrator confirmations',async t=>{
@@ -3195,6 +3195,8 @@ test('reporters request access in the named workspace without entering it',async
   await submit();
   assert.match(find('.form-intro').textContent,/approve/);
   assert.match(find('.form-intro').textContent,/already registered/);
+  assert.equal(find('.auth-workspace b').textContent,'mobile');
+  assert.ok(find('.auth-workspace [data-action="switch-workspace"]'));
   assert.equal(find('form').dataset.form,'login');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
   assert.ok(!calls.some(c=>c.route==='issues'));
@@ -4649,7 +4651,7 @@ test('a legacy UAT link opens the renamed workspace and generates links with its
   assert.equal(find('.brand').textContent,'Issue tracker');
   assert.equal(find('.space b').textContent,'Issue tracker');
   assert.equal(find('.hero h1').textContent,'Issue tracker overview');
-  assert.equal(find('.form-intro b').textContent,'Issue tracker');
+  assert.equal(find('.auth-workspace b').textContent,'Issue tracker');
   await action('dismiss');
   await action('free-signup');
   const name=find('dialog input[name=name]');
