@@ -143,3 +143,8 @@ export const projectExportRows = sqliteTable('project_export_rows', {
   payload:text('payload').notNull(), objectKey:text('object_key'),
 }, t=>[primaryKey({columns:[t.runId,t.section,t.sequence]}),
   index('project_export_object').on(t.objectKey).where(sql`${t.objectKey} IS NOT NULL`)]);
+
+export const digestSchedule = sqliteTable('digest_schedule', {
+  job:text('job').primaryKey(), slot:integer('slot').notNull(), source:text('source').notNull(),
+  finishedAt:integer('finished_at'),
+});

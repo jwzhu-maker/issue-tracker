@@ -33,7 +33,12 @@
         {
           "key": "x-vercel-enable-rewrite-caching",
           "value": "0"
-        },
+        }
+      ]
+    },
+    {
+      "source": "/api/:path((?!.*/thumbnail$).*)",
+      "headers": [
         {
           "key": "Cache-Control",
           "value": "private, no-store"
@@ -62,6 +67,7 @@
     "entrypoint": "routing/auth-proxy.js",
     "matcher": [
       "/api/:version(v2)?/login",
+      "/api/:version(v2)?/browser/login",
       "/api/:version(v2)?/register",
       "/api/:version(v2)?/password-reset",
       "/api/:version(v2)?/register/verify",
