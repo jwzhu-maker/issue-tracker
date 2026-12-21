@@ -3,6 +3,7 @@ import {deliverTrackerEmail} from './email.mjs';
 
 const day=86400000;
 const active=`FROM users u JOIN workspaces w ON w.code=u.workspace
+  JOIN workspace_limits s ON s.workspace=u.workspace AND s.reporter_digest_hour>=0
   LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
   WHERE u.blocked=0 AND u.pending=0 AND l.delete_at IS NULL`;
 const recipient=`SELECT u.id,u.email,u.workspace,w.name AS project,coalesce(w.current_code,w.code) AS code ${active}`;

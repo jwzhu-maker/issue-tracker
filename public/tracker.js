@@ -66,7 +66,7 @@ function setWorkspaceCode(code){
   if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
   history.replaceState(state,'',url);
 }
-let workspaceMissing = false, workspaceDeleteAt=null, workspaceLifecycleId=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
+let workspaceMissing = false, workspaceDeleteAt=null, workspaceLifecycleId=null, dailyDigestsEnabled=false, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
 const owner = () => isSiteOwner(me);
@@ -751,6 +751,7 @@ async function refresh(includeFixSummary=false){
   if(epoch!==accountEpoch)return;
   backendBuild=session.build??null;
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
+  dailyDigestsEnabled=session.dailyDigestsEnabled===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
   requestEmailVerification=session.requestEmailVerification===true;
@@ -2084,9 +2085,9 @@ function showWorkspaceSettings(project,settings){
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
       <p class="help">MP4 and WebM videos can use up to ${maxVideoMiB} MiB each. Other files have a 5 MiB limit.</p>`:''}
-    ${settings.reporterDigestHour!==undefined?`<label>Daily fix email to reporters (UTC)<select name="reporterDigestHour">
+    ${settings.reporterDigestHour!==undefined?`<label>Daily digest emails<select name="reporterDigestHour">
       <option value="-1" ${(settings.reporterDigestHour??-1)===-1?'selected':''}>Off</option>${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===settings.reporterDigestHour?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></label>
-      <p class="help">Send each reporter the previous day’s fix count only when at least one of their issues was fixed.</p>`:''}
+      <p class="help">Off stops daily emails for everyone in this project. Choose a UTC hour for reporter fix counts. Personal digests use each member’s own schedule.</p>`:''}
     ${settings.unresolvedDays!==undefined?inp('Unresolved issue warning (days)','unresolvedDays','number',`min="1" max="36500" step="1" value="${esc(settings.unresolvedDays)}"`):''}
     <label>Project deadline (UTC, optional)<input type="date" name="deadline" value="${esc(settings.deadline??'')}"></label>
     <fieldset class="password-rules"><legend>Email verification</legend>
@@ -3268,10 +3269,11 @@ function openMenuDialog(a){
     modal('Settings',`<form data-form="settings"><p class="form-intro"><b>Language preference</b><br>Choose the language used for this issue tracker.</p>
       <label>Display language<select name="locale"><option value="auto" ${me.locale?'':'selected'}>Browser default</option>${languages.map(([code,name])=>`<option value="${code}" ${me.locale===code?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
       <p class="help">Use browser language: ${esc(browser)}</p>
-      <label>Issue emails<select name="issueMail">${[['hybrid','Daily digest + urgent alerts'],['daily','Daily digest only'],['instant','Immediate assignments and reopens only'],['off','Off']].map(([value,label])=>`<option value="${value}" ${mail.mode===value?'selected':''}>${label}</option>`).join('')}</select></label>
+      ${dailyDigestsEnabled?'':'<p class="help">Daily digest emails are disabled by your project administrator.</p>'}
+      <label>Issue emails<select name="issueMail">${[['hybrid','Daily digest + urgent alerts'],['daily','Daily digest only'],['instant','Immediate assignments and reopens only'],['off','Off']].map(([value,label])=>`<option value="${value}" ${mail.mode===value?'selected':''} ${!dailyDigestsEnabled&&['hybrid','daily'].includes(value)?'disabled':''}>${label}</option>`).join('')}</select></label>
       <p class="help">Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.</p>
-      <label>Daily digest hour<select name="digestHour">${Array.from({length:24},(_,h)=>`<option value="${h}" ${mail.hour===h?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></label>
-      <label>Time zone<select name="digestZone">${[...zones].map(z=>`<option value="${esc(z)}" ${mail.zone===z?'selected':''}>${esc(z)}</option>`).join('')}</select></label>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);return true;
+      <label>Daily digest hour<select name="digestHour" ${dailyDigestsEnabled?"":"disabled"}>${Array.from({length:24},(_,h)=>`<option value="${h}" ${mail.hour===h?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></label>
+      <label>Time zone<select name="digestZone" ${dailyDigestsEnabled?"":"disabled"}>${[...zones].map(z=>`<option value="${esc(z)}" ${mail.zone===z?'selected':''}>${esc(z)}</option>`).join('')}</select></label>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);return true;
   }
   if(a==='account-security'&&me){
     modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>
@@ -4200,7 +4202,9 @@ try{
    toast(mode==='comment'?'Comment posted':'Issue updated');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
-   const response=await send('account/settings',{locale:preference,issueMail:{mode:b.issueMail,hour:Number(b.digestHour),zone:b.digestZone}},'PATCH');
+   // Leave a paused preference intact when saving unrelated settings.
+   const issueMail=form.elements.issueMail.selectedOptions[0]?.disabled?undefined:{mode:b.issueMail,hour:Number(form.elements.digestHour.value),zone:form.elements.digestZone.value};
+   const response=await send('account/settings',{locale:preference,issueMail},'PATCH');
    me=response.user;setLocale(me.locale);
    if(request===navigationRequest && form.isConnected){recordDialogDismissal();render();}
    toast('Settings saved');
@@ -4330,6 +4334,7 @@ try{
    if(project===workspaceCode){
      if(b.deadline!==form.elements.deadline.defaultValue)healthReminder?.recheck();
      workspaceName=saved.name??workspaceName;
+     dailyDigestsEnabled=saved.dailyDigestsEnabled;
      requireReporterVerification=saved.requireReporterVerification??settings.requireReporterVerification;
      if(saved.code && saved.code!==workspaceCode){
        if(isDefaultProject(project)){defaultWorkspaceCode=saved.code;me.isDefaultWorkspace=true;}
