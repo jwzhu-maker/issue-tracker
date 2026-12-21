@@ -1199,3 +1199,6 @@ dialog :is(.dialog-head + [data-message], [data-pending-review]) { margin: 20px;
 #tracker .storage [data-message]:not(:empty) { margin-block: 10px; }
 .field-error { display: block; margin-block-start: 9px; }
 dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948; }
+
+.modal-actions .report-another { display: flex; align-items: center; gap: 7px; margin: 0 auto 0 0; cursor: pointer; }
+.report-another input { width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--purple); }
