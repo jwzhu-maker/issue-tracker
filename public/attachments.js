@@ -35,11 +35,11 @@ export function attachmentField(videoMiB = defaultVideoMiB, helpId = 'attachment
     <span>${t('Drop files here or choose files')}</span> <kbd>Ctrl / ⌘ + V</kbd>
   </label>
   <p id="${helpId}" class="help">${tf('Up to 10 files, {batch} MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to {video} MB each.',{batch:batchMiB(videoMiB),video:videoMiB})}</p>
-  <p class="attachment-error" role="alert"></p>
+  <p class="attachment-error" data-message="error" role="alert"></p>
   <ul aria-label="${t('Selected attachments')}" class="attachment-list"></ul>
   <span class="attachment-count" role="status"></span>
   <div class="upload-progress" hidden>
-    <div class="upload-caption"><span role="status"></span><span data-percent aria-hidden="true"></span></div>
+    <div class="upload-caption"><span data-message="info" role="status"></span><span data-percent aria-hidden="true"></span></div>
     <progress max="100" aria-label="${t('Uploading attachments…')}"></progress>
   </div>
 </fieldset>`; }

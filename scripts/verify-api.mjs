@@ -1,3 +1,4 @@
+import {verifyBrowserAccounts} from './verify-browser-accounts.mjs';
 import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
@@ -55,9 +56,10 @@ const bundle=await build({
     import {maintainProjects} from './project-lifecycle.mjs';
     import {sendDeadlineReminders} from './project-deadlines.mjs';
     import {sendFeedbackEmails,sendReporterFixEmails} from './reporter-fixes.mjs';
-    import {sendIssueDigests} from './issue-mail.mjs';
+    import {runDigestSchedule} from './digest-schedule.mjs';
     const jobs={feedback:sendFeedbackEmails,
-      'issue-mail':(env,now)=>sendIssueDigests({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},now),
+      'issue-mail':(env,now)=>runDigestSchedule({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},'cron',now),
+      'api-digest':(env,now)=>runDigestSchedule({...env,TRUSTED_FRONTEND_ORIGIN:'https://tracker.test'},'api',now),
       bmps:env=>backfillBmps(env,bmpToJpeg),thumbnails:env=>backfillThumbnails(env,renderThumbnail),'deadlines':sendDeadlineReminders,'reporter-fixes':sendReporterFixEmails};
     export default {async fetch(req,env,ctx){
       ${coverageDir?"if(req.url==='http://coverage.invalid/')return Response.json(globalThis.__coverage__);":''}
@@ -140,6 +142,8 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
       if(deadlineAttempts.length<=2)return new Response(null,{status:503});
     }
     if(mail.to[0]==='fail@example.invalid') return new Response(null,{status:503});
+    // A retry whose body changed under the same idempotency key is refused.
+    if(mail.to[0]==='digest-conflict@example.invalid') return Response.json({name:'invalid_idempotent_request'},{status:409});
     // The provider refuses an undeliverable recipient permanently.
     if(mail.to[0].startsWith('rejected-')) return Response.json({name:'validation_error'},{status:422});
     if(mail.subject==='You have been appointed a project administrator'){
@@ -385,6 +389,13 @@ async function verifyTrackerFeedback(db,owner){
   const external=await response.json();
   assert.equal(response.status,201,external.error);
   assert.deepEqual(external,{ok:true});
+  // Attachment bytes have their own daily allowance, since they are stored in the built-in workspace.
+  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+    .bind(createHash('sha256').update('feedback-bytes-user:'+sourceAccount.id).digest('hex'),50*1024*1024,Date.now()+86400000).run();
+  const extra=new Request('http://localhost/api/'+endpoint,{method:'POST',body:form});
+  const overBudget=await call(endpoint,{method:'POST',headers:{Authorization:'Bearer '+member,'Content-Type':extra.headers.get('Content-Type')},body:await extra.arrayBuffer()});
+  assert.equal(overBudget.status,429);
+  assert.match((await overBudget.json()).error,/feedback attachment allowance/);
   assert.deepEqual((await json('GET','issues',undefined,member)).items,before);
   const tickets=(await json('GET','issues?workspace=operations',undefined,owner)).items;
   const saved=tickets.find(i=>i.title===draft.title);
@@ -522,6 +533,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
     const mail=outbox.at(-1);
     assert.deepEqual(mail.to,[signup.email]);
     assert.equal(mail.cc,undefined);
+    assert.equal(mail.bcc,undefined);
     return mail.text.match(/is ([0-9A-F]{16})\./)[1];
   };
   const expired=await requestProof();
@@ -536,9 +548,10 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   const success=attempts.find(r=>r.status===201);
   assert.ok(success);
   assert.equal(attempts.filter(r=>r.status===201).length,1);
-  const confirmations=outbox.filter(mail=>mail.cc);
+  const confirmations=outbox.filter(mail=>mail.subject==='Your issue tracker workspace is ready');
   assert.equal(confirmations.length,1);
-  assert.deepEqual(confirmations[0].cc,[ownerEmail]);
+  assert.equal(confirmations[0].cc,undefined);
+  assert.deepEqual(confirmations[0].bcc,[ownerEmail]);
   assert.deepEqual(confirmations[0].to,[signup.email]);
   assert.ok(confirmations[0].text.includes(signup.code));
   assert.ok(!JSON.stringify(confirmations[0]).includes(proof));
@@ -555,7 +568,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   assert.ok(freeAreas.workAreas.includes('Fit-out'));
 
   await json('POST','workspace-signup/verify',{...verify,verificationCode:proof},null,400);
-  await json('POST','workspace-signup',signup,null,409);
+  assert.deepEqual((await json('POST','workspace-signup',signup,null,409)).suggestions,['free-team-1','free-team-2','free-team-3']);
   const freeLogin=await call('login?workspace=free-team',{method:'POST',headers:{'cf-connecting-ip':'192.0.2.25'},
     body:JSON.stringify({identity:signup.email,password,admin:true,api:true})});
   assert.equal(freeLogin.status,200);
@@ -590,7 +603,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -782,6 +795,8 @@ try {
   await json('PATCH','users/'+reporter.id,{approve:true},admin);
   await json('POST','login',{identity:account.name,password,admin:true},null,401);
   const {access_token:token}=await json('POST','login',{identity:account.email,password,api:true});
+  // Members can email reset links to each other, but the site owner resets only through owner recovery.
+  await json('POST','users/'+(await json('GET','session',undefined,admin)).user.id+'/password-reset',{},token,403);
   const cookieWithApiCredential=await call('tokens',{method:'POST',headers:{cookie:'it_session='+token,origin:'http://localhost','Content-Type':'application/json'},
     body:JSON.stringify({name:'Cookie bypass attempt',validity_days:30})});
   assert.equal(cookieWithApiCredential.status,401);
@@ -844,12 +859,28 @@ try {
   const path='issues/'+issue.id;
   assert.equal(issue.id,18);
   assert.equal(issue.status,'Open');
+  assert.equal(issue.attachment_count,4);
+  const withEvidence=await json('GET','v2/dashboard?today=2028-02-29',undefined,token);
+  const summaries=[withEvidence.recent[0],withEvidence.due.items[0]];
+  for(const filter of ['mine=1','assignment=mine','q=Verify+evidence']){
+    const {items}=await json('GET','v2/issue-search?'+filter,undefined,token);
+    summaries.push(items[0]);
+  }
+  for(const [index,item] of summaries.entries()){
+    assert.equal(item.id,issue.id);
+    assert.equal(item.attachment_count,4);
+    assert.ok(!Object.hasOwn(item,'files'));
+    // Dashboard rows leave out the description; search rows carry it in full.
+    if(index<2)assert.ok(!Object.hasOwn(item,'description'));
+    else assert.equal(item.description,issue.description);
+  }
   // An older Worker can still write New between the D1 migration and the release.
   await db.prepare("UPDATE issues SET status='New' WHERE id=17").run();
   for(const label of ['Open','New']){
     const list=await json('GET','issues?status='+label,undefined,token);
     const paged=await json('GET','v2/issues?limit=2&status='+label,undefined,token);
     assert.deepEqual(list.items.map(i=>[i.id,i.status]),[[18,'Open'],[17,'Open']]);
+    assert.deepEqual(list.items.map(i=>i.attachment_count),[4,0]);
     assert.equal(list.nextBefore,null);
     assert.deepEqual(paged.items,list.items);
   }
@@ -1069,6 +1100,9 @@ try {
   assert.equal((await call(previewPath)).status,401);
   const preview=await call(previewPath,{headers:{Authorization:'Bearer '+token}});
   assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
+  // A preview never changes for its file, so only this browser keeps it, and it is never shared.
+  assert.equal(preview.headers.get('Cache-Control'),'private, max-age=604800, immutable');
+  assert.equal((await call(previewPath)).headers.get('Cache-Control'),'no-store');
   const bytes=Buffer.from(await preview.arrayBuffer());
   assert.equal(bytes.readUInt16BE(0),0xffd8);
   assert.deepEqual(await db.prepare('SELECT size_bytes,preview FROM file_thumbnails WHERE file_id=?').bind(pngId).first(),{size_bytes:bytes.length,preview:null});
@@ -1235,6 +1269,8 @@ try {
   assert.ok(measure('AI analysis').includes(outlookFixture));
   assert.equal(resolved.history[0].kind,'evidence');
   assert.deepEqual(resolved.files.map(f=>f.event_version),[1,1,1,1,8,8,8,9,9,9,10,10,10]);
+  assert.equal(resolved.attachment_count,resolved.files.length);
+  assert.equal((await json('GET','issue-search?status=Closed',undefined,token)).items[0].attachment_count,13);
   const document=resolved.files.find(f=>f.name==='notes.txt');
   const download=await call('files/'+document.id,{headers:{Authorization:'Bearer '+token}});
   assert.match(download.headers.get('Content-Disposition'),/attachment;.*notes.txt/);
@@ -1405,7 +1441,9 @@ try {
   assert.equal((await call('issues/17'+param,{headers:{...cookieHeader,authorization:'Bearer '+legacyToken}})).status,403);
   assert.equal((await call('issues?limit=0',{headers:{...cookieHeader,authorization:'Bearer expired'}})).status,401);
   assert.equal((await call('issues/17',{headers:{cookie:'it_session='+token}})).status,401);
-  await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
+  const signedOut=await call('logout'+param,{method:'POST',headers:{...cookieHeader,origin:'http://localhost'}});
+  // Signing out also clears saved attachment previews from this browser.
+  assert.equal(signedOut.headers.get('Clear-Site-Data'),'"cache"');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user,null);
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   const assignees=await json('GET','v2/assignees',undefined,mobileToken);
@@ -1590,6 +1628,7 @@ try {
   assert.equal(assigned.due_time,'09:30');
   assert.equal(assigned.historyEntry.actor_id,mobileReporter.id);
   assert.equal(assigned.addedFiles.length,1);
+  assert.equal(assigned.attachment_count,1);
   assert.equal(assigned.addedFiles[0].name,'login.png');
   assert.equal(assigned.addedFiles[0].event_version,2);
   await json('PATCH',triagePath,{version:1,area:'Stale'},activeMobile,409);
@@ -1605,6 +1644,7 @@ try {
   assert.deepEqual(firstPage.items.map(i=>i.id),[2]);assert.equal(firstPage.nextBefore,2);
   const lastPage=await json('GET','issues?limit=1&before='+firstPage.nextBefore,undefined,activeMobile);
   assert.deepEqual(lastPage.items.map(i=>i.id),[1]);assert.equal(lastPage.nextBefore,null);
+  assert.equal(lastPage.items[0].attachment_count,1);
   assert.deepEqual((await json('GET','issues?limit=3',undefined,legacyToken)).items.map(i=>i.id),[18,17]);
   await json('GET','issues?limit=501',undefined,activeMobile,400);
   await json('GET','issues?limit=0',undefined,activeMobile,400);
@@ -1640,7 +1680,12 @@ try {
   assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,200);
   const replacementPassword=' rotated-'+password+' ';
   await json('POST','account/password',{currentPassword:'incorrect',password:replacementPassword},activeMobile,403);
-  await json('POST','account/password',{currentPassword:password,password:replacementPassword},activeMobile);
+  const rotated=await call('account/password',{method:'POST',headers:{'Content-Type':'application/json',
+    ...(scenarioAddress?{'cf-connecting-ip':scenarioAddress}:{}),Authorization:'Bearer '+activeMobile},
+    body:JSON.stringify({currentPassword:password,password:replacementPassword})});
+  assert.equal(rotated.status,200);
+  // A password change ends this browser's session, so it also clears saved attachment previews.
+  assert.equal(rotated.headers.get('Clear-Site-Data'),'"cache"');
   await json('GET','issues',undefined,activeMobile,401);
   assert.equal((await cookieRequest('issues'+param,scopedCookie)).status,401);
   assert.equal((await cookieRequest('issues',otherCookie)).status,200);
@@ -1938,6 +1983,28 @@ try {
   await json('GET','workspaces/missing/settings',undefined,admin,404);
   const defaults=await json('GET',settingsPath,undefined,admin);
   assert.equal(defaults.videoMiB,20);assert.equal(defaults.storageMiB,null);assert.equal(defaults.minLength,10);
+  assert.equal(defaults.issueLimit,99);
+  await json('PATCH',settingsPath,{issueLimit:null},webAdmin,403);
+  await json('PATCH',settingsPath,{issueLimit:0},admin,400);
+  await json('PATCH',settingsPath,{issueLimit:1,previous:{issueLimit:99}},admin);
+  await json('PATCH',settingsPath,{issueLimit:null,previous:{issueLimit:99}},admin,409);
+  assert.equal((await json('GET',settingsPath+'?view=editor',undefined,webAdmin)).issueLimit,1);
+  await json('POST','v2/issues',{title:'Over quota',description:'Blocked'},webAdmin,409);
+  const requestLimit={issueLimit:250,reason:'More testing',contact:'team@example.invalid'};
+  await json('POST','issue-limit-requests',requestLimit,returned.access_token,403);
+  for(const invalid of [{issueLimit:1.5},{issueLimit:1},{reason:' '},{contact:''}])
+    await json('POST','issue-limit-requests',{...requestLimit,...invalid},webAdmin,400);
+  assert.equal((await json('POST','issue-limit-requests',requestLimit,webAdmin,201)).emailed,true);
+  const requestIssue=await db.prepare("SELECT workspace,title,description,feedback_contact FROM issues WHERE title LIKE 'Issue limit request%'").first();
+  assert.equal(requestIssue.workspace,'uat');
+  assert.match(requestIssue.title,/web.*250/);
+  assert.match(requestIssue.description,/More testing/);
+  assert.equal(requestIssue.feedback_contact,requestLimit.contact);
+  assert.equal(outbox.at(-1).subject,requestIssue.title);
+  assert.deepEqual(outbox.at(-1).to,[owner.email]);
+  assert.match(outbox.at(-1).text,/team@example.invalid/);
+  await json('PATCH',settingsPath,{issueLimit:null,previous:{issueLimit:1}},admin);
+  await json('PATCH',settingsPath,{issueLimit:99,previous:{issueLimit:null}},admin);
   assert.equal(defaults.deadline,null);assert.equal(defaults.settingsVersion,2);
   // Two editors opened the same settings. A different field can still be saved
   // after the first editor, but stale overlapping changes roll back together.
@@ -1996,15 +2063,30 @@ try {
   assert.equal(outbox.length,beforeInvite);
   await invitedReporterLogin({identity:immediate.email,password:'Aa1!password'},'web',200);
   {
-    // A reporter always sends an invitation, even when an admin can create an account directly.
+    // A reporter's invitation is an access request for someone else, even when an admin can create
+    // an account directly. The invitee confirms the address, then an administrator approves it.
     const peer=restoredReporter.access_token;
-    const invite=await json('POST','users',{name:'Peer invite',email:'peer-invite@example.invalid',role:'admin',password:'Ignored123!'},peer,201);
-    assert.equal(invite.pending,true);
+    const before=outbox.length;
+    assert.deepEqual(await json('POST','users',{name:'Peer invite',email:'peer-invite@example.invalid',role:'admin',password:'Ignored123!'},peer,202),
+      {pending:true,verifyEmail:true});
+    const invite=await db.prepare("SELECT id,name,email,role,pending FROM users WHERE email='peer-invite@example.invalid'").first();
+    assert.equal(invite.pending,3);
     assert.equal(invite.role,'reporter');
+    // The answer is the same for an address that already has an account, and nothing is sent to it.
+    assert.deepEqual(await json('POST','users',{name:'Probe peer',email:immediate.email},peer,202),{pending:true,verifyEmail:true});
+    assert.equal(await db.prepare("SELECT 1 FROM users WHERE name='Probe peer'").first(),null);
     assert.ok(!(await json('GET','users',undefined,peer)).some(u=>u.id===invite.id));
     await json('POST','users/'+invite.id+'/approve-invitation',{password},peer,403);
     await json('POST','users/'+invite.id+'/password-reset',{},peer,404);
-    await json('POST','reporter-verification'+webParam,reporterInvitation(invite.email,'web','Peer-password1!'));
+    const sent=outbox.slice(before).find(m=>m.to.includes(invite.email));
+    assert.equal(sent.subject,'Confirm your reporter access request');
+    assert.doesNotMatch(sent.text,/Your administrator invited you/);
+    const request=new URLSearchParams(new URL(sent.text.match(/https?:\/\/[^\s]+/)[0]).hash.slice(1)).get('verify-request');
+    assert.deepEqual(await json('POST','register/verify'+webParam,{request,password:'Peer-password1!'}),{ok:true});
+    // Confirming only queues the request: it signs in after an administrator approves it.
+    assert.match((await json('POST','login'+webParam,{identity:invite.email,password:'Peer-password1!',api:true},null,403)).error,/awaiting approval/);
+    assert.ok(!(await json('GET','users',undefined,peer)).some(u=>u.id===invite.id));
+    await json('PATCH','users/'+invite.id,{approve:true},webAdmin);
     const directory=await json('GET','users',undefined,peer);
     assert.deepEqual(directory.find(u=>u.id===invite.id),{name:invite.name,id:invite.id,role:'reporter'});
     assert.ok(directory.every(u=>Object.keys(u).sort().join(',')==='id,name,role'));
@@ -2045,6 +2127,27 @@ try {
     const expiry=await db.prepare('UPDATE attempts SET expires=0 WHERE bucket=?').bind(resetKeys.at(-1).slice('password-reset/'.length)).run();
     assert.equal(expiry.meta.changes,1);
     await json('POST','password-reset'+webParam,{token:expired,password:'Expired-password1!'},null,400);
+    const bucketKey=name=>createHash('sha256').update(name).digest('hex');
+    const seedBucket=(name,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+      .bind(bucketKey(name),total,Date.now()+86400000).run();
+    // Each member has a daily allowance per project. Another workspace's resets to the same
+    // address do not use it up.
+    const firstEmail=(await db.prepare('SELECT email FROM users WHERE id=?').bind(firstWeb.id).first('email')).toLowerCase();
+    await seedBucket('reset-mailbox-day:other-project:'+firstEmail,5);
+    await json('POST','users/'+firstWeb.id+'/password-reset',{},peer);
+    await seedBucket('reset-mailbox-day:web:'+firstEmail,5);
+    assert.match((await json('POST','users/'+firstWeb.id+'/password-reset',{},peer,429)).error,/This member has received several/);
+    // Each sender also has a daily allowance, so one member cannot use up the project's resets.
+    const peerId=(await json('GET','session',undefined,peer)).user.id;
+    await seedBucket('reset-sender-day:'+peerId,10);
+    assert.match((await json('POST','users/'+firstWeb.id+'/password-reset',{},peer,429)).error,/several password reset emails today/);
+    // Reporters' invitations have their own allowances: a full administrator allowance doesn't
+    // stop them, and each reporter has a daily limit.
+    await seedBucket('reporter-invite-project:web',100);
+    assert.deepEqual(await json('POST','users',{name:'Budget peer',email:'budget-peer@example.invalid'},peer,202),{pending:true,verifyEmail:true});
+    await db.prepare('DELETE FROM attempts WHERE bucket=?').bind(bucketKey('reporter-invite-project:web')).run();
+    await seedBucket('reporter-invite-sender:'+peerId,10);
+    assert.match((await json('POST','users',{name:'One more peer',email:'one-more-peer@example.invalid'},peer,429)).error,/several invitations today/);
   }
   await json('PATCH',settingsPath,{...strictPolicy,requireReporterVerification:true},webAdmin);
   await json('POST','reporter-verification'+webParam,pendingWebInvitation);
@@ -2082,9 +2185,16 @@ try {
   const listing=await json('GET',fileList,undefined,admin);
   const trace=listing.items.find(f=>f.name==='trace.bin');
   assert.ok(trace);assert.equal(trace.size,700000);
+  const quotaReport=async()=>(await json('GET','issue-search',undefined,webAdmin)).items.find(i=>i.id===trace.number);
+  assert.equal((await quotaReport()).attachment_count,1);
+  const beforeRemoval=await json('GET','issue-latest',undefined,webAdmin);
+  const otherWorkspace=await json('GET','issue-latest',undefined,admin);
   await json('DELETE','workspaces/uat/attachments/'+trace.id,undefined,admin,404);
+  assert.deepEqual(await json('GET','issue-latest',undefined,admin),otherWorkspace);
   assert.ok(await bucket.head(trace.id));
   await json('DELETE',fileList+'/'+trace.id,undefined,admin);
+  assert.deepEqual(await json('GET','issue-latest',undefined,webAdmin),{...beforeRemoval,issueRevision:beforeRemoval.issueRevision+1});
+  assert.equal((await quotaReport()).attachment_count,0);
   assert.equal(await bucket.head(trace.id),null);
   const cleaned=await json('GET','issues/'+trace.number,undefined,webAdmin);
   assert.equal(cleaned.files.length,0);assert.equal(cleaned.history.length,1);
@@ -2104,6 +2214,7 @@ try {
     body:JSON.stringify({identity:'bulk-lead@example.invalid',password,api:true})});
   assert.equal(bulkLogin.status,200);
   const bulk=await bulkLogin.json();
+  await json('PATCH','workspaces/bulk/settings',{issueLimit:null,previous:{issueLimit:99}},admin);
   await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1205)
     INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
@@ -2182,7 +2293,7 @@ try {
   for(const params of [{q:'ÅNGSTRÖM [*?]'},{q:'bulk-037'},{area:'Work 37'},{q:'custom label',areaAlias:'Work 37'}]){
     const matches=await bulkRead('issue-search?'+new URLSearchParams(params));
     assert.deepEqual(matches.items.map(i=>i.id),[37]);assert.equal(matches.next,null);assert.equal(matches.total,1);
-    assert.ok(!Object.hasOwn(matches.items[0],'description'));
+    assert.equal(typeof matches.items[0].description,'string');
   }
   await bulkRead('issue-search?workspace=uat',403);await bulkRead('issue-search?after=42',400);
   // Searches fold non-ASCII case in either direction. Each distinct letter costs a pass over
@@ -2408,6 +2519,8 @@ try {
   console.log('Passed: issue workflow rule off by default, revisioned saves, each role\'s status changes, Closed only through Fixed, mid-flow issues and the setting racing a status change.');
   await verifyAttachmentRecovery({db,bucket,call});
   await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});
+  await verifyBrowserAccounts({db,call,password});
+  console.log('Passed: browser account selection, handoff, expiry, actor isolation and browser-only logout.');
   console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
   console.log('Passed: all six UTC deadline milestones, active administrators, retry and concurrent delivery.');
   console.log('Passed: archive notices, login cancellation, scoped exports, reactivation, expiry and retryable project deletion.');

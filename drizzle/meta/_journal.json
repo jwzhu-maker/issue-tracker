@@ -309,6 +309,20 @@
       "when": 1797560407078,
       "tag": "0043_issue_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1797688198206,
+      "tag": "0044_personal_mail_fix_days",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1797789856594,
+      "tag": "0045_digest_schedule",
+      "breakpoints": true
     }
   ]
 }

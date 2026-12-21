@@ -166,12 +166,17 @@ async function snapshot(db,project,id,now,credential){
 
 // Run these predicates inside the deletion update so a change after the download
 // cannot remove data missing from the owner's copy. ?1 identifies the snapshot.
+// Scheduled mail jobs update these delivery records on their own. They are exported, but a
+// change to them alone does not mean the workspace changed after its archive was downloaded.
+const deliveryFields={members:['digest_day','digest_retry'],fixDays:['retry_at']};
 export function housekeepingSnapshotMatches(){
   const checks=sources.map(([section,from,fields,where])=>{
-    const columns=fields.split(' ').map(name=>`'${name}',r.${name}`).join(',');
+    const ignored=deliveryFields[section]??[];
+    const columns=fields.split(' ').filter(name=>!ignored.includes(name)).map(name=>`'${name}',r.${name}`).join(',');
+    const saved=ignored.length?`json_remove(saved.payload,${ignored.map(name=>`'$.${name}'`).join(',')})`:'saved.payload';
     return `NOT EXISTS (SELECT 1 FROM ${from} WHERE ${where} AND NOT EXISTS (
       SELECT 1 FROM project_export_rows saved WHERE saved.run_id=?1 AND saved.section='${section}'
-        AND saved.sequence=r.rowid AND saved.payload=json_object(${columns})))`;
+        AND saved.sequence=r.rowid AND ${saved}=json_object(${columns})))`;
   });
   return checks.join(' AND ');
 }
