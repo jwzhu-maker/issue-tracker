@@ -3775,6 +3775,49 @@ test('switching project type relabels the saved workflow and preserves draft cus
   assert.equal(field.value,'Open\nInspection\nFixed\nClosed');
 });
 
+test('issue editor follows saved status order after another admin changes the workflow',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...ticket,status:'PR Raised',assignee_id:tester.id};
+  let workflow={revision:3,projectType:defaultProjectType,statuses,handoffRule:true};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Shop',projectType:'Store opening'}};
+    if(route==='issues')return [issue];
+    if(route==='issues/1'){
+      assert.equal(url.searchParams.get('workflow'),'1');
+      return {...issue,workflow,files:[],history:[]};
+    }
+  });
+  const labels=()=>[...find('dialog [name=status]').options].map(o=>o.textContent);
+  await action('issue-1');
+  assert.deepEqual(labels(),statuses);
+  assert.equal(find('dialog [name=status]').value,'PR Raised');
+  assert.ok(find('dialog [name=status] option[value=Closed]').disabled);
+  await action('dismiss');
+  // A settings-only edit changes the order even when the cached issue version is current.
+  workflow={...workflow,revision:4,statuses:['Open','PR Raised','In progress','Fixed','Closed']};
+  await action('issue-1');
+  assert.deepEqual(labels(),workflow.statuses);
+  await action('dismiss');
+  workflow={...workflow,revision:3,statuses};
+  await action('issue-1');
+  assert.deepEqual(labels(),['Open','PR Raised','In progress','Fixed','Closed']);
+});
+
+test('due editor and status breakdown follow configured order when the login predates PR Raised',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...overdueTicket(1),status:'PR Raised'};
+  const {find,action}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{'PR Raised':1},recent:[issue],reported:[],due:{items:[issue],next:null},
+      workflow:{revision:5,projectType:defaultProjectType,statuses,handoffRule:false}};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,1);
+  const select=find('[data-due-id="1"] form').elements.status;
+  assert.deepEqual([...select.options].map(o=>o.textContent),statuses);
+  assert.deepEqual([...find('.break-legend').querySelectorAll('button span')].map(el=>el.textContent),statuses);
+});
+
 test('project admins edit status choices without changing existing issues',async t=>{
   const statuses=['Queued','QA <review>','Closed'];
   const {action,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{

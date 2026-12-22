@@ -138,10 +138,15 @@ export const issueForUpdate=`SELECT i.id AS internalId,i.ref,${issueColumns} ${i
   WHERE i.workspace=?1 AND i.id=(${issueTarget('?1','?2')})`;
 
 // Separate rows keep large histories within D1's per-row size limit. Ordering matches the API.
-const detailQuery=`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,sequence,payload) AS (
+// Read workflow and issues in the same snapshot, even when settings changed since login.
+export const workflowPayload=`json_object('revision',revision,'projectType',project_type,
+  'statuses',json(statuses),'handoffRule',json(CASE handoff_rule WHEN 1 THEN 'true' ELSE 'false' END))`;
+const detailQuery=includeWorkflow=>`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,sequence,payload) AS (
     SELECT 'issue',0,0,json_object(${Object.entries(issueFields).map(([k,v])=>"'"+k+"',"+v).join(',')})
       ${issueJoins} WHERE i.id=(SELECT id FROM target)
     UNION ALL
+    ${includeWorkflow?`SELECT 'workflow',0,0,${workflowPayload} FROM workspace_work_areas WHERE workspace=${scope}
+    UNION ALL`:''}
     SELECT 'contact',0,0,i.feedback_contact FROM issues i
       WHERE i.id=(SELECT id FROM target) AND i.workspace=?2 AND i.feedback_contact IS NOT NULL
         AND (SELECT role FROM actor) IN ('admin','project-admin','sub-admin')
@@ -160,7 +165,7 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
   if(!credentials)fail(401,'Sign in to access the testing workspace.');
   const number=numberText===undefined?null:Number(numberText);
   const query=number===null?listQuery(params)
-    :Number.isSafeInteger(number)&&number>0?{sql:detailQuery,args:[number]}:{error:'Issue not found.'};
+    :Number.isSafeInteger(number)&&number>0?{sql:detailQuery(params.get('workflow')==='1'),args:[number]}:{error:'Issue not found.'};
   const {key,cookies,bearer}=credentials;
   // Invalid inputs still go through the same access decision before returning a validation error.
   const sql=accessQuery(bearer,accountId)+(query.sql??' SELECT accessStatus,namedToken,workspace,useDue FROM access');
@@ -192,5 +197,6 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
   if(!issue)fail(404,'Issue not found.');
   const children=kind=>results.filter(row=>row.kind===kind).map(row=>JSON.parse(row.payload));
   const contact=results.find(row=>row.kind==='contact');
-  return {...JSON.parse(issue.payload),...(contact?{feedback_contact:contact.payload}:{}),files:children('file'),history:children('event')};
+  const workflow=children('workflow')[0];
+  return {...JSON.parse(issue.payload),...(workflow?{workflow}:{}),...(contact?{feedback_contact:contact.payload}:{}),files:children('file'),history:children('event')};
 }

@@ -1559,7 +1559,7 @@ The project administrator reviews the request after you confirm. If you did not 
         const project=metadata.results[0];
         if (!project) fail(404, 'Project not found.');
         project.projectType=projectType;
-        const counts = Object.fromEntries([...statuses,...configured].map(status => [status, priorityCounts()]));
+        const counts = Object.fromEntries([...configured,...statuses].map(status => [status, priorityCounts()]));
         for (const row of breakdown.results) {
           const status=canonicalStatus(row.status);
           if(!Object.hasOwn(counts,status))counts[status]=priorityCounts();
