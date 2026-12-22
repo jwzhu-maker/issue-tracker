@@ -3825,6 +3825,42 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
+const terminationKeys=['This session','Terminate','Terminate session','Terminate all sessions','Terminate all other sessions','This session will end immediately.','Affected devices will need to sign in again.','Named API tokens remain active.'];
+const terminationTranslations={
+  'zh-CN':['当前会话','终止','终止会话','终止所有会话','终止所有其他会话','此会话将立即结束。','受影响的设备需要重新登录。','已命名的 API 令牌仍然有效。'],
+  'zh-TW':['目前的工作階段','終止','終止工作階段','終止所有工作階段','終止所有其他工作階段','此工作階段將立即結束。','受影響的裝置需要重新登入。','已命名的 API 權杖仍然有效。'],
+  de:['Diese Sitzung','Beenden','Sitzung beenden','Alle Sitzungen beenden','Alle anderen Sitzungen beenden','Diese Sitzung wird sofort beendet.','Auf betroffenen Geräten ist eine erneute Anmeldung erforderlich.','Benannte API-Token bleiben aktiv.'],
+  fr:['Cette session','Fermer','Fermer la session','Fermer toutes les sessions','Fermer les autres sessions','Cette session prendra fin immédiatement.','Une nouvelle connexion sera nécessaire sur les appareils concernés.','Les jetons API nommés restent actifs.'],
+  es:['Esta sesión','Cerrar','Cerrar sesión','Cerrar todas las sesiones','Cerrar las demás sesiones','Esta sesión finalizará de inmediato.','Se deberá iniciar sesión de nuevo en los dispositivos afectados.','Los tokens de API con nombre seguirán activos.'],
+  ms:['Sesi ini','Tamatkan','Tamatkan sesi','Tamatkan semua sesi','Tamatkan semua sesi lain','Sesi ini akan tamat serta-merta.','Peranti yang terlibat perlu log masuk semula.','Token API bernama kekal aktif.'],
+  ja:['現在のセッション','終了','セッションを終了','すべてのセッションを終了','他のすべてのセッションを終了','このセッションは直ちに終了します。','対象の端末では再ログインが必要になります。','名前付き API トークンは引き続き有効です。'],
+  ko:['현재 세션','종료','세션 종료','모든 세션 종료','다른 모든 세션 종료','이 세션은 즉시 종료됩니다.','해당 기기에서 다시 로그인해야 합니다.','이름이 지정된 API 토큰은 계속 유효합니다.'],
+  pt:['Esta sessão','Terminar','Terminar sessão','Terminar todas as sessões','Terminar as outras sessões','Esta sessão terminará imediatamente.','Será necessário voltar a iniciar sessão nos dispositivos afetados.','Os tokens de API com nome permanecem ativos.'],
+  ar:['الجلسة الحالية','إنهاء','إنهاء الجلسة','إنهاء جميع الجلسات','إنهاء جميع الجلسات الأخرى','ستنتهي هذه الجلسة فورًا.','يجب تسجيل الدخول مجددًا على الأجهزة المعنية.','تبقى رموز API المسماة نشطة.'],
+  hi:['यह सत्र','समाप्त करें','सत्र समाप्त करें','सभी सत्र समाप्त करें','अन्य सभी सत्र समाप्त करें','यह सत्र तुरंत समाप्त हो जाएगा।','प्रभावित डिवाइस पर फिर से साइन इन करना होगा।','नाम वाले API टोकन सक्रिय रहेंगे।'],
+};
+for(const [code,values] of Object.entries(terminationTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(terminationKeys.map((key,index)=>[key,values[index]])));
+}
+
+const sessionKeys=['Sessions','Active sessions','Online','Sign-in IP','Last seen','Online means active in the last 5 minutes.','No active sessions'];
+const sessionTranslations={
+  'zh-CN':['会话','活跃会话','在线','登录 IP','最后活动时间','在线表示过去 5 分钟内有活动。','没有活跃会话'],
+  'zh-TW':['工作階段','有效的工作階段','線上','登入 IP','最後活動時間','線上表示過去 5 分鐘內有活動。','沒有有效的工作階段'],
+  de:['Sitzungen','Aktive Sitzungen','Online','Anmelde-IP','Zuletzt aktiv','Online bedeutet, dass es in den letzten 5 Minuten Aktivität gab.','Keine aktiven Sitzungen'],
+  fr:['Sessions','Sessions actives','En ligne','IP de connexion','Dernière activité','En ligne indique une activité au cours des 5 dernières minutes.','Aucune session active'],
+  es:['Sesiones','Sesiones activas','En línea','IP de inicio de sesión','Última actividad','En línea indica actividad en los últimos 5 minutos.','Sin sesiones activas'],
+  ms:['Sesi','Sesi aktif','Dalam talian','IP log masuk','Kali terakhir aktif','Dalam talian bermaksud aktif dalam 5 minit terakhir.','Tiada sesi aktif'],
+  ja:['セッション','有効なセッション','オンライン','ログイン時のIP','最終アクセス','過去5分以内にアクセスがある場合はオンラインと表示されます。','有効なセッションはありません'],
+  ko:['세션','활성 세션','온라인','로그인 IP','마지막 활동','최근 5분 이내에 활동한 경우 온라인으로 표시됩니다.','활성 세션 없음'],
+  pt:['Sessões','Sessões ativas','Online','IP de início de sessão','Última atividade','Online indica atividade nos últimos 5 minutos.','Sem sessões ativas'],
+  ar:['الجلسات','الجلسات النشطة','متصل','عنوان IP عند تسجيل الدخول','آخر نشاط','متصل يعني وجود نشاط خلال آخر 5 دقائق.','لا توجد جلسات نشطة'],
+  hi:['सत्र','सक्रिय सत्र','ऑनलाइन','साइन इन का IP','पिछली गतिविधि','ऑनलाइन का अर्थ है पिछले 5 मिनट में सक्रिय।','कोई सक्रिय सत्र नहीं'],
+};
+for(const [code,values] of Object.entries(sessionTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(sessionKeys.map((key,index)=>[key,values[index]])));
+}
+
 const issueLimitKeys = [
   'Issue limit','Request change','Request issue limit change','Requested issue limit','Reason',
   'Leave blank for unlimited issues.','Fixed and closed issues count toward the limit.',
@@ -4253,7 +4289,7 @@ for(const [code,values] of Object.entries(demoTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(demoKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...demoKeys,...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys,...restoreKeys];
+export const requiredTranslationKeys = [...terminationKeys,...sessionKeys,...demoKeys,...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys,...restoreKeys];
 
 const accountKeys=[
   'Accounts','Choose an account','Sign in with another account',
@@ -4279,6 +4315,29 @@ for(const [code,values] of Object.entries(accountTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(accountKeys.map((key,index)=>[key,values[index]])));
 }
 requiredTranslationKeys.push(...accountKeys);
+
+const markdownKeys=[
+  'Write','Preview','Markdown guide','Nothing to preview yet.','Heading','Bold','Italic','List item','Quote','Link','Code',
+  'Use attachments for images and videos.',
+];
+const markdownTranslations={
+  'zh-CN':['编写','预览','Markdown 指南','暂无可预览的内容。','标题','粗体','斜体','列表项','引用','链接','代码','请通过附件添加图片和视频。'],
+  'zh-TW':['撰寫','預覽','Markdown 指南','目前沒有可預覽的內容。','標題','粗體','斜體','清單項目','引用','連結','程式碼','請透過附件加入圖片和影片。'],
+  de:['Schreiben','Vorschau','Markdown-Hilfe','Noch kein Inhalt für die Vorschau.','Überschrift','Fett','Kursiv','Listeneintrag','Zitat','Link','Code','Fügen Sie Bilder und Videos als Anhänge hinzu.'],
+  fr:['Écrire','Aperçu','Guide Markdown','Rien à prévisualiser pour le moment.','Titre','Gras','Italique','Élément de liste','Citation','Lien','Code','Ajoutez les images et les vidéos en pièces jointes.'],
+  es:['Escribir','Vista previa','Guía de Markdown','Aún no hay contenido para la vista previa.','Encabezado','Negrita','Cursiva','Elemento de lista','Cita','Enlace','Código','Adjunta las imágenes y los vídeos como archivos.'],
+  ms:['Tulis','Pratonton','Panduan Markdown','Belum ada kandungan untuk dipratonton.','Tajuk','Tebal','Condong','Item senarai','Petikan','Pautan','Kod','Tambahkan imej dan video sebagai lampiran.'],
+  ja:['入力','プレビュー','Markdown ガイド','プレビューする内容がありません。','見出し','太字','斜体','リスト項目','引用','リンク','コード','画像や動画は添付ファイルとして追加してください。'],
+  ko:['작성','미리 보기','Markdown 가이드','아직 미리 볼 내용이 없습니다.','제목','굵게','기울임꼴','목록 항목','인용','링크','코드','이미지와 동영상은 첨부 파일로 추가하세요.'],
+  pt:['Escrever','Pré-visualizar','Guia de Markdown','Ainda não há conteúdo para pré-visualizar.','Título','Negrito','Itálico','Item da lista','Citação','Ligação','Código','Adicione as imagens e os vídeos como anexos.'],
+  ar:['كتابة','معاينة','دليل Markdown','لا يوجد محتوى لمعاينته بعد.','عنوان','غامق','مائل','عنصر قائمة','اقتباس','رابط','شفرة','أضف الصور ومقاطع الفيديو كمرفقات.'],
+  hi:['लिखें','पूर्वावलोकन','Markdown गाइड','अभी पूर्वावलोकन के लिए कुछ नहीं है।','शीर्षक','बोल्ड','इटैलिक','सूची आइटम','उद्धरण','लिंक','कोड','चित्र और वीडियो अटैचमेंट के रूप में जोड़ें।'],
+};
+for(const [code,values] of Object.entries(markdownTranslations)){
+  if(values.length!==markdownKeys.length)throw Error(code+' Markdown translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(markdownKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...markdownKeys);
 
 // Strings added by the review follow-ups: personal issue email settings, keyboard shortcut help,
 // live restore errors, copy confirmations, and reporter invitation and reset allowances.
