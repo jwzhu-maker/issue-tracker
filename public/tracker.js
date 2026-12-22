@@ -171,7 +171,7 @@ const workspaceNav=[['overview','Overview','overview'],
   ['reviews','AI project reviews','bars']];
 const adminNav=[['users','User management','users'],['api','API access','code']];
 const currentAssignment=()=>page==='assigned'?['mine']:filters.assignment;
-const emptyFilters=()=>({status:[],priority:[],area:[],due:[],assignment:[],reporter:[],created:[]});
+const emptyFilters=()=>({status:[],priority:[],area:[],due:[],assignment:[],reporter:[],created:null});
 let filters=emptyFilters(), excludeReporters=false, ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
@@ -1046,7 +1046,7 @@ const issueRow=i=>'<tr role="row">'+[
 ].join('')+'</tr>';
 function table(rows){
   lastTableRows=null;
-  if(!rows.length)return `<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;
+  if(!rows.length)return `<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(value=>Array.isArray(value)?value.length:value)?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;
   const columns=['Issue','Status','Priority','Reporter','Assignee','Due by','Reported'];
   lastTableRows=rows.map(issueRow);
   return `<div class="table-scroll"><table class="issue-table" role="table">
@@ -1096,27 +1096,105 @@ function refreshPeopleChoices(){
   const field=root.querySelector('#query');
   if(field&&document.activeElement===field)showNameSuggestions(field);
 }
-function creationRange(value){
-  const start=new Date(value+'T00:00:00'),end=new Date(start);
-  end.setDate(start.getDate()+1);
-  end.setHours(0,0,0,0);
-  return start.getTime()+','+end.getTime();
+const creationModes={
+  any:'Any time',today:'Today',yesterday:'Yesterday',week:'Last 7 days',month:'Last 30 days',
+  range:'Custom date range',specific:'Specific dates',
+};
+function creationPreset(mode){
+  const today=new Date(Date.now());
+  const offset=days=>localDateValue(new Date(today.getFullYear(),today.getMonth(),today.getDate()+days));
+  const from=offset({today:0,yesterday:-1,week:-6,month:-29}[mode]);
+  const day=offset(0);
+  return {mode,from,to:mode==='yesterday'?from:day,today:day};
 }
-function creationChoices(){
-  return filters.created.map(day=>`<label><input type="checkbox" value="${day}">${esc(date(day+'T12:00:00',{dateStyle:'medium'}))}</label>`).join('');
+// Use the same half-open local intervals for cached rows, the demo and paged searches.
+function creationRanges(filter){
+  if(!filter)return [];
+  const interval=(from,to)=>{
+    const end=new Date(to+'T00:00:00');
+    end.setDate(end.getDate()+1);
+    end.setHours(0,0,0,0);
+    return [new Date(from+'T00:00:00').getTime(),end.getTime()];
+  };
+  return filter.days?filter.days.map(day=>interval(day,day)):[interval(filter.from,filter.to)];
 }
-function addCreationDate(picker){
-  const field=picker.querySelector('input[type=date]');
-  if(!field.reportValidity()||!field.value)return;
-  if(!filters.created.includes(field.value)){
-    filters.created.push(field.value);
-    filters.created.sort();
-    syncPicker(picker);
-    visibleRows=50;
-    startIssueSearch();
+const creationDayLabel=day=>date(day+'T12:00:00',{dateStyle:'medium'});
+function creationLabel(filter){
+  if(!filter)return t('Created date');
+  if(filter.days)return filter.days.length===1?creationDayLabel(filter.days[0]):t('Specific dates')+' · '+filter.days.length;
+  if(filter.mode!=='range')return t(creationModes[filter.mode]);
+  const {from,to}=filter;
+  return new Intl.DateTimeFormat(locale(),{dateStyle:'medium'}).formatRange(
+    new Date(from+'T12:00:00'),new Date(to+'T12:00:00'));
+}
+function creationMenu(picker,view='menu'){
+  const options=picker.querySelector('.filter-options'),filter=filters.created;
+  const active=filter?.mode??'any';
+  const back=`<button type="button" class="date-back" data-date-mode="menu">${ic('chev',14)}<span>Created date</span></button>`;
+  const bounds='type="date" min="0001-01-01" max="9999-12-31" required';
+  if(view==='range'){
+    options.innerHTML=back+`<div class="date-range">
+      <label>From<input ${bounds} id="created-from" value="${filter?.from??''}"></label>
+      <label>To<input ${bounds} id="created-to" value="${filter?.to??''}"></label>
+      <button type="button" class="primary" data-apply-range>Apply</button></div>`;
+    const from=options.querySelector('#created-from'),to=options.querySelector('#created-to');
+    const updateMinimum=()=>{to.min=from.value||from.min;};
+    from.addEventListener('input',updateMinimum);
+    updateMinimum();
+  }else if(view==='specific'){
+    options.innerHTML=back+`<div class="date-entry">
+      <input ${bounds} aria-label="Specific dates">
+      <button type="button" class="text-btn" data-add-date>Add date</button>
+    </div><div data-date-choices>${(filter?.days??[]).map(day=>
+      `<label><input type="checkbox" value="${day}" checked>${esc(creationDayLabel(day))}</label>`).join('')}</div>`;
+  }else{
+    options.innerHTML=Object.entries(creationModes).map(([mode,label])=>{
+      const more=mode==='range'||mode==='specific';
+      return `<button type="button" data-date-mode="${mode}" aria-pressed="${active===mode}">
+        <span>${label}</span>${active===mode?ic('check',15):''}${more?ic('chev',14):''}</button>`;
+    }).join('');
   }
-  field.value='';
-  field.focus();
+  translateTree(options);
+  if(!options.hidden)setPickerOpen(picker,true);
+}
+function syncCreationPicker(picker){
+  const button=picker.querySelector('.filter-toggle');
+  button.textContent=creationLabel(filters.created);
+  button.title=filters.created?.days?.map(creationDayLabel).join(', ')||button.textContent;
+  button.setAttribute('aria-label',filters.created?t('Created date')+' · '+button.title:t('Created date'));
+  const options=picker.querySelector('.filter-options');
+  if(options.hidden)options.replaceChildren();
+}
+function applyCreationFilter(picker,filter,keepOpen=false){
+  filters.created=filter;
+  visibleRows=50;
+  if(!keepOpen)setPickerOpen(picker,false);
+  syncCreationPicker(picker);
+  if(keepOpen){
+    creationMenu(picker,'specific');
+    picker.querySelector('input[type=date]').focus();
+  }else picker.querySelector('.filter-toggle').focus();
+  startIssueSearch();
+}
+function selectCreationMode(picker,mode){
+  if(['menu','specific','range'].includes(mode)){
+    creationMenu(picker,mode);
+    picker.querySelector('.filter-options input[type=date],.filter-options [aria-pressed=true]').focus();
+  }else applyCreationFilter(picker,mode==='any'?null:creationPreset(mode));
+}
+function submitCreationDates(picker){
+  const from=picker.querySelector('#created-from');
+  if(from){
+    const to=picker.querySelector('#created-to');
+    to.min=from.value||from.min;
+    if(!from.reportValidity()||!to.reportValidity())return;
+    applyCreationFilter(picker,{mode:'range',from:from.value,to:to.value});
+  }else{
+    const field=picker.querySelector('input[type=date]');
+    if(!field.reportValidity())return;
+    const days=[...new Set([...(filters.created?.days??[]),field.value])].sort();
+    applyCreationFilter(picker,{mode:'specific',days},true);
+  }
 }
 
 function closeNameSuggestions(field){
@@ -1180,20 +1258,16 @@ const includesResolved=()=>resolvedStatuses.every(status=>filters.status.include
 const onlyResolved=()=>filters.status.length===resolvedStatuses.length&&includesResolved();
 const pickerLabels={
   assignment:['Filter by assignment','All assignments'],
-  reporter:['Filter by reporter','All reporters'],
-  created:['Created on','Created on'],
+  reporter:['Created by','Created by'],
+  created:['Created date','Created date'],
   status:['Filter by status','All statuses'],
   priority:['Filter by priority','All priorities'],
   area:['Filter by work area','All work areas'],
 };
 function filterChoices(key){
   if(key==='area')return `<div data-area-choices>${workAreaFilterOptions()}</div>`;
-  if(key==='created')return `<div class="date-entry">
-      <input type="date" min="0001-01-01" max="9999-12-31" aria-label="Created on" required>
-      <button type="button" class="text-btn" data-add-date>Add date</button>
-    </div><div data-date-choices></div>`;
   if(key==='reporter'||key==='assignment'){
-    const controls=key==='reporter'?`<select id="reporter-mode" aria-label="Filter by reporter">
+    const controls=key==='reporter'?`<select id="reporter-mode" aria-label="Created by">
         <option value="include">Include</option><option value="exclude">Exclude</option></select>`:
       '<label><input type="checkbox" value="mine">Assigned to me</label><label><input type="checkbox" value="none">Unassigned</label>';
     return controls+`<div data-people-choices>${peopleChoices(key)}</div>`;
@@ -1207,20 +1281,19 @@ function filterPicker(key){
   return `<div class="filter-picker" data-filter="${key}">
     <button type="button" class="filter-toggle" id="${id}-filter"${key==='status'?hint('filter'):''} aria-expanded="false" aria-controls="${id}-options"></button>
     <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
-      <label><input type="checkbox" value="">${key==='created'?'All dates':all}</label>
-      ${filterChoices(key)}
+      ${key==='created'?'':`<label><input type="checkbox" value="">${key==='reporter'?'Anyone':all}</label>${filterChoices(key)}`}
       ${key==='status'?`<label><input type="checkbox" value="Resolved">Resolved (${resolutionLabel(activeProjectType)} and Closed)</label>`:''}
     </div>
   </div>`;
 }
 function syncPicker(picker){
   const key=picker.dataset.filter, selected=filters[key];
+  if(key==='created')return syncCreationPicker(picker);
   const button=picker.querySelector('.filter-toggle');
   const [label,allLabel]=pickerLabels[key];
   const resolved=key==='status'&&onlyResolved();
   const all=!selected.length||(key==='status'&&states.every(s=>selected.includes(s)))||
     (key==='priority'&&selected.length===priorities.length);
-  if(key==='created')picker.querySelector('[data-date-choices]').innerHTML=creationChoices();
   if(key==='reporter')picker.querySelector('select').value=excludeReporters?'exclude':'include';
   const labels=[];
   for(const box of picker.querySelectorAll('input[type=checkbox]')){
@@ -1234,12 +1307,12 @@ function syncPicker(picker){
   button.value=resolved?'Resolved':selected.join(',');
   button.textContent=all?t(allLabel):resolved?t('Resolved'):labels.join(', ');
   const shortcut=key==='assignment'&&selected.length===1&&['mine','none'].includes(selected[0]);
-  if(!all&&!shortcut&&['reporter','assignment','created'].includes(key)){
-    const prefix=t({reporter:excludeReporters?'Exclude':'Reporter',assignment:'Assignee',created:'Created on'}[key]);
+  if(!all&&!shortcut&&['reporter','assignment'].includes(key)){
+    const prefix=t({reporter:excludeReporters?'Exclude':'Created by',assignment:'Assignee'}[key]);
     button.textContent=prefix+' · '+(labels.length>1?labels.length:labels[0]);
     button.title=labels.join(', ');
   }else button.removeAttribute('title');
-  button.setAttribute('aria-label',t(label)+' · '+button.textContent);
+  button.setAttribute('aria-label',key==='reporter'&&(all||!excludeReporters)?button.textContent:t(label)+' · '+button.textContent);
   if(button.getAttribute('aria-expanded')==='true')setPickerOpen(picker,true);
 }
 function syncPickers(){
@@ -1247,6 +1320,7 @@ function syncPickers(){
 }
 function setPickerOpen(picker,open){
   const button=picker.querySelector('.filter-toggle'),options=picker.querySelector('.filter-options');
+  if(open&&options.hidden&&picker.dataset.filter==='created')creationMenu(picker);
   button.setAttribute('aria-expanded',String(open));
   options.hidden=!open;
   if(open){
@@ -1261,6 +1335,10 @@ root.addEventListener('change',event=>{
   const box=event.target;
   if(!box.matches('.filter-options input[type=checkbox]'))return;
   const picker=box.closest('.filter-picker'),key=picker.dataset.filter;
+  if(key==='created'){
+    const days=filters.created.days.filter(day=>day!==box.value);
+    return applyCreationFilter(picker,days.length?{mode:'specific',days}:null,true);
+  }
   if(!box.value)filters[key]=[];
   else if(key==='status'&&box.value==='Resolved'){
     const active=filters.status.filter(s=>!resolvedStatuses.includes(s));
@@ -1270,7 +1348,6 @@ root.addEventListener('change',event=>{
       .filter(value=>value&&!(key==='status'&&value==='Resolved'));
   }
   syncPicker(picker);
-  if(key==='created'&&!box.isConnected)picker.querySelector('input[type=date]').focus();
   visibleRows=50;
   startIssueSearch();
 });
@@ -1279,7 +1356,9 @@ document.addEventListener('click',event=>{
   const open=root.querySelector('.filter-toggle[aria-expanded="true"]')?.closest('.filter-picker');
   if(open&&open!==picker)setPickerOpen(open,false);
   if(event.target.closest('.filter-toggle'))setPickerOpen(picker,picker.querySelector('.filter-options').hidden);
-  if(event.target.closest('[data-add-date]'))addCreationDate(picker);
+  const mode=event.target.closest('[data-date-mode]');
+  if(mode)selectCreationMode(picker,mode.dataset.dateMode);
+  if(event.target.closest('[data-add-date],[data-apply-range]'))submitCreationDates(picker);
   if(event.target.closest('[data-more-areas]'))void moreIssueAreas();
 });
 root.addEventListener('focusout',event=>{
@@ -1297,7 +1376,7 @@ root.addEventListener('keydown',event=>{
   }else if(event.target.matches('input[type=date],select')){
     if(event.target.type==='date'&&event.key==='Enter'){
       event.preventDefault();
-      addCreationDate(picker);
+      submitCreationDates(picker);
     }
   }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
     event.preventDefault();
@@ -1356,7 +1435,7 @@ function startIssueSearch(delay=0){
   for(const [key,values] of Object.entries(filters)){
     if(key==='status'&&onlyResolved())params.set(key,'Resolved');
     else if(key==='assignment')for(const value of currentAssignment())params.append(key,value);
-    else if(key==='created')for(const value of values)params.append(key,creationRange(value));
+    else if(key==='created')for(const range of creationRanges(values))params.append(key,range.join(','));
     else for(const value of values)params.append(key==='reporter'&&excludeReporters?'excludeReporter':key,value);
   }
   if(q.trim())params.set('q',q.trim());
@@ -1427,6 +1506,11 @@ const textSearchCheckMs=10*60_000;
 async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
   const visible=()=>workspaceLoad===load && !document.hidden && !root.querySelector('dialog[open]');
+  if(filters.created?.today&&visible()&&filters.created.today!==localDateValue(Date.now())){
+    filters.created=creationPreset(filters.created.mode);
+    visibleRows=50;
+    return startIssueSearch();
+  }
   if(page==='overview' && load?.paged){
     // A status change affects the dashboard even when the latest issue number is unchanged.
     const available=()=>visible() && page==='overview';
@@ -1514,13 +1598,14 @@ async function refreshIssueSearch(load,available=()=>true){
 }
 // Whether a row belongs in the current view with its filters and search text.
 function issueViewMatcher(){
+  const ranges=creationRanges(filters.created);
   const query=q.trim().toLowerCase(), assignmentFilter=currentAssignment(), person=participant()?.id;
   return i=>(page!=='mine'||i.reporter_id===person) &&
     (!filters.status.length||filters.status.includes(i.status)) &&
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
     (!filters.due.length||!i.due_date) &&
     (!filters.area.length||filters.area.includes(i.area)) &&
-    (!filters.created.length||filters.created.includes(localDateValue(i.created))) &&
+    (!ranges.length||ranges.some(([start,end])=>i.created>=start&&i.created<end)) &&
     (!filters.reporter.length||filters.reporter.includes(String(i.reporter_id))!==excludeReporters) &&
     (!assignmentFilter.length||assignmentFilter.some(value=>value==='mine'?i.assignee_id===person:
       value==='none'?i.assignee_id==null:String(i.assignee_id)===value)) &&
@@ -4118,7 +4203,6 @@ if(a==='clear-filters'){
   const field=root.querySelector('#query');
   field.value='';
   closeNameSuggestions(field);
-  root.querySelector('#created-options input[type=date]').value='';
   startIssueSearch();
   field.focus();
   return;

@@ -4395,19 +4395,31 @@ for(const [code,values] of Object.entries(reviewFollowUpTranslations)){
 }
 requiredTranslationKeys.push(...reviewFollowUpKeys);
 
-const peopleFilterKeys=['Filter by reporter','All reporters','Include','Exclude','Created on','All dates','Add date'];
+const peopleFilterKeys=['Created by','Anyone','Include','Exclude','Created date','Any time','Add date',
+  'Today','Yesterday','Last 7 days','Last 30 days','Custom date range','Specific dates','From','To','Apply'];
 const peopleFilterTranslations={
-  'zh-CN':['按报告人筛选','所有报告人','包含','排除','创建日期','所有日期','添加日期'],
-  'zh-TW':['依回報者篩選','所有回報者','包含','排除','建立日期','所有日期','新增日期'],
-  de:['Nach meldender Person filtern','Alle meldenden Personen','Einschließen','Ausschließen','Erstellt am','Alle Daten','Datum hinzufügen'],
-  fr:['Filtrer par auteur','Tous les auteurs','Inclure','Exclure','Créé le','Toutes les dates','Ajouter une date'],
-  es:['Filtrar por informante','Todos los informantes','Incluir','Excluir','Fecha de creación','Todas las fechas','Añadir fecha'],
-  ms:['Tapis mengikut pelapor','Semua pelapor','Sertakan','Kecualikan','Tarikh dicipta','Semua tarikh','Tambah tarikh'],
-  ja:['報告者で絞り込む','すべての報告者','含める','除外する','作成日','すべての日付','日付を追加'],
-  ko:['보고자별 필터링','모든 보고자','포함','제외','생성일','모든 날짜','날짜 추가'],
-  pt:['Filtrar por relator','Todos os relatores','Incluir','Excluir','Data de criação','Todas as datas','Adicionar data'],
-  ar:['تصفية حسب المبلّغ','جميع المبلّغين','تضمين','استبعاد','تاريخ الإنشاء','كل التواريخ','إضافة تاريخ'],
-  hi:['रिपोर्टर के अनुसार फ़िल्टर करें','सभी रिपोर्टर','शामिल करें','हटाएँ','बनाने की तारीख','सभी तारीखें','तारीख जोड़ें'],
+  'zh-CN':['创建人','任何人','包含','排除','创建日期','不限时间','添加日期',
+    '今天','昨天','最近 7 天','最近 30 天','自定义日期范围','指定日期','开始日期','结束日期','应用'],
+  'zh-TW':['建立者','任何人','包含','排除','建立日期','不限時間','新增日期',
+    '今天','昨天','最近 7 天','最近 30 天','自訂日期範圍','指定日期','開始日期','結束日期','套用'],
+  de:['Erstellt von','Alle','Einschließen','Ausschließen','Erstellungsdatum','Jederzeit','Datum hinzufügen',
+    'Heute','Gestern','Letzte 7 Tage','Letzte 30 Tage','Eigener Zeitraum','Einzelne Tage','Von','Bis','Anwenden'],
+  fr:['Créé par','Tout le monde','Inclure','Exclure','Date de création','Toutes les dates','Ajouter une date',
+    'Aujourd’hui','Hier','7 derniers jours','30 derniers jours','Période personnalisée','Dates précises','Du','Au','Appliquer'],
+  es:['Creado por','Cualquier persona','Incluir','Excluir','Fecha de creación','Cualquier fecha','Añadir fecha',
+    'Hoy','Ayer','Últimos 7 días','Últimos 30 días','Intervalo personalizado','Fechas específicas','Desde','Hasta','Aplicar'],
+  ms:['Dicipta oleh','Sesiapa sahaja','Sertakan','Kecualikan','Tarikh dicipta','Bila-bila masa','Tambah tarikh',
+    'Hari ini','Semalam','7 hari terakhir','30 hari terakhir','Julat tarikh tersuai','Tarikh tertentu','Dari','Hingga','Gunakan'],
+  ja:['作成者','すべてのユーザー','含める','除外する','作成日','全期間','日付を追加',
+    '今日','昨日','過去7日間','過去30日間','期間を指定','個別の日付','開始日','終了日','適用'],
+  ko:['작성자','모든 사용자','포함','제외','생성일','전체 기간','날짜 추가',
+    '오늘','어제','최근 7일','최근 30일','기간 지정','특정 날짜','시작일','종료일','적용'],
+  pt:['Criado por','Qualquer pessoa','Incluir','Excluir','Data de criação','Qualquer data','Adicionar data',
+    'Hoje','Ontem','Últimos 7 dias','Últimos 30 dias','Intervalo personalizado','Datas específicas','De','Até','Aplicar'],
+  ar:['أنشأه','أي شخص','تضمين','استبعاد','تاريخ الإنشاء','أي وقت','إضافة تاريخ',
+    'اليوم','أمس','آخر 7 أيام','آخر 30 يومًا','نطاق زمني مخصص','تواريخ محددة','من','إلى','تطبيق'],
+  hi:['बनाने वाला','कोई भी','शामिल करें','हटाएँ','बनाने की तारीख','किसी भी समय','तारीख जोड़ें',
+    'आज','कल','पिछले 7 दिन','पिछले 30 दिन','तारीख की सीमा चुनें','खास तारीखें','से','तक','लागू करें'],
 };
 for(const [code,values] of Object.entries(peopleFilterTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(peopleFilterKeys.map((key,index)=>[key,values[index]])));
