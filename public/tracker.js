@@ -14,15 +14,20 @@ import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
 import {attachmentField, enableAttachments, stagedAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
-const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
-let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, feedbackVideoMiB, passwordPolicy={...defaultPasswordPolicy};
-// Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
-let handoffRule=false;
 import {ic,iconMask,brand,artwork} from './visuals.js';
 import {buildLabel, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities, commentLimit} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,colors} from './sample.js';
+import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
+import {openDemo} from './demo-storage.js';
+
+// Keep each page's state and event handlers scoped to its own tracker instance.
+export function mountTracker(){
+const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
+let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, feedbackVideoMiB, passwordPolicy={...defaultPasswordPolicy};
+// Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
+let handoffRule=false;
 // Only configured choices can be assigned. Include retired values still in use in filters and charts.
 let choicesForStatus=defaultStatuses,states=defaultStatuses;
 let activeWorkflow={projectType:defaultProjectType};
@@ -64,8 +69,6 @@ const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeW
 function statusColor(name){
   return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
-import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
-import {openDemo} from './demo-storage.js';
 const root=document.getElementById('tracker');
 document.addEventListener('paste',pasteAttachments);
 // A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
@@ -5210,3 +5213,6 @@ try{
 }
 }
 boot().catch(e=>toast(e.message,'error'));
+}
+
+if(typeof document!=='undefined')mountTracker();

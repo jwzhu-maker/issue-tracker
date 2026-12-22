@@ -1831,8 +1831,12 @@ try {
   await json('GET','issues',undefined,subAdmin);
   // Quota tests seed counters directly so the suite stays independent of upload volume.
   const bucketKey=value=>createHash('sha256').update(value).digest('hex');
-  const seedLimit=(key,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
-    .bind(bucketKey(key),total,Date.now()+600000).run();
+  const seedLimit=async (key,total)=>{
+    const expires=Date.now()+600000;
+    await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+      .bind(bucketKey(key),total,expires).run();
+    return expires;
+  };
   const quotaLogin=await json('POST','login',{identity:account.email,password,api:true});
   // Simulate a transport error after a successful commit. Every recorded attachment must still download.
   const ambiguous=await api(evidenceRequest('Closed',10,null,quotaLogin.access_token),{
@@ -1879,12 +1883,23 @@ try {
   assert.equal((await signInFrom('2001:db8:5:8::1')).status,200);
   // Once failures from every client exhaust the shared ceiling, a correct password from an unknown
   // browser is answered exactly like a wrong guess. A browser that signed in before still gets in.
-  await seedLimit('auth-account-all:'+identityKey(account.name),100);
+  const sharedExpiry=await seedLimit('auth-account-all:'+identityKey(account.name),100);
+  // Both replies must count down to the same expiry, even across a second boundary.
+  async function checkRetryAfter(request){
+    const start=Date.now();
+    const response=await request();
+    const end=Date.now();
+    assert.equal(response.status,429);
+    const retry=response.headers.get('Retry-After');
+    assert.match(retry,/^[1-9]\d*$/);
+    assert.ok(Number(retry)>=Math.ceil((sharedExpiry-end)/1000));
+    assert.ok(Number(retry)<=Math.ceil((sharedExpiry-start)/1000));
+    return response;
+  }
   // Check the very first sign-in at the limit, before another failure can increment the counter.
-  const unknownBrowser=await signInFrom('203.0.113.12'), wrong=await guessFrom('203.0.113.11');
-  assert.equal(wrong.status,429);assert.equal(unknownBrowser.status,429);
+  const unknownBrowser=await checkRetryAfter(()=>signInFrom('203.0.113.12'));
+  const wrong=await checkRetryAfter(()=>guessFrom('203.0.113.11'));
   assert.deepEqual(await unknownBrowser.json(),await wrong.json());
-  assert.equal(unknownBrowser.headers.get('Retry-After'),wrong.headers.get('Retry-After'));
   assert.equal((await signInFrom('203.0.113.9',account.name,'it_device='+'0'.repeat(64))).status,429);
   assert.equal((await signInFrom('203.0.113.13',account.name,knownBrowser)).status,200);
   // The owner's sign-in leaves the shared count in place for the rest of its window.
