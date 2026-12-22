@@ -1495,7 +1495,71 @@ function usersView(){
     ${canPromote && u.role==='reporter' && !u.pending && !u.blocked ? action('promote-'+u.id,'Make project-admin','outline') : ''}
     ${(owner() || (demo && u.id!==guest.id)) && memberAccess(u)!=='deleted' && canonicalRole(u.role)==='project-admin' ? action('demote-'+u.id,'Return to reporter','outline') : ''}
     ${!demo && memberAccess(u)!=='deleted' && !u.awaitingVerification && u.id!==me.id && (owner() || (isDefaultProject(rosterCode()) ? u.role!=='admin' : u.id!==firstAdminId(admins))) ? action('member-password-'+u.id,'Reset password','outline') : ''}
+    ${owner()&&!u.pending&&!u.blocked?action('member-sessions-'+u.id,'Sessions','outline'):''}
     ${accessControl(u)}</td></tr>`).join('')}</tbody></table></section>`;
+}
+function sessionRow(session,index){
+  const channel=session.kind==='browser'?'Web':'API';
+  const icon=['Android','iOS'].includes(session.os)?'phone':channel==='API'?'code':'monitor';
+  const seen=session.lastSeen==null?'—':new Date(session.lastSeen).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'});
+  return `<li><span class="session-device">${ic(icon,20)}</span><div>
+    <div class="session-heading"><b data-no-i18n>${esc(session.client||channel)}</b>
+      ${session.online?'<span class="token-state active">Online</span>':''}</div>
+    <span data-no-i18n>${esc([session.client&&channel,session.os].filter(Boolean).join(' · '))}</span>
+    <div><span>Sign-in IP</span> · <bdi data-no-i18n>${esc(session.loginIp||'—')}</bdi></div>
+    <div><span>Last seen</span> · <span data-no-i18n>${esc(seen)}</span></div>
+  </div>${session.current?'<strong>This session</strong>':index==null?'':`<button type="button" class="outline" data-terminate="${index}">Terminate</button>`}</li>`;
+}
+function confirmTermination(view,identity,session,bulk){
+  const {path,returnAction}=view;
+  const label=session?'Terminate session':bulk;
+  modal(label,`<div class="details member-sessions">${identity}
+    ${session?`<ul>${sessionRow(session)}</ul>`:''}
+    <p>${session?'This session will end immediately.':'Affected devices will need to sign in again.'}</p>
+    <p>Named API tokens remain active.</p>${err}
+    <div class="modal-actions">${action(returnAction,'Cancel','outline')}
+      <button class="primary danger" data-confirm-termination>${label}</button></div></div>`,'session-dialog');
+  const current=currentDialog();
+  const confirm=document.querySelector('[data-confirm-termination]');
+  confirm.onclick=async()=>{
+    confirm.disabled=true;
+    try{
+      await api(path+'/'+(session?session.id:'all'),{method:'DELETE',isCurrent:current});
+      if(current())await showSessions(view);
+    }catch(error){
+      if(!current())return;
+      const message=document.querySelector('#modal .form-error');
+      message.textContent=error.message;
+      message.hidden=false;
+      confirm.disabled=false;
+    }
+  };
+}
+async function showSessions(view){
+  const {member,path,returnAction}=view;
+  const title='Active sessions';
+  modal(title,'<div class="details"><p role="status">Loading…</p></div>');
+  const isCurrent=currentDialog();
+  try{
+    const sessions=await api(path,{isCurrent});
+    if(!isCurrent())return;
+    const identity=`<b data-no-i18n>${esc(member.name)}</b><div data-no-i18n>${esc(member.email)}</div>`;
+    sessions.sort((a,b)=>Number(b.current)-Number(a.current));
+    const bulk=sessions.some(s=>s.current)?'Terminate all other sessions':'Terminate all sessions';
+    modal(title,`<div class="details member-sessions">${identity}
+      ${sessions.length?`<ul>${sessions.map(sessionRow).join('')}</ul><small>Online means active in the last 5 minutes.</small>`:'<p>No active sessions</p>'}
+      ${sessions.some(s=>!s.current)?`<button class="outline end-all" data-terminate="all">${bulk}</button>`:''}
+      </div>`,'session-dialog',true);
+    for(const button of document.querySelectorAll('#modal [data-terminate]')){
+      const target=button.dataset.terminate;
+      const session=target==='all'?null:sessions[target];
+      if(session===undefined || session?.current)continue;
+      button.onclick=()=>confirmTermination(view,identity,session,bulk);
+    }
+  }catch(error){
+    if(isCurrent())modal(title,`<div class="details"><p role="alert" class="error">${esc(error.message)}</p>
+      ${action(returnAction,'Retry','outline')}</div>`,'',true);
+  }
 }
 function tokenList(){
   const now=Date.now();
@@ -3326,6 +3390,7 @@ function openMenuDialog(a){
   }
   if(a==='account-security'&&me){
     modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>
+      ${action('account-sessions','Active sessions','outline','monitor')}
       ${inp('Current password','currentPassword','password','maxlength="256" autocomplete="current-password"')}
       ${inp('New password','password','password',newPasswordAttrs())}
       <p class="password-help">${passwordHelp(passwordPolicy)}</p>
@@ -3594,6 +3659,14 @@ if(a.startsWith('demote-') && (owner()||demo)){
 if(a.startsWith('member-access-') && rosterProject && owner()){
   const member=members.find(u=>u.id===Number(a.slice('member-access-'.length)));
   if(member && member.id!==me.id && !member.pending && memberAccess(member)!=='deleted')memberAccessForm(member);
+  return;
+}
+if(a==='account-sessions' && me){
+  return showSessions({member:me,path:'account/sessions',returnAction:a});
+}
+if(a.startsWith('member-sessions-') && owner()){
+  const member=members.find(u=>u.id===Number(a.slice('member-sessions-'.length)));
+  if(member)return showSessions({member,path:rosterPath('/'+member.id+'/sessions'),returnAction:a});
   return;
 }
 if(a.startsWith('member-password-') && isWorkspaceAdmin(me)){
