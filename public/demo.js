@@ -37,8 +37,8 @@ export function demoIssues(state,now=Date.now()){
   for(const [index,issue] of issues.entries()){
     if(changed.has(issue.id))continue;
     if(index%7===1){
+      for(const event of issue.history)if(event.actor===issue.reporter)event.actor=guest.name;
       issue.reporter=guest.name;issue.reporter_id=guest.id;
-      issue.history.forEach(event=>{event.actor=guest.name;});
     }
     const assignee=index%5===0?guest:index%4===3?null:state.members.find(m=>m.id===(index+2)%people.length+1);
     issue.assignee_id=assignee?.id??null;

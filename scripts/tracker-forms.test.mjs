@@ -2488,6 +2488,21 @@ test('every core issue-flow label, placeholder and dynamic phrase is translated'
   }
 });
 
+for(const route of ['/','/?workspace=uat']){
+  test('sample descriptions and replies render Markdown on '+route,async t=>{
+    const {action,find}=await app(t,route,null);
+    await action('nav-issues');
+    await action('issue-53');
+    assert.equal(find('.details h3').textContent,'Order total is cut off on mobile');
+    assert.equal(find('.body-copy strong').textContent,'320 px');
+    assert.equal(find('.body-copy ol li:nth-child(2) em').textContent,'Express delivery');
+    assert.equal(find('.body-copy ol code').textContent,'320px');
+    assert.match(find('.body-copy blockquote').textContent,/full total stays visible/);
+    assert.equal(find('.history .fix-note strong').textContent,'Retested on mobile');
+    assert.equal(find('.history ul li:nth-child(2) code:last-child').textContent,'390px');
+  });
+}
+
 test('sample issue titles, descriptions and modules are localized across lists and details',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
   const {action,find}=await app(t,'/?workspace=uat',null);
