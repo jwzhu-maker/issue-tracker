@@ -3814,6 +3814,21 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
+const signInKeys=['Change','Workspace code or link','Check your workspace, name or email, and password.'];
+for(const [code,values] of Object.entries({
+  'zh-CN':['更改','工作区代码或链接','请检查工作区、姓名或邮箱以及密码。'],
+  'zh-TW':['變更','工作區代碼或連結','請檢查工作區、姓名或電子郵件以及密碼。'],
+  de:['Ändern','Arbeitsbereichscode oder Link','Prüfe deinen Arbeitsbereich, deinen Namen oder deine E-Mail-Adresse und dein Passwort.'],
+  fr:['Modifier','Code ou lien de l’espace de travail','Vérifiez votre espace de travail, votre nom ou adresse e-mail et votre mot de passe.'],
+  es:['Cambiar','Código o enlace del espacio de trabajo','Comprueba tu espacio de trabajo, tu nombre o correo electrónico y tu contraseña.'],
+  ms:['Tukar','Kod atau pautan ruang kerja','Semak ruang kerja, nama atau e-mel dan kata laluan anda.'],
+  ja:['変更','ワークスペースのコードまたはリンク','ワークスペース、名前またはメールアドレス、パスワードを確認してください。'],
+  ko:['변경','작업 공간 코드 또는 링크','작업 공간, 이름 또는 이메일, 비밀번호를 확인하세요.'],
+  pt:['Alterar','Código ou link do espaço de trabalho','Verifique seu espaço de trabalho, nome ou e-mail e senha.'],
+  ar:['تغيير','رمز مساحة العمل أو رابطها','تحقق من مساحة العمل والاسم أو البريد الإلكتروني وكلمة المرور.'],
+  hi:['बदलें','कार्यस्थान कोड या लिंक','अपना कार्यस्थान, नाम या ईमेल और पासवर्ड जाँचें।']
+}))Object.assign(dictionaries[code],Object.fromEntries(signInKeys.map((key,index)=>[key,values[index]])));
+
 const terminationKeys=['This session','Terminate','Terminate session','Terminate all sessions','Terminate all other sessions','This session will end immediately.','Affected devices will need to sign in again.','Named API tokens remain active.'];
 const terminationTranslations={
   'zh-CN':['当前会话','终止','终止会话','终止所有会话','终止所有其他会话','此会话将立即结束。','受影响的设备需要重新登录。','已命名的 API 令牌仍然有效。'],
@@ -4278,7 +4293,7 @@ for(const [code,values] of Object.entries(demoTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(demoKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...terminationKeys,...sessionKeys,...demoKeys,...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys,...restoreKeys];
+export const requiredTranslationKeys = [...signInKeys,...terminationKeys,...sessionKeys,...demoKeys,...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys,...restoreKeys];
 
 const accountKeys=[
   'Accounts','Choose an account','Sign in with another account',
