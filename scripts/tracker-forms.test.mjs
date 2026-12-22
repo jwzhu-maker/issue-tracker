@@ -1166,6 +1166,39 @@ test('a workspace mismatch loads no private lists; Retry fetches the correct wor
   assert.ok(calls.some(c=>c.route==='issues'));
 });
 
+for(const [mode,path,input,expected] of [
+  ['login','/projects/mobile/login','  New-Team  ','/projects/new-team/login'],
+  ['admin','/projects/mobile/admin','https://tracker.test/projects/team/login?x=1#secret','/projects/team/admin'],
+  ['register','/projects/mobile/login?request=access','/projects/team/login','/projects/team/login?request=access']
+]){
+  test('workspace change keeps the '+mode+' flow and only carries the workspace code',async t=>{
+    const {find,submit,window}=await app(t,path,null,route=>route==='session'?{user:null,workspace:{name:'Mobile <QA>',code:'mobile'}}:undefined);
+    const field=find('dialog form[data-form="'+mode+'"] .auth-workspace');
+    assert.equal(field.querySelector('b').textContent,'Mobile <QA>');
+    assert.equal(field.querySelector('small').textContent,'mobile');
+    const button=field.querySelector('button');
+    assert.equal(button.textContent,'Change');
+    button.click();await settle();
+    let destination;
+    globalThis.location={origin:window.location.origin,assign:url=>{destination=url;}};
+    find('[name=code]').value='https://other.test/projects/team/login';
+    await submit();
+    assert.equal(destination,undefined);
+    assert.match(find('.form-error').textContent,/valid workspace code/);
+    find('[name=code]').value=input;
+    await submit();
+    assert.equal(destination,expected);
+  });
+}
+
+test('failed sign-in reminds users to check the workspace',async t=>{
+  const {find,submit}=await app(t,'/projects/mobile/login',null,route=>route==='login'?{error:'Check your credentials and workspace access.',httpStatus:401}:undefined);
+  find('[name=identity]').value='tester';
+  find('[name=password]').value='wrong';
+  await submit();
+  assert.equal(find('.form-error').textContent,'Check your workspace, name or email, and password.');
+});
+
 for (const path of ['/projects/tess/login', '/projects/tess/admin', '/?workspace=tess&issue=3']) {
   test('an unknown workspace offers home and the workspace picker at '+path, async t=>{
     const {find,action,calls}=await app(t,path,null,()=>({user:null,workspace:null}));
@@ -2891,7 +2924,7 @@ test('account security and workspace switching localize every label and explanat
   assert.equal(find('[data-action="confirm-logout-all"]').textContent,'すべての場所からサインアウト');
   await action('dismiss');await action('switch-workspace');
   assert.equal(find('#dialog-title').textContent,'ワークスペースを開く');
-  assert.equal(find('[name=code]').placeholder,'プロジェクトコードを入力');
+  assert.equal(find('[name=code]').closest('label').textContent,'ワークスペースのコードまたはリンク');
   assert.equal(find('dialog button.primary').textContent,'ワークスペースを開く');
 });
 
@@ -2936,7 +2969,7 @@ test('a signed-out project preserves its display name in the clickable sign-in c
   assert.equal(find('.hero h1').textContent,'UAT workspace का अवलोकन');
   await action('dismiss');await action('login');
   assert.equal(find('dialog form').dataset.form,'login');
-  assert.equal(find('.form-intro b').textContent,'UAT workspace');
+  assert.equal(find('.auth-workspace b').textContent,'UAT workspace');
 });
 
 test('a custom workspace name matching a system label stays verbatim in administrator confirmations',async t=>{
@@ -3872,6 +3905,8 @@ test('reporters request access in the named workspace without entering it',async
   await submit();
   assert.match(find('.form-intro').textContent,/approve/);
   assert.match(find('.form-intro').textContent,/already registered/);
+  assert.equal(find('.auth-workspace b').textContent,'mobile');
+  assert.ok(find('.auth-workspace [data-action="switch-workspace"]'));
   assert.equal(find('form').dataset.form,'login');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
   assert.ok(!calls.some(c=>c.route==='issues'));
@@ -5333,7 +5368,7 @@ test('a legacy UAT link opens the renamed workspace and generates links with its
   assert.equal(find('.brand').textContent,'Issue tracker');
   assert.equal(find('.space b').textContent,'Issue tracker');
   assert.equal(find('.hero h1').textContent,'Issue tracker overview');
-  assert.equal(find('.form-intro b').textContent,'Issue tracker');
+  assert.equal(find('.auth-workspace b').textContent,'Issue tracker');
   await action('dismiss');
   await action('free-signup');
   const name=find('dialog input[name=name]');
