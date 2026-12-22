@@ -6943,6 +6943,24 @@ test('a Fixed issue allows a build correction without another fix comment',async
   assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
 });
 
+test('sidebar switches to signed-in projects and both brand links go home',async t=>{
+  const {find,action,window}=await app(t,'/projects/mobile/login',tester,route=>route==='session'?{
+    user:tester,workspace:{name:'Mobile',code:'mobile',otherWorkspaces:[
+      {id:22,code:'web',name:'Web <QA>'},{id:23,code:'sales',name:'Sales'}
+    ]}
+  }:undefined);
+  let target;
+  globalThis.location={origin:window.location.origin,assign:url=>{target=url;}};
+  for(const selector of ['.brand','.mobilebrand'])assert.equal(find(selector).getAttribute('href'),'/');
+  find('summary.space').click();
+  const links=find('.workspace-switcher[open]').querySelectorAll('button');
+  assert.deepEqual([...links].map(a=>a.dataset.action),['open-project-22','open-project-23']);
+  assert.equal(links[0].querySelector('b').textContent,'Web <QA>');
+  await action('open-project-22');
+  assert.equal(target,'/?workspace=web');
+  assert.equal(window.sessionStorage.getItem('tracker:account:web'),'22');
+});
+
 test('a reopened issue labels its last fix build as previous',async t=>{
   const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='issues/1')return {...ticket,status:'Open',version:3,fixed_in_build_version:'v2',files:[],history:[]};

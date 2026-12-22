@@ -527,11 +527,27 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       // Load the signed-in page's settings and optional notifications in one D1 round trip.
       const feedback=scope!==defaultWorkspace;
       const summary=!authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1';
+      // Addresses can be unverified. Require a live browser cookie for each
+      // destination, using its stable workspace key even after a code change.
+      const hashes=authorization===null && user.email && !user.delete_at && cookies.size>1
+        ? await cookieHashes(cookies,digest) : null;
       const [limits,rule,...optional]=await db.batch([
         limitsStatement(scope),handoffStatement(scope),
         ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace)]:[]),
         ...(summary?[sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id)]:[]),
+        ...(hashes?[sql(`SELECT u.id,COALESCE(w.current_code,w.code) AS code,w.name
+          FROM json_each(?1) c CROSS JOIN sessions s ON s.token=c.value
+          CROSS JOIN users u ON u.id=s.user_id
+          JOIN workspaces w ON w.code=u.workspace
+          LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+          WHERE s.kind='browser' AND s.expires>? AND u.blocked=0 AND u.pending=0
+            AND l.delete_at IS NULL AND u.email=? COLLATE NOCASE AND u.workspace<>?
+            AND (c.key='it_account_'||u.id OR (
+              c.key=CASE WHEN u.workspace=? THEN 'it_session' ELSE 'it_session_'||u.workspace END
+              AND json_extract(?1,'$.it_account_'||u.id) IS NULL))
+          ORDER BY w.name COLLATE NOCASE,w.code`,JSON.stringify(hashes),now,user.email,scope,defaultWorkspace)]:[]),
       ]);
+      if(hashes)workspace.otherWorkspaces=optional.pop().results;
       settings=limitsFrom(limits.results[0]);
       handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
       if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
