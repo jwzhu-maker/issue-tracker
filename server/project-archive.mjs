@@ -58,7 +58,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -71,6 +71,10 @@ function normalizeRecord(section,row,project){
     }
     if(section==='issues')row={request_hash:null,...row};
     if(section==='settings')row={reporter_digest_hour:-1,unresolved_days:30,...row};
+  }
+  if(project.formatVersion<11 && section==='events'){
+    if(Object.hasOwn(row,'comment_version'))throw Error('Unexpected record fields in events');
+    row={...row,comment_version:null};
   }
   if(project.formatVersion<9 && (section==='members'||section==='issues')){
     const defaults=section==='issues'?{assigned_at:null}:

@@ -4413,6 +4413,27 @@ for(const [code,values] of Object.entries(peopleFilterTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(peopleFilterKeys.map((key,index)=>[key,values[index]])));
 }
 requiredTranslationKeys.push(...peopleFilterKeys);
+const commentHistoryKeys=['Edit comment','Delete comment','Edited','View history','View changes','Deleted by {actor}',
+  'Comment updated','Comment deleted','Deletion reason (visible to members)',
+  'The comment and its revisions will be hidden. The deletion stays in activity history.',
+  'Authors can delete their comments for 15 minutes. Ask an administrator for help.'];
+const commentHistoryTranslations={
+  'zh-CN':['编辑评论','删除评论','已编辑','查看历史记录','查看更改','由 {actor} 删除','评论已更新','评论已删除','删除原因（成员可见）','评论及其历史版本将被隐藏。活动历史中会保留删除记录。','作者可在 15 分钟内删除自己的评论。请联系管理员。'],
+  'zh-TW':['編輯留言','刪除留言','已編輯','查看歷程','查看變更','由 {actor} 刪除','留言已更新','留言已刪除','刪除原因（成員可見）','留言及其歷史版本將會隱藏。活動歷程會保留刪除紀錄。','作者可在 15 分鐘內刪除自己的留言。請聯絡管理員。'],
+  de:['Kommentar bearbeiten','Kommentar löschen','Bearbeitet','Verlauf ansehen','Änderungen ansehen','Gelöscht von {actor}','Kommentar aktualisiert','Kommentar gelöscht','Löschgrund (für Mitglieder sichtbar)','Der Kommentar und seine Versionen werden ausgeblendet. Die Löschung bleibt im Verlauf sichtbar.','Eigene Kommentare können 15 Minuten lang gelöscht werden. Bitte die Administration um Hilfe.'],
+  fr:['Modifier le commentaire','Supprimer le commentaire','Modifié','Voir l’historique','Voir les modifications','Supprimé par {actor}','Commentaire modifié','Commentaire supprimé','Motif de suppression (visible par les membres)','Le commentaire et ses versions seront masqués. La suppression restera dans l’historique.','Vous avez 15 minutes pour supprimer votre commentaire. Contactez un administrateur.'],
+  es:['Editar comentario','Eliminar comentario','Editado','Ver historial','Ver cambios','Eliminado por {actor}','Comentario actualizado','Comentario eliminado','Motivo de eliminación (visible para miembros)','Se ocultarán el comentario y sus versiones. La eliminación quedará en el historial.','Puedes eliminar tus comentarios durante 15 minutos. Pide ayuda a un administrador.'],
+  ms:['Edit komen','Padam komen','Disunting','Lihat sejarah','Lihat perubahan','Dipadam oleh {actor}','Komen dikemas kini','Komen dipadam','Sebab pemadaman (boleh dilihat ahli)','Komen dan semakannya akan disembunyikan. Pemadaman kekal dalam sejarah aktiviti.','Anda boleh memadam komen sendiri dalam masa 15 minit. Minta bantuan pentadbir.'],
+  ja:['コメントを編集','コメントを削除','編集済み','履歴を表示','変更内容を表示','{actor} が削除','コメントを更新しました','コメントを削除しました','削除理由（メンバーに公開）','コメントとその編集履歴は非表示になります。削除の記録は活動履歴に残ります。','自分のコメントは投稿後15分以内に削除できます。管理者にご相談ください。'],
+  ko:['댓글 수정','댓글 삭제','수정됨','기록 보기','변경 사항 보기','{actor} 님이 삭제함','댓글이 수정되었습니다','댓글이 삭제되었습니다','삭제 사유 (멤버에게 공개)','댓글과 수정 기록이 숨겨집니다. 삭제 내역은 활동 기록에 남습니다.','작성자는 15분 이내에 댓글을 삭제할 수 있습니다. 관리자에게 문의하세요.'],
+  pt:['Editar comentário','Excluir comentário','Editado','Ver histórico','Ver alterações','Excluído por {actor}','Comentário atualizado','Comentário excluído','Motivo da exclusão (visível para membros)','O comentário e suas versões ficarão ocultos. A exclusão permanecerá no histórico.','Você pode excluir seus comentários por 15 minutos. Peça ajuda a um administrador.'],
+  ar:['تعديل التعليق','حذف التعليق','تم التعديل','عرض السجل','عرض التغييرات','حذفه {actor}','تم تحديث التعليق','تم حذف التعليق','سبب الحذف (ظاهر للأعضاء)','سيتم إخفاء التعليق ونسخه السابقة. سيبقى الحذف في سجل النشاط.','يمكنك حذف تعليقك خلال 15 دقيقة. اطلب المساعدة من المسؤول.'],
+  hi:['टिप्पणी संपादित करें','टिप्पणी हटाएँ','संपादित','इतिहास देखें','बदलाव देखें','{actor} ने हटाया','टिप्पणी अपडेट की गई','टिप्पणी हटाई गई','हटाने का कारण (सदस्यों को दिखेगा)','टिप्पणी और उसके पिछले संस्करण छिप जाएँगे। हटाने का रिकॉर्ड गतिविधि इतिहास में रहेगा।','आप 15 मिनट के भीतर अपनी टिप्पणी हटा सकते हैं। व्यवस्थापक से मदद माँगें।'],
+};
+for(const [code,values] of Object.entries(commentHistoryTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(commentHistoryKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...commentHistoryKeys);
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
