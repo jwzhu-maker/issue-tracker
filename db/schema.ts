@@ -47,7 +47,7 @@ export const reporterFixDays=sqliteTable('reporter_fix_days',{
   day:text('day').notNull(), fixedCount:integer('fixed_count').notNull(),
   seenCount:integer('seen_count').notNull().default(0), retryAt:integer('retry_at'),
 },t=>[primaryKey({columns:[t.reporterId,t.day]}),index('reporter_fix_days_retry').on(t.retryAt)]);
-export const sessions=sqliteTable('sessions',{token:text('token').primaryKey(),user_id:integer('user_id').notNull().references(()=>users.id),expires:integer('expires').notNull(),kind:text('kind').notNull().default('api')},t=>[index('sessions_expiry').on(t.expires),index('sessions_user').on(t.user_id)]);
+export const sessions=sqliteTable('sessions',{token:text('token').primaryKey(),user_id:integer('user_id').notNull().references(()=>users.id),expires:integer('expires').notNull(),kind:text('kind').notNull().default('api'),client:text('client'),os:text('os'),login_ip:text('login_ip'),last_seen:integer('last_seen')},t=>[index('sessions_expiry').on(t.expires),index('sessions_user').on(t.user_id)]);
 export const apiTokens=sqliteTable('api_tokens',{
   id:id(),user_id:integer('user_id').notNull().references(()=>users.id),name:text('name').notNull(),token:text('token').notNull(),created:integer('created').notNull(),expires:integer('expires').notNull(),last_used:integer('last_used')
 },t=>[uniqueIndex('api_tokens_token').on(t.token),index('api_tokens_user').on(t.user_id),index('api_tokens_expiry').on(t.expires)]);
@@ -143,3 +143,8 @@ export const projectExportRows = sqliteTable('project_export_rows', {
   payload:text('payload').notNull(), objectKey:text('object_key'),
 }, t=>[primaryKey({columns:[t.runId,t.section,t.sequence]}),
   index('project_export_object').on(t.objectKey).where(sql`${t.objectKey} IS NOT NULL`)]);
+
+export const digestSchedule = sqliteTable('digest_schedule', {
+  job:text('job').primaryKey(), slot:integer('slot').notNull(), source:text('source').notNull(),
+  finishedAt:integer('finished_at'),
+});
