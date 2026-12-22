@@ -1,3 +1,4 @@
+import {canApproximateName,nameRank} from '../public/issue-people.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
 import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryProjection} from './issue-reads.mjs';
@@ -100,6 +101,47 @@ export function latestIssueQuery(sql,user){
     issue_revision AS issueRevision FROM workspaces WHERE code=?1`,user.workspace);
 }
 
+// Include past participants, even if they can no longer be assigned new work.
+// Use the issue joins so the list only exposes names visible in this workspace.
+async function issuePeople(sql,user){
+  // Look up at most one issue per member and role using the reporter/assignee indexes.
+  const {results}=await sql(`SELECT p.id,p.name,'reporter' AS role FROM users p
+    WHERE p.workspace IN (?1,CASE WHEN ?1='uat' THEN ':feedback' END)
+    AND EXISTS (SELECT 1 ${issueJoins} WHERE i.reporter_id=p.id AND i.workspace=?1)
+    UNION ALL SELECT p.id,p.name,'assignment' AS role FROM users p
+    WHERE p.workspace=?1 AND EXISTS (SELECT 1 ${issueJoins} WHERE i.assignee_id=p.id AND i.workspace=?1)`,
+    user.workspace).all();
+  return results;
+}
+
+function peopleAndDateFilters(params,where,bind,user,fail){
+  const inList=ids=>' IN (SELECT value FROM json_each('+bind(JSON.stringify(ids))+'))';
+  for(const key of ['reporter','excludeReporter','assignment']){
+    const values=new Set(params.getAll(key).filter(Boolean));
+    if(!values.size)continue;
+    const assignment=key==='assignment';
+    const unassigned=assignment&&values.delete('none');
+    if(assignment&&values.delete('mine'))values.add(String(user.id));
+    const ids=[...values].map(value=>/^\d+$/.test(value)?Number(value):NaN);
+    if(!ids.every(positiveId))fail(400,assignment?'Unknown assignment filter.':'Invalid reporter filter.');
+    if(!assignment)where.push('i.reporter_id'+(key==='excludeReporter'?' NOT':'')+inList(ids));
+    else{
+      const clauses=unassigned?['i.assignee_id IS NULL']:[];
+      if(ids.length)clauses.push('i.assignee_id'+inList(ids));
+      where.push('('+clauses.join(' OR ')+')');
+    }
+  }
+  // Each pair runs from one local midnight to the next, which can span a DST change.
+  const dates=params.getAll('created').map(value=>{
+    const [start,end]=value.split(',').map(Number);
+    if(!/^-?\d+,-?\d+$/.test(value)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||
+      Math.abs(end-start-day)>2*3600000)fail(400,'Invalid creation date.');
+    return [start,end];
+  });
+  if(dates.length)where.push(`EXISTS (SELECT 1 FROM json_each(${bind(JSON.stringify(dates))}) d
+    WHERE i.created>=json_extract(d.value,'$[0]') AND i.created<json_extract(d.value,'$[1]'))`);
+}
+
 export async function searchIssuePage(db,sql,user,params,fail){
   const args=[];
   const bind=value=>{args.push(value);return '?'+args.length;};
@@ -131,15 +173,23 @@ export async function searchIssuePage(db,sql,user,params,fail){
   const due=params.get('due');
   if(due==='none')where.push(missingDueDate);
   else if(due)fail(400,'Unknown due date filter.');
-  const assignment=params.get('assignment');
-  if(assignment==='mine')where.push('i.assignee_id='+bind(user.id));
-  else if(assignment==='none')where.push('i.assignee_id IS NULL');
-  else if(assignment)fail(400,'Unknown assignment filter.');
+  peopleAndDateFilters(params,where,bind,user,fail);
   const query=params.get('q')?.trim();
+  if(query?.length>512)fail(400,'Search text is too long.');
+  const includePeople=params.get('people')==='1';
+  const approximate=query&&canApproximateName(query.toLowerCase());
+  const people=includePeople||approximate?await issuePeople(sql,user):[];
   if(query){
-    if(query.length>512)fail(400,'Search text is too long.');
     const issueCode="printf('%s-%03d',(SELECT UPPER(COALESCE(current_code,code)) FROM workspaces WHERE code="+scope+"),"+publicNumber+")";
     const matches=[substringMatch(['i.title','i.description',issueCode,'i.area','u.name','a.name'],query,bind,fail)];
+    if(approximate){
+      const needle=query.toLowerCase();
+      const ids=[...new Set(people.filter(person=>nameRank(person.name,needle)===3).map(person=>person.id))];
+      if(ids.length){
+        const list='(SELECT value FROM json_each('+bind(JSON.stringify(ids))+'))';
+        matches.push('u.id IN '+list,'a.id IN '+list);
+      }
+    }
     const aliases=params.getAll('areaAlias');
     if(aliases.length>100)fail(400,'Too many work areas.');
     if(aliases.length)matches.push('i.area IN (SELECT value FROM json_each('+bind(JSON.stringify(aliases))+'))');
@@ -163,5 +213,5 @@ export async function searchIssuePage(db,sql,user,params,fail){
   const total=count?rest.shift().results[0].n:undefined;
   const latest=!after&&!mine?rest.shift().results[0]:{}, areas=rest[0];
   const orderValues=i=>order==='priority'?[({High:3,Medium:2})[i.priority]??1,i.created,i.id]:[order==='updated'?i.updated:i.created,i.id];
-  return {...issuePage(rows.results,orderValues),...latest,...(total===undefined?{}:{total}),...(areas?areaPage(areas.results):{})};
+  return {...issuePage(rows.results,orderValues),...latest,...(includePeople?{people}:{}),...(total===undefined?{}:{total}),...(areas?areaPage(areas.results):{})};
 }

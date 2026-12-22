@@ -1302,3 +1302,25 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .markdown a small { color: #655e6c; unicode-bidi: isolate; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
+
+/* Issue list search and multi-select filters */
+.toolbar .search { position: relative; }
+.toolbar .search:focus-within { border-color: var(--purple); }
+#name-suggestions {
+  position: absolute; inset-inline: -1px; top: calc(100% + 5px); z-index: 6;
+  max-height: 40dvh; overflow: auto; padding: 5px; background: white;
+  border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 24px #352c4026;
+}
+#name-suggestions [role=option] {
+  padding: 10px; color: #51495a; font-size: 13px; overflow-wrap: anywhere;
+  border-radius: 5px; cursor: pointer;
+}
+#name-suggestions [role=option]:is(:hover,[aria-selected=true]) { background: #f2eafa; }
+.issue-filter-summary { flex-basis: 100%; }
+#reporter-mode { width: 100%; font-size: 13px; }
+.date-entry { display: flex; align-items: center; gap: 6px; padding: 4px; }
+.date-entry input[type=date] {
+  width: auto; min-width: 0; height: 36px; flex: 1; padding: 5px;
+  font: inherit; font-size: 13px; color: inherit; border: 1px solid var(--line); border-radius: 6px;
+}
+.date-entry button { font-size: 13px; }
