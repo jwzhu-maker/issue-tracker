@@ -947,6 +947,18 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
 .undated-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .toolbar .undated-filter input { width: auto; margin: 0; accent-color: var(--purple); }
 
+a.brand, a.mobilebrand { color: inherit; text-decoration: none; }
+.workspace-switcher { margin-bottom: 28px; }
+.workspace-switcher summary { margin-bottom: 0; list-style: none; cursor: pointer; }
+.workspace-switcher summary::-webkit-details-marker { display: none; }
+.space > .icon { margin-inline-start: auto; flex-shrink: 0; }
+.workspace-switcher .icon { transform: rotate(90deg); }
+.workspace-switcher[open] .icon { transform: rotate(-90deg); }
+.workspace-switcher nav { margin-top: 4px; max-height: 32vh; overflow-y: auto; }
+.workspace-switcher button { display: block; width: 100%; text-align: start; padding: 8px 12px; border-radius: 8px; color: inherit; text-decoration: none; overflow-wrap: anywhere; font-size: 13px; }
+.workspace-switcher small { display: block; color: var(--muted); }
+.workspace-switcher :is(summary,button):hover { background: #f4effb; }
+
 .auth-workspace { margin-bottom: 15px; font-size: 12px; font-weight: 600; }
 .auth-workspace-value { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; }
 .auth-workspace-value div { min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
