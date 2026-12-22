@@ -275,3 +275,12 @@ test('statistics workbook aligns every cell to the top and dates to the left',as
   const reviewTime=strFromU8(files['xl/worksheets/sheet3.xml']).match(/<c r="A2" s="(\d+)"/)[1];
   assert.match(styles[reviewTime],/horizontal="left" vertical="top"/);
 });
+
+test('custom project type exports Completed in both totals and issue rows',async()=>{
+  const project={name:'Museum',code:'museum',projectType:'Exhibition'};
+  const issue={number:1,title:'Display',status:'Fixed',priority:'Low',area:'Exhibit'};
+  const files=await csvZip(await statisticsDownload('csv',project,new Date(),{Fixed:{Low:1}},['Low'],
+    {records:{issues:[issue],reviews:[]}}));
+  for(const name of ['statistics.csv','issues.csv'])assert.match(files[name],/"Completed"/);
+  assert.equal(issue.status,'Fixed');
+});

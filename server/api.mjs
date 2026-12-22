@@ -12,7 +12,7 @@ import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
-import {handoffRefusal,statusListError} from '../public/issue-workflow.js';
+import {handoffRefusal,statusListError,statusKey,workflowText} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
@@ -499,7 +499,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       ...(row?.statuses?{statuses:JSON.parse(row.statuses)}:{}),handoffRule:row?.handoff_rule===1};
   }
   // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
-  const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision FROM workspace_work_areas WHERE workspace=?',project);
+  const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision,project_type FROM workspace_work_areas WHERE workspace=?',project);
 
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
   const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
@@ -534,6 +534,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       ]);
       settings=limitsFrom(limits.results[0]);
       handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
+      if(workspace&&rule.results[0]?.project_type)workspace.projectType=rule.results[0].project_type;
       if(workspace&&rule.results[0]?.statuses)workspace.statuses=JSON.parse(rule.results[0].statuses);
       if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
       if(summary)fixes=optional.shift().results;
@@ -1157,9 +1158,11 @@ The project administrator reviews the request after you confirm. If you did not 
       const b=await readJSON(req);
       if(typeof b.handoffRule!=='boolean') fail(400,'Turn the assignee-fixes, reporter-closes rule on or off with true or false.');
       if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
-      const list=b.statuses===undefined?(await workAreaSettings(project)).statuses??statuses:b.statuses;
+      const current=await workAreaSettings(project);
+      const requestedList=b.statuses===undefined?current.statuses??statuses:b.statuses;
+      const list=Array.isArray(requestedList)?requestedList.map(statusKey):requestedList;
       const error=statusListError(list,b.handoffRule);
-      if(error)fail(400,error);
+      if(error)fail(400,workflowText(error,current.projectType));
       const encoded=JSON.stringify(list);
       const stored=encoded===JSON.stringify(statuses)?null:encoded;
       // A project without a saved row uses the default type and its template areas, which this keeps.
@@ -1516,7 +1519,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const groups=sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope);
     const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
     if (format) {
-      const {workAreas,statuses:configured=[]}=await workAreaSettings(scope);
+      const {workAreas,projectType,statuses:configured=[]}=await workAreaSettings(scope);
       const deadline='(SELECT deadline FROM workspace_limits WHERE workspace=?1) AS deadline';
       // UAT predates workspace records. Its earliest account or issue marks its recorded start.
       const projectQuery=scope===defaultWorkspace
@@ -1538,6 +1541,7 @@ The project administrator reviews the request after you confirm. If you did not 
       try{
         const project=metadata.results[0];
         if (!project) fail(404, 'Project not found.');
+        project.projectType=projectType;
         const counts = Object.fromEntries([...statuses,...configured].map(status => [status, priorityCounts()]));
         for (const row of breakdown.results) {
           const status=canonicalStatus(row.status);
@@ -2251,7 +2255,7 @@ ${link.href}`
         const refusal=sameStatus
           ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
           : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
-        if(refusal && workflow?.handoff_rule===1) fail(403,refusal);
+        if(refusal && workflow?.handoff_rule===1) fail(403,workflowText(refusal,workflow.project_type));
         const ruleGuard=' AND COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?';
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)

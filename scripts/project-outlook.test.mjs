@@ -41,3 +41,11 @@ test('AI reviews the full statistical breakdown and reports provider failure wit
   fetch.mock.mockImplementation(async () => new Response(null,{status:503}));
   assert.match(await aiProjectComments('fixture',metrics,counts),/^Unavailable/);
 });
+
+test('non-software outlook uses completion terminology with unchanged resolution totals',()=>{
+  const report=projectOutlook({...project,projectType:'Event planning'},snapshot,counts,5,[]);
+  assert.equal(report['Currently completed'],2);
+  assert.equal(report['Completed or closed'],metrics['Fixed or closed']);
+  assert.equal(report['Outstanding issues'],metrics['Outstanding issues']);
+  assert.doesNotMatch(JSON.stringify(report),/fixed/i);
+});
