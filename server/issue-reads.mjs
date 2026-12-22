@@ -1,4 +1,4 @@
-import {defaultStatuses as statuses} from '../public/issue-workflow.js';
+import {defaultStatuses as statuses,statusKey} from '../public/issue-workflow.js';
 import {recordProjectActivity} from './project-lifecycle.mjs';
 import {accountCookie,browserCookies,cookieHashes} from './browser-sessions.mjs';
 
@@ -7,7 +7,7 @@ export const publicNumber = 'COALESCE(i.number,i.id)';
 // files_issue indexes the internal issue ID. Public issue numbers repeat across workspaces.
 export const attachmentCount = '(SELECT COUNT(*) FROM files f WHERE f.issue_id=i.id)';
 export const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
-export const canonicalStatus = value => value==='New' ? 'Open' : value;
+export const canonicalStatus = value => value==='New' ? 'Open' : statusKey(value);
 export {statuses};
 
 // A retired status stays searchable while issues still use it.

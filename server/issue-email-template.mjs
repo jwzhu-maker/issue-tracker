@@ -1,3 +1,4 @@
+import {statusName} from '../public/issue-workflow.js';
 import {emailSubject} from './email.mjs';
 
 const entities={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
@@ -10,7 +11,7 @@ function issueBlock(origin,code,issue){
   const title=`#${issue.number} ${emailSubject(issue.title)}`;
   const by='Raised by '+emailSubject(issue.reporter||'Unknown reporter');
   const due=[issue.due_date,issue.due_time].filter(Boolean).join(' ');
-  const details=`${issue.priority} priority · ${issue.status}${due?' · Due '+due:''}`;
+  const details=`${issue.priority} priority · ${statusName(issue.status,issue.projectType)}${due?' · Due '+due:''}`;
   const link='View issue #'+issue.number;
   return {
     text:[title,by,details,link+' — '+url.href].join('\n'),

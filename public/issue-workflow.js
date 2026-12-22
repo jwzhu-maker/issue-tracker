@@ -1,3 +1,16 @@
+import {defaultProjectType} from './issue-options.js';
+
+// Keep one resolution key in issues, history, workflow settings and API responses.
+// Changing project type only changes what people see.
+export const resolutionLabel=(type=defaultProjectType)=>type==null||type===defaultProjectType?'Fixed':'Completed';
+export const statusName=(status,type)=>status==='Fixed'?resolutionLabel(type):status;
+export const statusKey=name=>name==='Completed'?'Fixed':name;
+
+export function workflowText(text,type){
+  if(resolutionLabel(type)==='Fixed')return text;
+  return text.replaceAll('Fixed','Completed').replaceAll('fixes','completes').replaceAll('or fix ','or complete ');
+}
+
 // The optional per-project rule "the assignee fixes, the reporter closes". It is off by default and
 // turned on in Project settings. The API enforces it on status changes, and the tracker reads the same
 // table to offer only the statuses the signed-in member may set.
@@ -27,7 +40,7 @@ export const defaultStatuses=['Open','In progress','Fixed','Closed'];
 
 export function statusListError(list,handoff){
   if(!Array.isArray(list)||!list.length||list.length>50)return 'Enter 1 to 50 statuses.';
-  const names=new Set(['new','resolved']);
+  const names=new Set(['new','resolved','completed']);
   for(const name of list){
     if(typeof name!=='string'||!name||name!==name.trim()||name.length>60||/[\x00-\x1f]/.test(name)||Object.hasOwn(Object.prototype,name))
       return 'Enter a valid status name (up to 60 characters).';

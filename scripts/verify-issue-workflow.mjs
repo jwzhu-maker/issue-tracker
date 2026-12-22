@@ -176,4 +176,15 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await refuse(custom,other,'Review',handoffMessages.assigneeOnly);
   await move(custom,assignee,'Review');
   await move(custom,assignee,'Fixed');
+
+  await json('PATCH',areasRoute,{projectType:'Construction',workAreas:['Site'],revision:8},admin.token);
+  assert.equal((await sessionWorkspace(other)).projectType,'Construction');
+  assert.deepEqual((await save(['Open','Review','Completed','Closed'],9,200,true)).statuses,['Open','Review','Fixed','Closed']);
+  await save(['Open','Fixed','Completed'],10,400);
+  await move(custom,reporter,'Open');
+  const completion={status:'Completed',comment:'Inspection passed',version:(await read(custom.id)).version};
+  await json('PATCH','issues/'+custom.id,completion,other.token,403);
+  assert.equal((await json('PATCH','issues/'+custom.id,completion,assignee.token)).status,'Fixed');
+  assert.ok((await json('GET','issues?status=Completed',undefined,other.token)).items.some(i=>i.id===custom.id));
+  await move(custom,reporter,'Closed');
 }

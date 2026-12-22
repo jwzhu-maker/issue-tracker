@@ -6,7 +6,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
-import {defaultStatuses, handoffMessages, handoffRefusal} from './issue-workflow.js';
+import {defaultStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
@@ -23,11 +23,16 @@ import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews
 import {sample,colors} from './sample.js';
 // Only configured choices can be assigned. Include retired values still in use in filters and charts.
 let choicesForStatus=defaultStatuses,states=defaultStatuses;
-function syncStatuses(choices=choicesForStatus){
+let activeProjectType=defaultProjectType;
+const software=()=>resolutionLabel(activeProjectType)==='Fixed';
+const completionPrompt=()=>software()?'Explain how the issue was fixed or what caused it.':'Describe the work completed.';
+function syncStatuses(choices=choicesForStatus,type=activeProjectType){
+  const typeChanged=activeProjectType!==type;
+  activeProjectType=type;
   choicesForStatus=choices;
   const used=workspaceLoad?.paged?Object.keys(workspaceLoad.overview?.counts??{}):issues.map(i=>i.status);
   const next=[...new Set([...choices,...used])];
-  if(next.length===states.length&&next.every((s,i)=>s===states[i]))return;
+  if(!typeChanged&&next.length===states.length&&next.every((s,i)=>s===states[i]))return;
   states=next;
   const picker=root.querySelector('[data-filter="status"]');
   if(picker){
@@ -38,7 +43,7 @@ function syncStatuses(choices=choicesForStatus){
     syncPicker(picker);
   }
 }
-const statusLabel=name=>defaultStatuses.includes(name)?t(name):name;
+const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeProjectType)):name;
 function statusColor(name){
   return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
@@ -246,7 +251,7 @@ function syncDemo(){
   members=demo.state.members.map(m=>m.id===guest.id?{...m,name:t(guest.name)}:m);
   apiTokens=demo.state.tokens;
   handoffRule=demo.state.areaSettings.handoffRule;
-  syncStatuses(demo.state.areaSettings.statuses??defaultStatuses);
+  syncStatuses(demo.state.areaSettings.statuses??defaultStatuses,demo.state.areaSettings.projectType??defaultProjectType);
   demoAttempts=demo.state.attempts;
   if(page==='health')healthReport=demoHealth(demo.state,issues);
   forgetIssueChoices();
@@ -301,7 +306,7 @@ function clearAccount() {
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;sessionLapsed=false;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
-  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; choicesForStatus=states=defaultStatuses; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
+  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; choicesForStatus=states=defaultStatuses; activeProjectType=defaultProjectType; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); assignment=''; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
@@ -699,8 +704,8 @@ function maybeShowLoginAlert(){
   if(!pendingFixSummary.length)return;
   const days=pendingFixSummary;
   pendingFixSummary=[];
-  modal('Fixes to your reports',`<div class="details"><p class="form-intro">Review the fixes in My reports and close the issues when ready.</p>
-    <ul>${days.map(({day,count})=>'<li>'+esc(tf(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)',{count,day}))+'</li>').join('')}</ul>
+  modal(software()?'Fixes to your reports':'Completed reports',`<div class="details"><p class="form-intro">Review the ${software()?'fixes':'completed work'} in My reports and close the issues when ready.</p>
+    <ul>${days.map(({day,count})=>'<li>'+esc(tf(software()?(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)'):(count===1?'1 issue completed on {day} (UTC)':'{count} issues completed on {day} (UTC)'),{count,day}))+'</li>').join('')}</ul>
     <div class="actions">${action('nav-mine','My reports','primary')}</div></div>`);
   const epoch=accountEpoch;
   void send('reporter-fixes/seen',{reporterId:me.id,days}).catch(error=>{if(accountEpoch===epoch)toast(error.message,'error');});
@@ -808,7 +813,7 @@ async function refresh(includeFixSummary=false){
     issues=first?(first.legacy?first.items:sortIssues(first.items)):[];
     events=[];
     const load=workspaceLoad={paged:!first,before:first?.nextBefore,issues:first?.nextBefore===null?'ready':'loading',activity:'loading'};
-    syncStatuses(session.workspace?.statuses??defaultStatuses);
+    syncStatuses(session.workspace?.statuses??defaultStatuses,session.workspace?.projectType??defaultProjectType);
     if(load.paged){
       void refreshDashboard(load);
       if(Object.hasOwn(issueViews,page))startIssueSearch();
@@ -955,7 +960,7 @@ function projectSummary(){
 }
 function metrics(){const total=issueCount(),open=statusCount('Open'),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
 const custom=states.some(s=>!defaultStatuses.includes(s));
-const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
+const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',software()?'Fixed and closed':'Completed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
@@ -1066,7 +1071,7 @@ function filterPicker(key){
     <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
       <label><input type="checkbox" value="">${all}</label>
       ${key==='area'?`<div data-area-choices>${choices}</div>`:choices}
-      ${key==='status'?'<label><input type="checkbox" value="Resolved">Resolved (Fixed and Closed)</label>':''}
+      ${key==='status'?`<label><input type="checkbox" value="Resolved">Resolved (${resolutionLabel(activeProjectType)} and Closed)</label>`:''}
     </div>
   </div>`;
 }
@@ -1918,16 +1923,31 @@ function workAreaForm(project,settings) {
       ${err}<div class="modal-actions">${action('reset-areas','Use template areas','outline')}<button class="primary">Save work areas</button></div>
     </form></details>`;
 }
+const statusLines=(list,type)=>list.map(s=>statusName(s,type)).join('\n');
+// Work areas and workflow can have unsaved edits in the same dialog.
+function refreshWorkflowType(dialog,type){
+  const form=dialog.querySelector('[data-form="issue-workflow"]');
+  if(!form||!type)return;
+  const field=form.elements.statuses;
+  const relabel=text=>text.split('\n').map(line=>statusName(statusKey(line.trim()),type)).join('\n');
+  const draft=relabel(field.value);
+  field.defaultValue=relabel(field.defaultValue);
+  field.value=draft;
+  for(const node of form.querySelectorAll('[data-workflow-text]')){
+    node.textContent=t(workflowText(node.dataset.workflowText,type));
+  }
+}
 function workflowForm(project,settings) {
   if(!settings) return '';
+  const label=text=>`<span data-workflow-text="${esc(text)}">${esc(workflowText(text,settings.projectType))}</span>`;
   return `<details class="assignment-settings"><summary>Issue workflow</summary>
     <form data-form="issue-workflow" data-project="${esc(project)}" data-revision="${settings.revision}">
-      <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc((settings.statuses??defaultStatuses).join('\n'))}</textarea></label>
-      <p class="help">Add or remove lines to change the choices. New issues start with the first status. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.</p>
+      <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc(statusLines(settings.statuses??defaultStatuses,settings.projectType))}</textarea></label>
+      <p class="help">${label('Add or remove lines to change the choices. New issues start with the first status. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.')}</p>
       <fieldset class="password-rules"><legend>Status changes</legend>
-        <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>The assignee fixes, the reporter closes</label></div>
-        <p class="help" id="handoff-rule-help">When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.</p>
-        <p class="help">Custom statuses follow the same rules as In progress. Keep Open first, plus Fixed and Closed, while this rule is on.</p>
+        <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>${label('The assignee fixes, the reporter closes')}</label></div>
+        <p class="help" id="handoff-rule-help">${label('When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.')}</p>
+        <p class="help">${label('Custom statuses follow the same rules as In progress. Keep Open first, plus Fixed and Closed, while this rule is on.')}</p>
       </fieldset>
       ${err}<div class="modal-actions"><button class="primary">Save workflow</button></div>
     </form></details>`;
@@ -2184,7 +2204,7 @@ function showWorkspaceSettings(project,settings){
         `<input readonly value="${settings.issueLimit??esc(t('Unlimited'))}">`}</label>
       ${fullAccess?'':action('request-issue-limit','Request change','outline')}
     </div>
-    <p class="help">${fullAccess?'<span>Leave blank for unlimited issues.</span> ':''}Fixed and closed issues count toward the limit.</p>
+    <p class="help">${fullAccess?'<span>Leave blank for unlimited issues.</span> ':''}${resolutionLabel(settings.areaSettings?.projectType)} and closed issues count toward the limit.</p>
     <p data-limit-result role="status" hidden></p>`}
     ${fullAccess?`<p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
@@ -2822,11 +2842,11 @@ function statusRule(currentStatus,subject) {
   if(handoffRule&&subject&&participant()){
     for(const s of choicesForStatus){
       const reason=handoffRefusal({...subject,status:currentStatus},s,{id:participant().id,admin:projectEditor()});
-      if(reason)refusals.set(s,reason);
+      if(reason)refusals.set(s,workflowText(reason,activeProjectType));
     }
   }
   return {
-    options:[...new Set([...choicesForStatus,currentStatus])].map(s=>`<option ${defaultStatuses.includes(s)?'':'data-no-i18n'} value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(s)}</option>`).join(''),
+    options:[...new Set([...choicesForStatus,currentStatus])].map(s=>`<option ${defaultStatuses.includes(s)?'':'data-no-i18n'} value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(statusName(s,activeProjectType))}</option>`).join(''),
     help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
   };
 }
@@ -2840,8 +2860,8 @@ function statusForm(currentStatus,issue=null,subject=issue) {
       <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
     </div>
-    <div data-fix-build ${currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
-      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"${buildLocked(currentStatus,subject)?' readonly aria-describedby="fix-build-rule"':''}`:'disabled'}>
+    <div data-fix-build ${software()&&currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
+      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${software()&&currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"${buildLocked(currentStatus,subject)?' readonly aria-describedby="fix-build-rule"':''}`:'disabled'}>
     </label>${buildLocked(currentStatus,subject)?'<p class="help" id="fix-build-rule">Only the assignee or an administrator can change the fix build.</p>':''}</div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
@@ -2866,7 +2886,7 @@ function refreshStatusRule(form,issue) {
 }
 function fixBuildChanged(form){
   const build=form.elements.fixed_in_build_version;
-  return build.value.trim()!==build.defaultValue;
+  return software() && build.value.trim()!==build.defaultValue;
 }
 function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCount||0)) {
   form.dataset.attachmentCount=attachmentCount;
@@ -3475,7 +3495,7 @@ function openMenuDialog(a,sourceMode){
 }
 async function demoDownload(format,includeDetails){
   // Take a snapshot before the asynchronous import. A sign-in may replace the workspace.
-  const rows=issues, name=projectLabel(), now=Date.now(), attempts=sampleAttempts(demoAttempts,now);
+  const rows=issues, projectType=activeProjectType, name=projectLabel(), now=Date.now(), attempts=sampleAttempts(demoAttempts,now);
   const counts=Object.fromEntries(states.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
   for(const issue of rows)counts[issue.status][issue.priority]++;
   const records=includeDetails?{
@@ -3484,7 +3504,7 @@ async function demoDownload(format,includeDetails){
     reviews:sampleReviewLog(rows,attempts,now,locale()),
   }:undefined;
   const {statisticsDownload}=await import('./vendor/demo-export.js');
-  const response=await statisticsDownload(format,{name,code:'sample'},new Date(now),counts,priorities,{records});
+  const response=await statisticsDownload(format,{name,code:'sample',projectType},new Date(now),counts,priorities,{records});
   if(!response.ok)throw Error((await response.json()).error);
   return response;
 }
@@ -3932,7 +3952,7 @@ if(a==='export-stats' && canExport()){
   modal('Export statistics',`<div class="export-body">
     <div class="export-intro"><h3 data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</h3>
       <p>All issues in this project as of download time, grouped by current status and priority.</p>
-      ${publicSample()?'':'<p>Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.</p>'}</div>
+      ${publicSample()?'':`<p>Includes project duration, daily rates, ${resolutionLabel(activeProjectType).toLowerCase()} and closed totals, and a deadline forecast.</p>`}</div>
     <div class="export-inclusions">
       ${publicSample()?'':'<label><input id="export-ai" type="checkbox"><span>Include AI comments using project statistics sent to OpenAI</span></label>'}
       <label><input type="checkbox" id="include-reviews" checked><span>Include issue list and saved AI project reviews</span></label>
@@ -4147,12 +4167,12 @@ root.addEventListener('input',e=>{
 });
 function syncStatusFields(form) {
   const selected=form.elements.status.value;
-  form.querySelector('[data-fix-build]').hidden=form.elements.fixed_in_build_version.disabled=selected!=='Fixed';
+  form.querySelector('[data-fix-build]').hidden=form.elements.fixed_in_build_version.disabled=!software()||selected!=='Fixed';
   const fixing=selected==='Fixed' && form.dataset.currentStatus!=='Fixed';
   form.querySelector('[data-evidence]').hidden = !['Fixed','Closed'].includes(selected);
   const closing=selected==='Closed' && form.dataset.currentStatus!=='Closed';
-  form.querySelector('[data-comment-label]').textContent=t(fixing?'Fix comment (required)':'Comment');
-  form.elements.comment.placeholder=fixing?t('Explain how the issue was fixed or what caused it.'):'';
+  form.querySelector('[data-comment-label]').textContent=t(fixing?(software()?'Fix comment (required)':'Completion comment (required)'):'Comment');
+  form.elements.comment.placeholder=fixing?t(completionPrompt()):'';
   form.querySelector('[data-fix-comment]').hidden = !fixing&&!closing;
   form.elements.comment.disabled = !fixing&&!closing;
   form.elements.comment.required = fixing;
@@ -4262,10 +4282,14 @@ async function submitDemo(form,data,fields){
       toast('Assignment roles saved');
     }else{
       syncAreaRevision(form.closest('dialog'),saved.revision);
-      if(mode==='work-areas')workAreaControllers.get(form)?.(saved.workAreas);
+      if(mode==='work-areas'){
+        workAreaControllers.get(form)?.(saved.workAreas);
+        refreshWorkflowType(form.closest('dialog'),saved.projectType);
+        updateWorkspacePanels();
+      }
       const changed=mode==='issue-workflow'&&form.elements.statuses.defaultValue!==form.elements.statuses.value;
       if(changed){
-        form.elements.statuses.defaultValue=form.elements.statuses.value=saved.statuses.join('\n');
+        form.elements.statuses.defaultValue=form.elements.statuses.value=statusLines(saved.statuses,saved.projectType);
         updateWorkspacePanels();
       }
       toast(changed?'Issue statuses saved':mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
@@ -4453,7 +4477,15 @@ try{
    forgetIssueChoices();
    // Project settings stays open, so edits in its other sections are kept. The form takes the saved
    // list and revision, so it can be saved again.
-   if(form.isConnected){syncAreaRevision(form.closest('dialog'),saved.revision);workAreaControllers.get(form)?.(saved.workAreas);}
+   if(form.dataset.project===workspaceCode&&saved.projectType!==activeProjectType){
+     syncStatuses(choicesForStatus,saved.projectType);
+     updateWorkspacePanels();
+   }
+   if(form.isConnected){
+     syncAreaRevision(form.closest('dialog'),saved.revision);
+     workAreaControllers.get(form)?.(saved.workAreas);
+     refreshWorkflowType(form.closest('dialog'),saved.projectType);
+   }
    toast('Work areas saved');
  }else if(mode==='issue-workflow'){
    const statuses=b.statuses.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -4464,13 +4496,13 @@ try{
    },'PATCH');
    if(form.dataset.project===workspaceCode){
      handoffRule=saved.handoffRule===true;
-     syncStatuses(saved.statuses??defaultStatuses);
+     syncStatuses(saved.statuses??defaultStatuses,saved.projectType);
      if(changed)updateWorkspacePanels();
    }
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      form.elements.handoffRule.checked=saved.handoffRule===true;
-     form.elements.statuses.defaultValue=form.elements.statuses.value=(saved.statuses??defaultStatuses).join('\n');
+     form.elements.statuses.defaultValue=form.elements.statuses.value=statusLines(saved.statuses??defaultStatuses,saved.projectType);
    }
    toast(changed?'Issue statuses saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
  }else if(mode==='housekeeping-confirm'){
@@ -4624,13 +4656,13 @@ try{
     ? {id:Number(form.dataset.id),version:Number(form.dataset.version),status:form.dataset.currentStatus}
     : previous;
   const epoch=accountEpoch;
-  const saveBuild=b.status==='Fixed' && fixBuildChanged(form);
+  const saveBuild=software() && b.status==='Fixed' && fixBuildChanged(form);
   if(b.status===currentStatus&&!data.has('files')&&!saveBuild)return;
   const update = {status:b.status, version};
   if(saveBuild)update.fixed_in_build_version=b.fixed_in_build_version.trim();
   else data.delete('fixed_in_build_version');
   const comment=b.comment?.trim();
-  if(b.status==='Fixed' && currentStatus!=='Fixed' && !comment)throw Error('Explain how the issue was fixed or what caused it.');
+  if(b.status==='Fixed' && currentStatus!=='Fixed' && !comment)throw Error(completionPrompt());
   if(comment){update.comment=comment;data.set('comment',comment);}else data.delete('comment');
   let updated,conflict;
   try {
@@ -4640,7 +4672,7 @@ try{
     } else updated=await send('issues/'+id,update,'PATCH');
   }catch(error){
     // The project turned the handoff rule on after this page loaded. Later status forms follow it.
-    if(error.status===403&&Object.values(handoffMessages).includes(error.message))handoffRule=true;
+    if(error.status===403&&Object.values(handoffMessages).some(msg=>workflowText(msg,activeProjectType)===error.message))handoffRule=true;
     if(!onHome||error.status!==409)throw error;
     conflict=error.message;
   }
