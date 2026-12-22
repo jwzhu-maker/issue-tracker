@@ -1,3 +1,16 @@
+import {defaultProjectType} from './issue-options.js';
+
+// Keep one resolution key in issues, history, workflow settings and API responses.
+// Changing project type only changes what people see.
+export const resolutionLabel=(type=defaultProjectType)=>type==null||type===defaultProjectType?'Fixed':'Completed';
+export const statusName=(status,type)=>status==='Fixed'?resolutionLabel(type):status;
+export const statusKey=name=>name==='Completed'?'Fixed':name;
+
+export function workflowText(text,type){
+  if(resolutionLabel(type)==='Fixed')return text;
+  return text.replaceAll('Fixed','Completed').replaceAll('fixes','completes').replaceAll('or fix ','or complete ');
+}
+
 // The optional per-project rule "the assignee fixes, the reporter closes". It is off by default and
 // turned on in Project settings. The API enforces it on status changes, and the tracker reads the same
 // table to offer only the statuses the signed-in member may set.
@@ -23,14 +36,33 @@ export const handoffMessages = {
   reporterOnly:'In this project only the reporter or an administrator can close or reopen this issue.',
 };
 
-const canonical = status => status==='New' ? 'Open' : status;
+export const defaultStatuses=['Open','In progress','Fixed','Closed'];
+
+export function statusListError(list,handoff){
+  if(!Array.isArray(list)||!list.length||list.length>50)return 'Enter 1 to 50 statuses.';
+  const names=new Set(['new','resolved','completed']);
+  for(const name of list){
+    if(typeof name!=='string'||!name||name!==name.trim()||name.length>60||/[\x00-\x1f]/.test(name)||Object.hasOwn(Object.prototype,name))
+      return 'Enter a valid status name (up to 60 characters).';
+    const key=name.normalize().toLowerCase();
+    if(names.has(key)||defaultStatuses.some(s=>s.toLowerCase()===key&&s!==name))
+      return 'Use unique statuses and keep the original capitalization of built-in names. New and Resolved are reserved.';
+    names.add(key);
+  }
+  if(['Fixed','Closed'].includes(list[0]))return 'Start the list with an active status for new issues.';
+  if(handoff&&(list[0]!=='Open'||!list.includes('Fixed')||!list.includes('Closed')))
+    return 'The handoff rule requires Open first, plus Fixed and Closed. Turn it off to remove them.';
+}
+
+// Custom and retired active stages follow the same permissions as In progress.
+const canonical = status => status==='New' ? 'Open' : defaultStatuses.includes(status)?status:'In progress';
 
 // Returns null when the rule allows `actor` to move `issue` to `target`, otherwise the reason.
 // `issue` needs status, assignee_id and reporter_id; `actor` is {id, admin}.
 export function handoffRefusal(issue, target, actor) {
   const from=canonical(issue.status), to=canonical(target);
-  if(from===to) return null;
-  if(assigneeMoves[from]?.includes(to)) {
+  if(issue.status===target) return null;
+  if((from==='In progress'&&to===from)||assigneeMoves[from]?.includes(to)) {
     if(issue.assignee_id==null) return handoffMessages.unassigned;
     return issue.assignee_id===actor.id ? null : handoffMessages.assigneeOnly;
   }

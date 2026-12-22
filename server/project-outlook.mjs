@@ -1,3 +1,4 @@
+import {resolutionLabel} from '../public/issue-workflow.js';
 import {trackerAiOptions} from './ai-model.mjs';
 const day = 86400000;
 const utcDate = time => new Date(time).toISOString().slice(0, 10);
@@ -10,16 +11,18 @@ export const resolutionTransition = `e.kind='status' AND e.status IN ('Fixed','C
 
 export function projectOutlook(project, snapshot, counts, resolutions, modules) {
   const subtotal = group => Object.values(group).reduce((sum, count) => sum + count, 0);
+  const label=resolutionLabel(project.projectType), verb=label.toLowerCase();
   const fixed = subtotal(counts.Fixed), closed = subtotal(counts.Closed);
-  const backlog = subtotal(counts.Open) + subtotal(counts['In progress']);
-  const high = counts.Open.High + counts['In progress'].High;
+  const active=Object.entries(counts).filter(([s])=>!['Fixed','Closed'].includes(s));
+  const backlog=active.reduce((n,[,group])=>n+subtotal(group),0);
+  const high=active.reduce((n,[,group])=>n+group.High,0);
   const total = fixed + closed + backlog;
   const days = Math.max(1, Math.floor(snapshot / day) - Math.floor(project.created / day) + 1);
   const resolvedPerDay = resolutions / days;
   let forecast;
   if (!project.deadline) forecast = 'Set a project deadline in Workspace settings to assess the current backlog.';
   else if (!total) forecast = 'No issues have been raised yet. There is no backlog to forecast.';
-  else if (!backlog) forecast = 'All tracked issues are currently fixed or closed.';
+  else if (!backlog) forecast = `All tracked issues are currently ${verb} or closed.`;
   else {
     const daysLeft = (Date.parse(project.deadline + 'T00:00:00Z') + day - snapshot) / day;
     if (daysLeft <= 0) forecast = 'Deadline passed with work still outstanding.';
@@ -30,7 +33,7 @@ export function projectOutlook(project, snapshot, counts, resolutions, modules) 
       forecast = `${verdict} for the current backlog. About ${daysNeeded.toFixed(1)} days of work at the recorded pace, with ${daysLeft.toFixed(1)} days until the deadline ends (UTC).`;
     }
   }
-  let comments = total ? `${fixed + closed} of ${total} issues are fixed or closed. ${backlog} remain, including ${high} high priority.` : 'No issues have been raised in this project.';
+  let comments = total ? `${fixed + closed} of ${total} issues are ${verb} or closed. ${backlog} remain, including ${high} high priority.` : 'No issues have been raised in this project.';
   if (modules.length) comments += ' Largest outstanding module groups: ' + modules.map(({module, n}) => `${module} (${n})`).join(', ') + '.';
   return {
     'Project start (UTC)': utcDate(project.created),
@@ -39,14 +42,14 @@ export function projectOutlook(project, snapshot, counts, resolutions, modules) 
     'Average issues raised per day': total / days,
     'Resolution events': resolutions,
     'Average issues resolved per day': resolvedPerDay,
-    'Currently fixed': fixed,
+    [`Currently ${verb}`]: fixed,
     'Currently closed': closed,
-    'Fixed or closed': fixed + closed,
+    [`${label} or closed`]: fixed + closed,
     'Outstanding issues': backlog,
     'Project deadline (UTC)': project.deadline || 'Not set',
     'Deadline assessment': forecast,
     'Forecast assumptions': 'Current backlog only. Assumes the lifetime resolution pace continues, with no new or reopened issues.',
-    'Counting method': 'Daily averages include every UTC calendar day from project start through export. A move into Fixed or Closed counts once per resolution, including a new fix after reopening. Deletion can close an issue without counting as a resolution.',
+    'Counting method': `Daily averages include every UTC calendar day from project start through export. A move into ${label} or Closed counts once per resolution, including a new resolution after reopening. Deletion can close an issue without counting as a resolution.`,
     'Project comments': comments,
   };
 }

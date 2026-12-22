@@ -6,7 +6,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
-import {handoffMessages, handoffRefusal} from './issue-workflow.js';
+import {defaultStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
@@ -20,7 +20,33 @@ import {ic,iconMask,brand,artwork} from './visuals.js';
 import {buildLabel, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities, commentLimit} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
-import {sample,states,colors} from './sample.js';
+import {sample,colors} from './sample.js';
+// Only configured choices can be assigned. Include retired values still in use in filters and charts.
+let choicesForStatus=defaultStatuses,states=defaultStatuses;
+let activeProjectType=defaultProjectType;
+const software=()=>resolutionLabel(activeProjectType)==='Fixed';
+const completionPrompt=()=>software()?'Explain how the issue was fixed or what caused it.':'Describe the work completed.';
+function syncStatuses(choices=choicesForStatus,type=activeProjectType){
+  const typeChanged=activeProjectType!==type;
+  activeProjectType=type;
+  choicesForStatus=choices;
+  const used=workspaceLoad?.paged?Object.keys(workspaceLoad.overview?.counts??{}):issues.map(i=>i.status);
+  const next=[...new Set([...choices,...used])];
+  if(!typeChanged&&next.length===states.length&&next.every((s,i)=>s===states[i]))return;
+  states=next;
+  const picker=root.querySelector('[data-filter="status"]');
+  if(picker){
+    const template=document.createElement('template');
+    template.innerHTML=filterPicker('status');
+    picker.replaceChildren(...template.content.firstElementChild.childNodes);
+    translateTree(picker);
+    syncPicker(picker);
+  }
+}
+const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeProjectType)):name;
+function statusColor(name){
+  return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
+}
 import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
 import {openDemo} from './demo-storage.js';
 const root=document.getElementById('tracker');
@@ -68,6 +94,7 @@ function setWorkspaceCode(code){
   if(state.trackerView)state.trackerView={...state.trackerView,workspace:code};
   history.replaceState(state,'',url);
 }
+let otherWorkspaces=[];
 let workspaceMissing = false, workspaceDeleteAt=null, workspaceLifecycleId=null, dailyDigestsEnabled=false, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
@@ -225,6 +252,7 @@ function syncDemo(){
   members=demo.state.members.map(m=>m.id===guest.id?{...m,name:t(guest.name)}:m);
   apiTokens=demo.state.tokens;
   handoffRule=demo.state.areaSettings.handoffRule;
+  syncStatuses(demo.state.areaSettings.statuses??defaultStatuses,demo.state.areaSettings.projectType??defaultProjectType);
   demoAttempts=demo.state.attempts;
   if(page==='health')healthReport=demoHealth(demo.state,issues);
   forgetIssueChoices();
@@ -279,7 +307,9 @@ function clearAccount() {
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;sessionLapsed=false;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
-  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
+  me=null; otherWorkspaces=[]; detail=null; cleanup=null; videoMiB=defaultVideoMiB;
+  handoffRule=false; choicesForStatus=states=defaultStatuses; activeProjectType=defaultProjectType;
+  members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); assignment=''; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
@@ -421,6 +451,7 @@ async function refreshDashboard(load,available){
       appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
+    syncStatuses();
     if(load.pendingTotal===pendingTotal)load.pendingTotal=null;
     load.issues='ready';
   }catch{
@@ -567,7 +598,7 @@ const recoveredDrafts=new WeakMap();
 function recoverDueDraft(section,form,id){
   const draft={status:form.elements.status.value,comment:form.elements.comment.value,build:fixBuildChanged(form)?form.elements.fixed_in_build_version.value:null,files:stagedAttachments(form)};
   const panel=document.createElement('div');
-  panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(t(draft.status))}<textarea readonly></textarea></label>
+  panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(statusLabel(draft.status))}<textarea readonly></textarea></label>
     <span data-no-i18n>${draft.files.map(file=>esc(file.name)).join(', ')}</span>
     <button type="button" class="outline">${esc(t('Update status'))}</button>`;
   panel.querySelector('textarea').value=draft.comment;
@@ -676,8 +707,8 @@ function maybeShowLoginAlert(){
   if(!pendingFixSummary.length)return;
   const days=pendingFixSummary;
   pendingFixSummary=[];
-  modal('Fixes to your reports',`<div class="details"><p class="form-intro">Review the fixes in My reports and close the issues when ready.</p>
-    <ul>${days.map(({day,count})=>'<li>'+esc(tf(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)',{count,day}))+'</li>').join('')}</ul>
+  modal(software()?'Fixes to your reports':'Completed reports',`<div class="details"><p class="form-intro">Review the ${software()?'fixes':'completed work'} in My reports and close the issues when ready.</p>
+    <ul>${days.map(({day,count})=>'<li>'+esc(tf(software()?(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)'):(count===1?'1 issue completed on {day} (UTC)':'{count} issues completed on {day} (UTC)'),{count,day}))+'</li>').join('')}</ul>
     <div class="actions">${action('nav-mine','My reports','primary')}</div></div>`);
   const epoch=accountEpoch;
   void send('reporter-fixes/seen',{reporterId:me.id,days}).catch(error=>{if(accountEpoch===epoch)toast(error.message,'error');});
@@ -776,6 +807,7 @@ async function refresh(includeFixSummary=false){
   if(session.user){
     const first=session.pagedIssueViews?null:await issuePage();
     if(epoch!==accountEpoch)return;
+    otherWorkspaces=session.workspace?.otherWorkspaces??[];
     me=session.user;sessionExpires=session.sessionExpires;
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
@@ -785,6 +817,7 @@ async function refresh(includeFixSummary=false){
     issues=first?(first.legacy?first.items:sortIssues(first.items)):[];
     events=[];
     const load=workspaceLoad={paged:!first,before:first?.nextBefore,issues:first?.nextBefore===null?'ready':'loading',activity:'loading'};
+    syncStatuses(session.workspace?.statuses??defaultStatuses,session.workspace?.projectType??defaultProjectType);
     if(load.paged){
       void refreshDashboard(load);
       if(Object.hasOwn(issueViews,page))startIssueSearch();
@@ -833,9 +866,15 @@ function renderPage(){
     ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
     : `<strong aria-current="page">${name}</strong>`;
 const workspaceCard=`<span class="space-logo">${esc(workspaceCode[0].toUpperCase())}</span><span><b data-no-i18n>${esc(projectLabel())}</b><small>${me?'Workspace':isDefaultProject(workspaceCode)?'Sample workspace':'Project sign-in'}</small></span>`;
-const workspaceCardElement=!me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><div class="brand">${brand}<span>Issue tracker</span></div>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
-${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><span class="mobilebrand">${brand}Issue tracker</span>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status" data-message="warning">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert" data-message="error">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
+const workspaceCardElement=me && otherWorkspaces.length
+  ? `<details class="workspace-switcher"><summary class="space">${workspaceCard}${ic('chev',14)}</summary>
+      <nav aria-label="${esc(t('Open another workspace'))}">${otherWorkspaces.map(project=>
+        `<button type="button" data-no-i18n data-action="open-project-${project.id}"><b>${esc(displayWorkspaceName(project.name,project.code))}</b><small>${esc(project.code)}</small></button>`).join('')}
+      </nav></details>`
+  : me ? `<button type="button" class="space" data-action="switch-workspace" aria-label="${esc(t('Open another workspace'))}">${workspaceCard}${ic('chev',14)}</button>`
+  : !me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
+root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><a class="brand" href="/">${brand}<span>Issue tracker</span></a>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><a class="mobilebrand" href="/">${brand}Issue tracker</a>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status" data-message="warning">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert" data-message="error">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);syncPickers();document.title=t('Issue tracker');watchMoreIssues();}
 
 function displayAccount(){
@@ -929,8 +968,9 @@ function projectSummary(){
       `<span class="pri ${slug(p)}"><i></i>${esc(t(p))} ${summaryButton('metric-priority-'+p,p,summary.priorityCounts[p])}</span>`).join('')}</div></div>
   </div>`;
 }
-function metrics(){const total=issueCount(),open=statusCount('Open'),prog=statusCount('In progress'),done=total-open-prog;
-const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
+function metrics(){const total=issueCount(),open=statusCount('Open'),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
+const custom=states.some(s=>!defaultStatuses.includes(s));
+const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',software()?'Fixed and closed':'Completed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
@@ -974,8 +1014,8 @@ function demoExamples(){
 }
 function dashboard(){return `${overviewHero()}${participant()?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues${demo&&!dueIssues().length?' hidden':''}>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
 function donut(){let sum=0,total=issueCount();const nums=states.map(statusCount);
-const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
-return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
+const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return statusColor(states[i])+' '+start+'% '+sum+'%';}).join(',');
+return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>statusLabel(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${statusColor(s)}"></i><span data-no-i18n>${esc(statusLabel(s))}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
 function chart(){const end=new Date();end.setUTCHours(0,0,0,0);const start=+end-(range-1)*86400000;const a=Array(range).fill(0),b=[...a];const add=(arr,t,n=1)=>{const i=Math.floor((t-start)/86400000);if(i>=0&&i<range)arr[i]+=n;};if(workspaceLoad?.paged)workspaceLoad.overview?.reported.forEach(i=>add(a,i.created,i.n));else issues.forEach(i=>add(a,i.created));const last=new Map();events.filter(e=>!e.kind||e.kind==='status').sort((x,y)=>x.created-y.created||x.version-y.version).forEach(e=>{if(Number.isInteger(e.resolutions)){add(b,e.created,e.resolutions);return;}if(['Fixed','Closed'].includes(e.status)&&!['Fixed','Closed'].includes(last.get(e.issue_id)))add(b,e.created);last.set(e.issue_id,e.status);});
 const max=Math.max(4,Math.ceil(Math.max(...a,...b)/4)*4),y=n=>125-110*n/max;
 // The y-axis labels end 15 units before the plot. Widen that gutter for the top label, at about 6.5 units a digit, so three or more digits are not clipped at the chart's left edge.
@@ -988,7 +1028,7 @@ const at=(value,size)=>(value/size*100).toFixed(2)+'%';
 const yLabels=[0,1,2,3,4].map(i=>`<span class="chart-y" style="top:${at(y(max*i/4),155)};right:calc(100% - ${at(plotLeft-15,550)})">${max*i/4}</span>`).join('');
 const xLabels=a.map((v,i)=>i%Math.ceil(range/7)===0?`<span class="chart-x" style="left:${at(x(i),550)}">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</span>`:'').join('');
 return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M${plotLeft} ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/>`).join('')}<path d="${line(a)} L532 125H${plotLeft}Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/>`:'').join('')}${slots}</svg><div class="chart-labels" aria-hidden="true" data-no-i18n>${yLabels}${xLabels}</div></div><div class="graph-tooltip" role="status" hidden></div></div>`;}
-const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
+const status=s=>`<span data-no-i18n class="pill ${defaultStatuses.includes(s)?slug(s):'in-progress'}"><i></i>${esc(statusLabel(s))}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
 const issueTableEnd='</tbody></table></div>';
@@ -1035,13 +1075,13 @@ function filterPicker(key){
   const id=key==='area'?'work-area':key;
   const [label,all]=pickerLabels[key];
   const choices=key==='area'?workAreaFilterOptions():(key==='status'?states:priorities)
-    .map(value=>`<label><input type="checkbox" value="${value}">${value}</label>`).join('');
+    .map(value=>`<label${key==='status'?' data-no-i18n':''}><input type="checkbox" value="${esc(value)}">${esc(key==='status'?statusLabel(value):value)}</label>`).join('');
   return `<div class="filter-picker" data-filter="${key}">
     <button type="button" class="filter-toggle" id="${id}-filter"${key==='status'?hint('filter'):''} aria-expanded="false" aria-controls="${id}-options"></button>
     <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
       <label><input type="checkbox" value="">${all}</label>
       ${key==='area'?`<div data-area-choices>${choices}</div>`:choices}
-      ${key==='status'?'<label><input type="checkbox" value="Resolved">Resolved (Fixed and Closed)</label>':''}
+      ${key==='status'?`<label><input type="checkbox" value="Resolved">Resolved (${resolutionLabel(activeProjectType)} and Closed)</label>`:''}
     </div>
   </div>`;
 }
@@ -1050,7 +1090,7 @@ function syncPicker(picker){
   const button=picker.querySelector('.filter-toggle');
   const [label,allLabel]=pickerLabels[key];
   const resolved=key==='status'&&onlyResolved();
-  const all=!selected.length||(key==='status'&&selected.length===states.length)||
+  const all=!selected.length||(key==='status'&&states.every(s=>selected.includes(s)))||
     (key==='priority'&&selected.length===priorities.length);
   const labels=[];
   for(const box of picker.querySelectorAll('input')){
@@ -1086,7 +1126,8 @@ root.addEventListener('change',event=>{
   const picker=box.closest('.filter-picker'),key=picker.dataset.filter;
   if(!box.value)filters[key]=[];
   else if(key==='status'&&box.value==='Resolved'){
-    filters.status=states.filter(status=>resolvedStatuses.includes(status)?box.checked:filters.status.includes(status));
+    const active=filters.status.filter(s=>!resolvedStatuses.includes(s));
+    filters.status=box.checked?[...active,...resolvedStatuses]:active;
   }else{
     filters[key]=[...picker.querySelectorAll('input:checked')].map(input=>input.value)
       .filter(value=>value&&!(key==='status'&&value==='Resolved'));
@@ -1188,7 +1229,7 @@ async function readSearchPage(load,list){
   const isCurrent=()=>workspaceLoad===load && load.list===list && page===list.view;
   if(!isCurrent())return;
   const params=new URLSearchParams(list.params);
-  if(!load.areas?.[list.view])params.set('areas','1');
+  if(list.view!=='overview'&&!load.areas?.[list.view])params.set('areas','1');
   if(list.next)params.set('after',list.next);
   list.loading=true;list.failed=false;list.refused=null;
   if(root.querySelector('#results'))updateResults();
@@ -1892,13 +1933,31 @@ function workAreaForm(project,settings) {
       ${err}<div class="modal-actions">${action('reset-areas','Use template areas','outline')}<button class="primary">Save work areas</button></div>
     </form></details>`;
 }
+const statusLines=(list,type)=>list.map(s=>statusName(s,type)).join('\n');
+// Work areas and workflow can have unsaved edits in the same dialog.
+function refreshWorkflowType(dialog,type){
+  const form=dialog.querySelector('[data-form="issue-workflow"]');
+  if(!form||!type)return;
+  const field=form.elements.statuses;
+  const relabel=text=>text.split('\n').map(line=>statusName(statusKey(line.trim()),type)).join('\n');
+  const draft=relabel(field.value);
+  field.defaultValue=relabel(field.defaultValue);
+  field.value=draft;
+  for(const node of form.querySelectorAll('[data-workflow-text]')){
+    node.textContent=t(workflowText(node.dataset.workflowText,type));
+  }
+}
 function workflowForm(project,settings) {
   if(!settings) return '';
+  const label=text=>`<span data-workflow-text="${esc(text)}">${esc(workflowText(text,settings.projectType))}</span>`;
   return `<details class="assignment-settings"><summary>Issue workflow</summary>
     <form data-form="issue-workflow" data-project="${esc(project)}" data-revision="${settings.revision}">
+      <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc(statusLines(settings.statuses??defaultStatuses,settings.projectType))}</textarea></label>
+      <p class="help">${label('Add or remove lines to change the choices. New issues start with the first status. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.')}</p>
       <fieldset class="password-rules"><legend>Status changes</legend>
-        <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>The assignee fixes, the reporter closes</label></div>
-        <p class="help" id="handoff-rule-help">When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.</p>
+        <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>${label('The assignee fixes, the reporter closes')}</label></div>
+        <p class="help" id="handoff-rule-help">${label('When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.')}</p>
+        <p class="help">${label('Custom statuses follow the same rules as In progress. Keep Open first, plus Fixed and Closed, while this rule is on.')}</p>
       </fieldset>
       ${err}<div class="modal-actions"><button class="primary">Save workflow</button></div>
     </form></details>`;
@@ -2157,11 +2216,12 @@ function showWorkspaceSettings(project,settings){
   // The site owner sees usage beside the quota field. A project administrator sees it read-only here.
   const usageSection=fullAccess?'':`<section class="details"><h3>Storage usage</h3>
     <p class="usage-summary" data-project-usage role="status">${esc(t('Loading attachment usage…'))}</p></section>`;
+  const limitHelp=`${resolutionLabel(settings.areaSettings?.projectType)} and closed issues count toward the limit.`;
   const limitSection=fullAccess || settings.issueLimit===undefined?'':`<section class="details issue-limit">
     <h3>Issue limit</h3>
     <p class="usage-summary">
       ${issueUsageMarkup(settings)}
-      <span class="limit-actions"><span>Fixed and closed issues count toward the limit.</span>
+      <span class="limit-actions"><span>${limitHelp}</span>
         ${action('request-issue-limit','Request change','outline')}
       </span>
     </p>
@@ -2174,7 +2234,7 @@ function showWorkspaceSettings(project,settings){
       `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
     ${fullAccess && settings.issueLimit!==undefined?`${Number.isSafeInteger(settings.issueCount)?`<p class="usage-summary issue-limit">${issueUsageMarkup(settings)}</p>`:''}
       <label>Issue limit<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}"></label>
-      <p class="help"><span>Leave blank for unlimited issues.</span> Fixed and closed issues count toward the limit.</p>`:''}
+      <p class="help"><span>Leave blank for unlimited issues.</span> ${limitHelp}</p>`:''}
     ${fullAccess?`<p class="usage-summary" data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
@@ -2758,14 +2818,14 @@ async function highlightHistoryMentions(note,loadNames){
   }
 }
 function historyEntry(event,files) {
-  const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
+  const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:statusLabel(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   // Status notes and generated audit entries also use the comment field.
   const note = !event.comment ? '' : event.kind==='comment'
     ? `<div class="fix-note" dir="auto" data-history-comment data-discussion>${esc(event.comment)}</div>`
     : `<p class="fix-note" data-history-comment>${esc(event.comment)}</p>`;
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
-  return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
+  return `<div class="history-entry"><i class="dot" style="--c:${statusColor(event.status)}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
@@ -2809,13 +2869,13 @@ function renderHistory(region,{history,files}){
 function statusRule(currentStatus,subject) {
   const refusals=new Map();
   if(handoffRule&&subject&&participant()){
-    for(const s of states){
+    for(const s of choicesForStatus){
       const reason=handoffRefusal({...subject,status:currentStatus},s,{id:participant().id,admin:projectEditor()});
-      if(reason)refusals.set(s,reason);
+      if(reason)refusals.set(s,workflowText(reason,activeProjectType));
     }
   }
   return {
-    options:states.map(s=>`<option value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(s)}</option>`).join(''),
+    options:[...new Set([...choicesForStatus,currentStatus])].map(s=>`<option ${defaultStatuses.includes(s)?'':'data-no-i18n'} value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(statusName(s,activeProjectType))}</option>`).join(''),
     help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
   };
 }
@@ -2829,8 +2889,8 @@ function statusForm(currentStatus,issue=null,subject=issue) {
       <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
     </div>
-    <div data-fix-build ${currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
-      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"${buildLocked(currentStatus,subject)?' readonly aria-describedby="fix-build-rule"':''}`:'disabled'}>
+    <div data-fix-build ${software()&&currentStatus==='Fixed'?'':'hidden'}><label>Fixed in build version <small>Optional</small>
+      <input type="text" name="fixed_in_build_version" maxlength="100" placeholder="2.4.1 (123)" ${software()&&currentStatus==='Fixed'?`value="${esc(subject.fixed_in_build_version??'')}"${buildLocked(currentStatus,subject)?' readonly aria-describedby="fix-build-rule"':''}`:'disabled'}>
     </label>${buildLocked(currentStatus,subject)?'<p class="help" id="fix-build-rule">Only the assignee or an administrator can change the fix build.</p>':''}</div>
     <div data-fix-comment hidden><label><span data-comment-label>Fix comment (required)</span>
       <textarea name="comment" rows="3" maxlength="4000" disabled placeholder="Explain how the issue was fixed or what caused it."></textarea>
@@ -2855,7 +2915,7 @@ function refreshStatusRule(form,issue) {
 }
 function fixBuildChanged(form){
   const build=form.elements.fixed_in_build_version;
-  return build.value.trim()!==build.defaultValue;
+  return software() && build.value.trim()!==build.defaultValue;
 }
 function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCount||0)) {
   form.dataset.attachmentCount=attachmentCount;
@@ -2878,6 +2938,15 @@ function issueSummary(i){
       ${i.build_version?`<div><small>Reported in build version</small><span class="issue-build-version" data-no-i18n>${esc(i.build_version)}</span></div>`:''}
       ${i.feedback_contact?`<div><small>Contact for follow-up</small><span class="feedback-contact" data-no-i18n>${esc(i.feedback_contact)}</span></div>`:''}
     </div>`;
+}
+// Recent issues is the first five rows of the newest-first search. Continue from
+// the last preview row only when navigation reaches the end of the preview.
+function openRecentIssue(id){
+  if(!workspaceLoad?.paged)return openIssue(id,issues.map(i=>i.id));
+  const items=[...workspaceLoad.overview.recent], total=issueCount(), last=items.at(-1);
+  const next=items.length<total?JSON.stringify([last.created,last.id]):null;
+  const source=workspaceLoad.list={params:new URLSearchParams({order:'newest'}),items,total,next,view:'overview'};
+  return openIssue(id,items.map(i=>i.id),false,source);
 }
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
 // holds the total number of matches and the cursor for the next page.
@@ -3245,6 +3314,7 @@ function dismissDialog(dialog){
   modalRevision++;
   const current=dialog.querySelector('.issue-navigation')?.dataset.current;
   dialog.close();
+  if(workspaceLoad?.list?.view==='overview')workspaceLoad.list=null;
   // Override the browser's return to the opener only after a confirmed dismissal.
   if(current&&issueListSelector){
     const selector=`main ${issueListSelector} [data-action="issue-${current}"]`;
@@ -3464,7 +3534,7 @@ function openMenuDialog(a,sourceMode){
 }
 async function demoDownload(format,includeDetails){
   // Take a snapshot before the asynchronous import. A sign-in may replace the workspace.
-  const rows=issues, name=projectLabel(), now=Date.now(), attempts=sampleAttempts(demoAttempts,now);
+  const rows=issues, projectType=activeProjectType, name=projectLabel(), now=Date.now(), attempts=sampleAttempts(demoAttempts,now);
   const counts=Object.fromEntries(states.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
   for(const issue of rows)counts[issue.status][issue.priority]++;
   const records=includeDetails?{
@@ -3473,7 +3543,7 @@ async function demoDownload(format,includeDetails){
     reviews:sampleReviewLog(rows,attempts,now,locale()),
   }:undefined;
   const {statisticsDownload}=await import('./vendor/demo-export.js');
-  const response=await statisticsDownload(format,{name,code:'sample'},new Date(now),counts,priorities,{records});
+  const response=await statisticsDownload(format,{name,code:'sample',projectType},new Date(now),counts,priorities,{records});
   if(!response.ok)throw Error((await response.json()).error);
   return response;
 }
@@ -3496,6 +3566,14 @@ if(a==='cancel-limit-request')return trigger.closest('dialog').close();
 if(a==='shortcuts')return help();
 if(a==='preview-attachment')return openAttachmentPreview(trigger);
 if(a==='accounts' && me && accounts.id===me.id)return accountMenu();
+if(a.startsWith('open-project-') && me){
+  const project=otherWorkspaces.find(item=>a==='open-project-'+item.id);
+  if(project){
+    accounts.selectWorkspace(project.code,project.id);
+    location.assign(workspaceUrl('/',project.code));
+  }
+  return;
+}
 if(a==='choose-account')return chooseAccount();
 if(a.startsWith('choose-account-')){
   const chosen=accounts.choices.find(u=>a==='choose-account-'+u.id);
@@ -3566,6 +3644,8 @@ if(a==='back-to-site-management'){
   return navigate('workspaces');
 }
 if(a.startsWith('nav-'))return navigate(a.slice(4));
+if(a==='metric-open')return navigate('issues',null,false,{status:['Open']});
+if(a==='metric-progress')return navigate('issues',null,false,{status:[...new Set(['In progress',...states.filter(s=>!defaultStatuses.includes(s))])]});
 if(a.startsWith('filter-'))return navigate('issues',null,false,{status:[states[Number(a.slice(7))]]});
 if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved')return navigate('issues',null,false,{status:resolvedStatuses});
@@ -3594,6 +3674,7 @@ if(previewSample||a.startsWith('issue-')){
   const list=trigger.closest('.issue-table,.due-list,.example-list');
   // An issue can appear in both Due and Recent. The list may be rebuilt while the dialog is open.
   if(list)issueListSelector=list.matches('.example-list')?'.example-list':list.matches('.due-list')?'.due-list':'.issue-table';
+  if(!previewSample&&list?.closest('[data-recent-issues]'))return openRecentIssue(Number(a.slice(6)));
   const sequence=list?Array.from(list.querySelectorAll('.issue-link,.example-title'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];
   const source=list&&workspaceLoad?.paged&&list.closest('#results')?workspaceLoad.list:trigger.closest('#modal')?issueSequenceSource:null;
@@ -3919,7 +4000,7 @@ if(a==='export-stats' && canExport()){
   modal('Export statistics',`<div class="export-body">
     <div class="export-intro"><h3 data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</h3>
       <p>All issues in this project as of download time, grouped by current status and priority.</p>
-      ${publicSample()?'':'<p>Includes project duration, daily rates, fixed and closed totals, and a deadline forecast.</p>'}</div>
+      ${publicSample()?'':`<p>Includes project duration, daily rates, ${resolutionLabel(activeProjectType).toLowerCase()} and closed totals, and a deadline forecast.</p>`}</div>
     <div class="export-inclusions">
       ${publicSample()?'':'<label><input id="export-ai" type="checkbox"><span>Include AI comments using project statistics sent to OpenAI</span></label>'}
       <label><input type="checkbox" id="include-reviews" checked><span>Include issue list and saved AI project reviews</span></label>
@@ -4020,9 +4101,9 @@ function showDonutTooltip(donut,event) {
     let end=0;
     index=values.findIndex(count=>{end+=360*count/total;return count>0&&angle<end;});
     if(index<0)index=values.length-1;
-    label=states[index];value=values[index];color=colors[index];
+    label=states[index];value=values[index];color=statusColor(label);
   }
-  tooltip.innerHTML=`<b data-no-i18n>${esc(t(label))}</b><span><i class="dot" style="--c:${color}"></i>${esc(t('Issues'))} <strong>${value}</strong></span>`;
+  tooltip.innerHTML=`<b data-no-i18n>${esc(index<0?t(label):statusLabel(label))}</b><span><i class="dot" style="--c:${color}"></i>${esc(t('Issues'))} <strong>${value}</strong></span>`;
   tooltip.hidden=false;
   placeGraphTooltip(wrap,tooltip,clientX,clientY);
   wrap.closest('.donut-area').querySelectorAll('.break-legend button').forEach((button,i)=>button.classList.toggle('graph-active',i===index));
@@ -4134,12 +4215,12 @@ root.addEventListener('input',e=>{
 });
 function syncStatusFields(form) {
   const selected=form.elements.status.value;
-  form.querySelector('[data-fix-build]').hidden=form.elements.fixed_in_build_version.disabled=selected!=='Fixed';
+  form.querySelector('[data-fix-build]').hidden=form.elements.fixed_in_build_version.disabled=!software()||selected!=='Fixed';
   const fixing=selected==='Fixed' && form.dataset.currentStatus!=='Fixed';
   form.querySelector('[data-evidence]').hidden = !['Fixed','Closed'].includes(selected);
   const closing=selected==='Closed' && form.dataset.currentStatus!=='Closed';
-  form.querySelector('[data-comment-label]').textContent=t(fixing?'Fix comment (required)':'Comment');
-  form.elements.comment.placeholder=fixing?t('Explain how the issue was fixed or what caused it.'):'';
+  form.querySelector('[data-comment-label]').textContent=t(fixing?(software()?'Fix comment (required)':'Completion comment (required)'):'Comment');
+  form.elements.comment.placeholder=fixing?t(completionPrompt()):'';
   form.querySelector('[data-fix-comment]').hidden = !fixing&&!closing;
   form.elements.comment.disabled = !fixing&&!closing;
   form.elements.comment.required = fixing;
@@ -4192,6 +4273,7 @@ async function submitDemo(form,data,fields){
       navigate('issues');
       if(form.querySelector('[data-report-another]').checked)newIssue(issue);
       if(issue.expiresAt)toast('This demo report will be removed after 3 days.','info');
+      else if(issue.status!=='Open')toast(code(issue.id)+' reported as '+issue.status);
       else toast(tf('{code} reported as Open',{code:code(issue.id)}));
     }else if(due){
       finishDueUpdate(form,issue);
@@ -4248,8 +4330,17 @@ async function submitDemo(form,data,fields){
       toast('Assignment roles saved');
     }else{
       syncAreaRevision(form.closest('dialog'),saved.revision);
-      if(mode==='work-areas')workAreaControllers.get(form)?.(saved.workAreas);
-      toast(mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+      if(mode==='work-areas'){
+        workAreaControllers.get(form)?.(saved.workAreas);
+        refreshWorkflowType(form.closest('dialog'),saved.projectType);
+        updateWorkspacePanels();
+      }
+      const changed=mode==='issue-workflow'&&form.elements.statuses.defaultValue!==form.elements.statuses.value;
+      if(changed){
+        form.elements.statuses.defaultValue=form.elements.statuses.value=statusLines(saved.statuses,saved.projectType);
+        updateWorkspacePanels();
+      }
+      toast(changed?'Issue statuses saved':mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
     }
     return;
   }
@@ -4434,18 +4525,34 @@ try{
    forgetIssueChoices();
    // Project settings stays open, so edits in its other sections are kept. The form takes the saved
    // list and revision, so it can be saved again.
-   if(form.isConnected){syncAreaRevision(form.closest('dialog'),saved.revision);workAreaControllers.get(form)?.(saved.workAreas);}
+   if(form.dataset.project===workspaceCode&&saved.projectType!==activeProjectType){
+     syncStatuses(choicesForStatus,saved.projectType);
+     updateWorkspacePanels();
+   }
+   if(form.isConnected){
+     syncAreaRevision(form.closest('dialog'),saved.revision);
+     workAreaControllers.get(form)?.(saved.workAreas);
+     refreshWorkflowType(form.closest('dialog'),saved.projectType);
+   }
    toast('Work areas saved');
  }else if(mode==='issue-workflow'){
+   const statuses=b.statuses.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+   const changed=statuses.join('\n')!==form.elements.statuses.defaultValue;
    const saved=await send('workspaces/'+form.dataset.project+'/workflow',{
+     ...(changed?{statuses}:{}),
      handoffRule:data.has('handoffRule'),revision:Number(form.dataset.revision),
    },'PATCH');
-   if(form.dataset.project===workspaceCode)handoffRule=saved.handoffRule===true;
+   if(form.dataset.project===workspaceCode){
+     handoffRule=saved.handoffRule===true;
+     syncStatuses(saved.statuses??defaultStatuses,saved.projectType);
+     if(changed)updateWorkspacePanels();
+   }
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      form.elements.handoffRule.checked=saved.handoffRule===true;
+     form.elements.statuses.defaultValue=form.elements.statuses.value=statusLines(saved.statuses??defaultStatuses,saved.projectType);
    }
-   toast(saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+   toast(changed?'Issue statuses saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
  }else if(mode==='housekeeping-confirm'){
    const project=projects.find(item=>item.code===form.dataset.project), step=Number(form.dataset.step);
    if(step<3)confirmHousekeeping(project,step+1);
@@ -4590,20 +4697,20 @@ try{
     events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
   navigate('issues');
   if(another)newIssue(issue);
-  toast(code(issue.id) + ' reported as Open');
+  toast(code(issue.id) + ' reported as '+issue.status);
  }else if(mode==='update'||mode==='due-update'){
   const onHome=mode==='due-update', previous=detail;
   const {id,version,status:currentStatus}=onHome
     ? {id:Number(form.dataset.id),version:Number(form.dataset.version),status:form.dataset.currentStatus}
     : previous;
   const epoch=accountEpoch;
-  const saveBuild=b.status==='Fixed' && fixBuildChanged(form);
+  const saveBuild=software() && b.status==='Fixed' && fixBuildChanged(form);
   if(b.status===currentStatus&&!data.has('files')&&!saveBuild)return;
   const update = {status:b.status, version};
   if(saveBuild)update.fixed_in_build_version=b.fixed_in_build_version.trim();
   else data.delete('fixed_in_build_version');
   const comment=b.comment?.trim();
-  if(b.status==='Fixed' && currentStatus!=='Fixed' && !comment)throw Error('Explain how the issue was fixed or what caused it.');
+  if(b.status==='Fixed' && currentStatus!=='Fixed' && !comment)throw Error(completionPrompt());
   if(comment){update.comment=comment;data.set('comment',comment);}else data.delete('comment');
   let updated,conflict;
   try {
@@ -4613,7 +4720,7 @@ try{
     } else updated=await send('issues/'+id,update,'PATCH');
   }catch(error){
     // The project turned the handoff rule on after this page loaded. Later status forms follow it.
-    if(error.status===403&&Object.values(handoffMessages).includes(error.message))handoffRule=true;
+    if(error.status===403&&Object.values(handoffMessages).some(msg=>workflowText(msg,activeProjectType)===error.message))handoffRule=true;
     if(!onHome||error.status!==409)throw error;
     conflict=error.message;
   }

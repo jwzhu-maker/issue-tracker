@@ -1,6 +1,6 @@
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
-import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, statuses, summaryProjection} from './issue-reads.mjs';
+import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryProjection} from './issue-reads.mjs';
 
 const pageSize=50, day=86400000;
 const positiveId=n=>Number.isSafeInteger(n)&&n>0;
@@ -117,11 +117,11 @@ export async function searchIssuePage(db,sql,user,params,fail){
       selected.add('Fixed');
       selected.add('Closed');
     }else{
-      if(!statuses.includes(status))fail(400,'Unknown status.');
       selected.add(status);
     }
   }
-  if(selected.size)where.push(issueStatus+' IN ('+[...selected].map(bind).join(',')+')');
+  await checkStatusFilters(db,user.workspace,[...selected],fail);
+  if(selected.size)where.push(issueStatus+' IN (SELECT value FROM json_each('+bind(JSON.stringify([...selected]))+'))');
   if(selectedPriorities.length){
     if(selectedPriorities.some(value=>!priorities.includes(value)))fail(400,'Unknown priority.');
     where.push('i.priority IN ('+selectedPriorities.map(bind).join(',')+')');

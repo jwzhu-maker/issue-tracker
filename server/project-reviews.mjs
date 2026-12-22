@@ -64,7 +64,7 @@ export async function generateReview({sql, db, workspace, user, key, context, la
   const [counts, risks, project] = await db.batch([
     sql(`SELECT COUNT(*) AS total,
       COUNT(CASE WHEN status IN ('New','Open') THEN 1 END) AS open,
-      COUNT(CASE WHEN status='In progress' THEN 1 END) AS inProgress,
+      COUNT(CASE WHEN status NOT IN ('New','Open','Fixed','Closed') THEN 1 END) AS inProgress,
       COUNT(CASE WHEN status='Fixed' THEN 1 END) AS fixed,
       COUNT(CASE WHEN status='Closed' THEN 1 END) AS closed,
       COUNT(CASE WHEN status NOT IN ('Fixed','Closed') AND priority='High' THEN 1 END) AS highPriority,
