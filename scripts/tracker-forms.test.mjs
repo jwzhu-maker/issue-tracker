@@ -170,6 +170,50 @@ test('the due reminder says more due issues wait when the server has another pag
   assert.match(find('dialog .due-modal-more').textContent,/More due issues are listed under Due issues/);
 });
 
+test('recent issues uses the full local list when paging is off',async t=>{
+  const rows=Array.from({length:6},(_,k)=>({...ticket,id:6-k}));
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  await action('issue-2');
+  await action('next-issue');
+  assert.equal(find('.issue-navigation').dataset.current,'1');
+  assert.equal(find('.issue-navigation [aria-live]').textContent,'6 / 6');
+});
+
+test('the recent issues preview keeps five rows and pages through older issues on demand',async t=>{
+  const rows=Array.from({length:7},(_,k)=>({...ticket,id:7-k,created:12345}));
+  const searches=[];
+  const {find,action}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:7},recent:rows.slice(0,5),reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return {items:rows.slice(5),next:null};
+    }
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  const position=()=>find('.issue-navigation [aria-live]').textContent;
+  await action('issue-3');
+  assert.equal(position(),'5 / 7');
+  assert.equal(searches.length,0);
+  await action('next-issue');
+  assert.equal(searches[0].get('after'),'[12345,3]');
+  assert.equal(find('.issue-navigation').dataset.current,'2');
+  assert.equal(position(),'6 / 7');
+  await action('previous-issue');
+  assert.equal(position(),'5 / 7');
+  await action('next-issue');
+  await action('next-issue');
+  assert.equal(position(),'7 / 7');
+  assert.ok(find('[data-action="next-issue"]').disabled);
+  assert.equal(searches.length,1);
+  assert.equal(find('[data-recent-issues]').querySelectorAll('.issue-link').length,5);
+});
+
 test('issue navigation counts every match and reads the next page past the loaded rows',async t=>{
   const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
   const searches=[];
