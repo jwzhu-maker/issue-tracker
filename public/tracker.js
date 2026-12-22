@@ -1188,7 +1188,7 @@ async function readSearchPage(load,list){
   const isCurrent=()=>workspaceLoad===load && load.list===list && page===list.view;
   if(!isCurrent())return;
   const params=new URLSearchParams(list.params);
-  if(!load.areas?.[list.view])params.set('areas','1');
+  if(list.view!=='overview'&&!load.areas?.[list.view])params.set('areas','1');
   if(list.next)params.set('after',list.next);
   list.loading=true;list.failed=false;list.refused=null;
   if(root.querySelector('#results'))updateResults();
@@ -2861,6 +2861,15 @@ function issueSummary(i){
       ${i.feedback_contact?`<div><small>Contact for follow-up</small><span class="feedback-contact" data-no-i18n>${esc(i.feedback_contact)}</span></div>`:''}
     </div>`;
 }
+// Recent issues is the first five rows of the newest-first search. Continue from
+// the last preview row only when navigation reaches the end of the preview.
+function openRecentIssue(id){
+  if(!workspaceLoad?.paged)return openIssue(id,issues.map(i=>i.id));
+  const items=[...workspaceLoad.overview.recent], total=issueCount(), last=items.at(-1);
+  const next=items.length<total?JSON.stringify([last.created,last.id]):null;
+  const source=workspaceLoad.list={params:new URLSearchParams({order:'newest'}),items,total,next,view:'overview'};
+  return openIssue(id,items.map(i=>i.id),false,source);
+}
 // Opened from the paged issue list, the sequence can grow past the loaded rows: its source list
 // holds the total number of matches and the cursor for the next page.
 let issueSequence=[], issueSequenceSource=null, issueListSelector=null;
@@ -3227,6 +3236,7 @@ function dismissDialog(dialog){
   modalRevision++;
   const current=dialog.querySelector('.issue-navigation')?.dataset.current;
   dialog.close();
+  if(workspaceLoad?.list?.view==='overview')workspaceLoad.list=null;
   // Override the browser's return to the opener only after a confirmed dismissal.
   if(current&&issueListSelector){
     const selector=`main ${issueListSelector} [data-action="issue-${current}"]`;
@@ -3576,6 +3586,7 @@ if(previewSample||a.startsWith('issue-')){
   const list=trigger.closest('.issue-table,.due-list,.example-list');
   // An issue can appear in both Due and Recent. The list may be rebuilt while the dialog is open.
   if(list)issueListSelector=list.matches('.example-list')?'.example-list':list.matches('.due-list')?'.due-list':'.issue-table';
+  if(!previewSample&&list?.closest('[data-recent-issues]'))return openRecentIssue(Number(a.slice(6)));
   const sequence=list?Array.from(list.querySelectorAll('.issue-link,.example-title'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];
   const source=list&&workspaceLoad?.paged&&list.closest('#results')?workspaceLoad.list:trigger.closest('#modal')?issueSequenceSource:null;
