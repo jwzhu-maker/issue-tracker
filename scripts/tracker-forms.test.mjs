@@ -7105,10 +7105,13 @@ test('the owner previews the workspace before uploading its TAR and sees the res
 
 test('only the owner edits a project issue limit and can clear it',async t=>{
   const {find,action,submit,calls}=await app(t,'/?workspace=uat',{...tester,role:'admin',workspace:'uat'},route=>{
-    if(route==='workspaces/uat/settings')return {settingsVersion:2,name:'UAT',issueLimit:99,videoMiB:20,minLength:10,usedBytes:0};
+    if(route==='workspaces/uat/settings')return {settingsVersion:2,name:'UAT',issueCount:105,issueLimit:99,videoMiB:20,minLength:10,usedBytes:0};
   });
   await action('workspace-settings');
   assert.equal(find('[data-action=request-issue-limit]'),null);
+  assert.match(find('.issue-limit').textContent,/105 \/ 99 issues.*106%/);
+  assert.match(find('[name=issueLimit]').closest('label').nextElementSibling.textContent,/Fixed and closed issues count toward the limit/);
+  assert.equal(find('.issue-limit meter').value,99);
   const input=find('[name=issueLimit]');
   assert.equal(input.value,'99');
   input.value='';
@@ -7118,12 +7121,17 @@ test('only the owner edits a project issue limit and can clear it',async t=>{
 
 test('admin requests a limit change without losing unsaved settings',async t=>{
   const {find,action,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
-    if(route==='workspaces/mobile/settings')return {settingsVersion:2,name:'Mobile',issueLimit:99,minLength:10,usedBytes:0};
+    if(route==='workspaces/mobile/settings')return {settingsVersion:2,name:'Mobile',issueCount:77,issueLimit:99,minLength:10,usedBytes:0,
+      areaSettings:{projectType:'Operations',workAreas:['General'],revision:4}};
     if(route==='issue-limit-requests')return {emailed:true};
   });
   await action('workspace-settings');
-  assert.equal(find('.issue-limit input').readOnly,true);
-  assert.equal(find('.issue-limit input').value,'99');
+  assert.equal(find('[name=issueLimit]'),null);
+  assert.match(find('.issue-limit .usage-summary').textContent,/77 \/ 99 issues.*77%/);
+  assert.match(find('.limit-actions').textContent,/Completed and closed issues count toward the limit/);
+  assert.equal(find('.issue-limit meter').value,77);
+  assert.equal(find('.issue-limit meter').max,99);
+  assert.ok(find('[data-project-usage].usage-summary'));
   find('[name=minLength]').value='12';
   await action('request-issue-limit');
   await action('cancel-limit-request');
@@ -7418,3 +7426,13 @@ for(const roles of [['Developer'],['Tester','iOS developer'],['Tester']]){
     assert.ok(find('[data-form=triage]'));
   });
 }
+
+test('unlimited issue usage shows the count without a percentage or meter',async t=>{
+  const {find,action}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',issueCount:125,issueLimit:null,minLength:10,usedBytes:0};
+  });
+  await action('workspace-settings');
+  assert.match(find('.issue-limit').textContent,/Total issues 125.*Unlimited/);
+  assert.doesNotMatch(find('.issue-limit').textContent,/%/);
+  assert.equal(find('.issue-limit meter'),null);
+});

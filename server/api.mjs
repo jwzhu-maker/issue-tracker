@@ -1222,14 +1222,15 @@ The project administrator reviews the request after you confirm. If you did not 
         }
         // Keep the original complete response for clients that don't opt in.
         const includeUsage=view!=='editor';
-        const [limits,roster,areas,usage]=await db.batch([
+        const [limits,roster,areas,issues,usage]=await db.batch([
           limitsStatement(project),
           sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? AND blocked!=? ORDER BY name COLLATE NOCASE',project,deletedAccess),
           workAreaStatement(project),
+          sql('SELECT COUNT(*) AS issueCount FROM issues WHERE workspace=?',project),
           ...(includeUsage?[sql('SELECT '+usageTotals+' '+scopedFiles,project)]:[]),
         ]);
         const settings=limitsFrom(limits.results[0]);
-        return json({settingsVersion:2,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
+        return json({settingsVersion:2,issueCount:issues.results[0].issueCount,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
           deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,issueLimit:settings.issueLimit,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
