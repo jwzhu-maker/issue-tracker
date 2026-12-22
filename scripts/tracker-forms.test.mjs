@@ -3690,6 +3690,29 @@ test('admins can switch project templates and save a custom work area for the is
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
 });
 
+test('project admins edit status choices without changing existing issues',async t=>{
+  const statuses=['Queued','QA <review>','Closed'];
+  const {action,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile QA',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};
+    if(route==='workspaces/mobile/workflow')return {...JSON.parse(body),revision:2};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues')return [ticket,{...ticket,id:2,status:statuses[1]}];
+  });
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]');
+  assert.equal(form.elements.statuses.value,'Open\nIn progress\nFixed\nClosed');
+  form.elements.statuses.value=statuses.join('\n');
+  form.requestSubmit();await settle();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{revision:1,handoffRule:false,statuses});
+  assert.equal(find('[data-action="metric-resolved"] strong').textContent,'0');
+  await action('nav-issues');
+  assert.ok(find('#status-options').textContent.includes('QA <review>'));
+  await action('issue-1');
+  const select=find('dialog [name=status]');
+  assert.equal(select.value,'Open');
+  assert.deepEqual([...select.options].map(o=>o.value),[...statuses,'Open']);
+});
+
 test('admins turn the assignee-fixes, reporter-closes rule on and off in Project settings with the work-area revision',async t=>{
   let settings={projectType:'Store opening',workAreas:['General','Fit-out'],revision:2,handoffRule:false}, conflict=false;
   const {action,find,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{

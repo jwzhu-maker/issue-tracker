@@ -1,3 +1,4 @@
+import {defaultStatuses as statuses} from '../public/issue-workflow.js';
 import {recordProjectActivity} from './project-lifecycle.mjs';
 import {accountCookie,browserCookies,cookieHashes} from './browser-sessions.mjs';
 
@@ -7,7 +8,18 @@ export const publicNumber = 'COALESCE(i.number,i.id)';
 export const attachmentCount = '(SELECT COUNT(*) FROM files f WHERE f.issue_id=i.id)';
 export const issueStatus = "CASE i.status WHEN 'New' THEN 'Open' ELSE i.status END";
 export const canonicalStatus = value => value==='New' ? 'Open' : value;
-export const statuses = ['Open','In progress','Fixed','Closed'];
+export {statuses};
+
+// A retired status stays searchable while issues still use it.
+export async function checkStatusFilters(db,workspace,values,fail){
+  const custom=values.filter(s=>!statuses.includes(s));
+  if(!custom.length)return;
+  const unknown=await db.prepare(`SELECT 1 FROM json_each(?1) requested
+    WHERE requested.value NOT IN (SELECT value FROM workspace_work_areas w,json_each(w.statuses) WHERE w.workspace=?2)
+    AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.workspace=?2 AND i.status=requested.value) LIMIT 1`)
+    .bind(JSON.stringify(custom),workspace).first();
+  if(unknown)fail(400,'Unknown status.');
+}
 
 const issueFields = {
   id:publicNumber, title:'i.title', description:'i.description', priority:'i.priority', area:'i.area',
@@ -93,7 +105,7 @@ function accessQuery(bearer,accountId) {
 
 function listQuery(params) {
   const status=canonicalStatus(params.get('status'));
-  if(status && !statuses.includes(status))return {error:'Unknown status.'};
+
   const limit=params.has('limit')?Number(params.get('limit')):pageLimit;
   const before=params.has('before')?Number(params.get('before')):null;
   if(!Number.isInteger(limit)||limit<1||limit>pageLimit||(before!==null&&(!Number.isSafeInteger(before)||before<1))){
@@ -164,6 +176,7 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
   if(query.error)fail(number===null?400:404,query.error);
   if(results[0].activityDue)await recordProjectActivity(db,results[0].activityDue,now);
   if(number===null){
+    if(params.get('status'))await checkStatusFilters(db,results[0].workspace,[canonicalStatus(params.get('status'))],fail);
     const items=results[0].id===null?[]:results.slice(0,query.limit).map(row=>{
       const item={...row};
       delete item.accessStatus;

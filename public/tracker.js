@@ -6,7 +6,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
-import {handoffMessages, handoffRefusal} from './issue-workflow.js';
+import {defaultStatuses, handoffMessages, handoffRefusal} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
@@ -20,7 +20,28 @@ import {ic,iconMask,brand,artwork} from './visuals.js';
 import {buildLabel, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities, commentLimit} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
-import {sample,states,colors} from './sample.js';
+import {sample,colors} from './sample.js';
+// Only configured choices can be assigned. Include retired values still in use in filters and charts.
+let choicesForStatus=defaultStatuses,states=defaultStatuses;
+function syncStatuses(choices=choicesForStatus){
+  choicesForStatus=choices;
+  const used=workspaceLoad?.paged?Object.keys(workspaceLoad.overview?.counts??{}):issues.map(i=>i.status);
+  const next=[...new Set([...choices,...used])];
+  if(next.length===states.length&&next.every((s,i)=>s===states[i]))return;
+  states=next;
+  const picker=root.querySelector('[data-filter="status"]');
+  if(picker){
+    const template=document.createElement('template');
+    template.innerHTML=filterPicker('status');
+    picker.replaceChildren(...template.content.firstElementChild.childNodes);
+    translateTree(picker);
+    syncPicker(picker);
+  }
+}
+const statusLabel=name=>defaultStatuses.includes(name)?t(name):name;
+function statusColor(name){
+  return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
+}
 import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
 import {openDemo} from './demo-storage.js';
 const root=document.getElementById('tracker');
@@ -225,6 +246,7 @@ function syncDemo(){
   members=demo.state.members.map(m=>m.id===guest.id?{...m,name:t(guest.name)}:m);
   apiTokens=demo.state.tokens;
   handoffRule=demo.state.areaSettings.handoffRule;
+  syncStatuses(demo.state.areaSettings.statuses??defaultStatuses);
   demoAttempts=demo.state.attempts;
   if(page==='health')healthReport=demoHealth(demo.state,issues);
   forgetIssueChoices();
@@ -279,7 +301,7 @@ function clearAccount() {
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;sessionLapsed=false;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
-  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
+  me=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB; handoffRule=false; choicesForStatus=states=defaultStatuses; members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); assignment=''; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
@@ -421,6 +443,7 @@ async function refreshDashboard(load,available){
       appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
+    syncStatuses();
     if(load.pendingTotal===pendingTotal)load.pendingTotal=null;
     load.issues='ready';
   }catch{
@@ -567,7 +590,7 @@ const recoveredDrafts=new WeakMap();
 function recoverDueDraft(section,form,id){
   const draft={status:form.elements.status.value,comment:form.elements.comment.value,build:fixBuildChanged(form)?form.elements.fixed_in_build_version.value:null,files:stagedAttachments(form)};
   const panel=document.createElement('div');
-  panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(t(draft.status))}<textarea readonly></textarea></label>
+  panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(statusLabel(draft.status))}<textarea readonly></textarea></label>
     <span data-no-i18n>${draft.files.map(file=>esc(file.name)).join(', ')}</span>
     <button type="button" class="outline">${esc(t('Update status'))}</button>`;
   panel.querySelector('textarea').value=draft.comment;
@@ -785,6 +808,7 @@ async function refresh(includeFixSummary=false){
     issues=first?(first.legacy?first.items:sortIssues(first.items)):[];
     events=[];
     const load=workspaceLoad={paged:!first,before:first?.nextBefore,issues:first?.nextBefore===null?'ready':'loading',activity:'loading'};
+    syncStatuses(session.workspace?.statuses??defaultStatuses);
     if(load.paged){
       void refreshDashboard(load);
       if(Object.hasOwn(issueViews,page))startIssueSearch();
@@ -929,8 +953,9 @@ function projectSummary(){
       `<span class="pri ${slug(p)}"><i></i>${esc(t(p))} ${summaryButton('metric-priority-'+p,p,summary.priorityCounts[p])}</span>`).join('')}</div></div>
   </div>`;
 }
-function metrics(){const total=issueCount(),open=statusCount('Open'),prog=statusCount('In progress'),done=total-open-prog;
-const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work','filter-0'],['In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on','filter-1'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
+function metrics(){const total=issueCount(),open=statusCount('Open'),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
+const custom=states.some(s=>!defaultStatuses.includes(s));
+const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed','Fixed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
@@ -974,8 +999,8 @@ function demoExamples(){
 }
 function dashboard(){return `${overviewHero()}${participant()?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues${demo&&!dueIssues().length?' hidden':''}>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
 function donut(){let sum=0,total=issueCount();const nums=states.map(statusCount);
-const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return colors[i]+' '+start+'% '+sum+'%';}).join(',');
-return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>t(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${colors[i]}"></i><span>${s}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
+const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return statusColor(states[i])+' '+start+'% '+sum+'%';}).join(',');
+return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>statusLabel(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${statusColor(s)}"></i><span data-no-i18n>${esc(statusLabel(s))}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
 function chart(){const end=new Date();end.setUTCHours(0,0,0,0);const start=+end-(range-1)*86400000;const a=Array(range).fill(0),b=[...a];const add=(arr,t,n=1)=>{const i=Math.floor((t-start)/86400000);if(i>=0&&i<range)arr[i]+=n;};if(workspaceLoad?.paged)workspaceLoad.overview?.reported.forEach(i=>add(a,i.created,i.n));else issues.forEach(i=>add(a,i.created));const last=new Map();events.filter(e=>!e.kind||e.kind==='status').sort((x,y)=>x.created-y.created||x.version-y.version).forEach(e=>{if(Number.isInteger(e.resolutions)){add(b,e.created,e.resolutions);return;}if(['Fixed','Closed'].includes(e.status)&&!['Fixed','Closed'].includes(last.get(e.issue_id)))add(b,e.created);last.set(e.issue_id,e.status);});
 const max=Math.max(4,Math.ceil(Math.max(...a,...b)/4)*4),y=n=>125-110*n/max;
 // The y-axis labels end 15 units before the plot. Widen that gutter for the top label, at about 6.5 units a digit, so three or more digits are not clipped at the chart's left edge.
@@ -988,7 +1013,7 @@ const at=(value,size)=>(value/size*100).toFixed(2)+'%';
 const yLabels=[0,1,2,3,4].map(i=>`<span class="chart-y" style="top:${at(y(max*i/4),155)};right:calc(100% - ${at(plotLeft-15,550)})">${max*i/4}</span>`).join('');
 const xLabels=a.map((v,i)=>i%Math.ceil(range/7)===0?`<span class="chart-x" style="left:${at(x(i),550)}">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</span>`:'').join('');
 return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M${plotLeft} ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/>`).join('')}<path d="${line(a)} L532 125H${plotLeft}Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/>`:'').join('')}${slots}</svg><div class="chart-labels" aria-hidden="true" data-no-i18n>${yLabels}${xLabels}</div></div><div class="graph-tooltip" role="status" hidden></div></div>`;}
-const status=s=>`<span class="pill ${esc(slug(s))}"><i></i>${esc(s)}</span>`;
+const status=s=>`<span data-no-i18n class="pill ${defaultStatuses.includes(s)?slug(s):'in-progress'}"><i></i>${esc(statusLabel(s))}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
 const issueTableEnd='</tbody></table></div>';
@@ -1035,7 +1060,7 @@ function filterPicker(key){
   const id=key==='area'?'work-area':key;
   const [label,all]=pickerLabels[key];
   const choices=key==='area'?workAreaFilterOptions():(key==='status'?states:priorities)
-    .map(value=>`<label><input type="checkbox" value="${value}">${value}</label>`).join('');
+    .map(value=>`<label${key==='status'?' data-no-i18n':''}><input type="checkbox" value="${esc(value)}">${esc(key==='status'?statusLabel(value):value)}</label>`).join('');
   return `<div class="filter-picker" data-filter="${key}">
     <button type="button" class="filter-toggle" id="${id}-filter"${key==='status'?hint('filter'):''} aria-expanded="false" aria-controls="${id}-options"></button>
     <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
@@ -1050,7 +1075,7 @@ function syncPicker(picker){
   const button=picker.querySelector('.filter-toggle');
   const [label,allLabel]=pickerLabels[key];
   const resolved=key==='status'&&onlyResolved();
-  const all=!selected.length||(key==='status'&&selected.length===states.length)||
+  const all=!selected.length||(key==='status'&&states.every(s=>selected.includes(s)))||
     (key==='priority'&&selected.length===priorities.length);
   const labels=[];
   for(const box of picker.querySelectorAll('input')){
@@ -1086,7 +1111,8 @@ root.addEventListener('change',event=>{
   const picker=box.closest('.filter-picker'),key=picker.dataset.filter;
   if(!box.value)filters[key]=[];
   else if(key==='status'&&box.value==='Resolved'){
-    filters.status=states.filter(status=>resolvedStatuses.includes(status)?box.checked:filters.status.includes(status));
+    const active=filters.status.filter(s=>!resolvedStatuses.includes(s));
+    filters.status=box.checked?[...active,...resolvedStatuses]:active;
   }else{
     filters[key]=[...picker.querySelectorAll('input:checked')].map(input=>input.value)
       .filter(value=>value&&!(key==='status'&&value==='Resolved'));
@@ -1896,9 +1922,12 @@ function workflowForm(project,settings) {
   if(!settings) return '';
   return `<details class="assignment-settings"><summary>Issue workflow</summary>
     <form data-form="issue-workflow" data-project="${esc(project)}" data-revision="${settings.revision}">
+      <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc((settings.statuses??defaultStatuses).join('\n'))}</textarea></label>
+      <p class="help">Add or remove lines to change the choices. New issues start with the first status. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.</p>
       <fieldset class="password-rules"><legend>Status changes</legend>
         <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>The assignee fixes, the reporter closes</label></div>
         <p class="help" id="handoff-rule-help">When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.</p>
+        <p class="help">Custom statuses follow the same rules as In progress. Keep Open first, plus Fixed and Closed, while this rule is on.</p>
       </fieldset>
       ${err}<div class="modal-actions"><button class="primary">Save workflow</button></div>
     </form></details>`;
@@ -2740,14 +2769,14 @@ async function highlightHistoryMentions(note,loadNames){
   }
 }
 function historyEntry(event,files) {
-  const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:t(event.status)});
+  const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:statusLabel(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
   // Status notes and generated audit entries also use the comment field.
   const note = !event.comment ? '' : event.kind==='comment'
     ? `<div class="fix-note" dir="auto" data-history-comment data-discussion>${esc(event.comment)}</div>`
     : `<p class="fix-note" data-history-comment>${esc(event.comment)}</p>`;
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
-  return `<div class="history-entry"><i class="dot" style="--c:${colors[states.indexOf(event.status)]}"></i>
+  return `<div class="history-entry"><i class="dot" style="--c:${statusColor(event.status)}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
@@ -2791,13 +2820,13 @@ function renderHistory(region,{history,files}){
 function statusRule(currentStatus,subject) {
   const refusals=new Map();
   if(handoffRule&&subject&&participant()){
-    for(const s of states){
+    for(const s of choicesForStatus){
       const reason=handoffRefusal({...subject,status:currentStatus},s,{id:participant().id,admin:projectEditor()});
       if(reason)refusals.set(s,reason);
     }
   }
   return {
-    options:states.map(s=>`<option value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(s)}</option>`).join(''),
+    options:[...new Set([...choicesForStatus,currentStatus])].map(s=>`<option ${defaultStatuses.includes(s)?'':'data-no-i18n'} value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(s)}</option>`).join(''),
     help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
   };
 }
@@ -3548,6 +3577,8 @@ if(a==='back-to-site-management'){
   return navigate('workspaces');
 }
 if(a.startsWith('nav-'))return navigate(a.slice(4));
+if(a==='metric-open')return navigate('issues',null,false,{status:['Open']});
+if(a==='metric-progress')return navigate('issues',null,false,{status:[...new Set(['In progress',...states.filter(s=>!defaultStatuses.includes(s))])]});
 if(a.startsWith('filter-'))return navigate('issues',null,false,{status:[states[Number(a.slice(7))]]});
 if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved')return navigate('issues',null,false,{status:resolvedStatuses});
@@ -4002,9 +4033,9 @@ function showDonutTooltip(donut,event) {
     let end=0;
     index=values.findIndex(count=>{end+=360*count/total;return count>0&&angle<end;});
     if(index<0)index=values.length-1;
-    label=states[index];value=values[index];color=colors[index];
+    label=states[index];value=values[index];color=statusColor(label);
   }
-  tooltip.innerHTML=`<b data-no-i18n>${esc(t(label))}</b><span><i class="dot" style="--c:${color}"></i>${esc(t('Issues'))} <strong>${value}</strong></span>`;
+  tooltip.innerHTML=`<b data-no-i18n>${esc(index<0?t(label):statusLabel(label))}</b><span><i class="dot" style="--c:${color}"></i>${esc(t('Issues'))} <strong>${value}</strong></span>`;
   tooltip.hidden=false;
   placeGraphTooltip(wrap,tooltip,clientX,clientY);
   wrap.closest('.donut-area').querySelectorAll('.break-legend button').forEach((button,i)=>button.classList.toggle('graph-active',i===index));
@@ -4174,6 +4205,7 @@ async function submitDemo(form,data,fields){
       navigate('issues');
       if(form.querySelector('[data-report-another]').checked)newIssue(issue);
       if(issue.expiresAt)toast('This demo report will be removed after 3 days.','info');
+      else if(issue.status!=='Open')toast(code(issue.id)+' reported as '+issue.status);
       else toast(tf('{code} reported as Open',{code:code(issue.id)}));
     }else if(due){
       finishDueUpdate(form,issue);
@@ -4231,7 +4263,12 @@ async function submitDemo(form,data,fields){
     }else{
       syncAreaRevision(form.closest('dialog'),saved.revision);
       if(mode==='work-areas')workAreaControllers.get(form)?.(saved.workAreas);
-      toast(mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+      const changed=mode==='issue-workflow'&&form.elements.statuses.defaultValue!==form.elements.statuses.value;
+      if(changed){
+        form.elements.statuses.defaultValue=form.elements.statuses.value=saved.statuses.join('\n');
+        updateWorkspacePanels();
+      }
+      toast(changed?'Issue statuses saved':mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
     }
     return;
   }
@@ -4419,15 +4456,23 @@ try{
    if(form.isConnected){syncAreaRevision(form.closest('dialog'),saved.revision);workAreaControllers.get(form)?.(saved.workAreas);}
    toast('Work areas saved');
  }else if(mode==='issue-workflow'){
+   const statuses=b.statuses.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+   const changed=statuses.join('\n')!==form.elements.statuses.defaultValue;
    const saved=await send('workspaces/'+form.dataset.project+'/workflow',{
+     ...(changed?{statuses}:{}),
      handoffRule:data.has('handoffRule'),revision:Number(form.dataset.revision),
    },'PATCH');
-   if(form.dataset.project===workspaceCode)handoffRule=saved.handoffRule===true;
+   if(form.dataset.project===workspaceCode){
+     handoffRule=saved.handoffRule===true;
+     syncStatuses(saved.statuses??defaultStatuses);
+     if(changed)updateWorkspacePanels();
+   }
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      form.elements.handoffRule.checked=saved.handoffRule===true;
+     form.elements.statuses.defaultValue=form.elements.statuses.value=(saved.statuses??defaultStatuses).join('\n');
    }
-   toast(saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+   toast(changed?'Issue statuses saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
  }else if(mode==='housekeeping-confirm'){
    const project=projects.find(item=>item.code===form.dataset.project), step=Number(form.dataset.step);
    if(step<3)confirmHousekeeping(project,step+1);
@@ -4572,7 +4617,7 @@ try{
     events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
   navigate('issues');
   if(another)newIssue(issue);
-  toast(code(issue.id) + ' reported as Open');
+  toast(code(issue.id) + ' reported as '+issue.status);
  }else if(mode==='update'||mode==='due-update'){
   const onHome=mode==='due-update', previous=detail;
   const {id,version,status:currentStatus}=onHome
