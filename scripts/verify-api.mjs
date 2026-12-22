@@ -583,6 +583,7 @@ async function verifyFreeWorkspaceSignup(db,ownerEmail) {
   assert.deepEqual(concurrent.map(r=>r.status).sort(),[201,409]);
   assert.match((await concurrent.find(r=>r.status===409).json()).error,/issue limit/);
   await json('POST','issues/99/delete',{version:1},freeAdmin);
+  assert.equal((await json('GET','workspaces/free-team/settings?view=editor',undefined,freeAdmin)).issueCount,99);
   assert.equal((await submit()).status,409);
   const addFile=db.prepare("INSERT INTO files(id,issue_id,name,type,size) SELECT ?,id,'file','application/octet-stream',? FROM issues WHERE workspace='free-team' AND number=1");
   await addFile.bind('free-full',100*1024*1024).run();
