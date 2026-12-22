@@ -4384,6 +4384,22 @@ for(const [code,values] of Object.entries(completionTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(completionKeys.map((key,index)=>[key,values[index]])));
 }
 requiredTranslationKeys.push(...completionKeys);
+for(const [code,[label,automatic]] of Object.entries({
+  'zh-CN':['解决状态名称','项目默认值'],
+  'zh-TW':['解決狀態名稱','專案預設值'],
+  de:['Bezeichnung für gelöste Vorgänge','Projektstandard'],
+  fr:['Libellé de résolution','Valeur par défaut du projet'],
+  es:['Etiqueta de resolución','Valor predeterminado del proyecto'],
+  ms:['Label penyelesaian','Lalai projek'],
+  ja:['解決ステータスの表示名','プロジェクトの既定値'],
+  ko:['해결 상태 이름','프로젝트 기본값'],
+  pt:['Rótulo de resolução','Padrão do projeto'],
+  ar:['تسمية حالة الحل','الإعداد الافتراضي للمشروع'],
+  hi:['समाधान का लेबल','प्रोजेक्ट का डिफ़ॉल्ट'],
+})){
+  Object.assign(dictionaries[code],{'Resolution label':label,'Project default':automatic});
+}
+requiredTranslationKeys.push('Resolution label','Project default');
 
 // Strings added by the review follow-ups: personal issue email settings, keyboard shortcut help,
 // live restore errors, copy confirmations, and reporter invitation and reset allowances.

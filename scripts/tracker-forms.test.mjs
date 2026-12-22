@@ -3756,6 +3756,51 @@ test('non-software projects show Completed for the same resolution in filters, h
   assert.ok(find('[data-fix-build]').hidden);
 });
 
+for(const [projectType,initial,override] of [['Module','Completed','Fixed'],[defaultProjectType,'Fixed','Completed'],['Construction','Completed','Fixed']]){
+  test(projectType+' can override the resolution label and restore its default',async t=>{
+    const user={...tester,role:'project-admin'};
+    const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+    let settings={projectType,workAreas:['General'],revision:1,handoffRule:false,statuses};
+    const {action,find,change,calls}=await app(t,'/?workspace=mobile',user,(route,method,body)=>{
+      if(route==='session')return {user,workspace:{code:'mobile',name:'Project',...settings}};
+      if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:settings};
+      if(route==='workspaces/mobile/workflow'){
+        const {resolutionLabel}=JSON.parse(body);
+        settings={...settings,resolutionLabel,revision:settings.revision+1};
+        return settings;
+      }
+      if(route==='issues')return [{...ticket,status:'Fixed'}];
+      if(route==='issues/1')return {...ticket,status:'Fixed',history:[],files:[],workflow:settings};
+    });
+    const workflow=()=>find('[data-form="issue-workflow"]');
+    await action('workspace-settings');
+    const fields=workflow().elements;
+    assert.equal(fields.resolutionLabel.value,'');
+    const lines=label=>['Open','In progress','PR Raised',label,'Closed'];
+    assert.equal(fields.statuses.value,lines(initial).join('\n'));
+    if(projectType==='Module')fields.statuses.value=lines(override).join('\n');
+    else change(fields.resolutionLabel,override);
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,override);
+    assert.equal(fields.statuses.value,lines(override).join('\n'));
+    assert.ok(find('#handoff-rule-help').textContent.includes(override));
+    await action('dismiss');
+    assert.equal(find('[data-action="metric-resolved"] strong').textContent,'1');
+    await action('issue-1');
+    const select=find('dialog [name=status]');
+    assert.equal(select.value,'Fixed');
+    assert.deepEqual([...select.options].map(o=>o.textContent),lines(override));
+    assert.equal(find('[data-fix-build]').hidden,projectType!==defaultProjectType);
+    await action('dismiss');
+    await action('workspace-settings');
+    assert.equal(workflow().elements.resolutionLabel.value,override);
+    change(workflow().elements.resolutionLabel,'');
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,null);
+    assert.equal(workflow().elements.statuses.value,lines(initial).join('\n'));
+  });
+}
+
 test('switching project type relabels the saved workflow and preserves draft custom stages',async t=>{
   const {action,find,change,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
     if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};
@@ -3773,6 +3818,49 @@ test('switching project type relabels the saved workflow and preserves draft cus
   change(areas.elements.typePreset,defaultProjectType);
   await submit(areas);
   assert.equal(field.value,'Open\nInspection\nFixed\nClosed');
+});
+
+test('issue editor follows saved status order after another admin changes the workflow',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...ticket,status:'PR Raised',assignee_id:tester.id};
+  let workflow={revision:3,projectType:defaultProjectType,statuses,handoffRule:true};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Shop',projectType:'Store opening'}};
+    if(route==='issues')return [issue];
+    if(route==='issues/1'){
+      assert.equal(url.searchParams.get('workflow'),'1');
+      return {...issue,workflow,files:[],history:[]};
+    }
+  });
+  const labels=()=>[...find('dialog [name=status]').options].map(o=>o.textContent);
+  await action('issue-1');
+  assert.deepEqual(labels(),statuses);
+  assert.equal(find('dialog [name=status]').value,'PR Raised');
+  assert.ok(find('dialog [name=status] option[value=Closed]').disabled);
+  await action('dismiss');
+  // A settings-only edit changes the order even when the cached issue version is current.
+  workflow={...workflow,revision:4,statuses:['Open','PR Raised','In progress','Fixed','Closed']};
+  await action('issue-1');
+  assert.deepEqual(labels(),workflow.statuses);
+  await action('dismiss');
+  workflow={...workflow,revision:3,statuses};
+  await action('issue-1');
+  assert.deepEqual(labels(),['Open','PR Raised','In progress','Fixed','Closed']);
+});
+
+test('due editor and status breakdown follow configured order when the login predates PR Raised',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...overdueTicket(1),status:'PR Raised'};
+  const {find,action}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{'PR Raised':1},recent:[issue],reported:[],due:{items:[issue],next:null},
+      workflow:{revision:5,projectType:defaultProjectType,statuses,handoffRule:false}};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,1);
+  const select=find('[data-due-id="1"] form').elements.status;
+  assert.deepEqual([...select.options].map(o=>o.textContent),statuses);
+  assert.deepEqual([...find('.break-legend').querySelectorAll('button span')].map(el=>el.textContent),statuses);
 });
 
 test('project admins edit status choices without changing existing issues',async t=>{
