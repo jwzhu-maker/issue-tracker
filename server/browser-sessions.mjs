@@ -24,7 +24,7 @@ export async function browserAccounts({cookies,legacy,workspace,sql,digest,now})
   const hashes=await cookieHashes(candidates,digest);
   // Keep the small cookie list first in SQLite's join order. Otherwise the
   // name index can make discovery walk every member and session in a project.
-  const {results}=await sql(`SELECT c.key AS cookieName,u.id,u.workspace,u.name,u.email,u.role,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,
+  const {results}=await sql(`SELECT c.key AS cookieName,u.id,u.workspace,u.name,u.email,u.role,u.assignment_roles,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,
     u.blocked,u.pending,l.id AS lifecycleId,l.activity_at AS activityAt,l.delete_at,s.expires AS sessionExpires
     FROM json_each(?) c CROSS JOIN sessions s ON s.token=c.value CROSS JOIN users u ON u.id=s.user_id
     LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace

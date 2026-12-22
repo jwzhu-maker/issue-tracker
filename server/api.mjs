@@ -211,6 +211,7 @@ const adminLimitMessage = `The limit is ${projectAdminLimit} project administrat
 const publicUser = (u,code=u.workspace) => ({
   id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:code,
   ...(u.workspace===defaultWorkspace && code!==u.workspace ? {isDefaultWorkspace:true} : {}),
+  ...(u.assignment_roles?{assignment_roles:JSON.parse(u.assignment_roles)}:{}),
   blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null,
   ...(u.digest_zone?{issueMail:{mode:u.issue_mail??'hybrid',hour:u.digest_hour,zone:u.digest_zone}}:{}),
 });
@@ -402,7 +403,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   // Routine requests never need password hashes, salts or email verification proofs.
   const needsPassword=method==='POST' && (p==='/api/account/password'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
-    +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.issue_mail,u.digest_hour,u.digest_zone':'')
+    +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
   let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
     key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
@@ -580,7 +581,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       // Count attempts by identity and client so one visitor cannot lock out everyone else.
       const clientLimit = await limit('auth-account:'+identityKey+':'+ip,20,600000);
       // Independent lookups use the matching workspace/name and workspace/email indexes.
-      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
+      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.assignment_roles,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
         FROM users u LEFT JOIN admin_mfa m ON m.user_id=u.id WHERE u.id=(
           SELECT id FROM users WHERE workspace=?1 AND name=?2 COLLATE NOCASE
           UNION ALL SELECT id FROM users WHERE workspace=?1 AND email=?2 COLLATE NOCASE LIMIT 1

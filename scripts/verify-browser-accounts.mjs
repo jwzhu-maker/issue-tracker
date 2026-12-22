@@ -49,9 +49,13 @@ export async function verifyBrowserAccounts({db,call,password}){
   }
   // A legacy first login remains valid under both codes without reauthentication.
   assert.deepEqual((await discovery()).browserAccounts,[]);
+  const roles=['Tester','Web developer'];
+  await sql('UPDATE users SET assignment_roles=? WHERE id=?',JSON.stringify(roles),tester.id).run();
   const first=await login(tester,true);
   assert.equal(first,'it_session_'+workspace);
-  assert.equal((await discovery()).user.id,tester.id);
+  const automatic=(await discovery()).user;
+  assert.equal(automatic.id,tester.id);
+  assert.deepEqual(automatic.assignment_roles,roles);
   assert.equal((await discovery('new')).user,null);
   assert.equal((await send(tester,'session')).user.id,tester.id);
   const second=await login(developer);
