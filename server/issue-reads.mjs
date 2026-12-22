@@ -140,7 +140,7 @@ export const issueForUpdate=`SELECT i.id AS internalId,i.ref,${issueColumns} ${i
 // Separate rows keep large histories within D1's per-row size limit. Ordering matches the API.
 // Read workflow and issues in the same snapshot, even when settings changed since login.
 export const workflowPayload=`json_object('revision',revision,'projectType',project_type,
-  'statuses',json(statuses),'handoffRule',json(CASE handoff_rule WHEN 1 THEN 'true' ELSE 'false' END))`;
+  'statuses',json(statuses),'resolutionLabel',resolution_label,'handoffRule',json(CASE handoff_rule WHEN 1 THEN 'true' ELSE 'false' END))`;
 const detailQuery=includeWorkflow=>`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,sequence,payload) AS (
     SELECT 'issue',0,0,json_object(${Object.entries(issueFields).map(([k,v])=>"'"+k+"',"+v).join(',')})
       ${issueJoins} WHERE i.id=(SELECT id FROM target)

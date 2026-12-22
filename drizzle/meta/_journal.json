@@ -337,6 +337,13 @@
       "when": 1797913974260,
       "tag": "0047_project_statuses",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797935288655,
+      "tag": "0048_resolution_label",
+      "breakpoints": true
     }
   ]
 }

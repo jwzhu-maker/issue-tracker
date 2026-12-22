@@ -13,11 +13,11 @@ export async function sendReporterFixEmails(env,now=Date.now()){
     SELECT d.rowid ${eligible} AND d.retry_at<=?1 ORDER BY d.retry_at,d.rowid LIMIT 8
   ) RETURNING reporter_id,day`).bind(now,leaseUntil).all();
   for(const {reporter_id,day} of results){
-    const row=await db.prepare(`SELECT u.email,w.name,(SELECT project_type FROM workspace_work_areas WHERE workspace=w.code) AS projectType,d.fixed_count ${eligible}
+    const row=await db.prepare(`SELECT u.email,w.name,(SELECT project_type FROM workspace_work_areas WHERE workspace=w.code) AS projectType,(SELECT resolution_label FROM workspace_work_areas WHERE workspace=w.code) AS resolutionLabel,d.fixed_count ${eligible}
       AND d.reporter_id=?2 AND d.day=?3 AND d.retry_at=?4`).bind(now,reporter_id,day,leaseUntil).first();
     if(!row)continue;
     const count=row.fixed_count;
-    const label=resolutionLabel(row.projectType);
+    const label=resolutionLabel(row);
     const summary=(count===1?'1 issue you reported was ':`${count} issues you reported were `)+label.toLowerCase();
     const sent=env.RESEND_API_KEY && env.WORKSPACE_EMAIL_FROM && await sendTrackerEmail(env,{
       to:[row.email],subject:`${label} issues · ${row.name} · ${day}`,

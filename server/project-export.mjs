@@ -46,7 +46,7 @@ const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}=
 const sources=[
   ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail digest_zone digest_hour digest_day digest_retry created',memberScope('r')],
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
-  ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule statuses','r.workspace='+projectScope],
+  ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule statuses resolution_label','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
   ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id assigned_at due_date due_time web_commit api_commit build_version fixed_in_build_version created updated version','r.workspace='+projectScope],
   ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind fixed_in_build_version',issueScope],
@@ -126,7 +126,8 @@ export const attachmentFallback=(id,path)=>{
 // Version 8 adds fix builds to issues and their history.
 // Version 9 preserves personal email choices, delivery history and assignment dates.
 // Version 10 preserves project issue status choices.
-const projectArchiveVersion=10;
+// Version 11 preserves the optional resolution label override.
+const projectArchiveVersion=11;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 
