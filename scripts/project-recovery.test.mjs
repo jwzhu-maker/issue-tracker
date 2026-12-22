@@ -34,7 +34,12 @@ function legacyArchive(entries,{keepBuilds=false}={}){
         for(const key of ['issue_mail','digest_zone','digest_hour','digest_day','digest_retry'])delete row[key];
       }
       if(/^(issues|events)\//.test(name))for(const row of value)delete row.fixed_in_build_version;
-      if(name.startsWith('issues/'))for(const row of value){delete row.assigned_at;delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
+      if(name.startsWith('events/')){
+        // Recreate the snapshot from before the edit, without revision links.
+        value.splice(value.findIndex(row=>row.kind==='comment-edit'),1);
+        for(const row of value)delete row.comment_version;
+      }
+      if(name.startsWith('issues/'))for(const row of value){row.version=2;delete row.assigned_at;delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
       if(name.startsWith('files/'))for(const row of value){delete row.path;delete row.bmp_source_id;}
       // The issue workflow rule was added after version 1.
       if(name.startsWith('workAreas/'))for(const row of value){delete row.handoff_rule;delete row.statuses;delete row.resolution_label;}
@@ -89,7 +94,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision,handoff_rule,statuses,resolution_label) VALUES('fixture','Construction','[\"General\",\"Boring\"]',3,1,?,'Fixed')").bind('["Open","Review","Fixed","Closed"]'),
     db.prepare(issueInsert(1)),db.prepare(eventInsert(1)),
     db.prepare("UPDATE users SET issue_mail='off',digest_zone='Asia/Tokyo',digest_hour=7,digest_day='2026-06-18',digest_retry=123 WHERE id=1"),
-    db.prepare("UPDATE issues SET assigned_at=42 WHERE id=1"),
+    db.prepare("UPDATE issues SET assigned_at=42,version=3 WHERE id=1"),
+    db.prepare(`INSERT INTO events(issue_id,actor_id,status,created,version,kind,comment,comment_version)
+      VALUES (1,1,'Open',2,2,'comment','Original',NULL),(1,1,'Open',3,3,'comment-edit','Correction',2)`),
     db.prepare("INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,'bytes.bin','application/octet-stream',?)").bind(key,bytes.length),
     ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
     db.prepare('UPDATE files SET bmp_source_id=? WHERE id=?').bind(originalBmp,extra[1][0]),
@@ -107,9 +114,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,resolution_label:'Fixed',statuses:'["Open","Review","Fixed","Closed"]'}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,11);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,12);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
-  assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
+  assert.deepEqual(records('events').map(r=>[r.issue_id,r.comment_version]),[[1,null],[1,null],[1,2]]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
   await db.prepare("DELETE FROM sessions WHERE token='source-session'").run();
   assert.equal((await source.dispatchFetch('http://local.test/')).status,409);
@@ -128,7 +135,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     try{
       const restoredDb=await restored.getD1Database('DB'),restoredBucket=await restored.getR2Bucket('BUCKET');
       const copy=await restoredDb.prepare('SELECT title,description,status,assignee_id,version,web_commit,api_commit,build_version FROM issues').first();
-      assert.deepEqual(copy,{title:'Issue 1',description:'Description',status:'Open',assignee_id:1,version:1,...builds});
+      assert.deepEqual(copy,{title:'Issue 1',description:'Description',status:'Open',assignee_id:1,version:archived?2:3,...builds});
       const mail=await restoredDb.prepare('SELECT issue_mail,digest_zone,digest_hour,digest_day,digest_retry FROM users WHERE id=1').first();
       assert.deepEqual(mail,path===dest?
         {issue_mail:'off',digest_zone:'Asia/Tokyo',digest_hour:7,digest_day:'2026-06-18',digest_retry:123}:
@@ -158,7 +165,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       assert.equal(issue.status,200);
       const detail=await issue.json();
       assert.equal(detail.title,'Issue 1');
-      assert.equal(detail.history.length,1);
+      assert.equal(detail.history.length,2);
+      assert.equal(detail.history[0].comment,archived?'Original':'Correction');
+      if(!archived)assert.deepEqual(detail.history[0].revisions,[{comment:'Original',created:2}]);
       assert.ok(detail.files.some(file=>file.id===key));
       const download=await call('files/'+key,'GET',undefined,headers);
       assert.equal(download.status,200);

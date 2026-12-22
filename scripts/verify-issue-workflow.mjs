@@ -95,6 +95,13 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await move(flow,admin,'Closed');
   await move(flow,admin,'Open');
 
+  // An administrator can take over work in progress and close it for the reporter.
+  const started=await move(flow,assignee,'In progress');
+  await refuse(flow,admin,'Closed',handoffMessages.closeWithoutFix);
+  await json('PATCH','issues/'+flow.id+'/triage',{assignee_id:admin.id,version:started.version},admin.token);
+  await move(flow,admin,'Fixed');
+  await move(flow,admin,'Closed');
+
   // Unassigned issues wait for an assignee. Assignment and triage stay open to every member.
   const unassigned=await report('Nobody owns this yet',null);
   for(const actor of [other,reporter,admin]) await refuse(unassigned,actor,'In progress',handoffMessages.unassigned);
