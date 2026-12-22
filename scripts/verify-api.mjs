@@ -1524,7 +1524,9 @@ try {
   const configured=await json('GET','workspaces/'+project+'/settings',undefined,subAdmin);
   assert.deepEqual(configured.members.find(u=>u.id===mobileReporter.id).assignment_roles,expectedRoles);
   assert.deepEqual((await json('GET','v2/assignees',undefined,mobileToken)).find(u=>u.id===mobileReporter.id).assignment_roles,expectedRoles);
-  assert.equal((await json('GET','session',undefined,mobileToken)).user.role,'reporter');
+  const signedInMember=(await json('GET','session',undefined,mobileToken)).user;
+  assert.equal(signedInMember.role,'reporter');
+  assert.deepEqual(signedInMember.assignment_roles,expectedRoles);
   await json('PATCH',rolesPath,{...memberRoles,assignment_roles:[],previous_roles:expectedRoles},subAdmin);
   await json('GET','v2/assignees',undefined,null,401);
   await json('POST','issues',{title:'Invalid assignment',description:'Details',assignee_id:reporter.id},mobileToken,400);

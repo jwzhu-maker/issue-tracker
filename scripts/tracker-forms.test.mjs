@@ -7197,3 +7197,62 @@ test('a cached tab rechecks its own login before showing a draft and hides priva
   assert.equal(find('.account-menu'),null);
   assert.doesNotMatch(find('main').textContent,/Save failed/);
 });
+
+test('Create another issue retains only the assignee after success and keeps failed drafts',async t=>{
+  const posts=[];
+  const {action,find,submit,document}=await app(t,'/?workspace=mobile',{...tester,assignment_roles:['Tester']},(route,method,body)=>{
+    if(route==='assignees')return [{id:2,name:'Lead'}];
+    if(route==='issues'&&method==='POST'){
+      posts.push(body);
+      if(posts.length===1)return {error:'Try again'};
+      return {...ticket,id:posts.length,assignee_id:2};
+    }
+  });
+  await action('new');
+  const first=find('dialog form').elements, checkbox=find('[data-report-another]');
+  assert.equal(checkbox.checked,false);
+  checkbox.click();
+  first.title.value='First';first.description.value='Details';first.priority.value='High';
+  first.assignee_id.value='2';first.build_version.value='123';first.due_date.value='2030-01-01';
+  await submit();
+  assert.equal(find('[name=title]').value,'First');
+  assert.ok(checkbox.checked);
+  await submit();
+  const next=find('dialog form').elements;
+  assert.equal(document.activeElement,next.title);
+  assert.ok(find('[data-report-another]').checked);
+  assert.equal(next.priority.value,'Medium');
+  assert.equal(next.assignee_id.value,'2');
+  for(const key of ['title','description','build_version','due_date'])assert.equal(next[key].value,'');
+  next.title.value='Second';next.description.value='**Details**';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Details');
+  find('#write-tab').click();
+  find('[data-report-another]').click();
+  await submit();
+  assert.equal(find('dialog').open,false);
+  const keys=posts.map(body=>body.get('idempotency_key'));
+  assert.equal(keys[0],keys[1]);
+  assert.notEqual(keys[1],keys[2]);
+});
+
+for(const roles of [['Developer'],['Tester','iOS developer'],['Tester']]){
+  test('Save status follows assignment roles for '+roles.join(', '),async t=>{
+    let issue={...ticket,history:[],files:[]};
+    const {find,action,change,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,assignment_roles:roles},(route,method)=>{
+      if(route==='issues/1'&&method==='PATCH')issue={...issue,status:'In progress',version:2};
+      if(route==='issues/1/comments')issue={...issue,version:3};
+      if(route.startsWith('issues/1'))return issue;
+    });
+    const dialog=find('dialog');
+    change(find('[name=status]'),'In progress');await submit();
+    if(roles.length===1&&roles[0]==='Tester')return assert.equal(find('dialog').open,false);
+    assert.equal(find('dialog'),dialog);
+    assert.equal(dialog.open,true);
+    assert.equal(find('[name=status]').value,'In progress');
+    await action('comment');find('[name=comment]').value='Working on it';await submit();
+    assert.equal(JSON.parse(calls.find(c=>c.route==='issues/1/comments').body).version,2);
+    await action('triage');
+    assert.ok(find('[data-form=triage]'));
+  });
+}
