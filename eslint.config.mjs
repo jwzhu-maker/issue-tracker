@@ -8,6 +8,7 @@ const eslintConfig = defineConfig([
   globalIgnores([
     "dist/**",
     "public/vendor/demo-export.js",
+    "public/vendor/markdown.js",
     "coverage/**",
     ".vinext/**",
     ".wrangler/**",
