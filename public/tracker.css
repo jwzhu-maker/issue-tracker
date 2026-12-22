@@ -62,6 +62,22 @@
 .history-entry .fix-note, .history-attachments { grid-column: 2 / -1; }
 .history-entry .fix-note { margin: 0; white-space: pre-wrap; }
 .history-mention { color: #1d4ed8; font-weight: 600; }
+.comment-actions, .comment-edited, .comment-removed, .revisions, .description-changes {
+  grid-column: 2 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.comment-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.comment-actions .text-btn { font-size: 12px; min-height: 28px; padding: 0; }
+.comment-actions [data-action="delete-comment"] { color: #b42318; }
+.comment-removed, .comment-edited { color: var(--muted); }
+.comment-preview { margin: 0; max-height: 25vh; overflow: auto; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f7fa; }
+.revisions summary, .description-changes summary { cursor: pointer; color: #524192; font-weight: 600; padding-block: 5px; }
+.revisions > div { padding: 6px 10px; border-inline-start: 2px solid #dad6ef; }
+.description-diff { white-space: pre-wrap; background: #f6f7fa; font-family: ui-monospace, monospace; }
+.description-diff > * { display: block; padding: 2px 6px; text-decoration: none; }
+.description-diff del { background: #ffe9e6; color: #8b2117; }
+.description-diff ins { background: #dcfce7; color: #14532d; }
 .history{max-height:320px;max-height:min(35dvh,320px);overflow-y:auto;overscroll-behavior:contain}.history:focus-visible{outline:3px solid #bba1dc;outline-offset:2px}
 /* Dialog fields share the same spacing whether hints are grouped or adjacent. */
 .dialog-head { gap: 12px; }
