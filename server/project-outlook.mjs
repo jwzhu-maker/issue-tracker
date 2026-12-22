@@ -11,7 +11,7 @@ export const resolutionTransition = `e.kind='status' AND e.status IN ('Fixed','C
 
 export function projectOutlook(project, snapshot, counts, resolutions, modules) {
   const subtotal = group => Object.values(group).reduce((sum, count) => sum + count, 0);
-  const label=resolutionLabel(project.projectType), verb=label.toLowerCase();
+  const label=resolutionLabel(project), verb=label.toLowerCase();
   const fixed = subtotal(counts.Fixed), closed = subtotal(counts.Closed);
   const active=Object.entries(counts).filter(([s])=>!['Fixed','Closed'].includes(s));
   const backlog=active.reduce((n,[,group])=>n+subtotal(group),0);

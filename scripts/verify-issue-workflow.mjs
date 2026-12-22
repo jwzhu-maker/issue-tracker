@@ -172,6 +172,10 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await move(custom,other,'Open',400);
   await move(custom,other,'QA & review');
   assert.equal((await json('GET','issue-search?status=QA%20%26%20review',undefined,other.token)).items[0].id,custom.id);
+  const workflow={revision:6,resolutionLabel:null,projectType:'Software engineering',statuses:choices,handoffRule:false};
+  assert.deepEqual((await json('GET','issues/'+custom.id+'?workflow=1',undefined,other.token)).workflow,workflow);
+  assert.deepEqual((await json('GET','dashboard?today=2026-12-22',undefined,other.token)).workflow,workflow);
+  assert.equal((await read(custom.id)).workflow,undefined);
   await save(['Queued'],6);
   await save(choices,6,409);
   assert.equal((await read(custom.id)).status,'QA & review');
@@ -194,4 +198,22 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.equal((await json('PATCH','issues/'+custom.id,completion,assignee.token)).status,'Fixed');
   assert.ok((await json('GET','issues?status=Completed',undefined,other.token)).items.some(i=>i.id===custom.id));
   await move(custom,reporter,'Closed');
+
+  const choose=(resolutionLabel,revision,actor=admin,expected=200)=>
+    json('PATCH',workflowRoute,{handoffRule:true,revision,resolutionLabel},actor.token,expected);
+  await choose('Fixed',10,reporter,403);
+  await choose('Done',10,admin,400);
+  const fixed=await choose('Fixed',10);
+  assert.equal(fixed.resolutionLabel,'Fixed');
+  assert.deepEqual(fixed.statuses,['Open','Review','Fixed','Closed']);
+  assert.equal((await sessionWorkspace(other)).resolutionLabel,'Fixed');
+  assert.equal((await json('GET','issues/'+custom.id+'?workflow=1',undefined,other.token)).workflow.resolutionLabel,'Fixed');
+  await choose('Completed',10,admin,409);
+  assert.equal((await json('PATCH',workflowRoute,{handoffRule:true,revision:11},admin.token)).resolutionLabel,'Fixed');
+  const changedType=await json('PATCH',areasRoute,{projectType:'Software engineering',workAreas:['Web'],revision:12},admin.token);
+  assert.equal(changedType.resolutionLabel,'Fixed');
+  assert.equal((await choose('Completed',13)).resolutionLabel,'Completed');
+  assert.equal((await json('GET','dashboard?today=2026-12-22',undefined,other.token)).workflow.resolutionLabel,'Completed');
+  assert.equal((await read(custom.id)).status,'Closed');
+  assert.equal((await choose(null,14)).resolutionLabel,undefined);
 }

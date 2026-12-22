@@ -1,0 +1,1 @@
+ALTER TABLE `workspace_work_areas` ADD `resolution_label` text;
