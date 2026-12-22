@@ -251,6 +251,35 @@ dialog.issue-detail-modal { height: 90dvh; }
   dialog.comment-modal, dialog.report-issue-modal { width: min(680px, 94vw); }
 }
 
+dialog.issue-detail-modal { overflow-wrap: anywhere; }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse), (horizontal-viewport-segments: 2), (vertical-viewport-segments: 2) {
+  /* Override the browser's default dialog gutters, including in phone landscape. */
+  dialog.issue-detail-modal {
+    width: 100%;
+    max-width: none;
+    border-inline: 0;
+    border-radius: 0;
+  }
+  .issue-detail-modal > :is(.dialog-head, .issue-navigation, .details) {
+    padding-inline: clamp(12px, 4vw, 23px);
+  }
+  .issue-detail-modal .issue-navigation button { padding-inline: 8px; }
+}
+
+/* Keep the open issue on one screen when the browser reports a hinge. */
+@media (horizontal-viewport-segments: 2) {
+  dialog.issue-detail-modal {
+    margin-left: 0;
+    width: env(viewport-segment-width 0 0);
+  }
+}
+@media (vertical-viewport-segments: 2) {
+  dialog.issue-detail-modal {
+    margin-top: 0;
+    max-height: env(viewport-segment-height 0 0);
+  }
+}
+
 .project-settings-modal > .dialog-head {
   position: sticky;
   top: 0;
