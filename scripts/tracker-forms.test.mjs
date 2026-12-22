@@ -4563,6 +4563,74 @@ test('adding media to an open issue preserves its existing attachments and shows
   assert.equal(calls.filter(call=>call.route==='issues/1').length,1);
 });
 
+test('Created date presets use local days, roll over at midnight and reset to Any time',async t=>{
+  const now=new Date(2026,2,10,15);
+  t.mock.method(Date,'now',()=>now.getTime());
+  const rows=[0,1,6,7,29,30,-1].map((age,index)=>({
+    ...ticket,id:index+1,created:new Date(2026,2,10-age,23,59,59,999).getTime(),
+  }));
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const count=()=>find('.issue-result-count').textContent;
+  const choose=mode=>{
+    find('#created-filter').click();
+    find('[data-date-mode="'+mode+'"]').click();
+  };
+  assert.equal(find('#created-filter').textContent,'Created date');
+  for(const [mode,label,n] of [['week','Last 7 days',3],['month','Last 30 days',5],['yesterday','Yesterday',1],['today','Today',1]]){
+    choose(mode);
+    assert.equal(find('#created-filter').textContent,label);
+    assert.equal(count(),'Total issues '+n);
+    assert.equal(find('#created-options').hidden,true);
+  }
+  assert.ok(find('#results [data-action=issue-1]'));
+  now.setDate(11);
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  window.dispatchEvent(new window.Event('focus'));
+  assert.ok(find('#results [data-action=issue-7]'));
+  choose('any');
+  assert.equal(count(),'Total issues 7');
+  assert.equal(find('#created-filter').textContent,'Created date');
+});
+
+test('custom date range includes both endpoints, validates order and switches to specific dates',async t=>{
+  const rows=[15,16,18,20,21].map((day,index)=>({
+    ...ticket,id:index+1,created:new Date(2026,11,day,day===20?23:0,day===20?59:0,day===20?59:0,day===20?999:0).getTime(),
+  }));
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const count=()=>find('.issue-result-count').textContent;
+  find('#created-filter').click();
+  find('[data-date-mode=range]').click();
+  find('#created-from').value='2026-12-16';
+  find('[data-apply-range]').click();
+  assert.equal(count(),'Total issues 5');
+  find('#created-to').value='2026-12-15';
+  find('[data-apply-range]').click();
+  assert.equal(find('#created-to').validity.rangeUnderflow,true);
+  assert.equal(count(),'Total issues 5');
+  find('#created-to').value='2026-12-20';
+  find('[data-apply-range]').click();
+  assert.equal(count(),'Total issues 3');
+  assert.match(find('#created-filter').textContent,/16.*20/);
+  find('#created-filter').click();
+  find('[data-date-mode=range]').click();
+  assert.equal(find('#created-to').value,'2026-12-20');
+  find('#created-from').value='2026-12-20';
+  find('[data-apply-range]').click();
+  assert.equal(count(),'Total issues 1');
+  find('#created-filter').click();
+  find('[data-date-mode=specific]').click();
+  for(const day of ['2026-12-16','2026-12-20']){
+    find('.date-entry input').value=day;
+    find('[data-add-date]').click();
+  }
+  assert.equal(count(),'Total issues 2');
+  find('[data-date-mode=menu]').click();
+  find('[data-date-mode=any]').click();
+  assert.equal(count(),'Total issues 5');
+});
+
 test('people filters combine with separate local creation days and can be cleared',async t=>{
   const rows=['Vineet','Nagendra','William','Evan','William'].map((name,index)=>({
     ...ticket,id:index+1,title:'Ticket '+index,reporter:name,reporter_id:index===4?4:index+2,
@@ -4573,6 +4641,8 @@ test('people filters combine with separate local creation days and can be cleare
   await action('nav-issues');
   const count=()=>find('.issue-result-count').textContent;
   const check=(group,value)=>find('#'+group+'-options input[value="'+value+'"]').click();
+  assert.equal(find('#reporter-filter').textContent,'Created by');
+  assert.equal(find('#reporter-options label').textContent,'Anyone');
   for(const id of [2,3,4])check('reporter',id);
   assert.equal(count(),'Total issues 4');
   check('reporter','');
@@ -4583,6 +4653,8 @@ test('people filters combine with separate local creation days and can be cleare
   assert.equal(count(),'Total issues 3');
   check('assignment',4);
   assert.equal(count(),'Total issues 4');
+  find('#created-filter').click();
+  find('[data-date-mode=specific]').click();
   for(const day of ['2026-12-20','2026-12-16','2026-12-16']){
     find('#created-options input[type=date]').value=day;
     find('[data-add-date]').click();
@@ -4643,6 +4715,8 @@ test('paged searches preserve person IDs, excluded reporters and local midnight 
   find('#reporter-options input[value="2"]').click();
   find('#assignment-options input[value="3"]').click();
   find('#assignment-options input[value=none]').click();
+  find('#created-filter').click();
+  find('[data-date-mode=specific]').click();
   find('#created-options input[type=date]').value='2026-03-08';
   find('[data-add-date]').click();
   await settle();
@@ -4652,6 +4726,16 @@ test('paged searches preserve person IDs, excluded reporters and local midnight 
   assert.equal(params.get('excludeReporter'),'2');
   assert.deepEqual(params.getAll('assignment'),['none','3']);
   assert.equal(params.get('created'),[new Date(2026,2,8).getTime(),new Date(2026,2,9).getTime()].join(','));
+  find('#created-filter').click();
+  find('[data-date-mode=range]').click();
+  find('#created-from').value='2026-03-06';
+  find('#created-to').value='2026-03-10';
+  find('[data-apply-range]').click();
+  await settle();
+  assert.equal(requests.at(-1).has('after'),false);
+  await action('more-issues');
+  assert.deepEqual(requests.at(-1).getAll('created'),[[new Date(2026,2,6).getTime(),new Date(2026,2,11).getTime()].join(',')]);
+  assert.equal(requests.at(-1).get('excludeReporter'),'2');
 });
 
 test('assignment filtering combines with full-text search and priority sorting',async t=>{
