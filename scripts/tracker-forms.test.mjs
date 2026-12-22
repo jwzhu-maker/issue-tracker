@@ -2643,14 +2643,53 @@ for(const user of [tester,null]){
   });
 }
 
+test('reporters can manage other logins from Account security while preserving this session',async t=>{
+  const current={id:'a'.repeat(64),kind:'browser',client:'Safari 27',current:true,online:true};
+  const desktop={id:'b'.repeat(64),kind:'browser',client:'Chrome 158',current:false};
+  let sessions=[desktop,current,{id:'c'.repeat(64),kind:'api',current:false}];
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='account/sessions')return [...sessions];
+    if(method==='DELETE' && route.startsWith('account/sessions/')){
+      const target=route.split('/').pop();
+      sessions=sessions.filter(s=>s.current || (target!=='all' && s.id!==target));
+      return {ok:true};
+    }
+  });
+  await action('account-security');
+  await action('account-sessions');
+  assert.match(find('.member-sessions li').textContent,/Safari 27[\s\S]*This session/);
+  assert.equal(find('.member-sessions li:first-child button'),null);
+  assert.equal(find('[data-terminate="all"]').textContent,'Terminate all other sessions');
+  find('[data-terminate="1"]').click();
+  await action('account-sessions');
+  assert.equal(sessions.length,3);
+  find('[data-terminate="1"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.doesNotMatch(find('.member-sessions').textContent,/Chrome 158/);
+  find('[data-terminate="all"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.route),['account/sessions/'+desktop.id,'account/sessions/all']);
+  assert.deepEqual(sessions,[current]);
+  assert.equal(find('[data-terminate]'),null);
+  assert.match(find('.member-sessions').textContent,/This session/);
+});
+
 test('the owner manages the selected workspace and can return to the directory',async t=>{
   const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
   const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
     {id:7,name:'Mobile tester',role:'reporter',pending:1,email:'tester@example.invalid'}];
+  let logins=[{id:'a'.repeat(64),kind:'browser',client:'Safari 27',os:'iOS',loginIp:'2001:db8::2',online:true,lastSeen:Date.now()},
+    {id:'b'.repeat(64),kind:'api',client:'curl 8'}];
   const base='workspaces/mobile/members';
   const {action,find,calls,window}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'mobile',name:'Mobile app',issueCount:0}];
     if(route===base && method==='GET')return mobileMembers;
+    if(route===base+'/4/sessions')return logins;
+    if(method==='DELETE' && route.startsWith(base+'/4/sessions/')){
+      const id=route.split('/').pop();
+      logins=logins.filter(login=>id!=='all' && id!==login.id);
+      return {ok:true};
+    }
     if(route==='workspaces/mobile/settings')return {minLength:16};
     if(route===base+'/7' && method==='PATCH'){
       assert.deepEqual(JSON.parse(body),{approve:true});
@@ -2674,6 +2713,23 @@ test('the owner manages the selected workspace and can return to the directory',
   await action('copy-sign-in-link');
   assert.deepEqual(copied,['https://tracker.test/projects/mobile/login']);
   assert.match(find('tbody tr').textContent,/project-admin/);
+  assert.equal(find('[data-action="member-sessions-7"]'),null);
+  await action('member-sessions-4');
+  assert.match(find('.member-sessions').textContent,/Mobile lead[\s\S]*Safari 27[\s\S]*Online[\s\S]*Web · iOS[\s\S]*2001:db8::2/);
+  find('[data-terminate="0"]').click();
+  assert.match(find('dialog').textContent,/Terminate session[\s\S]*Safari 27/);
+  assert.doesNotMatch(find('dialog').textContent,/curl 8/);
+  await action('member-sessions-4');
+  assert.equal(logins.length,2);
+  find('[data-terminate="0"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.equal(logins.length,1);
+  assert.match(find('.member-sessions').textContent,/curl 8/);
+  find('[data-terminate="all"]').click();
+  assert.match(find('dialog').textContent,/Terminate all sessions/);
+  find('[data-confirm-termination]').click();await settle();
+  assert.match(find('.member-sessions').textContent,/No active sessions/);
+  await action('dismiss');
   await action('approve-7');
   assert.match(find('tbody tr:nth-child(2)').textContent,/Active/);
   await action('invite-reporters');
@@ -4061,6 +4117,7 @@ test('a UAT project-admin can open User management and export statistics without
   for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
     assert.equal(find(selector),null);
   assert.equal(find('[data-action="member-password-2"]'),null);
+  assert.equal(find('[data-action^="member-sessions-"]'),null);
   assert.equal(find('[data-action="member-password-9"]'),null);
   assert.ok(find('[data-action="member-password-10"]'));
   assert.ok(find('[data-action="member-password-11"]'));

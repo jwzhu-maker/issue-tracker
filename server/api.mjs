@@ -1,3 +1,4 @@
+import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
@@ -27,7 +28,7 @@ import {accountCookie,browserAccounts,browserCookies,cookieHashes,sessionPath} f
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-import {attachmentCount, canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordTokenUse, statuses} from './issue-reads.mjs';
+import {attachmentCount, canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordCredentialUse, statuses} from './issue-reads.mjs';
 export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
@@ -59,10 +60,10 @@ const passwordSalt = () => 'v3:'+random();
 // one visitor lock out the rest. A proxy may name the real client, but only together with a
 // secret it shares with this Worker (TRUSTED_PROXY_SECRET); otherwise the connecting address stands.
 async function clientAddress(req, env) {
-  const connecting = clientBucket(req.headers.get('cf-connecting-ip') || 'local');
+  const connecting = req.headers.get('cf-connecting-ip') || null;
   const forwarded = req.headers.get('x-client-ip'), supplied = req.headers.get('x-proxy-secret');
   if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
-  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? clientBucket(forwarded) : connecting;
+  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded : connecting;
 }
 // Client limits count networks, not single addresses. An IPv6 host normally controls at
 // least a /64, so each of its 2^64 addresses would otherwise get a separate allowance.
@@ -409,7 +410,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
-  if(user?.tokenUseDue)await recordTokenUse(db,key,now);
+  if(user?.useDue)await recordCredentialUse(db,key,now,user.namedToken);
   const scope=user?.workspace||selected;
   const currentCredential=`EXISTS (SELECT 1 FROM ${credentialTable} c JOIN users actor ON actor.id=c.user_id
     WHERE c.token=? AND actor.id=? AND c.expires>unixepoch('subsec')*1000 AND actor.blocked=0 AND actor.pending=0 AND actor.role=?)`;
@@ -441,7 +442,9 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     await limit('ai-project:'+project,200,DAY,1,'This project has used today’s AI allowance. Try again tomorrow.');
     await limit('ai-site',aiSiteLimit,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
   }
-  const ip = await clientAddress(req, env);
+  const address = await clientAddress(req, env);
+  const ip = clientBucket(address || 'local');
+  const sessionInfo=()=>[...sessionClient(req.headers.get('user-agent')),address,now];
   if (p==='/api/sample/statistics' && method==='GET') {
     // Building a workbook costs CPU, and anyone can ask for one.
     await limit('sample-statistics:'+ip,30,600000,1,'Too many sample downloads. Try again in a few minutes.');
@@ -475,10 +478,10 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     // Compare the observed enrollment when issuing a session. Enrollment may have
     // changed after password verification, including while the request body was read.
     const checkMfa=isWorkspaceAdmin(u);
-    const insert=sql(`INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,? FROM users
+    const insert=sql(`INSERT INTO sessions(token,user_id,expires,kind,client,os,login_ip,last_seen) SELECT ?,id,?,?,?,?,?,? FROM users
       WHERE id=? AND password IN (?,?) AND role=? AND blocked=0 AND pending=0
       ${checkMfa?'AND (SELECT secret FROM admin_mfa WHERE user_id=users.id) IS ?':''}
-      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,upgradedPassword??u.password,u.role,
+      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',...sessionInfo(),u.id,u.password,upgradedPassword??u.password,u.role,
       ...(checkMfa?[u.mfaSecret??null]:[]));
     const created=claim?(await db.batch([claim,insert]))[1]:await insert.run();
     if(claim && !created.meta.changes)fail(403,'Check your authenticator or recovery code.');
@@ -868,7 +871,7 @@ The project administrator reviews the request after you confirm. If you did not 
         firstAdmin,
         sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT workspace,project_type FROM workspace_verifications WHERE token_hash=?',tokenHash),
         sql('INSERT INTO workspace_limits(workspace,storage_mib,issue_limit) VALUES(?,?,?)',code,freeStorageMiB,freeIssueLimit),
-        sql("INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,'browser' FROM users WHERE workspace=? AND role='admin'",await digest(raw),now+7*DAY,code),
+        sql("INSERT INTO sessions(token,user_id,expires,kind,client,os,login_ip,last_seen) SELECT ?,id,?,'browser',?,?,?,? FROM users WHERE workspace=? AND role='admin'",await digest(raw),now+7*DAY,...sessionInfo(),code),
         sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash)
       ]);
     } catch (error) {
@@ -896,7 +899,9 @@ The project administrator reviews the request after you confirm. If you did not 
   const lifecycleRoute=projectPath && p==='/api/workspaces/'+projectPath[1]+'/lifecycle';
   const apiToken=p.match(/^\/api\/tokens(?:\/(\d+))?$/);
   const mfaPath=p.match(/^\/api\/account\/mfa(?:\/(begin|confirm|remove))?$/);
-  const securingOwnAccount=(method==='POST' && mfaPath) || (method==='DELETE' && apiToken?.[1]) ||
+  const accountSessions=p.match(/^\/api\/account\/sessions(?:\/(all|[a-f0-9]{64}))?$/);
+  const securingOwnAccount=(method==='DELETE' && accountSessions) ||
+    (method==='POST' && mfaPath) || (method==='DELETE' && apiToken?.[1]) ||
     (method==='POST' && (p==='/api/account/password' || p==='/api/account/logout-all'));
   const ownerHousekeeping=projectPath && projectPath[2]==='housekeeping' && isSiteOwner(user) && method==='POST';
   if(method!=='GET' && !lifecycleRoute && !ownerHousekeeping && !securingOwnAccount){
@@ -987,6 +992,35 @@ The project administrator reviews the request after you confirm. If you did not 
       :[await update.run()];
     if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
     return json({user:publicUser({...user,locale,...prefs},(await projectRecord(scope))?.code)});
+  }
+  if(accountSessions){
+    if(authorization!==null)fail(403,'Use your own signed-in browser session.');
+    return manageSessions(user.id,scope,accountSessions[1]);
+  }
+  async function manageSessions(memberId,memberWorkspace,target){
+    if(method!==(target?'DELETE':'GET'))fail(405,'Method not allowed.');
+    const {results}=await sql(`SELECT s.token,s.kind,s.client,s.os,s.login_ip AS loginIp,s.last_seen AS lastSeen,
+        s.last_seen>=? AS online
+      FROM users u LEFT JOIN sessions s ON s.user_id=u.id AND s.expires>? AND u.blocked=0 AND u.pending=0
+      WHERE u.id=? AND u.workspace=? AND ${currentCredential}
+      ORDER BY s.last_seen DESC`,now-5*60000,now,memberId,memberWorkspace,...actorArgs).all();
+    if(!results.length)fail(404,'Member not found.');
+    // Give the UI a stable handle without disclosing the stored credential or a reusable row ID.
+    const active=results.filter(row=>row.kind);
+    const sessions=await Promise.all(active.map(async ({token,...row})=>({
+      ...row,id:await digest('member-session:'+token),current:token===key,online:Boolean(row.online),
+    })));
+    if(!target)return json(sessions);
+    const all=target==='all';
+    const index=sessions.findIndex(session=>session.id===target);
+    if(!all && (index<0 || sessions[index].current))fail(404,'Session not found.');
+    // Recheck authority and membership at the write, and preserve the caller's login.
+    const result=await sql(`DELETE FROM sessions WHERE user_id IN
+      (SELECT id FROM users WHERE id=? AND workspace=?) AND expires>? AND token<>?
+      ${all?'':'AND token=?'} AND ${currentCredential}`,
+      memberId,memberWorkspace,now,key,...(all?[]:[active[index].token]),...actorArgs).run();
+    if(!result.meta.changes)fail(404,'Session not found.');
+    return json({terminated:result.meta.changes});
   }
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
@@ -1389,7 +1423,7 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id ${workspaceFilter('i.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}) +
-      (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
+      (SELECT COALESCE(SUM(length(s.token)+24+COALESCE(length(s.client),0)+COALESCE(length(s.os),0)+COALESCE(length(s.login_ip),0)),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
@@ -1599,7 +1633,7 @@ The project administrator reviews the request after you confirm. If you were not
     else await deliver();
     return json({pending:true,verifyEmail:true},202);
   }
-  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer))?)?$/);
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer|sessions(?:\/(?:all|[a-f0-9]{64}))?))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
   const reporterDirectory=user.role==='reporter' && p==='/api/users' && (method==='GET'||method==='POST');
@@ -1612,6 +1646,10 @@ The project administrator reviews the request after you confirm. If you were not
       memberWorkspace=project.workspace;
       memberCode=project.code;
     }
+  }
+  if(memberAction==='sessions' || memberAction?.startsWith('sessions/')){
+    if(!isSiteOwner(user))fail(403,'Site owner access required.');
+    return manageSessions(memberId,memberWorkspace,memberAction.split('/')[1]);
   }
   if(memberRoute && !memberId){
     if(method==='GET') {

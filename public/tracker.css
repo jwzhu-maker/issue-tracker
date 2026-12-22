@@ -651,6 +651,7 @@ select:dir(rtl):not([multiple]):is(:not([size]), [size="1"]) { background-positi
 .workspaces-panel .panel-head { padding-bottom: 14px; }
 .health-warnings .due-row ul { margin: 6px 0 0; padding-inline-start: 18px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 0; }
+form[data-form="password"] [data-action="account-sessions"] { margin-bottom: 18px; color: var(--purple); background: #f5effa; }
 .rule-options > label:only-child { grid-column: 1 / -1; }
 /* Link buttons carry 5px of padding; pull the row out so their text lines up with the fields above. */
 .form-links { margin-inline: -5px; }
@@ -944,6 +945,21 @@ main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; 
 .undated-filter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
 .toolbar .undated-filter input { width: auto; margin: 0; accent-color: var(--purple); }
 
+dialog.session-dialog { width: min(560px,94vw); }
+.member-sessions { overflow-wrap: anywhere; color: var(--muted); line-height: 1.55; }
+.member-sessions b { color: #2b2536; font-size: 15px; }
+.member-sessions ul { list-style: none; margin: 16px 0; padding: 0; border-bottom: 1px solid var(--line); }
+.member-sessions li { display: grid; align-items: center; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.session-device { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #f3edf8; color: var(--purple); }
+.member-sessions li button { color: var(--purple); background: #f5effa; border-color: transparent; }
+.member-sessions .end-all { display: block; margin-top: 16px; color: #ac2820; background: #fff1ef; border-color: #fad3cf; }
+.member-sessions li button:hover, .member-sessions .end-all:hover { border-color: currentColor; }
+@media (max-width: 500px) {
+  .member-sessions li { grid-template-columns: auto minmax(0,1fr); }
+  .member-sessions li > :last-child:not(div) { grid-column: 2; justify-self: start; }
+  .member-sessions .modal-actions { flex-wrap: wrap; }
+}
+.session-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .issue-limit { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px; }
 .issue-limit label { flex:1 1 9rem; min-width:0; margin:0; }
 .issue-limit input[readonly] { background:var(--bg,#f7f6f9); }

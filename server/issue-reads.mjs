@@ -34,7 +34,7 @@ export const projection = 'SELECT '+issueColumns+' '+issueJoins;
 export function credentialUserSelect(key, now, bearer, fields) {
   const select=(table,alias,named)=>`SELECT ${fields},l.id AS lifecycleId,l.activity_at AS activityAt,
     ${alias}.expires AS sessionExpires,${named} AS namedToken,
-    ${named?`COALESCE(t.last_used,-1)<${now}-${now}%60000`:'0'} AS tokenUseDue FROM ${table} ${alias} JOIN users u ON u.id=${alias}.user_id
+    COALESCE(${named?'t.last_used':'s.last_seen'},-1)<${now}-${now}%60000 AS useDue FROM ${table} ${alias} JOIN users u ON u.id=${alias}.user_id
     LEFT JOIN workspace_lifecycle l ON l.workspace=u.workspace
     WHERE ${alias}.token=${key} AND ${alias}.expires>${now} AND u.blocked=0 AND u.pending=0`;
   const session=select('sessions','s',0);
@@ -43,8 +43,10 @@ export function credentialUserSelect(key, now, bearer, fields) {
 }
 
 // One write per active minute preserves local date boundaries and avoids writes on every poll.
-export async function recordTokenUse(db,key,now) {
-  await db.prepare('UPDATE api_tokens SET last_used=? WHERE token=? AND (last_used IS NULL OR last_used<?)')
+export async function recordCredentialUse(db,key,now,named) {
+  await db.prepare(named
+    ? 'UPDATE api_tokens SET last_used=? WHERE token=? AND (last_used IS NULL OR last_used<?)'
+    : 'UPDATE sessions SET last_seen=? WHERE token=? AND (last_seen IS NULL OR last_seen<?)')
     .bind(now,key,now-now%60000).run();
 }
 
@@ -80,7 +82,7 @@ function accessQuery(bearer,accountId) {
       ${credentialUserSelect(tokenKey,'?5',bearer,actorFields)}
       ${accountId?"AND u.id=json_extract(?4,'$.accountId')":''}
     ), access AS (
-      SELECT actor.workspace,actor.tokenUseDue,CASE WHEN actor.delete_at IS NULL AND actor.activityAt<=?5-86400000 THEN actor.lifecycleId END AS activityDue,CASE
+      SELECT actor.workspace,actor.namedToken,actor.useDue,CASE WHEN actor.delete_at IS NULL AND actor.activityAt<=?5-86400000 THEN actor.lifecycleId END AS activityDue,CASE
         WHEN actor.workspace IS NULL OR (actor.delete_at AND
           (actor.delete_at<=?5 OR actor.role NOT IN ('admin','project-admin','sub-admin'))) THEN 401
         WHEN (?1 IS NOT NULL OR ${bearer}=0) AND actor.workspace<>selected.workspace THEN 403
@@ -111,7 +113,7 @@ function listQuery(params) {
   return {limit,args,sql:`, page AS (
     ${branch('i.number','IS NOT NULL')} UNION ALL ${branch('i.id','IS NULL')}
     ORDER BY sortNumber DESC LIMIT ${maximum}
-  ) SELECT accessStatus,tokenUseDue,activityDue,${Object.keys(issueFields).join(',')} FROM access LEFT JOIN page ON true ORDER BY sortNumber DESC`};
+  ) SELECT accessStatus,namedToken,workspace,useDue,activityDue,${Object.keys(issueFields).join(',')} FROM access LEFT JOIN page ON true ORDER BY sortNumber DESC`};
 }
 
 // Detail reads and edits resolve legacy row IDs and workspace numbers the same way.
@@ -139,7 +141,7 @@ const detailQuery=`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,
       CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END,'kind',e.kind,'comment',e.comment,'fixed_in_build_version',e.fixed_in_build_version,
       'created',e.created,'version',e.version,'actor',u.name)
       FROM events e JOIN users u ON u.id=e.actor_id WHERE e.issue_id=(SELECT id FROM target)
-  ) SELECT accessStatus,tokenUseDue,activityDue,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;
+  ) SELECT accessStatus,namedToken,workspace,useDue,activityDue,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;
 
 export async function readIssues({db,headers,requested,defaultWorkspace,now,digest,params,numberText,fail,accountId}) {
   const credentials=await credentialKeys(headers,digest,requested,accountId);
@@ -149,19 +151,25 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
     :Number.isSafeInteger(number)&&number>0?{sql:detailQuery,args:[number]}:{error:'Issue not found.'};
   const {key,cookies,bearer}=credentials;
   // Invalid inputs still go through the same access decision before returning a validation error.
-  const sql=accessQuery(bearer,accountId)+(query.sql??' SELECT accessStatus,tokenUseDue FROM access');
+  const sql=accessQuery(bearer,accountId)+(query.sql??' SELECT accessStatus,namedToken,workspace,useDue FROM access');
   const {results}=await db.prepare(sql).bind(requested,defaultWorkspace,key,cookies,now,...(query.args??[])).all();
   const {accessStatus}=results[0];
   if(accessStatus===403)fail(403,'This session belongs to a different workspace.');
   if(accessStatus!==200)fail(401,'Sign in to access the testing workspace.');
-  if(results[0].tokenUseDue)await recordTokenUse(db,key,now);
+  if(results[0].useDue){
+    const {workspace,namedToken}=results[0];
+    const cookieName=workspace===defaultWorkspace?'it_session':'it_session_'+workspace;
+    await recordCredentialUse(db,key??JSON.parse(cookies)[cookieName],now,namedToken);
+  }
   if(query.error)fail(number===null?400:404,query.error);
   if(results[0].activityDue)await recordProjectActivity(db,results[0].activityDue,now);
   if(number===null){
     const items=results[0].id===null?[]:results.slice(0,query.limit).map(row=>{
       const item={...row};
       delete item.accessStatus;
-      delete item.tokenUseDue;
+      delete item.useDue;
+      delete item.namedToken;
+      delete item.workspace;
       delete item.activityDue;
       return item;
     });

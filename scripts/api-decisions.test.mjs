@@ -717,7 +717,7 @@ test('sign-in does the same hashing work for unknown, current and older accounts
   assert.equal(salt,'v3:fixture');assert.equal(hash,v3Hash(password,salt));
   assert.deepEqual([id,oldHash,oldSalt],[user.id,legacy.password,legacySalt]);
   const insert=calls.find(c=>c.query?.startsWith('INSERT INTO sessions'));
-  assert.match(insert.query,/password IN \(\?,\?\)/);assert.deepEqual(insert.args.slice(4,6),[legacy.password,hash]);
+  assert.match(insert.query,/password IN \(\?,\?\)/);assert.deepEqual(insert.args.slice(8,10),[legacy.password,hash]);
   // A v1 hash is upgraded when the password has no surrounding spaces, which v1 would have trimmed.
   const v1=signIn(user);
   assert.equal((await v1.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
