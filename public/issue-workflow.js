@@ -2,12 +2,14 @@ import {defaultProjectType} from './issue-options.js';
 
 // Keep one resolution key in issues, history, workflow settings and API responses.
 // Changing project type only changes what people see.
-export const resolutionLabel=(type=defaultProjectType)=>type==null||type===defaultProjectType?'Fixed':'Completed';
-export const statusName=(status,type)=>status==='Fixed'?resolutionLabel(type):status;
+export const resolutionLabels=['Fixed','Completed'];
+export const resolutionLabel=workflow=>workflow?.resolutionLabel??
+  (workflow?.projectType==null||workflow.projectType===defaultProjectType?'Fixed':'Completed');
+export const statusName=(status,workflow)=>status==='Fixed'?resolutionLabel(workflow):status;
 export const statusKey=name=>name==='Completed'?'Fixed':name;
 
-export function workflowText(text,type){
-  if(resolutionLabel(type)==='Fixed')return text;
+export function workflowText(text,workflow){
+  if(resolutionLabel(workflow)==='Fixed')return text;
   return text.replaceAll('Fixed','Completed').replaceAll('fixes','completes').replaceAll('or fix ','or complete ');
 }
 

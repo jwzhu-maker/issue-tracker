@@ -3756,6 +3756,51 @@ test('non-software projects show Completed for the same resolution in filters, h
   assert.ok(find('[data-fix-build]').hidden);
 });
 
+for(const [projectType,initial,override] of [['Module','Completed','Fixed'],[defaultProjectType,'Fixed','Completed'],['Construction','Completed','Fixed']]){
+  test(projectType+' can override the resolution label and restore its default',async t=>{
+    const user={...tester,role:'project-admin'};
+    const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+    let settings={projectType,workAreas:['General'],revision:1,handoffRule:false,statuses};
+    const {action,find,change,calls}=await app(t,'/?workspace=mobile',user,(route,method,body)=>{
+      if(route==='session')return {user,workspace:{code:'mobile',name:'Project',...settings}};
+      if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:settings};
+      if(route==='workspaces/mobile/workflow'){
+        const {resolutionLabel}=JSON.parse(body);
+        settings={...settings,resolutionLabel,revision:settings.revision+1};
+        return settings;
+      }
+      if(route==='issues')return [{...ticket,status:'Fixed'}];
+      if(route==='issues/1')return {...ticket,status:'Fixed',history:[],files:[],workflow:settings};
+    });
+    const workflow=()=>find('[data-form="issue-workflow"]');
+    await action('workspace-settings');
+    const fields=workflow().elements;
+    assert.equal(fields.resolutionLabel.value,'');
+    const lines=label=>['Open','In progress','PR Raised',label,'Closed'];
+    assert.equal(fields.statuses.value,lines(initial).join('\n'));
+    if(projectType==='Module')fields.statuses.value=lines(override).join('\n');
+    else change(fields.resolutionLabel,override);
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,override);
+    assert.equal(fields.statuses.value,lines(override).join('\n'));
+    assert.ok(find('#handoff-rule-help').textContent.includes(override));
+    await action('dismiss');
+    assert.equal(find('[data-action="metric-resolved"] strong').textContent,'1');
+    await action('issue-1');
+    const select=find('dialog [name=status]');
+    assert.equal(select.value,'Fixed');
+    assert.deepEqual([...select.options].map(o=>o.textContent),lines(override));
+    assert.equal(find('[data-fix-build]').hidden,projectType!==defaultProjectType);
+    await action('dismiss');
+    await action('workspace-settings');
+    assert.equal(workflow().elements.resolutionLabel.value,override);
+    change(workflow().elements.resolutionLabel,'');
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,null);
+    assert.equal(workflow().elements.statuses.value,lines(initial).join('\n'));
+  });
+}
+
 test('switching project type relabels the saved workflow and preserves draft custom stages',async t=>{
   const {action,find,change,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
     if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};

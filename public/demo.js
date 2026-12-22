@@ -1,6 +1,6 @@
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
-import {handoffRefusal,statusListError,statusKey,workflowText} from './issue-workflow.js';
+import {handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
 import {projectAdminLimit} from './project-admins.js';
 import {selectionError} from './attachments.js';
 import {sampleAttempts} from './sample-reviews.js';
@@ -245,9 +245,12 @@ export function editDemoSettings(state,mode,fields,roles=[]){
     settings.workAreas=[...new Set(['General',...lines])];
   }else if(mode==='issue-workflow'){
     const list=fields.statuses?.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)??settings.statuses??states;
+    const label=fields.resolutionLabel===undefined?settings.resolutionLabel:fields.resolutionLabel;
+    if(label&&!resolutionLabels.includes(label))throw Error('Choose Fixed, Completed or the project default.');
     const canonical=list.map(statusKey);
     const error=statusListError(canonical,fields.handoffRule);
-    if(error)throw Error(workflowText(error,settings.projectType));
+    if(error)throw Error(workflowText(error,{...settings,resolutionLabel:label||null}));
+    settings.resolutionLabel=label||null;
     settings.statuses=canonical;
     settings.handoffRule=Boolean(fields.handoffRule);
   }
