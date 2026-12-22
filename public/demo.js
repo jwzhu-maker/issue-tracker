@@ -1,6 +1,6 @@
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
-import {handoffRefusal} from './issue-workflow.js';
+import {handoffRefusal,statusListError,statusKey,workflowText} from './issue-workflow.js';
 import {projectAdminLimit} from './project-admins.js';
 import {selectionError} from './attachments.js';
 import {sampleAttempts} from './sample-reviews.js';
@@ -98,7 +98,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   if(previous&&previous.version!==version)
     throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
   const issue=creating?{
-    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status:'Open',created:now,
+    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status:state.areaSettings.statuses?.[0]??'Open',created:now,
     build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
   }:{...previous};
   let kind='status', comment='';
@@ -120,7 +120,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     kind='deletion';issue.status='Closed';
     comment='This issue does not need a fix because it was deleted by '+guest.name+'.';
   }else if(mode==='update'||mode==='due-update'){
-    if(!states.includes(fields.status))throw Error('Unknown status.');
+    if(fields.status!==issue.status&&!(state.areaSettings.statuses??states).includes(fields.status))throw Error('Unknown status.');
     if(state.areaSettings.handoffRule){
       const refusal=handoffRefusal(issue,fields.status,{id:guest.id,admin:true});
       if(refusal)throw Error(refusal);
@@ -244,6 +244,11 @@ export function editDemoSettings(state,mode,fields,roles=[]){
     settings.projectType=required(fields.typePreset||fields.customType,'Enter a valid project type (up to 60 characters).');
     settings.workAreas=[...new Set(['General',...lines])];
   }else if(mode==='issue-workflow'){
+    const list=fields.statuses?.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)??settings.statuses??states;
+    const canonical=list.map(statusKey);
+    const error=statusListError(canonical,fields.handoffRule);
+    if(error)throw Error(workflowText(error,settings.projectType));
+    settings.statuses=canonical;
     settings.handoffRule=Boolean(fields.handoffRule);
   }
   settings.revision++;

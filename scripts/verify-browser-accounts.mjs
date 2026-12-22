@@ -60,6 +60,11 @@ export async function verifyBrowserAccounts({db,call,password}){
   assert.equal((await send(tester,'session')).user.id,tester.id);
   const second=await login(developer);
   const foreign=await login(other,false,'uat');
+  assert.deepEqual((await discovery('auto','uat')).workspace.otherWorkspaces,[]);
+  await sql('UPDATE users SET email=? WHERE id=?',developer.email,other.id).run();
+  assert.deepEqual((await discovery('auto','uat')).workspace.otherWorkspaces,
+    [{id:developer.id,code:alias,name:'Test accounts'}]);
+  await sql('UPDATE users SET email=? WHERE id=?',other.email,other.id).run();
   const both=await discovery('auto',workspace);
   assert.equal(both.user,null);
   assert.deepEqual(both.browserAccounts,[developer,tester]);

@@ -4354,6 +4354,25 @@ for(const [code,values] of Object.entries(markdownTranslations)){
 }
 requiredTranslationKeys.push(...markdownKeys);
 
+const completionKeys=['Completed','Completed and closed','Resolved (Completed and Closed)','Completion comment (required)','Describe the work completed.'];
+const completionTranslations={
+  'zh-CN':['已完成','已完成和已关闭','已解决（已完成和已关闭）','完成说明（必填）','请说明已完成的工作。'],
+  'zh-TW':['已完成','已完成和已關閉','已解決（已完成和已關閉）','完成說明（必填）','請說明已完成的工作。'],
+  de:['Erledigt','Erledigt und geschlossen','Gelöst (Erledigt und Geschlossen)','Abschlusskommentar (erforderlich)','Beschreiben Sie die erledigten Arbeiten.'],
+  fr:['Terminé','Terminé et fermé','Résolu (Terminé et Fermé)','Commentaire de fin (obligatoire)','Décrivez le travail effectué.'],
+  es:['Completado','Completado y cerrado','Resuelto (Completado y Cerrado)','Comentario de finalización (obligatorio)','Describe el trabajo realizado.'],
+  ms:['Selesai','Selesai dan ditutup','Diselesaikan (Selesai dan Ditutup)','Ulasan penyelesaian (wajib)','Terangkan kerja yang telah diselesaikan.'],
+  ja:['完了','完了とクローズ','解決済み（完了とクローズ）','完了コメント（必須）','完了した作業を説明してください。'],
+  ko:['완료','완료 및 종료','해결됨(완료 및 종료)','완료 설명(필수)','완료한 작업을 설명하세요.'],
+  pt:['Concluído','Concluído e fechado','Resolvido (Concluído e Fechado)','Comentário de conclusão (obrigatório)','Descreva o trabalho concluído.'],
+  ar:['مكتمل','مكتمل ومغلق','تم الحل (مكتمل ومغلق)','تعليق الإنجاز (مطلوب)','صِف العمل الذي تم إنجازه.'],
+  hi:['पूर्ण','पूर्ण और बंद','हल किए गए (पूर्ण और बंद)','समापन टिप्पणी (आवश्यक)','पूरे किए गए काम का विवरण दें।'],
+};
+for(const [code,values] of Object.entries(completionTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(completionKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...completionKeys);
+
 // Strings added by the review follow-ups: personal issue email settings, keyboard shortcut help,
 // live restore errors, copy confirmations, and reporter invitation and reset allowances.
 const reviewFollowUpKeys=["Issue emails", "Daily digest + urgent alerts", "Daily digest only", "Immediate assignments and reopens only", "Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.", "Daily digest hour", "Time zone", "Keyboard shortcuts", "Issue list", "Issue dialog", "Image preview", "Pages and dialogs", "Forms and help", "Select next issue", "Select previous issue", "Open issue", "Scroll issue down", "Scroll issue up", "Previous issue", "Next issue", "Previous image", "Next image", "Scroll image down", "Scroll image up", "Scroll down", "Scroll up", "Page up or previous page", "Page down or next page", "Collapse focused section", "Expand focused section", "Submit issue or feedback form", "The project archive exceeds 100 MiB.", "Select a complete project TAR file.", "The archive exceeds the 12 MiB limit for project records.", "Project link copied", "Issue link copied", "Invitation sent. An administrator approves access after the email is confirmed.", "The site owner resets their password through owner recovery.", "You have sent several password reset emails today. Try again tomorrow.", "This member has received several password reset emails today. Try again tomorrow.", "You have sent several invitations today. Try again tomorrow.", "This project cannot accept more invitations from members today. Try again tomorrow.", "Today’s feedback attachment allowance has been reached. Send the feedback without files or try again tomorrow.", "Previously fixed in build version", "Only the assignee or an administrator can change the fix build."];

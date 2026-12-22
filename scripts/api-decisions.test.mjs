@@ -578,15 +578,15 @@ test('CSV quotes multiline project names and keeps formula-like names literal in
   assert.ok(files['statistics.csv'].endsWith('"Closed",0,0,0,0\r\n"All issues",5,0,0,5\r\n'));
 });
 
-test('issue listing checks the status filter before querying and binds the logged-in workspace',async()=>{
-  const {request,calls}=handler({rows:()=>[{accessStatus:200,...ticket}]});
+test('issue listing checks custom status filters and binds the logged-in workspace',async()=>{
+  const {request,calls}=handler({rows:()=>[{accessStatus:200,workspace:'mobile',...ticket}],read:()=>({unknown:1})});
   assert.equal((await request('issues?status=missing')).status,400);
-  assert.equal(calls.length,1);
-  assert.ok(!calls[0].query.includes('FROM issues i'));
+  assert.deepEqual(calls.at(-1).args,['["missing"]','mobile']);
+  calls.length=0;
   assert.deepEqual(await (await request('issues?status=Open')).json(),{items:[ticket],nextBefore:null});
-  assert.equal(calls.length,2);
-  assert.equal(calls[1].kind,'all');
-  assert.deepEqual(calls[1].args.slice(-2),['Open',501]);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].kind,'all');
+  assert.deepEqual(calls[0].args.slice(-2),['Open',501]);
 });
 
 test('the issue list is always one page of at most 500, and its cursor leads to the rest',async()=>{
@@ -779,11 +779,11 @@ test('the setup key, and only the site owner workspace, can reset the owner pass
   assert.match(update[1].query,/^DELETE FROM sessions WHERE changes\(\)>0/);
 });
 
-test('statistics skip rows with a status or priority this version does not define',async()=>{
+test('statistics include custom statuses and skip unknown priorities',async()=>{
   const rows=[{status:'Archived',priority:'High',n:5},{status:'Open',priority:'Urgent',n:2},{status:'Open',priority:'Low',n:1}];
   const {request}=handler({batch:()=>exportBatch({code:'mobile',name:'Mobile'},rows),rows:()=>rows});
   assert.deepEqual(await (await request('statistics')).json(),
-    {total:1,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0},by_priority:{High:0,Medium:0,Low:1}});
+    {total:6,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0,Archived:5},by_priority:{High:5,Medium:0,Low:1}});
   const csv=await request('statistics?format=csv');
   assert.equal(csv.status,200);assert.ok((await csvZip(csv))['statistics.csv'].includes('"Open",0,0,1,1\r\n'));
 });
