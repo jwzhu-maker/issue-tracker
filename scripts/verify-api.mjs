@@ -1494,6 +1494,13 @@ try {
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user.workspace,project);
+  const switchTargets=async headers=>(await (await call('session',{headers})).json()).workspace.otherWorkspaces;
+  const [homeCookie,mobileCookie]=cookieHeader.cookie.split('; ');
+  assert.deepEqual(await switchTargets(cookieHeader),[{id:mobileReporter.id,code:project,name:'Mobile App'}]);
+  assert.equal(await switchTargets({cookie:homeCookie}),undefined);
+  assert.equal(await switchTargets({...cookieHeader,authorization:'Bearer '+token}),undefined);
+  assert.deepEqual(await switchTargets({cookie:homeCookie+'; it_session_mobile-app='+mobileToken}),[]);
+  assert.deepEqual(await switchTargets({cookie:homeCookie+'; '+mobileCookie.replace('mobile-app','wrong')}),[]);
   for(const alias of ['uat','issue-tracker']){
     const detail=await call('issues/17?workspace='+alias,{headers:cookieHeader});
     assert.equal(detail.status,200);

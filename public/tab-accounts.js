@@ -77,6 +77,11 @@ export function tabAccounts(workspace,onLogout){
       if(session.user)remember(code,session.user.id);
     },
     remember,
+    selectWorkspace(code,memberId){
+      // Pin only the destination. Back must restore the current tab account.
+      try { window.sessionStorage.setItem(key(code),String(memberId)); }
+      catch { /* With storage disabled, the destination uses account discovery. */ }
+    },
     signOut(code,all=false){
       if(!enabled)return;
       channel?.postMessage(all?'browser':id);
