@@ -217,6 +217,8 @@ npm run start -- --port 8787
 
 The local database is separate from production. Run `npm test` for the unit and form tests plus API integration checks with disposable D1 and R2 stores. The new frontend uses `/api/v2/` so a preview or rolling deployment cannot send project requests to the older single-workspace API. Existing API clients can continue using `/api/`.
 
+The unit and form test processes each have a 768 MiB V8 old-space limit so Node collects closed jsdom pages sooner on memory-constrained release runners. The API integration check runs separately with the default runtime settings.
+
 The Sites publishing workflow builds and deploys the Worker, applies database migrations, and binds D1 and R2. Moving this version to Vercel or AWS requires adapting the database and object-storage calls to the chosen services.
 
 
