@@ -1391,10 +1391,18 @@ try {
   await json('PATCH',ownerMembers+'/'+mobileReporter.id,{blocked:false},admin);
   await json('PATCH',ownerMembers+'/'+mobileReporter.id,{password},admin);
   const {access_token:mobileToken}=await json('POST','login'+param,{identity:account.email,password,api:true});
-  const cookieLogin=async (scope)=> (await call('login'+scope,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity:account.email,password})})).headers.get('set-cookie').split(';')[0];
+  const cookieLogin=async (scope,identity=account.email)=> (await call('login'+scope,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity,password})})).headers.get('set-cookie').split(';')[0];
   const cookieHeader={cookie:[await cookieLogin(''),await cookieLogin(param)].join('; ')};
   assert.equal((await (await call('session',{headers:cookieHeader})).json()).user.workspace,'issue-tracker');
   assert.equal((await (await call('session'+param,{headers:cookieHeader})).json()).user.workspace,project);
+  const switchTargets=async headers=>(await (await call('session',{headers})).json()).workspace.otherWorkspaces;
+  const [homeCookie,mobileCookie]=cookieHeader.cookie.split('; ');
+  assert.deepEqual(await switchTargets(cookieHeader),[{code:project,name:'Mobile App'}]);
+  assert.equal(await switchTargets({cookie:homeCookie}),undefined);
+  assert.deepEqual(await switchTargets({cookie:await cookieLogin('',owner.email)+'; '+mobileCookie}),[]);
+  assert.equal(await switchTargets({...cookieHeader,authorization:'Bearer '+token}),undefined);
+  assert.deepEqual(await switchTargets({cookie:homeCookie+'; it_session_mobile-app='+mobileToken}),[]);
+  assert.deepEqual(await switchTargets({cookie:homeCookie+'; '+mobileCookie.replace('mobile-app','wrong')}),[]);
   for(const alias of ['uat','issue-tracker']){
     const detail=await call('issues/17?workspace='+alias,{headers:cookieHeader});
     assert.equal(detail.status,200);
