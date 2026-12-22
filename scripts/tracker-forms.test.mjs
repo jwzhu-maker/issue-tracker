@@ -5393,3 +5393,16 @@ test('a Fixed issue allows a build correction without another fix comment',async
   await submit();
   assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
 });
+
+test('sidebar switches to signed-in projects and both brand links go home',async t=>{
+  const {find}=await app(t,'/projects/mobile/login',tester,route=>route==='session'?{
+    user:tester,workspace:{name:'Mobile',code:'mobile',otherWorkspaces:[
+      {code:'web',name:'Web <QA>'},{code:'sales',name:'Sales'}
+    ]}
+  }:undefined);
+  for(const selector of ['.brand','.mobilebrand'])assert.equal(find(selector).getAttribute('href'),'/');
+  find('summary.space').click();
+  const links=find('.workspace-switcher[open]').querySelectorAll('a');
+  assert.deepEqual([...links].map(a=>a.getAttribute('href')),['/?workspace=web','/?workspace=sales']);
+  assert.equal(links[0].querySelector('b').textContent,'Web <QA>');
+});
