@@ -405,7 +405,7 @@ test('scrolling near Show more issues loads the next page without a click',async
 
 test('issue searches page on demand and discard responses from a previous filter',async t=>{
   const previous=deferred(),requests=[];
-  const {action,find,change,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
     if(route==='dashboard')return {counts:{Closed:105},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-areas')return {areas:['Web'],nextArea:null};
@@ -418,7 +418,7 @@ test('issue searches page on demand and discard responses from a previous filter
   });
   await action('metric-resolved');
   assert.equal(requests[0].get('status'),'Resolved');
-  change(find('#assignment-filter'),'mine');await settle();
+  find('#assignment-options input[value=mine]').click();await settle();
   assert.equal(requests[1].get('assignment'),'mine');
   assert.match(find('#results').textContent,/First match/);
   previous.resolve({error:'Expired',httpStatus:401});await settle();
@@ -4563,17 +4563,109 @@ test('adding media to an open issue preserves its existing attachments and shows
   assert.equal(calls.filter(call=>call.route==='issues/1').length,1);
 });
 
+test('people filters combine with separate local creation days and can be cleared',async t=>{
+  const rows=['Vineet','Nagendra','William','Evan','William'].map((name,index)=>({
+    ...ticket,id:index+1,title:'Ticket '+index,reporter:name,reporter_id:index===4?4:index+2,
+    assignee:index%2?'William':'Evan',assignee_id:index%2?4:5,
+    created:new Date(2026,11,[16,17,20,20,16][index],index===0?0:23,59).getTime(),
+  }));
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const count=()=>find('.issue-result-count').textContent;
+  const check=(group,value)=>find('#'+group+'-options input[value="'+value+'"]').click();
+  for(const id of [2,3,4])check('reporter',id);
+  assert.equal(count(),'Total issues 4');
+  check('reporter','');
+  change(find('#reporter-mode'),'exclude');
+  check('reporter',5);
+  assert.equal(count(),'Total issues 4');
+  check('assignment',5);
+  assert.equal(count(),'Total issues 3');
+  check('assignment',4);
+  assert.equal(count(),'Total issues 4');
+  for(const day of ['2026-12-20','2026-12-16','2026-12-16']){
+    find('#created-options input[type=date]').value=day;
+    find('[data-add-date]').click();
+  }
+  assert.equal(count(),'Total issues 3');
+  assert.doesNotMatch(find('#results').textContent,/Ticket [13]/);
+  check('created','2026-12-16');
+  assert.equal(count(),'Total issues 1');
+  assert.match(find('#results').textContent,/Ticket 2/);
+  check('priority','Low');
+  await action('clear-filters');
+  assert.equal(count(),'Total issues 5');
+  assert.equal(find('#reporter-mode').value,'include');
+  assert.equal(find('[data-date-choices] input'),null);
+});
+
+test('name suggestions are live, keyboard accessible and tolerate missing letters only in names',async t=>{
+  const rows=[{...ticket,assignee:'William Lee',assignee_id:2},{...ticket,id:2,title:'William in title'}];
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const field=find('#query');
+  const type=value=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const press=key=>field.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true}));
+  field.focus();
+  type('w');
+  assert.equal(find('#name-suggestions [role=option]').textContent,'William Lee');
+  press('Escape');
+  assert.ok(find('#name-suggestions').hidden);
+  for(const q of ['wilam','WILLAM']){
+    type(q);
+    assert.equal(find('.issue-result-count').textContent,'Total issues 1');
+    assert.equal(field.getAttribute('aria-expanded'),'true');
+  }
+  press('ArrowDown');
+  assert.equal(field.getAttribute('aria-activedescendant'),find('[aria-selected=true]').id);
+  press('Enter');
+  assert.equal(field.value,'William Lee');
+  assert.ok(find('#name-suggestions').hidden);
+  type('william');
+  assert.equal(find('.issue-result-count').textContent,'Total issues 2');
+  find('#name-suggestions [role=option]').click();
+  assert.equal(find('.issue-result-count').textContent,'Total issues 1');
+});
+
+test('paged searches preserve person IDs, excluded reporters and local midnight boundaries',async t=>{
+  const requests=[];
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:100},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      requests.push(url.searchParams);
+      const people=[{id:2,name:'Evan',role:'reporter'},{id:3,name:'William',role:'assignment'}];
+      return {items:[ticket],next:'[1,1]',people:url.searchParams.has('people')?people:undefined};
+    }
+  });
+  await action('nav-issues');
+  change(find('#reporter-mode'),'exclude');
+  find('#reporter-options input[value="2"]').click();
+  find('#assignment-options input[value="3"]').click();
+  find('#assignment-options input[value=none]').click();
+  find('#created-options input[type=date]').value='2026-03-08';
+  find('[data-add-date]').click();
+  await settle();
+  await action('more-issues');
+  const params=requests.at(-1);
+  assert.equal(params.get('after'),'[1,1]');
+  assert.equal(params.get('excludeReporter'),'2');
+  assert.deepEqual(params.getAll('assignment'),['none','3']);
+  assert.equal(params.get('created'),[new Date(2026,2,8).getTime(),new Date(2026,2,9).getTime()].join(','));
+});
+
 test('assignment filtering combines with full-text search and priority sorting',async t=>{
   const {find,action,change,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[
     {...ticket,title:'Older urgent',assignee_id:tester.id,description:'needle',created:1},
     {...ticket,id:2,title:'Recent minor',priority:'Low',assignee_id:tester.id,description:'needle',created:3},
     {...ticket,id:3,title:'Unowned',assignee_id:null,created:2}
   ]:undefined);
-  await action('nav-issues');change(find('#assignment-filter'),'mine');
+  await action('nav-issues');find('#assignment-options input[value=mine]').click();
   find('#query').value='needle';find('#query').dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.match(find('#results').textContent,/Recent minor.*Older urgent/);
   change(find('#issue-order'),'priority');assert.match(find('#results').textContent,/Older urgent.*Recent minor/);
-  change(find('#assignment-filter'),'none');assert.match(find('#results').textContent,/No issues found/);
+  find('#assignment-options input[value=mine]').click();
+  find('#assignment-options input[value=none]').click();assert.match(find('#results').textContent,/No issues found/);
 });
 
 test('an expired session clears private page data and shows the sign-in form',async t=>{

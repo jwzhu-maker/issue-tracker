@@ -1,3 +1,4 @@
+import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
@@ -169,9 +170,9 @@ const workspaceNav=[['overview','Overview','overview'],
   ...Object.entries(issueViews).map(([id,[title]])=>[id,title,id]),
   ['reviews','AI project reviews','bars']];
 const adminNav=[['users','User management','users'],['api','API access','code']];
-const currentAssignment=()=>page==='assigned'?'mine':assignment;
-const emptyFilters=()=>({status:[],priority:[],area:[],due:[]});
-let filters=emptyFilters(), assignment='', ordering='newest', visibleRows=50;
+const currentAssignment=()=>page==='assigned'?['mine']:filters.assignment;
+const emptyFilters=()=>({status:[],priority:[],area:[],due:[],assignment:[],reporter:[],created:[]});
+let filters=emptyFilters(), excludeReporters=false, ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
 const rosterCode=()=>rosterProject?.code??workspaceCode;
@@ -310,7 +311,7 @@ function clearAccount() {
   me=null; otherWorkspaces=[]; detail=null; cleanup=null; videoMiB=defaultVideoMiB;
   handoffRule=false; choicesForStatus=states=defaultStatuses; activeProjectType=defaultProjectType;
   members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
-  managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); assignment=''; ordering='newest';
+  managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); excludeReporters=false; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
   setLocale(null);
 }
@@ -367,6 +368,7 @@ function rememberIssue(issue) {
     }
     if(load.seen?.has(issue.id))rememberSeenIssues(load,[issue]);
     load.areas=null;
+    load.people=null;
     void refreshDashboard(load);
     if(Object.hasOwn(issueViews,page)){
       // Show the saved row at once, then refresh the pages already read in the background.
@@ -400,6 +402,7 @@ function updateWorkspacePanels() {
   const breakdown=root.querySelector('[data-workspace-breakdown]');
   if(breakdown)setPanel(breakdown,workspaceLoad?.issues!=='ready'&&workspaceLoad?'':donut());
   refreshAreaChoices();
+  if(!workspaceLoad?.paged)refreshPeopleChoices();
   if(root.querySelector('#results'))updateResults();
   updateActivityPanel();
 }
@@ -1043,7 +1046,7 @@ const issueRow=i=>'<tr role="row">'+[
 ].join('')+'</tr>';
 function table(rows){
   lastTableRows=null;
-  if(!rows.length)return `<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)||assignment?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;
+  if(!rows.length)return `<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;
   const columns=['Issue','Status','Priority','Reporter','Assignee','Due by','Reported'];
   lastTableRows=rows.map(issueRow);
   return `<div class="table-scroll"><table class="issue-table" role="table">
@@ -1063,24 +1066,149 @@ function workAreaFilterOptions(){
   const more=workspaceLoad?.areas?.[page]?.next?'<button type="button" class="text-btn" data-more-areas>'+esc(t('Show more work areas'))+'</button>':'';
   return options.join('')+more;
 }
+function issuePeople(){
+  if(workspaceLoad?.people)return workspaceLoad.people;
+  const people=new Map();
+  for(const issue of issues){
+    if(issue.reporter)people.set('r'+issue.reporter_id,{role:'reporter',id:issue.reporter_id,name:displayPerson(issue.reporter)});
+    if(issue.assignee)people.set('a'+issue.assignee_id,{role:'assignment',id:issue.assignee_id,name:displayPerson(issue.assignee)});
+  }
+  return [...people.values()];
+}
+function peopleChoices(key){
+  const names=new Map();
+  for(const {id,role,name} of issuePeople()){
+    if(role===key && !(role==='assignment'&&id===participant()?.id))names.set(String(id),name);
+  }
+  // A selected person can disappear from the list after their last issue is reassigned.
+  for(const id of filters[key])if(!names.has(id)&&/^\d+$/.test(id))names.set(id,'#'+id);
+  return [...names].sort((a,b)=>a[1].localeCompare(b[1],locale())).map(([id,name])=>
+    `<label data-no-i18n><input type="checkbox" value="${esc(id)}">${esc(name)}</label>`).join('');
+}
+function refreshPeopleChoices(){
+  for(const choices of root.querySelectorAll('[data-people-choices]')){
+    const focused=choices.contains(document.activeElement)?document.activeElement:null;
+    const picker=choices.closest('.filter-picker');
+    choices.innerHTML=peopleChoices(picker.dataset.filter);
+    syncPicker(picker);
+    if(focused)([...choices.querySelectorAll('input')].find(box=>box.value===focused.value)||picker.querySelector('button')).focus();
+  }
+  const field=root.querySelector('#query');
+  if(field&&document.activeElement===field)showNameSuggestions(field);
+}
+function creationRange(value){
+  const start=new Date(value+'T00:00:00'),end=new Date(start);
+  end.setDate(start.getDate()+1);
+  end.setHours(0,0,0,0);
+  return start.getTime()+','+end.getTime();
+}
+function creationChoices(){
+  return filters.created.map(day=>`<label><input type="checkbox" value="${day}">${esc(date(day+'T12:00:00',{dateStyle:'medium'}))}</label>`).join('');
+}
+function addCreationDate(picker){
+  const field=picker.querySelector('input[type=date]');
+  if(!field.reportValidity()||!field.value)return;
+  if(!filters.created.includes(field.value)){
+    filters.created.push(field.value);
+    filters.created.sort();
+    syncPicker(picker);
+    visibleRows=50;
+    startIssueSearch();
+  }
+  field.value='';
+  field.focus();
+}
+
+function closeNameSuggestions(field){
+  field.setAttribute('aria-expanded','false');
+  field.removeAttribute('aria-activedescendant');
+  field.nextElementSibling.hidden=true;
+}
+function showNameSuggestions(field){
+  const query=field.value.trim().toLowerCase();
+  if(!query)return closeNameSuggestions(field);
+  const names=[...new Set(issuePeople().map(person=>person.name))];
+  const matches=names.map(name=>({name,rank:nameRank(name,query)}))
+    .filter(({rank})=>Number.isFinite(rank))
+    .sort((a,b)=>a.rank-b.rank||a.name.localeCompare(b.name,locale())).slice(0,8);
+  if(!matches.length)return closeNameSuggestions(field);
+  const list=field.nextElementSibling;
+  list.innerHTML=matches.map(({name},index)=>
+    `<div role="option" aria-selected="false" id="suggestion-${index}" data-no-i18n>${esc(name)}</div>`).join('');
+  field.removeAttribute('aria-activedescendant');
+  field.setAttribute('aria-expanded','true');
+  list.hidden=false;
+}
+function chooseName(option){
+  const field=root.querySelector('#query');
+  q=field.value=option.textContent;
+  closeNameSuggestions(field);
+  visibleRows=50;
+  startIssueSearch();
+}
+root.addEventListener('focusout',event=>{
+  if(event.target.id==='query')closeNameSuggestions(event.target);
+});
+root.addEventListener('mousedown',event=>{
+  if(event.target.closest('#name-suggestions [role=option]'))event.preventDefault();
+});
+root.addEventListener('click',event=>{
+  const option=event.target.closest('#name-suggestions [role=option]');
+  if(option)chooseName(option);
+});
+root.addEventListener('keydown',event=>{
+  const field=event.target;
+  if(field.id!=='query'||event.isComposing)return;
+  const list=field.nextElementSibling;
+  const arrow=event.key==='ArrowDown'||event.key==='ArrowUp';
+  if(list.hidden&&arrow)showNameSuggestions(field);
+  if(list.hidden)return;
+  const current=list.querySelector('[aria-selected=true]');
+  if(event.key==='Escape')closeNameSuggestions(field);
+  else if(event.key==='Enter'&&current)chooseName(current);
+  else if(arrow){
+    const next=event.key==='ArrowDown'?current?.nextElementSibling||list.firstElementChild:current?.previousElementSibling||list.lastElementChild;
+    current?.setAttribute('aria-selected','false');
+    next.setAttribute('aria-selected','true');
+    field.setAttribute('aria-activedescendant',next.id);
+    next.scrollIntoView({block:'nearest'});
+  }else return;
+  event.preventDefault();
+});
 const resolvedStatuses=['Fixed','Closed'];
 const includesResolved=()=>resolvedStatuses.every(status=>filters.status.includes(status));
 const onlyResolved=()=>filters.status.length===resolvedStatuses.length&&includesResolved();
 const pickerLabels={
+  assignment:['Filter by assignment','All assignments'],
+  reporter:['Filter by reporter','All reporters'],
+  created:['Created on','Created on'],
   status:['Filter by status','All statuses'],
   priority:['Filter by priority','All priorities'],
   area:['Filter by work area','All work areas'],
 };
+function filterChoices(key){
+  if(key==='area')return `<div data-area-choices>${workAreaFilterOptions()}</div>`;
+  if(key==='created')return `<div class="date-entry">
+      <input type="date" min="0001-01-01" max="9999-12-31" aria-label="Created on" required>
+      <button type="button" class="text-btn" data-add-date>Add date</button>
+    </div><div data-date-choices></div>`;
+  if(key==='reporter'||key==='assignment'){
+    const controls=key==='reporter'?`<select id="reporter-mode" aria-label="Filter by reporter">
+        <option value="include">Include</option><option value="exclude">Exclude</option></select>`:
+      '<label><input type="checkbox" value="mine">Assigned to me</label><label><input type="checkbox" value="none">Unassigned</label>';
+    return controls+`<div data-people-choices>${peopleChoices(key)}</div>`;
+  }
+  return (key==='status'?states:priorities)
+    .map(value=>`<label${key==='status'?' data-no-i18n':''}><input type="checkbox" value="${esc(value)}">${esc(key==='status'?statusLabel(value):value)}</label>`).join('');
+}
 function filterPicker(key){
   const id=key==='area'?'work-area':key;
   const [label,all]=pickerLabels[key];
-  const choices=key==='area'?workAreaFilterOptions():(key==='status'?states:priorities)
-    .map(value=>`<label${key==='status'?' data-no-i18n':''}><input type="checkbox" value="${esc(value)}">${esc(key==='status'?statusLabel(value):value)}</label>`).join('');
   return `<div class="filter-picker" data-filter="${key}">
     <button type="button" class="filter-toggle" id="${id}-filter"${key==='status'?hint('filter'):''} aria-expanded="false" aria-controls="${id}-options"></button>
     <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
-      <label><input type="checkbox" value="">${all}</label>
-      ${key==='area'?`<div data-area-choices>${choices}</div>`:choices}
+      <label><input type="checkbox" value="">${key==='created'?'All dates':all}</label>
+      ${filterChoices(key)}
       ${key==='status'?`<label><input type="checkbox" value="Resolved">Resolved (${resolutionLabel(activeProjectType)} and Closed)</label>`:''}
     </div>
   </div>`;
@@ -1092,8 +1220,10 @@ function syncPicker(picker){
   const resolved=key==='status'&&onlyResolved();
   const all=!selected.length||(key==='status'&&states.every(s=>selected.includes(s)))||
     (key==='priority'&&selected.length===priorities.length);
+  if(key==='created')picker.querySelector('[data-date-choices]').innerHTML=creationChoices();
+  if(key==='reporter')picker.querySelector('select').value=excludeReporters?'exclude':'include';
   const labels=[];
-  for(const box of picker.querySelectorAll('input')){
+  for(const box of picker.querySelectorAll('input[type=checkbox]')){
     if(!box.value)box.checked=all;
     else if(key==='status'&&box.value==='Resolved')box.checked=includesResolved();
     else{
@@ -1103,6 +1233,12 @@ function syncPicker(picker){
   }
   button.value=resolved?'Resolved':selected.join(',');
   button.textContent=all?t(allLabel):resolved?t('Resolved'):labels.join(', ');
+  const shortcut=key==='assignment'&&selected.length===1&&['mine','none'].includes(selected[0]);
+  if(!all&&!shortcut&&['reporter','assignment','created'].includes(key)){
+    const prefix=t({reporter:excludeReporters?'Exclude':'Reporter',assignment:'Assignee',created:'Created on'}[key]);
+    button.textContent=prefix+' · '+(labels.length>1?labels.length:labels[0]);
+    button.title=labels.join(', ');
+  }else button.removeAttribute('title');
   button.setAttribute('aria-label',t(label)+' · '+button.textContent);
   if(button.getAttribute('aria-expanded')==='true')setPickerOpen(picker,true);
 }
@@ -1114,15 +1250,16 @@ function setPickerOpen(picker,open){
   button.setAttribute('aria-expanded',String(open));
   options.hidden=!open;
   if(open){
-    options.style.removeProperty('translate');
+    // Position the menu itself so its unshifted bounds cannot widen the mobile viewport.
+    options.style.removeProperty('inset-inline-start');
     const {left,right}=options.getBoundingClientRect();
     const shift=Math.max(8-left,Math.min(0,document.documentElement.clientWidth-8-right));
-    if(shift)options.style.translate=shift+'px';
+    if(shift)options.style.insetInlineStart=(document.documentElement.dir==='rtl'?-shift:shift)+'px';
   }
 }
 root.addEventListener('change',event=>{
   const box=event.target;
-  if(!box.matches('.filter-options input'))return;
+  if(!box.matches('.filter-options input[type=checkbox]'))return;
   const picker=box.closest('.filter-picker'),key=picker.dataset.filter;
   if(!box.value)filters[key]=[];
   else if(key==='status'&&box.value==='Resolved'){
@@ -1133,6 +1270,7 @@ root.addEventListener('change',event=>{
       .filter(value=>value&&!(key==='status'&&value==='Resolved'));
   }
   syncPicker(picker);
+  if(key==='created'&&!box.isConnected)picker.querySelector('input[type=date]').focus();
   visibleRows=50;
   startIssueSearch();
 });
@@ -1141,6 +1279,7 @@ document.addEventListener('click',event=>{
   const open=root.querySelector('.filter-toggle[aria-expanded="true"]')?.closest('.filter-picker');
   if(open&&open!==picker)setPickerOpen(open,false);
   if(event.target.closest('.filter-toggle'))setPickerOpen(picker,picker.querySelector('.filter-options').hidden);
+  if(event.target.closest('[data-add-date]'))addCreationDate(picker);
   if(event.target.closest('[data-more-areas]'))void moreIssueAreas();
 });
 root.addEventListener('focusout',event=>{
@@ -1155,10 +1294,15 @@ root.addEventListener('keydown',event=>{
     event.preventDefault();
     setPickerOpen(picker,false);
     picker.querySelector('.filter-toggle').focus();
+  }else if(event.target.matches('input[type=date],select')){
+    if(event.target.type==='date'&&event.key==='Enter'){
+      event.preventDefault();
+      addCreationDate(picker);
+    }
   }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
     event.preventDefault();
     if(options.hidden)setPickerOpen(picker,true);
-    const controls=[...options.querySelectorAll('input,button')],index=controls.indexOf(event.target);
+    const controls=[...options.querySelectorAll('input,button,select')],index=controls.indexOf(event.target);
     const next=event.key==='ArrowDown'?index+1:index<=0?controls.length-1:index-1;
     controls[next%controls.length].focus();
   }
@@ -1178,7 +1322,14 @@ function refreshAreaChoices(){
 function issueView(){
   const [title,description]=issueViews[page];
   const {html,total}=results();
-  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><label class="search">${ic('search',16)}<input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"></label>${filterPicker('status')}${filterPicker('priority')}${participant()&&page!=='assigned'?`<select id="assignment-filter" aria-label="Filter by assignment"><option value="">All assignments</option>${[['mine','Assigned to me'],['none','Unassigned']].map(([value,label])=>`<option value="${value}" ${value===assignment?'selected':''}>${label}</option>`).join('')}</select>`:''}${filterPicker('area')}<select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary"><label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><div class="search">${ic('search',16)}
+    <input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"
+      role="combobox" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="name-suggestions">
+    <div id="name-suggestions" role="listbox" aria-label="Name" hidden></div>
+  </div>${filterPicker('status')}${filterPicker('priority')}${participant()&&page!=='assigned'?filterPicker('assignment'):''}${filterPicker('area')}
+  <select id="issue-order" aria-label="Sort issues">${[['newest','Newest first'],['updated','Recently updated'],['priority','Highest priority']].map(([value,label])=>`<option value="${value}" ${value===ordering?'selected':''}>${label}</option>`).join('')}</select><div class="issue-filter-summary">
+    ${page!=='mine'?filterPicker('reporter'):''}${filterPicker('created')}
+    <label class="undated-filter"><input id="undated-filter" type="checkbox"${filters.due.length?' checked':''}>No due date</label>
     <output class="issue-result-count" for="query">${resultCount(total)}</output>
   </div></div><div id="results">${html}</div></section>`;
 }
@@ -1204,11 +1355,11 @@ function startIssueSearch(delay=0){
   if(page==='mine')params.set('mine','1');
   for(const [key,values] of Object.entries(filters)){
     if(key==='status'&&onlyResolved())params.set(key,'Resolved');
-    else for(const value of values)params.append(key,value);
+    else if(key==='assignment')for(const value of currentAssignment())params.append(key,value);
+    else if(key==='created')for(const value of values)params.append(key,creationRange(value));
+    else for(const value of values)params.append(key==='reporter'&&excludeReporters?'excludeReporter':key,value);
   }
-  for(const [key,value] of Object.entries({assignment:currentAssignment(),q:q.trim()})){
-    if(value)params.set(key,value);
-  }
+  if(q.trim())params.set('q',q.trim());
   const query=q.trim().toLowerCase();
   if(query)for(const area of builtInAreas){
     if(issueText({area},'area').toLowerCase().includes(query))params.append('areaAlias',area);
@@ -1230,6 +1381,7 @@ async function readSearchPage(load,list){
   if(!isCurrent())return;
   const params=new URLSearchParams(list.params);
   if(list.view!=='overview'&&!load.areas?.[list.view])params.set('areas','1');
+  if(list.view!=='overview'&&!load.people)params.set('people','1');
   if(list.next)params.set('after',list.next);
   list.loading=true;list.failed=false;list.refused=null;
   if(root.querySelector('#results'))updateResults();
@@ -1242,7 +1394,7 @@ async function readSearchPage(load,list){
     list.next=result.next;
     if(!params.has('after'))rememberIssueChanges(list,result);
     if(Number.isSafeInteger(result.total))list.total=result.total;
-    rememberAreas(load,list.view,result);
+    rememberChoices(load,list.view,result);
   }catch(error){
     if(isCurrent()){
       list.failed=true;
@@ -1260,7 +1412,11 @@ function rememberIssueChanges(list,{latestNumber,issueRevision}){
   list.latestNumber=latestNumber;
   list.issueRevision=issueRevision;
 }
-function rememberAreas(load,view,result){
+function rememberChoices(load,view,result){
+  if(result.people){
+    load.people=result.people;
+    refreshPeopleChoices();
+  }
   if(!result.areas)return;
   load.areas??={};load.areas[view]={items:result.areas,next:result.nextArea};
   refreshAreaChoices();
@@ -1326,6 +1482,7 @@ async function refreshIssueSearch(load,available=()=>true){
     for(let read=0;read<refreshPageLimit;read++){
       const params=new URLSearchParams(shown.params);
       if(!load.areas?.[shown.view])params.set('areas','1');
+      if(!read)params.set('people','1');
       if(fresh.next)params.set('after',fresh.next);
       const result=await api('issue-search?'+params,{isCurrent});
       if(!isCurrent())return;
@@ -1335,7 +1492,7 @@ async function refreshIssueSearch(load,available=()=>true){
       fresh.next=result.next;
       if(!read)rememberIssueChanges(fresh,result);
       if(Number.isSafeInteger(result.total))fresh.total=result.total;
-      rememberAreas(load,shown.view,result);
+      rememberChoices(load,shown.view,result);
       if(!fresh.next || fresh.items.length>=shown.items.length)break;
     }
   }catch{return;}
@@ -1363,9 +1520,13 @@ function issueViewMatcher(){
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
     (!filters.due.length||!i.due_date) &&
     (!filters.area.length||filters.area.includes(i.area)) &&
-    (!assignmentFilter || (assignmentFilter==='mine' ? i.assignee_id===person : i.assignee_id==null)) &&
-    [i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),displayPerson(i.reporter),displayPerson(i.assignee)]
-      .some(s=>s?.toLowerCase().includes(query));
+    (!filters.created.length||filters.created.includes(localDateValue(i.created))) &&
+    (!filters.reporter.length||filters.reporter.includes(String(i.reporter_id))!==excludeReporters) &&
+    (!assignmentFilter.length||assignmentFilter.some(value=>value==='mine'?i.assignee_id===person:
+      value==='none'?i.assignee_id==null:String(i.assignee_id)===value)) &&
+    (!query||[i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area')]
+      .some(s=>s?.toLowerCase().includes(query))||
+      [i.reporter,i.assignee].some(name=>Number.isFinite(nameRank(displayPerson(name),query))));
 }
 const priorityLevels=['High','Medium','Low'];
 function compareIssueRows(a,b){
@@ -3377,7 +3538,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   navigationRequest++;
   rosterProject=project;
   filters={...emptyFilters(),...initialFilters};
-  page=project?'workspaces':target;q='';assignment='';ordering='newest';visibleRows=50;
+  page=project?'workspaces':target;q='';excludeReporters=false;ordering='newest';visibleRows=50;
   if(target!=='workspaces'){
     storageRequest++;storageUsage=null;storageState='loading';
   }
@@ -3387,6 +3548,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   if(workspaceLoad?.paged){
     clearTimeout(workspaceLoad.list?.timer);
     workspaceLoad.list=null;
+    workspaceLoad.people=null;
     if(Object.hasOwn(issueViews,target))startIssueSearch();
     if(target==='overview' && workspaceLoad.overview && workspaceLoad.overview.today!==localDateValue(Date.now()))void refreshDashboard(workspaceLoad);
   }
@@ -3930,13 +4092,16 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
 }
 if(a==='retry')return boot();
 if(a==='clear-filters'){
-  q='';filters=emptyFilters();assignment='';visibleRows=50;
+  q='';filters=emptyFilters();excludeReporters=false;visibleRows=50;
   syncPickers();
   const undated=root.querySelector('#undated-filter');
   if(undated)undated.checked=false;
-  for(const control of root.querySelectorAll('#query,#assignment-filter'))control.value='';
+  const field=root.querySelector('#query');
+  field.value='';
+  closeNameSuggestions(field);
+  root.querySelector('#created-options input[type=date]').value='';
   startIssueSearch();
-  root.querySelector('#query')?.focus();
+  field.focus();
   return;
 }
 if(a==='new-review' && publicSample()){
@@ -4183,7 +4348,7 @@ root.addEventListener('keydown', event => {
   event.preventDefault();
   if (!event.repeat && !busy) form.requestSubmit(form.querySelector('button[type="submit"]'));
 });
-root.addEventListener('input',e=>{if(e.target.id.startsWith('storage-')) updateEstimate(storageUsage);if(e.target.id==='query'){visibleRows=50;q=e.target.value;startIssueSearch(180);}});
+root.addEventListener('input',e=>{if(e.target.id.startsWith('storage-')) updateEstimate(storageUsage);if(e.target.id==='query'){visibleRows=50;q=e.target.value;showNameSuggestions(e.target);startIssueSearch(180);}});
 root.addEventListener('change', e => {
   if(e.target.matches('form[data-form="member-access"] select')){updateAccessForm(e.target.form);return;}
   if(e.target.matches('form[data-form="member-roles"] select[name="member"]')){selectRoleMember(e.target.form);return;}
@@ -4212,7 +4377,11 @@ root.addEventListener('change',e=>{
   switch(id){
     case 'range': range=Number(value);updateActivityPanel();return;
     case 'undated-filter': filters.due=e.target.checked?['none']:[];break;
-    case 'assignment-filter': assignment=value;break;
+    case 'reporter-mode':
+      excludeReporters=value==='exclude';
+      syncPicker(e.target.closest('.filter-picker'));
+      if(!filters.reporter.length)return;
+      break;
     case 'issue-order': ordering=value;break;
     default: return;
   }
