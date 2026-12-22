@@ -3640,6 +3640,7 @@ test('with the handoff rule on, the status control offers only the statuses each
     const select=find('dialog [name=status]');
     assert.equal(select.getAttribute('aria-describedby'),find('dialog [data-status-rule]').id);
     assert.equal(find('dialog [data-status-rule]').hidden,false);
+    assert.equal(find('dialog [data-status-rule] [data-message]'),null);
     await action('dismiss');
   };
   await expect(1,['Open'],[handoffMessages.assigneeOnly,handoffMessages.closeWithoutFix]);

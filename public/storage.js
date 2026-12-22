@@ -24,7 +24,7 @@ export function storagePanel(usage, state='ready') {
   const loading=state==='loading', failed=state==='failed'||(!usage&&!loading);
   const feedback=loading?'Loading storage usage…':failed?'Usage could not be loaded.':'';
   const button=`<button type="button" class="outline" data-action="refresh-storage" ${loading?'disabled':''}>${failed?t('Retry'):t('Refresh usage')}</button>`;
-  if (!usage) return `<section class="panel storage"><h2>${t('Storage summary')}</h2><p role="status" data-message="${failed?'error':'info'}">${t(feedback)}</p>${failed?button:''}</section>`;
+  if (!usage) return `<section class="panel storage"><h2>${t('Storage summary')}</h2><p role="status" ${failed?'data-message="error"':'class="loading-note"'}>${t(feedback)}</p>${failed?button:''}</section>`;
   const cards = [
     ['Database', usage.databaseBytes, 'Estimated row data'],
     ['Screenshots and images', usage.imageBytes, tf(usage.imageCount === 1 ? '{count} file' : '{count} files',{count:usage.imageCount})],
@@ -35,7 +35,7 @@ export function storagePanel(usage, state='ready') {
   return `<section class="panel storage" aria-labelledby="storage-title">
     <div class="storage-heading"><h2 id="storage-title">Storage summary</h2>
     ${button}</div>
-    <p data-storage-refresh-state role="status" data-message="${failed?'error':'info'}" ${feedback?'':'hidden'}>${t(feedback)}</p>
+    <p data-storage-refresh-state role="status" ${failed?'data-message="error"':'class="loading-note"'} ${feedback?'':'hidden'}>${t(feedback)}</p>
     <p data-storage-measured>${tf('Attachment sizes and estimated database usage across all workspaces as of {date}.',{date:new Date(usage.measuredAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})})}</p>
     <div class="storage-cards">${cards.map(([name,bytes,note]) => `<div><h3>${t(name)}</h3><strong>${size(bytes)}</strong><small>${note}</small></div>`).join('')}</div>
     <section class="storage-forecast" aria-labelledby="forecast-title">
