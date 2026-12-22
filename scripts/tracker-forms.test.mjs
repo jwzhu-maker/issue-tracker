@@ -3891,7 +3891,10 @@ test('with the handoff rule on, an administrator may close or reopen in the repo
   assert.deepEqual(statusReasons(find),[handoffMessages.assigneeOnly]);
   await action('dismiss');await action('issue-4');
   assert.deepEqual(statusChoices(find),['Open']);
-  assert.deepEqual(statusReasons(find),[handoffMessages.unassigned,handoffMessages.closeWithoutFix]);
+  assert.deepEqual(statusReasons(find),[
+    handoffMessages.unassigned,
+    'Once the assignee marks this issue as Fixed, the reporter or an administrator can close it.',
+  ]);
 });
 
 test('with the handoff rule off, every status stays available as before',async t=>{
@@ -3913,8 +3916,17 @@ test('handoff rule reasons are translated with the status names',async t=>{
   assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Behoben','Geschlossen']);
   assert.deepEqual(statusReasons(find),[
     'In diesem Projekt kann nur die zuständige Person dieses Issue beginnen, pausieren oder beheben.',
-    'Nur ein behobenes Issue kann geschlossen werden. In diesem Projekt setzt die zuständige Person es auf „Behoben“, danach schließt es die meldende Person.',
+    'Sobald die zuständige Person dieses Issue auf „Behoben“ setzt, kann die meldende Person oder ein Administrator es schließen.',
   ]);
+});
+
+test('handoff help uses the translated Completed label outside software projects',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['de']}));
+  const {action,find}=await handoffApp(t,tester,true,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile',projectType:'Construction',handoffRule:true}};
+  });
+  await action('issue-1');
+  assert.ok(statusReasons(find).includes('Sobald die zuständige Person dieses Issue auf „Erledigt“ setzt, kann die meldende Person oder ein Administrator es schließen.'));
 });
 
 test('the server’s handoff refusal is shown in the status form and later forms follow the rule',async t=>{

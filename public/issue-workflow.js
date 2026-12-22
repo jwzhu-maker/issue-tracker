@@ -29,7 +29,7 @@ const assigneeMoves = {Open:['In progress','Fixed'], 'In progress':['Open','Fixe
 const reporterMoves = {Fixed:['Open','Closed'], Closed:['Open']};
 
 export const handoffMessages = {
-  closeWithoutFix:'Only a Fixed issue can be closed. In this project the assignee marks it Fixed, then the reporter closes it.',
+  closeWithoutFix:'Once the assignee marks this issue as Fixed, the reporter or an administrator can close it.',
   reopenFirst:'Reopen this closed issue before changing its status.',
   unassigned:'Assign this issue first. In this project only the assignee can start, pause or fix it.',
   assigneeOnly:'In this project only the assignee can start, pause or fix this issue.',
