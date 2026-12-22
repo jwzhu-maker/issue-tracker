@@ -72,7 +72,7 @@ dialog form > p:not([class]) {
 dialog .modal-actions { align-items: stretch; gap: 8px; }
 dialog .modal-actions > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 dialog form > h3 { margin: 15px 0 8px; font-size: 15px; }
-dialog form > :is(label, .issue-limit):has(+ :is(.help, .password-help):not([hidden])),
+dialog form > label:has(+ :is(.help, .password-help):not([hidden])),
 .password-rules > .rule-options:has(+ .help) { margin-bottom: 8px; }
 dialog form > :is(.help, .password-help) { margin: 0 0 15px; }
 dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bottom: 6px; }
@@ -825,19 +825,19 @@ dialog.attachment-viewer[open] {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-[data-form="workspace-settings"] > :is(label, .issue-limit):has(+ .help) { margin-bottom: 8px; }
+[data-form="workspace-settings"] > label:has(+ .help) { margin-bottom: 8px; }
 [data-form="workspace-settings"] > .help { margin-block: 0 15px; }
 .project-settings-modal .help { font-size: 12px; }
 .project-settings-modal [data-project-usage]:not(:has(strong)) { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0 0 16px; }
-.project-settings-modal [data-project-usage]:has(strong) {
+.project-settings-modal .usage-summary:has(strong) {
   margin: 0 0 15px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
   background: #faf8fc; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
-[data-project-usage] .usage-row {
+.usage-summary .usage-row {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
   gap: 4px 12px; overflow-wrap: anywhere;
 }
-[data-project-usage] strong { font-size: 15px; }
+.usage-summary strong { font-size: 15px; }
 [data-project-usage] meter { display: block; width: 100%; margin-top: 4px; }
 .usage-types {
   display: grid; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
@@ -966,18 +966,8 @@ dialog.session-dialog { width: min(560px,94vw); }
   .member-sessions .modal-actions { flex-wrap: wrap; }
 }
 .session-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.issue-limit { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px; }
-.issue-limit label { flex:1 1 9rem; min-width:0; margin:0; }
-.issue-limit input[readonly] {
-  background: #e5e5e9 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%235d5d69' stroke-width='1.7'%3E%3Crect x='4' y='8' width='12' height='10' rx='2'/%3E%3Cpath d='M6.5 8V5.5a3.5 3.5 0 0 1 7 0V8M10 12v2'/%3E%3C/svg%3E") no-repeat right 11px center / 17px;
-  padding-inline-end: 38px;
-  border-color: #d1d1d8;
-  color: #50505c;
-  cursor: default;
-  caret-color: transparent;
-}
-.issue-limit input[readonly]:dir(rtl) { background-position: left 11px center; }
-.issue-limit button { min-height:40px; }
+.issue-limit .usage-row { align-items: center; margin-bottom: 4px; }
+.issue-limit [data-limit-result] { margin-top: 8px; font-weight: 600; }
 
 /* The guest overview pairs the first report action with real, inspectable example tickets. */
 .demo-hero {

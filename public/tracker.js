@@ -2143,21 +2143,26 @@ function showWorkspaceSettings(project,settings){
   if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
   // The site owner sees usage beside the quota field. A project administrator sees it read-only here.
   const usageSection=fullAccess?'':`<section class="details"><h3>Storage usage</h3>
-    <p data-project-usage role="status">${esc(t('Loading attachment usage…'))}</p></section>`;
-  modal('Project settings',`${archiveControls}${usageSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
+    <p class="usage-summary" data-project-usage role="status">${esc(t('Loading attachment usage…'))}</p></section>`;
+  const limitSection=fullAccess || settings.issueLimit===undefined?'':`<section class="details issue-limit">
+    <h3>Issue limit</h3>
+    <p class="usage-summary">
+      <span class="usage-row">
+        <strong>${esc(settings.issueLimit??t('Unlimited'))}</strong>
+        ${action('request-issue-limit','Request change','outline')}
+      </span>
+      <span>Fixed and closed issues count toward the limit.</span>
+    </p>
+    <p data-limit-result role="status" hidden></p>
+  </section>`;
+  modal('Project settings',`${archiveControls}${usageSection}${limitSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
       `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
-    ${settings.issueLimit===undefined?'':`<div class="issue-limit">
-      <label>Issue limit${fullAccess?
-        `<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}">`:
-        `<input readonly value="${settings.issueLimit??esc(t('Unlimited'))}">`}</label>
-      ${fullAccess?'':action('request-issue-limit','Request change','outline')}
-    </div>
-    <p class="help">${fullAccess?'<span>Leave blank for unlimited issues.</span> ':''}Fixed and closed issues count toward the limit.</p>
-    <p data-limit-result role="status" hidden></p>`}
-    ${fullAccess?`<p data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
+    ${fullAccess && settings.issueLimit!==undefined?`<label>Issue limit<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}"></label>
+      <p class="help"><span>Leave blank for unlimited issues.</span> Fixed and closed issues count toward the limit.</p>`:''}
+    ${fullAccess?`<p class="usage-summary" data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
       ${inp('Maximum size per video (MiB)','videoMiB','number',`min="1" max="${maxVideoMiB}" step="1" value="${settings.videoMiB}"`)}
