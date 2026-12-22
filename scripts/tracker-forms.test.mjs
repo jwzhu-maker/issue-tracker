@@ -7528,3 +7528,98 @@ test('unlimited issue usage shows the count without a percentage or meter',async
   assert.doesNotMatch(find('.issue-limit').textContent,/%/);
   assert.equal(find('.issue-limit meter'),null);
 });
+
+test('edit Markdown in place, inspect previous revisions, and confirm deletion',async t=>{
+  const post={actor:tester.name,actor_id:tester.id,created:Date.now(),version:2,kind:'comment',status:'Open',comment:'**First** <img>'};
+  let version=2;
+  const {find,action,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],version,history:[post]};
+    if(route==='issues/1/comments/2'){
+      const input=JSON.parse(body);
+      assert.equal(input.version,version++);
+      assert.equal(method,version===3?'PATCH':'DELETE');
+      return {...ticket,version,historyEntry:{...post,version,kind:method==='DELETE'?'comment-delete':'comment-edit',
+        comment_version:2,created:Date.now(),comment:input.comment??null}};
+    }
+  });
+  await action('edit-comment');
+  assert.equal(find('[name=comment]').defaultValue,post.comment);
+  find('[name=comment]').value='**Second**';
+  await submit();
+  assert.equal(find('[data-discussion] strong').textContent,'Second');
+  assert.match(find('.comment-edited').textContent,/Edited/);
+  assert.equal(find('.revisions p').textContent,post.comment);
+  assert.equal(find('.revisions img'),null);
+  await action('delete-comment');
+  assert.equal(find('.comment-preview').textContent,'**Second**');
+  assert.equal(find('[name=reason]'),null);
+  await submit();
+  assert.match(find('.comment-removed').textContent,/Deleted by Dev/);
+  assert.doesNotMatch(find('.history').textContent,/First|Second/);
+  assert.equal(find('.comment-actions'),null);
+});
+
+test('admins can moderate another author with a reason and cannot rewrite any other notes',async t=>{
+  const history=['comment','status','evidence','triage'].map((kind,i)=>({kind,version:4-i,
+    actor:'Alex',actor_id:2,created:1,status:'Fixed',comment:'Text'}));
+  const {find,document,action,submit}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,version:4,files:[],history};
+    if(route==='issues/1/comments/4'){
+      assert.equal(method,'DELETE');
+      assert.deepEqual(JSON.parse(body),{version:4,reason:'Duplicate <img>'});
+      return {...ticket,version:5,historyEntry:{actor:tester.name,kind:'comment-delete',version:5,comment_version:4,
+        created:Date.now(),comment:JSON.parse(body).reason}};
+    }
+  });
+  assert.equal(find('[data-action=edit-comment]'),null);
+  assert.equal(document.querySelectorAll('[data-action=delete-comment]').length,1);
+  await action('delete-comment');
+  assert.ok(find('[name=reason]').required);
+  find('[name=reason]').value='Duplicate <img>';
+  await submit();
+  assert.match(find('.comment-removed').textContent,/Duplicate <img>/);
+  assert.equal(find('.comment-removed img'),null);
+});
+
+test('historical description comparisons use adjacent revisions and keep other triage changes visible',async t=>{
+  const marker='Description changed. Previous description:\n';
+  const history=['Priority: Low → High\n'+marker+'Header\nMiddle\nEnd',marker+'Quoted',marker+'Header\nOriginal <img>\nEnd']
+    .map((comment,i)=>({kind:i===1?'comment':'triage',version:4-i,actor:'Dev',actor_id:1,created:1,status:'Open',comment}));
+  const {document,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:4,files:[],history,description:'Header\nLatest\nEnd'};
+  });
+  assert.equal(find('[data-action=delete-comment]'),null);
+  assert.ok(find('[data-action=edit-comment]'));
+  assert.equal(find('.fix-note').textContent,'Priority: Low → High');
+  const panels=document.querySelectorAll('.description-changes');
+  assert.equal(panels.length,2);
+  for(const panel of panels){
+    assert.match(panel.textContent,/View changes/);
+    assert.equal(panel.open,false);
+    panel.open=true;
+    await new Promise(resolve=>panel.addEventListener('toggle',resolve,{once:true}));
+  }
+  assert.equal(panels[0].querySelector('del').textContent,'- Middle');
+  assert.equal(panels[0].querySelector('ins').textContent,'+ Latest');
+  assert.equal(panels[1].querySelector('del').textContent,'- Original <img>');
+  assert.equal(panels[1].querySelector('ins').textContent,'+ Middle');
+  assert.equal(find('.description-diff img'),null);
+});
+
+test('a racing update never shows the just-deleted post during history reconciliation',async t=>{
+  const refresh=deferred();
+  let reads=0;
+  const post={actor:'Dev',actor_id:1,created:Date.now(),version:2,kind:'comment',status:'Open',comment:'Withdrawn'};
+  const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return ++reads===1?{...ticket,version:2,files:[],history:[post]}:refresh.promise;
+    if(route==='issues/1/comments/2')return {...ticket,version:4,historyEntry:{
+      ...post,version:3,kind:'comment-delete',comment_version:2,comment:null,
+    }};
+  });
+  await action('delete-comment');await submit();
+  assert.ok(find('[data-history-pending]'));
+  assert.doesNotMatch(find('.history').textContent,/Withdrawn/);
+  refresh.resolve({...ticket,version:4,files:[],history:[{...post,comment:null,deleted:{actor:'Dev',created:Date.now()}}]});
+  await settle();
+  assert.match(find('.history').textContent,/Deleted by Dev/);
+});

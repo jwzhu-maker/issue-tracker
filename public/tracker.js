@@ -1,3 +1,4 @@
+import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
 import {trackerShortcuts} from './shortcuts.js';
@@ -1806,7 +1807,7 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
   "status": "Fixed",
   "version": 1,
   "comment": "Restored the missing checkout button handler."
@@ -2978,24 +2979,62 @@ async function highlightHistoryMentions(note,loadNames){
     if(parts.length)node.replaceWith(...parts,text.slice(end));
   }
 }
-function historyEntry(event,files) {
+const commentOutcome=fields=>fields.remove?'Comment deleted':fields.target?'Comment updated':'Comment posted';
+const historyTime=time=>date(time)+' · '+shortTime(time);
+function discussion(post){
+  if(post.deleted){
+    const {actor,created,reason}=post.deleted;
+    return `<div class="comment-removed" data-no-i18n>${esc(tf('Deleted by {actor}',{actor:displayPerson(actor)}))} · ${historyTime(created)}
+      ${reason?`<p class="fix-note" dir="auto">${esc(reason)}</p>`:''}</div>`;
+  }
+  const access=commentAccess(post,participant());
+  const revisions=post.revisions?.length?`<details class="revisions">
+    <summary>${esc(t('View history'))}</summary>
+    ${post.revisions.map(r=>`<div><small>${historyTime(r.created)}</small><p class="fix-note" dir="auto">${esc(r.comment)}</p></div>`).join('')}
+    </details>`:'';
+  return `<div class="fix-note" dir="auto" data-history-comment data-discussion>${esc(post.comment)}</div>
+    ${post.edited_at?`<small class="comment-edited">${esc(t('Edited'))} · ${historyTime(post.edited_at)}</small>`:''}
+    ${revisions}
+    ${access.edit||access.remove?`<div class="comment-actions" data-version="${esc(post.version)}">
+      ${access.edit?action('edit-comment',esc(t('Edit comment')),'text-btn'):''}
+      ${access.remove?action('delete-comment',esc(t('Delete comment')),'text-btn'):''}
+    </div>`:''}`;
+}
+function historyEntry(event,files,change) {
   const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:statusLabel(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
-  // Status notes and generated audit entries also use the comment field.
-  const note = !event.comment ? '' : event.kind==='comment'
-    ? `<div class="fix-note" dir="auto" data-history-comment data-discussion>${esc(event.comment)}</div>`
-    : `<p class="fix-note" data-history-comment>${esc(event.comment)}</p>`;
+  const text=change?change.note:event.comment;
+  const note=event.kind==='comment'?discussion(event):text?`<p class="fix-note" data-history-comment>${esc(text)}</p>`:'';
+  const comparison=change?`<details class="description-changes"><summary>${esc(t('View changes'))} · ${esc(t('Description'))}</summary></details>`:'';
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
   return `<div class="history-entry"><i class="dot" style="--c:${statusColor(event.status)}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
-    ${note}${attachments}</div>`;
+    ${note}${comparison}${attachments}</div>`;
 }
-function renderHistory(region,{history,files}){
+function renderHistory(region,{history,files,description,historyPending,historyFailed}){
   commentObserver?.disconnect();
   commentObserver=null;
-  region.innerHTML=history.map(event=>historyEntry(event,files)).join('');
+  // A concurrent update can leave the old posts paired with a newer summary.
+  // Wait for matching history before showing superseded text or edit controls.
+  if(historyPending||historyFailed){region.replaceChildren();return;}
+  const changes=descriptionChanges(history,description);
+  region.innerHTML=history.map(event=>historyEntry(event,files,changes.get(event))).join('');
+  const comparisons=region.querySelectorAll('.description-changes');
+  let index=0;
+  for(const {before,after} of changes.values()){
+    const panel=comparisons[index++];
+    // Defer the comparison until the reader opens this specific revision.
+    panel.addEventListener('toggle',()=>{
+      if(!panel.open||panel.querySelector('.description-diff'))return;
+      const lines=descriptionDiff(before,after).map(([mark,line])=>{
+        const tag=mark==='-'?'del':mark==='+'?'ins':'span';
+        return `<${tag}>${mark} ${esc(line)}</${tag}>`;
+      });
+      panel.insertAdjacentHTML('beforeend',`<div class="description-diff" data-no-i18n dir="ltr">${lines.join('')}</div>`);
+    });
+  }
   // Share one directory lookup across immediate and scroll-triggered rendering.
   let names;
   const loadNames=()=>names??=mentionPeople({isCurrent:()=>region.isConnected})
@@ -3323,7 +3362,7 @@ function updateOpenIssue(form,previous,updated,epoch){
   if(visible){
     const display={...previous,...(hasSummary?fields:{}),historyFailed:false,historyPending:false,awaitingVersion:false};
     if(complete&&historyEntry){
-      display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
+      display.history=normalizeIssue({history:commentHistory([historyEntry,...previous.history])}).history;
       display.files=fields.files??[...previous.files,...addedFiles];
     }
     if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
@@ -4057,7 +4096,7 @@ if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
     if(!trigger.closest('dialog[open]')||!trigger.isConnected)return;
   }
 }
-if(['share-issue','delete-issue','comment'].includes(a)&&!mayLeaveIssue(trigger.closest('#modal')))return;
+if(['share-issue','delete-issue','comment','edit-comment','delete-comment'].includes(a)&&!mayLeaveIssue(trigger.closest('#modal')))return;
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal(esc(tf('Share {issue}',{issue:code(detail.id)})),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(displayWorkspaceName())} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
@@ -4068,13 +4107,32 @@ if(a==='delete-issue' && detail && canDelete(detail)){
   modal(esc(tf('Delete {issue}',{issue:code(detail.id)})),`<form data-form="delete-issue"><p data-message="warning">${tf('Delete {title}? It is closed with an automatic comment saying it does not need a fix because it was deleted by {actor}. Its history and attachments are kept, and the activity history records who deleted it.',{title,actor})}</p>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary danger">Delete issue</button></div></form>`);return;
 }
-if(a==='comment' && detail && participant()){
-  modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment">${markdownField('comment')}
-    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`,'comment-modal');
-  const comment=root.querySelector('[data-form="comment"] textarea');
-  enableMarkdown(comment);
-  enableMentions(comment,mentionPeople);
-  if(shortcut==='comment')comment.focus();
+if(['comment','edit-comment','delete-comment'].includes(a) && detail && participant()){
+  const version=Number(trigger.closest('[data-version]')?.dataset.version);
+  const post=detail.history.find(event=>event.version===version);
+  const access=commentAccess(post,participant());
+  const removing=a==='delete-comment', editing=a==='edit-comment';
+  if(editing&&!access.edit)return;
+  if(removing&&!access.remove){
+    trigger.remove();
+    toast('Authors can delete their comments for 15 minutes. Ask an administrator for help.','warning');
+    return;
+  }
+  const title=removing?'Delete comment':editing?'Edit comment':'Add comment';
+  const submit=removing?'Delete comment':editing?'Save changes':'Post comment';
+  modal(esc(t(title))+' · '+esc(code(detail.id)),`<form data-form="comment">
+    ${editing||removing?`<input type="hidden" name="target" value="${version}">`:''}
+    ${removing?`<input type="hidden" name="remove" value="1">
+      <p data-message="warning">The comment and its revisions will be hidden. The deletion stays in activity history.</p>
+      <blockquote class="comment-preview" dir="auto" data-no-i18n>${esc(post.comment)}</blockquote>
+      ${access.reason?'<label>Deletion reason (visible to members)<textarea name="reason" rows="3" maxlength="500" required></textarea></label>':''}`:markdownField('comment')}
+    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary${removing?' danger':''}"${hint('submit')}>${submit}</button></div></form>`,'comment-modal');
+  if(!removing){
+    const comment=root.querySelector('[data-form="comment"] textarea');
+    enableMarkdown(comment,editing?post.comment:undefined);
+    enableMentions(comment,mentionPeople);
+    if(editing||shortcut==='comment')comment.focus();
+  }
   return;
 }
 if(a==='triage' && detail && participant() && !detail.awaitingVersion){
@@ -4453,7 +4511,7 @@ async function submitDemo(form,data,fields){
       if(page==='health')updateNavigationPanel();
       // Never reopen an issue the visitor closed while the save was running.
       if(form.closest('dialog')?.open)showIssueDetail(issue,true);
-      toast(mode==='comment'?'Comment posted':mode==='triage'?'Issue updated':'Issue deleted and closed');
+      toast(mode==='comment'?commentOutcome(fields):mode==='triage'?'Issue updated':'Issue deleted and closed');
     }
     return;
   }
@@ -4606,7 +4664,11 @@ try{
  }else if(mode==='comment'||mode==='triage'){
    const previous=detail, epoch=accountEpoch, {id,version}=previous;
    let updated;
-   if(mode==='comment') updated=await send('issues/'+id+'/comments',{comment:b.comment,version});
+   if(mode==='comment'){
+     const path='issues/'+id+'/comments';
+     updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version},
+       b.remove?'DELETE':b.target?'PATCH':'POST');
+   }
    else {
      const payload={assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,
        area:b.custom_area??b.area,due_date:b.due_date,due_time:b.due_time,version};
@@ -4625,7 +4687,7 @@ try{
    if(epoch!==accountEpoch)return;
    updateOpenIssue(form,previous,updated,epoch);
    if(mode==='triage')void refreshVisibleHealth();
-   toast(mode==='comment'?'Comment posted':'Issue updated');
+   toast(mode==='comment'?commentOutcome(b):'Issue updated');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
    // Leave a paused preference intact when saving unrelated settings.
