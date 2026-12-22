@@ -39,7 +39,7 @@ export function attachmentField(videoMiB = defaultVideoMiB, helpId = 'attachment
   <ul aria-label="${t('Selected attachments')}" class="attachment-list"></ul>
   <span class="attachment-count" role="status"></span>
   <div class="upload-progress" hidden>
-    <div class="upload-caption"><span data-message="info" role="status"></span><span data-percent aria-hidden="true"></span></div>
+    <div class="upload-caption"><span role="status"></span><span data-percent aria-hidden="true"></span></div>
     <progress max="100" aria-label="${t('Uploading attachments…')}"></progress>
   </div>
 </fieldset>`; }

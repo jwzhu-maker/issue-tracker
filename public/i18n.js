@@ -1425,6 +1425,23 @@ for(const [code,values] of Object.entries(fixSummaryTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(fixSummaryKeys.map((key,index)=>[key,values[index]])));
 }
 
+const commentMentionHelp={
+  'zh-CN':'输入 @ 即可提及团队成员。',
+  'zh-TW':'輸入 @ 即可提及團隊成員。',
+  de:'Geben Sie @ ein, um ein Teammitglied zu erwähnen.',
+  fr:'Tapez @ pour mentionner un membre de votre équipe.',
+  es:'Escribe @ para mencionar a un miembro del equipo.',
+  ms:'Taip @ untuk menyebut ahli pasukan.',
+  ja:'@ を入力するとチームメンバーにメンションできます。',
+  ko:'@를 입력하여 팀원을 멘션하세요.',
+  pt:'Digite @ para mencionar um membro da equipe.',
+  ar:'اكتب @ للإشارة إلى أحد أعضاء الفريق.',
+  hi:'टीम के किसी सदस्य का ज़िक्र करने के लिए @ टाइप करें।',
+};
+for(const [code,text] of Object.entries(commentMentionHelp)){
+  dictionaries[code]['Type @ to mention a team member.']=text;
+}
+
 const feedbackKeys=['Improve Issue-tracker','Submit a feature request or bug report to the Issue tracker workspace.','Feedback type','Feature request','Bug report','Submit','Thank you for improving the Issue-tracker.','Choose a feedback type.','Contact for follow-up','Enter your email for an automatic update when the work is done. You can also leave a handle for questions.'];
 const feedbackTranslations={
   'zh-CN':['改进问题跟踪器','向 Issue tracker 工作区提交功能建议或错误报告。','反馈类型','功能建议','错误报告','提交','感谢您帮助改进问题跟踪器。','请选择反馈类型。','联系方式','留下邮箱，处理完成后我们会自动发邮件通知你。也可以留下社交账号，方便我们联系你了解详情。'],
@@ -4287,6 +4304,29 @@ for(const [code,values] of Object.entries(accountTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(accountKeys.map((key,index)=>[key,values[index]])));
 }
 requiredTranslationKeys.push(...accountKeys);
+
+const markdownKeys=[
+  'Write','Preview','Markdown guide','Nothing to preview yet.','Heading','Bold','Italic','List item','Quote','Link','Code',
+  'Use attachments for images and videos.',
+];
+const markdownTranslations={
+  'zh-CN':['编写','预览','Markdown 指南','暂无可预览的内容。','标题','粗体','斜体','列表项','引用','链接','代码','请通过附件添加图片和视频。'],
+  'zh-TW':['撰寫','預覽','Markdown 指南','目前沒有可預覽的內容。','標題','粗體','斜體','清單項目','引用','連結','程式碼','請透過附件加入圖片和影片。'],
+  de:['Schreiben','Vorschau','Markdown-Hilfe','Noch kein Inhalt für die Vorschau.','Überschrift','Fett','Kursiv','Listeneintrag','Zitat','Link','Code','Fügen Sie Bilder und Videos als Anhänge hinzu.'],
+  fr:['Écrire','Aperçu','Guide Markdown','Rien à prévisualiser pour le moment.','Titre','Gras','Italique','Élément de liste','Citation','Lien','Code','Ajoutez les images et les vidéos en pièces jointes.'],
+  es:['Escribir','Vista previa','Guía de Markdown','Aún no hay contenido para la vista previa.','Encabezado','Negrita','Cursiva','Elemento de lista','Cita','Enlace','Código','Adjunta las imágenes y los vídeos como archivos.'],
+  ms:['Tulis','Pratonton','Panduan Markdown','Belum ada kandungan untuk dipratonton.','Tajuk','Tebal','Condong','Item senarai','Petikan','Pautan','Kod','Tambahkan imej dan video sebagai lampiran.'],
+  ja:['入力','プレビュー','Markdown ガイド','プレビューする内容がありません。','見出し','太字','斜体','リスト項目','引用','リンク','コード','画像や動画は添付ファイルとして追加してください。'],
+  ko:['작성','미리 보기','Markdown 가이드','아직 미리 볼 내용이 없습니다.','제목','굵게','기울임꼴','목록 항목','인용','링크','코드','이미지와 동영상은 첨부 파일로 추가하세요.'],
+  pt:['Escrever','Pré-visualizar','Guia de Markdown','Ainda não há conteúdo para pré-visualizar.','Título','Negrito','Itálico','Item da lista','Citação','Ligação','Código','Adicione as imagens e os vídeos como anexos.'],
+  ar:['كتابة','معاينة','دليل Markdown','لا يوجد محتوى لمعاينته بعد.','عنوان','غامق','مائل','عنصر قائمة','اقتباس','رابط','شفرة','أضف الصور ومقاطع الفيديو كمرفقات.'],
+  hi:['लिखें','पूर्वावलोकन','Markdown गाइड','अभी पूर्वावलोकन के लिए कुछ नहीं है।','शीर्षक','बोल्ड','इटैलिक','सूची आइटम','उद्धरण','लिंक','कोड','चित्र और वीडियो अटैचमेंट के रूप में जोड़ें।'],
+};
+for(const [code,values] of Object.entries(markdownTranslations)){
+  if(values.length!==markdownKeys.length)throw Error(code+' Markdown translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(markdownKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...markdownKeys);
 
 // Strings added by the review follow-ups: personal issue email settings, keyboard shortcut help,
 // live restore errors, copy confirmations, and reporter invitation and reset allowances.

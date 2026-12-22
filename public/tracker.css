@@ -16,6 +16,7 @@
   font-size: 13px; line-height: 1.5; color: var(--muted);
 }
 .storage p { margin-block-start: 8px; max-width: 78ch; }
+.storage [data-storage-period]:not(:empty) + p { margin-block-start: 6px; }
 .storage-cards {
   margin-block: 16px 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--line);
@@ -33,11 +34,11 @@
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 12px; margin-block-start: 16px;
 }
-.storage-inputs label { display: grid; grid-template-rows: 1fr auto; gap: 4px; }
+.storage-inputs label { display: grid; grid-template-rows: 1fr auto; gap: 8px; }
 .storage-inputs input {
   min-width: 0; width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px;
 }
-.storage output { display: block; font-size: 13px; line-height: 1.6; color: #5d3871; background: #f4eff8; padding: 12px; border-radius: 6px; margin: 12px 0; }
+.storage output { display: block; font-size: 13px; line-height: 1.6; color: var(--muted); margin: 12px 0; }
 .storage details a { color: var(--purple); }
 .storage summary { cursor: pointer; }
 @media (max-width: 760px) {
@@ -60,6 +61,7 @@
 .history-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .history-entry .fix-note, .history-attachments { grid-column: 2 / -1; }
 .history-entry .fix-note { margin: 0; white-space: pre-wrap; }
+.history-mention { color: #1d4ed8; font-weight: 600; }
 .history{max-height:320px;max-height:min(35dvh,320px);overflow-y:auto;overscroll-behavior:contain}.history:focus-visible{outline:3px solid #bba1dc;outline-offset:2px}
 /* Dialog fields share the same spacing whether hints are grouped or adjacent. */
 .dialog-head { gap: 12px; }
@@ -73,7 +75,7 @@ dialog form > h3 { margin: 15px 0 8px; font-size: 15px; }
 dialog form > :is(label, .issue-limit):has(+ :is(.help, .password-help):not([hidden])),
 .password-rules > .rule-options:has(+ .help) { margin-bottom: 8px; }
 dialog form > :is(.help, .password-help) { margin: 0 0 15px; }
-dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bottom: 4px; }
+dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bottom: 6px; }
 .password-help { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .dialog-head + .assignment-settings { margin-top: 20px; }
 .assignment-settings .password-rules { margin-block: 0 15px; }
@@ -101,8 +103,11 @@ dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bot
 
 .field-with-help { display: grid; gap: 8px; margin-bottom: 15px; }
 .field-with-help > label, .field-with-help .help { margin: 0; }
-.field-with-help .help + .help { margin-top: 4px; }
-[data-evidence] { margin-bottom: 15px; }
+.field-with-help .help + .help { margin-top: 6px; }
+.field-with-help:has(> [data-status-rule]), [data-evidence] { margin-bottom: 20px; }
+[data-fix-build]:has(#fix-build-rule) label { margin-bottom: 8px; }
+.details #fix-build-rule { margin: 0 0 15px; }
+.details .sample-workspace-note { margin: 16px 0 0; }
 .attachments { border: 0; min-width: 0; margin: 0; padding: 0; }
 .attachments legend { padding: 0; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
 .attachments legend small { color: var(--muted); font-weight: 400; }
@@ -241,7 +246,7 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 dialog.issue-detail-modal { height: 90dvh; }
 @media (min-width: 761px) {
   dialog.issue-detail-modal { width: min(640px, 94vw); }
-  dialog.report-issue-modal { width: min(680px, 94vw); }
+  dialog.comment-modal, dialog.report-issue-modal { width: min(680px, 94vw); }
 }
 
 .project-settings-modal > .dialog-head {
@@ -364,18 +369,16 @@ button[data-analyze]:disabled {
 
 .due-panel { margin-block: 19px 18px; }
 .due-panel .panel-head { padding-bottom: 14px; }
-.due-panel [data-due-notice] > .help, .due-panel [data-due-feedback]:not(:empty) { padding: 0 20px 14px; }
-.due-panel [data-due-notice] > .outline { margin: 0 20px 16px; }
-/* Loading and retry notices placed straight in a panel share the 20px inset of its heading and table rows. */
-#results > .help, .recent > .help, [data-workspace-activity] > .help { margin: 0; padding: 0 20px 16px; }
+/* Keep routine notices on the same left edge as their controls. */
+.due-panel [data-due-notice] > .help,
+#results > .help, .recent > .help, [data-workspace-activity] > .help {
+  margin: 0;
+  padding: 0 var(--panel-inset) 16px;
+  font-size: 12px;
+}
 #results > .table-scroll + .help, #results > .empty + .help { padding-top: 14px; }
 [data-workspace-activity] > .help { padding-block: 15px 0; }
-#results > .outline { margin: 4px 20px 16px; }
-@media (max-width: 930px) {
-  /* Panel headings narrow to a 14px inset here; keep the notices under them in line. */
-  .recent > .help, [data-workspace-activity] > .help, .due-panel [data-due-notice] > .help, .due-panel [data-due-feedback]:not(:empty) { padding-inline: 14px; }
-  .due-panel [data-due-notice] > .outline { margin-inline: 14px; }
-}
+#results > .outline, .due-panel [data-due-notice] > .outline { margin: 4px var(--panel-inset) 16px; }
 #due-issues-title { scroll-margin-top: 1rem; }
 .due-list { list-style: none; margin: 0; padding: 0; }
 .due-row { padding: 14px 20px; border-top: 1px solid var(--line); }
@@ -390,7 +393,7 @@ button[data-analyze]:disabled {
 .due-modal-more { margin: 0; padding: 10px 20px; border-top: 1px solid var(--line); }
 /* Expanded due issues scroll inside the panel instead of stretching the overview. */
 .due-scroll.expanded { max-height: min(60vh, 640px); overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); }
-.due-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px 14px; }
+.due-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px var(--panel-inset) 14px; }
 .due-controls > .help { flex-basis: 100%; margin: 0; }
 .due-panel summary { cursor: pointer; color: var(--purple); font-size: 13px; font-weight: 600; padding-block: 8px; }
 .due-panel form { padding: 8px 0; }
@@ -824,7 +827,9 @@ dialog.attachment-viewer[open] {
 }
 [data-form="workspace-settings"] > :is(label, .issue-limit):has(+ .help) { margin-bottom: 8px; }
 [data-form="workspace-settings"] > .help { margin-block: 0 15px; }
-.project-settings-modal [data-project-usage] {
+.project-settings-modal .help { font-size: 12px; }
+.project-settings-modal [data-project-usage]:not(:has(strong)) { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0 0 16px; }
+.project-settings-modal [data-project-usage]:has(strong) {
   margin: 0 0 15px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
   background: #faf8fc; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
@@ -1010,7 +1015,8 @@ dialog.tour-modal { width: min(96vw, 1180px); }
 [data-form=demo-request] :is(label,select) { min-width: 0; max-width: 100%; }
 .demo-response pre { max-height: 45dvh; overflow: auto; padding: 15px; background: #f7f5fa; font-size: 12px; border-radius: 6px; }
 .demo-response :is(pre,code) { direction: ltr; display: block; overflow-wrap: anywhere; }
-.demo-note { font-size: 13px; line-height: 1.5; color: #5b3476; background: #f7f2fb; padding: 10px 12px; margin: 0 0 16px; border-radius: 7px; }
+.demo-note, .loading-note { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0 0 16px; }
+.details > .loading-note:only-child, .details.loading-note { margin: 0; }
 .project-settings-modal .details .demo-note { margin: 0; }
 .project-settings-modal [data-action=reset-demo] { margin-inline-end: auto; }
 .file-tally { display: inline-flex; gap: 2px; align-items: center; margin-inline-start: 4px; color: #77518c; }
@@ -1062,14 +1068,14 @@ dialog.tour-modal { width: min(96vw, 1180px); }
 main { --panel-inset: 20px; --section-gap: 18px; }
 .page-heading { margin: 0 0 var(--section-gap); gap: 12px 20px; flex-wrap: wrap; }
 .page-heading h1 { margin: 0; overflow-wrap: anywhere; }
-.page-heading p { margin: 6px 0 0; }
+.page-heading p { margin: 8px 0 0; font-size: 13px; line-height: 1.5; }
 .page-heading .actions, .recent .actions { flex-wrap: wrap; gap: 8px; }
 .page-heading .actions > button, .page-heading > button { white-space: normal; }
 .hero:not(.demo-hero) h1 { margin-top: 0; overflow-wrap: anywhere; }
 .hero:not(.demo-hero) p { line-height: 1.5; }
 .due-panel, .metrics { margin-block: var(--section-gap); }
 .due-panel:has([data-due-notice] > .help) .panel-head { padding-bottom: 8px; }
-.due-panel [data-due-notice] > .help { margin: 0; }
+.due-panel .panel-head, .recent .panel-head { padding-inline: var(--panel-inset); }
 .due-panel .due-row, .project-summary, .metric, .review-log .panel-head { padding-inline: var(--panel-inset); }
 .metrics, .charts { gap: var(--section-gap); }
 .metric-top i { flex: none; }
@@ -1187,14 +1193,14 @@ main { --panel-inset: 20px; --section-gap: 18px; }
   background-color: var(--accent);
   mask: var(--symbol) center / contain no-repeat;
 }
-#tracker :is(.copy-status, .upload-caption span, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]:not(:empty) {
+#tracker :is(.copy-status, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]:not(:empty) {
   background: transparent;
   padding: 0;
   padding-inline-start: 22px;
   font-size: 12px;
   line-height: 18px;
 }
-#tracker :is(.copy-status, .upload-caption span, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]::before {
+#tracker :is(.copy-status, .field-error, .issue-actions small, [data-link-preview] span, .health-warnings li)[data-message]::before {
   inset-inline-start: 0;
   top: 1px;
   width: 16px;
@@ -1203,14 +1209,73 @@ main { --panel-inset: 20px; --section-gap: 18px; }
 .copy-status { min-height: 18px; }
 .health-warnings .due-row ul { list-style: none; padding-inline-start: 0; }
 .health-warnings [data-message] + [data-message] { margin-top: 5px; }
-[data-status-rule] .help + .help { margin-top: 6px; }
+
 dialog form > [data-message]:not(:empty), dialog .details > p[data-message]:not(:empty) { margin-block: 0 16px; }
 dialog [data-message]:not([hidden]):not(:empty) + .modal-actions { margin-top: 16px; }
 dialog :is(.dialog-head + [data-message], [data-pending-review]) { margin: 20px; }
 #tracker #dialog-title[data-message], #tracker h1[data-message] { font-size: 18px; font-weight: 650; }
 #tracker #dialog-title[data-message]::before, #tracker h1[data-message]::before { top: 14px; }
-#tracker .due-panel :is([data-due-feedback], [data-due-notice] > .help):not(:empty),
-#tracker :is(#results, .recent, [data-workspace-activity]) > [data-message] { margin: 12px 16px; }
+#tracker .due-panel [data-due-feedback][data-message]:not(:empty),
+#tracker :is(#results, .recent, [data-workspace-activity]) > [data-message] { margin: 12px var(--panel-inset); }
 #tracker .storage [data-message]:not(:empty) { margin-block: 10px; }
 .field-error { display: block; margin-block-start: 9px; }
 dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948; }
+
+/* Issue descriptions, discussion comments and their shared editor. */
+.markdown-editor { margin-bottom: 15px; }
+.markdown-heading, .markdown-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
+}
+.markdown-heading { margin-bottom: 6px; }
+.markdown-heading label { margin: 0; }
+.markdown-heading [role="tablist"] {
+  display: flex; padding: 3px; background: #f3f0f6; border-radius: 8px; max-width: 100%;
+}
+.markdown-heading [role="tab"] {
+  padding: 6px 12px; font-size: 12px; font-weight: 600; color: #655e6c; border-radius: 6px; overflow-wrap: anywhere;
+}
+.markdown-heading [role="tab"]:hover { color: var(--purple); }
+.markdown-heading [aria-selected="true"] {
+  color: #593376; background: white; box-shadow: 0 1px 3px #352d3b24;
+}
+.markdown-editor textarea, #preview-panel {
+  width: 100%; border: 1px solid #d8d1de; border-radius: 6px; padding: 9px 11px;
+  font-size: 14px; line-height: 1.55; color: inherit; background: white;
+}
+.markdown-editor textarea { display: block; }
+#preview-panel { min-height: calc(5lh + 20px); max-height: 45dvh; overflow: auto; }
+[data-form="comment"] #preview-panel { min-height: calc(8lh + 20px); }
+#comment-mention-help { margin: 8px 0 0; }
+@media (min-height: 800px) {
+  .report-issue-modal #preview-panel { min-height: calc(7lh + 20px); }
+}
+.markdown-footer { margin-top: 6px; align-items: baseline; color: #655e6c; font-size: 12px; }
+.markdown-footer details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.markdown-footer summary { width: fit-content; cursor: pointer; font-weight: 600; color: var(--purple); }
+.markdown-footer pre { padding: 10px; margin: 8px 0; border-radius: 6px; background: #f7f5f9; white-space: pre-wrap; line-height: 1.5; }
+.markdown-count { font-variant-numeric: tabular-nums; font-size: 11px; }
+.markdown-editor #mention-options { margin: 5px 0 0; }
+.details > .body-copy { margin: 14px 0; }
+.body-copy.markdown, .fix-note.markdown { white-space: normal; overflow-wrap: anywhere; line-height: 1.55; }
+.markdown :is(h1,h2,h3,h4,h5,h6) {
+  font-size: 1.05em; margin: 1em 0 .35em; line-height: 1.3; letter-spacing: normal; font-weight: 650;
+}
+.markdown h1 { font-size: 1.3em; }
+.markdown h2 { font-size: 1.18em; }
+.markdown :is(p,ul,ol,blockquote,pre,table) { margin: .65em 0; }
+.markdown :is(ol,ul) { padding-inline-start: 1.65em; }
+.markdown li > :is(ol,ul) { margin: 0; }
+.markdown blockquote { border-inline-start: 3px solid #c8b3dc; padding-inline-start: 12px; color: #655e6c; }
+.markdown hr { margin: 1em 0; border: 0; border-top: 1px solid var(--line); }
+.markdown code { font: .92em/1.5 Consolas, monospace; padding: .1em .3em; background: #f2eef6; border-radius: 4px; }
+.markdown pre { padding: 12px; border-radius: 6px; background: #f7f5f9; white-space: pre-wrap; direction: ltr; }
+.markdown pre code { background: none; padding: 0; font-size: 13px; }
+.markdown table { display: block; overflow-x: auto; white-space: normal; text-align: start; }
+.markdown :is(th,td) {
+  padding: 5px 9px; border: 1px solid var(--line); font-size: 13px; text-transform: none; letter-spacing: normal;
+}
+.markdown tbody tr:last-child td { border-bottom: 1px solid var(--line); }
+.markdown a { color: #633789; text-underline-offset: 2px; }
+.markdown a small { color: #655e6c; unicode-bidi: isolate; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
