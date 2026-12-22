@@ -603,7 +603,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -734,12 +734,35 @@ try {
   assert.deepEqual(await db.prepare('SELECT password,salt FROM users WHERE id=-7').first(),{password:v3Of(oldPassword,'v3:upgrade'),salt:'v3:upgrade'});
   assert.equal((await v2Login()).status,200);
   await json('POST','account/password',{currentPassword:oldPassword,password:'newshort'},oldLogin.access_token,400);
+  // A reporter manages only their own logins from a signed-in browser.
+  const selfSecret=randomBytes(32).toString('hex');
+  await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,-7,?,'browser')")
+    .bind(createHash('sha256').update(selfSecret).digest('hex'),Date.now()+600000).run();
+  const selfSessions=(target='')=>call('account/sessions'+target+'?workspace=migration-check',{
+    method:target?'DELETE':'GET',headers:{cookie:'it_session_migration-check='+selfSecret,origin:'http://localhost'},
+  });
+  await json('GET','account/sessions',undefined,oldLogin.access_token,403);
+  await json('DELETE','account/sessions/all',undefined,oldLogin.access_token,403);
+  const ownLogins=await (await selfSessions()).json();
+  assert.equal(ownLogins.length,4);
+  const currentLogin=ownLogins.find(row=>row.current);
+  assert.equal(currentLogin.kind,'browser');
+  assert.equal((await selfSessions('/'+currentLogin.id)).status,404);
+  const handle=raw=>createHash('sha256').update('member-session:'+createHash('sha256').update(raw).digest('hex')).digest('hex');
+  assert.equal((await selfSessions('/'+handle(legacyToken))).status,404);
+  assert.deepEqual(await (await selfSessions('/'+handle(oldLogin.access_token))).json(),{terminated:1});
+  await json('GET','issues',undefined,oldLogin.access_token,401);
+  assert.deepEqual(await (await selfSessions('/all')).json(),{terminated:2});
+  assert.deepEqual((await (await selfSessions()).json()).map(row=>row.id),[currentLogin.id]);
+  assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM api_tokens WHERE user_id=-7').first('n'),1);
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE user_id=-7'),db.prepare('DELETE FROM api_tokens WHERE user_id=-7'),
     db.prepare('DELETE FROM users WHERE id=-7'),db.prepare("DELETE FROM workspace_limits WHERE workspace='migration-check'"),
     db.prepare("DELETE FROM workspaces WHERE code='migration-check'"),
   ]);
   await json('GET','issues',undefined,null,401);
+  // Simulate a session already observed this minute so activity writes are not due.
+  await db.prepare('UPDATE sessions SET last_seen=? WHERE user_id=7').bind(Date.now()+60000).run();
   // Exercise the real handler and D1 SQL. A second storage call fails the regression check.
   for(const route of ['issues?workspace=issue-tracker','issues/17?workspace=uat']){
     let reads=0;
@@ -795,6 +818,42 @@ try {
   await json('PATCH','users/'+reporter.id,{approve:true},admin);
   await json('POST','login',{identity:account.name,password,admin:true},null,401);
   const {access_token:token}=await json('POST','login',{identity:account.email,password,api:true});
+  const sessionsPath='users/'+reporter.id+'/sessions';
+  await json('GET',sessionsPath,undefined,token,403);
+  const login=await call('login',{method:'POST',headers:{origin:'http://localhost','Content-Type':'application/json',
+    'user-agent':'Mozilla/5.0 (Windows NT 10.0) Chrome/158.0 Safari/537.36','cf-connecting-ip':'2001:db8::42','x-client-ip':'192.0.2.1'},
+    body:JSON.stringify({identity:account.email,password})});
+  assert.equal(login.status,200);
+  await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('expired',?,1,'browser')").bind(reporter.id).run();
+  const sessions=await json('GET',sessionsPath,undefined,admin);
+  assert.equal(sessions.length,2);
+  const browser=sessions.find(s=>s.kind==='browser');
+  assert.ok(browser.lastSeen>0);
+  assert.match(browser.id,/^[a-f0-9]{64}$/);
+  assert.deepEqual(browser,{id:browser.id,current:false,kind:'browser',client:'Chrome 158',os:'Windows',loginIp:'2001:db8::42',lastSeen:browser.lastSeen,online:true});
+  await db.prepare("UPDATE sessions SET last_seen=1 WHERE user_id=? AND kind='browser'").bind(reporter.id).run();
+  assert.equal((await json('GET',sessionsPath,undefined,admin)).at(-1).online,false);
+  const sessionCookie=login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('issues',{headers:{cookie:sessionCookie}})).status,200);
+  assert.equal((await json('GET',sessionsPath,undefined,admin))[0].online,true);
+  const personalSessions=await call('as/'+reporter.id+'/account/sessions',{headers:{cookie:sessionCookie}});
+  assert.equal((await personalSessions.json()).find(s=>s.current).id,browser.id);
+  await json('DELETE',sessionsPath+'/all',undefined,token,403);
+  const ownerPath='users/'+(await json('GET','session',undefined,admin)).user.id+'/sessions';
+  const ownerCurrent=(await json('GET',ownerPath,undefined,admin)).find(s=>s.current);
+  await json('DELETE',ownerPath+'/'+ownerCurrent.id,undefined,admin,404);
+  await json('DELETE',ownerPath+'/'+browser.id,undefined,admin,404);
+  assert.deepEqual(await json('DELETE',sessionsPath+'/'+browser.id,undefined,admin),{terminated:1});
+  assert.equal((await call('issues',{headers:{cookie:sessionCookie}})).status,401);
+  await json('DELETE',sessionsPath+'/'+browser.id,undefined,admin,404);
+  scenarioAddress='192.0.2.217';
+  const firstOwnerLogin=await json('POST','login',{identity:owner.name,password,admin:true,api:true});
+  const secondOwnerLogin=await json('POST','login',{identity:owner.name,password,admin:true,api:true});
+  scenarioAddress=undefined;
+  assert.ok((await json('DELETE',ownerPath+'/all',undefined,admin)).terminated>=2);
+  for(const revoked of [firstOwnerLogin,secondOwnerLogin])await json('GET','issues',undefined,revoked.access_token,401);
+  assert.equal((await json('GET',ownerPath,undefined,admin)).length,1);
+  assert.equal((await json('GET',sessionsPath,undefined,admin)).length,1);
   // Members can email reset links to each other, but the site owner resets only through owner recovery.
   await json('POST','users/'+(await json('GET','session',undefined,admin)).user.id+'/password-reset',{},token,403);
   const cookieWithApiCredential=await call('tokens',{method:'POST',headers:{cookie:'it_session='+token,origin:'http://localhost','Content-Type':'application/json'},
@@ -830,7 +889,7 @@ try {
   const firstUse=Date.now();
   const page=await json('GET','issues',undefined,named.access_token);
   assert.ok(Array.isArray(page.items));
-  assert.ok(page.items.every(item=>!Object.hasOwn(item,'tokenUseDue')));
+  assert.ok(page.items.every(item=>['useDue','namedToken','workspace'].every(key=>!Object.hasOwn(item,key))));
   assert.ok((await tokenMetadata()).last_used>=firstUse);
   const resetUsage=()=>db.prepare('UPDATE api_tokens SET last_used=NULL WHERE id=?').bind(named.id).run();
   await resetUsage();
@@ -1395,6 +1454,10 @@ try {
   const ownerMembers='workspaces/'+project+'/members';
   assert.deepEqual(await json('GET',ownerMembers,undefined,admin),mobileUsers);
   await json('GET',ownerMembers,undefined,subAdmin,403);
+  await json('GET',ownerMembers+'/'+reporter.id+'/sessions',undefined,admin,404);
+  await json('DELETE',ownerMembers+'/'+reporter.id+'/sessions/all',undefined,admin,404);
+  await json('DELETE',ownerMembers+'/'+mobileUsers[0].id+'/sessions/all',undefined,subAdmin,403);
+  await json('GET','users/'+mobileUsers[0].id+'/sessions',undefined,subAdmin,403);
   await json('GET','workspaces/uat/members',undefined,token,403);
   await json('GET','workspaces/missing/members',undefined,admin,404);
   await json('PATCH',ownerMembers+'/'+reporter.id,{blocked:true},admin,404);
@@ -1465,7 +1528,9 @@ try {
   await json('PATCH',rolesPath,{...memberRoles,assignment_roles:[],previous_roles:expectedRoles},subAdmin);
   await json('GET','v2/assignees',undefined,null,401);
   await json('POST','issues',{title:'Invalid assignment',description:'Details',assignee_id:reporter.id},mobileToken,400);
-  const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:'Mobile only',due_date:'2028-02-29',due_time:''},mobileToken,201)));
+  const originalDescription='## Mobile only\n\n1. **Sign in**\n2. Choose `保存` 🐞\n\n[Guide](https://example.org/help)';
+  const createdIssues=await Promise.all(['One','Two'].map(title=>json('POST','issues',{title,description:originalDescription,due_date:'2028-02-29',due_time:''},mobileToken,201)));
+  assert.ok(createdIssues.every(i=>i.description===originalDescription));
   assert.ok(createdIssues.every(i=>i.due_date==='2028-02-29' && i.due_time===null && i.assignee_id===null));
   assert.deepEqual(createdIssues.map(i=>i.id).sort(),[1,2]);
   await verifyProjectHealth(db,project,subAdmin,mobileToken,admin,mobileReporter.id);
@@ -1576,7 +1641,7 @@ try {
   assert.equal((await json('GET','v2/issues/1',undefined,webAdmin)).title,'Independent one');
   assert.equal((await json('GET','activity',undefined,mobileToken)).length,2);
   assert.equal((await json('GET','statistics',undefined,admin)).total,2);
-  assert.ok((await json('GET','issues',undefined,token)).items.every(i=>i.description!=='Mobile only'));
+  assert.ok((await json('GET','issues',undefined,token)).items.every(i=>i.description!==originalDescription));
   await json('PATCH','users/'+reporter.id,{blocked:true},admin);
   assert.equal((await json('GET','issues',undefined,mobileToken)).items.length,2);
   await json('GET','issues',undefined,token,401);
@@ -1607,7 +1672,7 @@ try {
   await json('PATCH',triagePath,{version:1,due_date:'2027-02-29'},activeMobile,400);
   await json('PATCH',triagePath,{version:1,title:' '},activeMobile,400);
   await json('PATCH',triagePath,{version:1,description:'x'.repeat(12001)},activeMobile,400);
-  const editedText={title:'Submission fails',description:'Open two windows.\r\nTry submitting.'};
+  const editedText={title:'Submission fails',description:'- Open **two windows**.\r\n- Try "Submit" again.'};
   const editForm=new FormData();
   for(const [name,value] of Object.entries({...triage,...editedText,area:'Mobile login',due_date:'2028-02-29',due_time:'09:30'})){
     editForm.set(name,String(value));
@@ -1621,7 +1686,7 @@ try {
   assert.equal(assigned.description,editedText.description);
   // The history keeps the replaced title and description.
   assert.match(assigned.historyEntry.comment,/^Title: (One|Two) → Submission fails\n/);
-  assert.match(assigned.historyEntry.comment,/\nDescription changed\. Previous description:\nMobile only$/);
+  assert.ok(assigned.historyEntry.comment.endsWith('\nDescription changed. Previous description:\n'+originalDescription));
   assert.equal(assigned.status,'Open');
   assert.equal(assigned.area,'Mobile login');
   assert.equal(assigned.due_date,'2028-02-29');
@@ -1631,12 +1696,31 @@ try {
   assert.equal(assigned.attachment_count,1);
   assert.equal(assigned.addedFiles[0].name,'login.png');
   assert.equal(assigned.addedFiles[0].event_version,2);
-  await json('PATCH',triagePath,{version:1,area:'Stale'},activeMobile,409);
+  await json('PATCH',triagePath,{version:1,area:'Stale',description:'**Stale**'},activeMobile,409);
   assert.equal(assigned.assignee_id,mobileReporter.id);
   assert.equal(assigned.assignee,mobileReporter.name);
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
   const unchanged=await json('PATCH',triagePath,{...triage,...editedText,version:2},subAdmin);
   assert.equal(unchanged.version,2);assert.equal(unchanged.historyEntry,null);
+  // Search current Markdown source, excluding the replaced description kept in history.
+  for(const [q,expected] of [['**Sign in**',[2]],['**two windows**',[1]],['<strong>two windows',[]]]){
+    const result=await json('GET','v2/issue-search?'+new URLSearchParams({q}),undefined,activeMobile);
+    assert.deepEqual(result.items.map(i=>i.id),expected,q);
+  }
+  const exportIssues=async format=>{
+    const response=await call('v2/statistics?includeReviews=1&format='+format,{headers:{Authorization:'Bearer '+subAdmin}});
+    assert.equal(response.status,200);
+    return response;
+  };
+  const csvIssues=(await csvZip(await exportIssues('csv')))['issues.csv'];
+  assert.ok(csvIssues.includes('"'+originalDescription+'"'));
+  // A Markdown bullet starts with a spreadsheet formula prefix. Preserve CSV quoting and protection.
+  assert.ok(csvIssues.includes(`"'- Open **two windows**.\r\n- Try ""Submit"" again."`));
+  const excel=await exportIssues('xlsx');
+  const workbook=unzipSync(new Uint8Array(await excel.arrayBuffer()));
+  const strings=strFromU8(workbook['xl/sharedStrings.xml']);
+  assert.ok(strings.includes(originalDescription));
+  assert.ok(strings.includes(editedText.description));
   await json('POST',commentsPath,{version:2,comment:'   '},activeMobile,400);
   await json('POST',commentsPath,{version:1,comment:'Old view'},activeMobile,409);
   await json('POST',commentsPath+'?workspace=web',{version:2,comment:'Wrong scope'},activeMobile,403);
@@ -1653,8 +1737,13 @@ try {
   const trend=await json('GET','activity?days=30',undefined,webAdmin);
   assert.equal(trend.reduce((n,day)=>n+day.resolutions,0),1);
   assert.ok(trend.every(day=>day.created%86400000===0));
-  const note='Confirmed on mobile <QA>';
+  // The API stores Markdown source. The comment limit counts the formatting too.
+  const note='## Confirmed on mobile <QA>\n\n**Retry** [log](https://example.org/log)\n\n```\n'.padEnd(3996,'x')+'\n```';
+  assert.equal(note.length,4000);
+  await json('POST',commentsPath,{version:2,comment:note+'!'},activeMobile,400);
   const commented=await json('POST',commentsPath,{version:2,comment:note},activeMobile);
+  assert.equal(commented.historyEntry.kind,'comment');
+  assert.equal(commented.historyEntry.comment,note);
   const released=await json('PATCH',triagePath,{version:3,title:'Submission fails in two windows',priority:'Low',assignee_id:null,due_date:null,due_time:null},subAdmin);
   assert.equal(released.assignee,null);assert.equal(released.version,4);
   assert.equal(released.due_date,null);assert.equal(released.due_time,null);
@@ -1663,6 +1752,7 @@ try {
   assert.doesNotMatch(released.historyEntry.comment,/Description changed/);
   assert.equal(released.description,editedText.description);
   const discussed=await json('GET','issues/1',undefined,activeMobile);
+  assert.equal(discussed.description,editedText.description);
   assert.deepEqual(discussed.history.map(e=>e.kind),['triage','comment','triage','status']);
   assert.deepEqual(discussed.files,assigned.addedFiles);
   for(const change of [assigned,commented,released])assert.deepEqual(change.files,discussed.files);

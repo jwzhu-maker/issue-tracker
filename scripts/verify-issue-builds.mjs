@@ -64,8 +64,15 @@ export async function verifyIssueBuilds({db,call,apiCommit}) {
     await send('issues','POST',{...report,build_version},400);
   const form=new FormData();
   form.set('build_version','1.5 (37)');
-  form.set('title','Multipart report'); form.set('description','Sent with the upload form.'); form.set('web_commit',webCommit);
+  // Browser multipart encoding expands each newline to CRLF. Accept the editor's full
+  // 12,000 characters of Markdown, keep the original source, and still reject one more.
+  const markdown='## Steps\n\n'+'- Log\n'.repeat(1998)+'OK';
+  assert.equal(markdown.length,12000);
+  form.set('title','Multipart report'); form.set('description',markdown); form.set('web_commit',webCommit);
   const uploaded=await send('issues','POST',form,201);
+  assert.equal((await send('issues/'+uploaded.id,'GET',undefined,200)).description,markdown);
+  form.set('description',markdown+'!');
+  await send('issues','POST',form,400);
   assert.equal(uploaded.build_version,'1.5 (37)');
   assert.deepEqual([uploaded.web_commit,uploaded.api_commit],[webCommit,apiCommit]);
 

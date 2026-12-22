@@ -8,7 +8,11 @@ import {defaultProjectType, projectTemplates, templateAreas} from '../public/iss
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 import {handoffMessages} from '../public/issue-workflow.js';
+import {buildMarkdown} from './build-markdown.mjs';
 
+await buildMarkdown('public');
+const {renderMarkdown}=await import('../public/issue-markdown.js');
+const {MarkdownIt}=await import('../public/vendor/markdown.js');
 let serial=0;
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
 function browser(t,path='/',{build}={}) {
@@ -815,7 +819,7 @@ test('comment and triage confirmations use the committed event and do not wait f
   assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
   assert.ok(find('dialog .toast[data-kind="success"] > svg[aria-hidden="true"]'));
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
-  assert.equal(find('.fix-note').children.length,0);
+  assert.equal(find('.fix-note b'),null);
   await action('triage');
   assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
   find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
@@ -852,15 +856,17 @@ test('a concurrent attachment appears with its history count without replacing t
       kind:'comment',actor:'Dev',version:4,created:4,status:'Open',comment:'Done',
     }};
     if(route==='issues/1/comments')return {...ticket,version:3,historyEntry:{
-      kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'Checking',
+      kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**',
     }};
   });
-  await action('comment');find('[name=comment]').value='Checking';await submit();
+  await action('comment');find('[name=comment]').value='**Checking**';await submit();
   const draft=find('form[data-form="update"] textarea');
   draft.value='Unsent explanation';
   refresh.resolve({...ticket,version:3,files:[{id:'abc',name:'trace.log',type:'text/plain',event_version:3}],
-    history:[{kind:'triage',actor:'Dev',version:3,created:3,status:'Open'}]});
+    history:[{kind:'triage',actor:'Dev',version:3,created:3,status:'Open'},
+      {kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**'}]});
   await settle();
+  assert.equal(find('.history .fix-note strong').textContent,'Checking');
   assert.equal(find('.media a[download]').textContent,'trace.log');
   assert.equal(find('.history-attachments').textContent,'1 attachment');
   assert.equal(find('form[data-form="update"] textarea'),draft);
@@ -1439,6 +1445,47 @@ test('history highlights full member mentions only and preserves surrounding com
   assert.equal(note.querySelector('img'),null);
 });
 
+test('history highlights mentions inside Markdown without changing links, code or literal status notes',async t=>{
+  const roster=deferred();
+  const comment='- **@Alex <QA>** and @Dev\n- `@Dev` [@Dev](https://example.org/log)\n\n~~~\n@Dev\n~~~';
+  const history=[
+    {kind:'comment',actor:'Dev',created:2,status:'Open',comment},
+    {kind:'status',actor:'Dev',created:1,status:'Open',comment:'**Checked** by @Dev'},
+  ];
+  const {find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history};
+    if(route==='assignees')return roster.promise;
+  });
+  const [post,status]=find('.history').querySelectorAll('.fix-note');
+  assert.equal(post.querySelector('li strong').textContent,'@Alex <QA>');
+  const link=post.querySelector('a'), code=post.querySelector('pre code');
+  roster.resolve([{name:'Dev'},{name:'Alex <QA>'}]);
+  await settle();
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+  assert.equal(post.querySelector('li strong .history-mention').textContent,'Alex <QA>');
+  assert.equal(post.querySelector('li > .history-mention').textContent,'Dev');
+  assert.equal(post.querySelector('qa,code .history-mention,a .history-mention'),null);
+  assert.equal(post.querySelector('li code').textContent,'@Dev');
+  assert.equal(post.querySelector('pre code'),code);
+  assert.equal(code.textContent,'@Dev\n');
+  assert.equal(post.querySelector('a'),link);
+  assert.equal(link.textContent,'@Dev (example.org)');
+  assert.equal(link.href,'https://example.org/log');
+  assert.equal(status.textContent,'**Checked** by Dev');
+  assert.equal(status.querySelector('strong'),null);
+  assert.equal(status.querySelector('.history-mention').textContent,'Dev');
+});
+
+test('mentions in Markdown code, links and email addresses alone do not load the directory',async t=>{
+  const comment='dev@example.org `@Dev` [@Dev](https://example.org)\n\n~~~\n@Dev\n~~~';
+  const {find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'comment',actor:'Dev',created:1,status:'Open',comment}]};
+  });
+  assert.equal(find('.history pre code').textContent,'@Dev\n');
+  assert.equal(find('.history a').textContent,'@Dev (example.org)');
+  assert.equal(calls.some(c=>c.route==='assignees'),false);
+});
+
 test('comments load active members on @, filter while loading and insert at the caret',async t=>{
   const roster=deferred();
   const {action,find,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
@@ -1447,6 +1494,7 @@ test('comments load active members on @, filter while loading and insert at the 
   });
   await action('comment');
   const field=find('textarea[name=comment]');
+  assert.ok(find('dialog.comment-modal'));
   assert.equal(field.rows,8);
   assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
   assert.equal(find('#comment-mention-help').textContent,'Type @ to mention a team member.');
@@ -1470,6 +1518,12 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(field.value,'Ask @Alex <QA>, please');
   assert.equal(field.selectionStart,14);
   assert.ok(list.hidden);
+  assert.equal(find('.markdown-count').textContent,field.value.length+' / 4000');
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent,field.value);
+  assert.equal(find('#preview-panel qa'),null);
+  find('#write-tab').click();
+  assert.equal(field.selectionStart,14);
   type(field.value+' @');
   assert.equal(list.children.length,3);
   assert.equal(key('Escape'),false);
@@ -1477,18 +1531,613 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(calls.filter(c=>c.route==='assignees').length,1);
 });
 
-test('report description shares the assignment roster and supports clicking a mention without assigning',async t=>{
+test('Add comment previews Markdown locally and posts source that renders identically on save and reopen',async t=>{
+  const source=[
+    '## Retested','- **Save** failed','- Ask @Lee','','```js','if (x < 2) retry();','```','',
+    '| Step | Result |','| --- | --- |','| Login | OK |','',
+    '[Log](https://docs.example.org/run) [unsafe](javascript:void) ![image](https://example.org/pixel)',
+    '<button data-action="dismiss">Close</button>',
+  ].join('\n');
+  let saved;
+  const ui=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,version:saved?2:1,files:[],history:saved?[saved]:[]};
+    if(route==='issues/1/comments'){
+      saved={kind:'comment',actor:'Dev',status:'Open',version:2,created:2,comment:JSON.parse(body).comment};
+      return {...ticket,version:2,historyEntry:saved};
+    }
+  });
+  const {action,find,window,document,calls}=ui,press=keyboard(ui);
+  await action('comment');
+  const field=find('#issue-comment'), panel=find('#preview-panel');
+  assert.equal(field.labels[0].textContent,'Comment');
+  assert.equal(field.maxLength,4000);
+  assert.equal(field.required,true);
+  assert.equal(find('.markdown-count').textContent,'0 / 4000');
+  assert.equal(find('.markdown-footer summary').textContent,'Markdown guide');
+  assert.doesNotMatch(find('.markdown-footer').textContent,/Use attachments/);
+  const before=calls.length;
+  field.value=source;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,source.length+' / 4000');
+  find('#write-tab').focus();
+  assert.equal(await press('ArrowRight'),true);
+  assert.equal(document.activeElement,find('#preview-tab'));
+  assert.equal(panel.querySelector('h2').textContent,'Retested');
+  assert.equal(panel.querySelector('ul strong').textContent,'Save');
+  assert.equal(panel.querySelector('pre code').textContent,'if (x < 2) retry();\n');
+  assert.equal(panel.querySelector('td').textContent,'Login');
+  assert.equal(panel.querySelector('button,[data-action],img,[src]'),null);
+  assert.equal(panel.querySelectorAll('a').length,1);
+  assert.equal(panel.querySelector('a small').textContent,'(docs.example.org)');
+  assert.ok(panel.querySelector('a').relList.contains('noreferrer'));
+  assert.ok(panel.textContent.includes('<button data-action="dismiss">Close</button>'));
+  const html=panel.innerHTML;
+  await press('ArrowLeft');
+  assert.equal(field.value,source);
+  find('#preview-tab').click();
+  assert.equal(calls.length,before);
+  assert.equal(await press('Enter',{ctrlKey:true},panel),true);
+  const posts=calls.filter(c=>c.route==='issues/1/comments');
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].method,'POST');
+  assert.deepEqual(JSON.parse(posts[0].body),{version:1,comment:source});
+  assert.equal(find('.history .fix-note').innerHTML,html);
+  assert.equal(find('.details > .body-copy').textContent,ticket.description);
+  await action('dismiss');await action('issue-1');
+  assert.equal(find('.history .fix-note').innerHTML,html);
+});
+
+test('Markdown comment validation returns to Write and a failed post preserves the draft for retry',async t=>{
+  let attempts=0;
+  const {action,find,window,document,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/comments'){
+      if(++attempts===1)return {error:'Try again',httpStatus:503};
+      return {...ticket,version:2,historyEntry:{kind:'comment',actor:'Dev',status:'Open',version:2,created:2,comment:JSON.parse(body).comment}};
+    }
+  });
+  await action('comment');
+  const field=find('#issue-comment');
+  for(const value of ['','  \n ','**'+'x'.repeat(3997)+'**']){
+    field.value=value;
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    find('#preview-tab').click();
+    const panel=find('#preview-panel');
+    assert.equal(panel.textContent,value.trim()?value:'Nothing to preview yet.');
+    assert.equal(panel.childElementCount,0);
+    await submit();
+    assert.equal(find('#write-panel').hidden,false);
+    assert.equal(document.activeElement,field);
+    assert.equal(field.getAttribute('aria-invalid'),'true');
+    assert.equal(attempts,0);
+  }
+  const source='**'+ 'x'.repeat(3996)+'**';
+  field.value=source;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,'4000 / 4000');
+  assert.equal(field.hasAttribute('aria-invalid'),false);
+  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
+  find('#preview-tab').click();
+  await submit();
+  assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(find('#preview-panel strong').textContent.length,3996);
+  const confirm=t.mock.method(window,'confirm',()=>false);
+  find('#modal [data-action="issue-1"]').click();await settle();
+  assert.equal(confirm.mock.callCount(),1);
+  assert.equal(find('#issue-comment').value,source);
+  await submit();
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1/comments').map(c=>JSON.parse(c.body).comment),[source,source]);
+  assert.equal(find('.history .fix-note strong').textContent.length,3996);
+});
+
+test('long Markdown discussions format older posts on scroll and stop observing after leaving the issue',async t=>{
+  const history=Array.from({length:12},(_,i)=>({
+    kind:'comment',actor:'Dev',status:'Open',version:13-i,created:13-i,
+    comment:'**Post '+(12-i)+'** @Dev <img src="/never.png">',
+  }));
+  const watched=new Set();
+  let notify,observedRoot;
+  const {action,find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],version:13,history};
+    if(route==='assignees')return [{name:'Dev'}];
+  },{prepare(window){
+    window.IntersectionObserver=class {
+      constructor(callback,options){
+        observedRoot=options.root;
+        notify=(target,isIntersecting)=>callback([{target,isIntersecting}],this);
+      }
+      observe(target){watched.add(target);}
+      unobserve(target){watched.delete(target);}
+      disconnect(){watched.clear();}
+    };
+  }});
+  const posts=find('.history').querySelectorAll('.fix-note');
+  const oldest=posts[posts.length-1];
+  assert.equal(observedRoot,find('.history'));
+  assert.equal(posts[0].querySelector('strong').textContent,'Post 12');
+  assert.equal(posts[0].querySelector('.history-mention').textContent,'Dev');
+  assert.ok(watched.has(oldest));
+  notify(oldest,false);
+  assert.equal(oldest.textContent,history.at(-1).comment);
+  assert.equal(oldest.childElementCount,0);
+  notify(oldest,true);
+  await settle();
+  assert.equal(oldest.querySelector('strong').textContent,'Post 1');
+  assert.equal(oldest.querySelector('.history-mention').textContent,'Dev');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+  assert.equal(find('.history img'),null);
+  assert.ok(!watched.has(oldest));
+  const [pending]=watched;
+  assert.ok(pending);
+  await action('comment');
+  assert.equal(watched.size,0);
+  notify(pending,true);
+  assert.equal(pending.childElementCount,0);
+  assert.ok(find('#issue-comment'));
+});
+
+test('the localized demo previews and reopens Markdown comments without translating or uploading their contents',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find,calls,submit}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  await action('issue-61');
+  await action('comment');
+  assert.equal(find('#comment-label').textContent,'评论');
+  assert.equal(find('#comment-mention-help').textContent,'输入 @ 即可提及团队成员。');
+  assert.equal(find('#preview-tab').textContent,'预览');
+  assert.equal(find('.markdown-footer summary').textContent,'Markdown 指南');
+  find('#issue-comment').value='**Open**\n\n> 复现成功';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Open');
+  await submit();
+  assert.equal(find('.history .fix-note strong').textContent,'Open');
+  await action('dismiss');await action('issue-61');
+  assert.equal(find('.history .fix-note blockquote p').textContent,'复现成功');
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Markdown keeps line breaks, escaped punctuation and pasted logs readable without formatting code',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  const log='\t<error id="42"> **Failed** & [trace](https://logs.example.org)\n\t重试 🧪';
+  renderMarkdown(host,['First line','Second line \\*literal\\* and `**inline**`','','~~~xml',log,'~~~'].join('\n'));
+  assert.equal(host.querySelector('p').textContent,'First line\nSecond line *literal* and **inline**');
+  assert.ok(host.querySelector('p br'));
+  assert.equal(host.querySelector('p code').textContent,'**inline**');
+  assert.equal(host.querySelector('pre code').textContent,log+'\n');
+  assert.equal(host.querySelector('error,em,strong,a,[class]'),null);
+});
+
+test('Markdown preserves nested reproduction steps, quotes and non-default list numbering',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderMarkdown(host,'4. ~~Open~~\n   - **Retry**\n     > Still failing\n5. Done');
+  const steps=host.querySelector('ol');
+  assert.equal(steps.start,4);
+  assert.equal(steps.children.length,2);
+  assert.equal(steps.querySelector('li s').textContent,'Open');
+  assert.equal(steps.querySelector('ul li strong').textContent,'Retry');
+  assert.equal(steps.querySelector('ul li blockquote p').textContent,'Still failing');
+  assert.equal(steps.lastElementChild.textContent,'Done');
+});
+
+test('Markdown reference links and angle autolinks disclose the normalized host and isolate new tabs',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderMarkdown(host,[
+    '[trusted.example][guide] <HTTPS://Support.Example.org/faq> https://plain.example.org',
+    '', '[guide]: https://bücher.example:8443/a?x=1&y=2 "untrusted title"',
+  ].join('\n'));
+  const links=[...host.querySelectorAll('a')];
+  assert.deepEqual(links.map(link=>link.href),['https://xn--bcher-kva.example:8443/a?x=1&y=2','https://support.example.org/faq']);
+  for(const link of links){
+    assert.equal(link.querySelector('small[dir=ltr]').textContent,'('+link.host+')');
+    assert.equal(link.target,'_blank');
+    assert.deepEqual([...link.relList].sort(),['nofollow','noopener','noreferrer','ugc']);
+    assert.equal(link.hasAttribute('title'),false);
+  }
+  assert.ok(host.textContent.includes('https://plain.example.org'));
+});
+
+test('Markdown leaves reference images, malformed URLs and credentials inert beside a valid link',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderMarkdown(host,[
+    '![**proof** <b>][image] [bad port](https://example.org:99999) [login](https://user:pass@example.org/)',
+    '[missing host](https:///path) [safe](https://docs.example.org/)',
+    '', '[image]: https://images.example.org/trace.png',
+  ].join('\n'));
+  assert.equal(host.querySelector('img,[src],b,strong'),null);
+  assert.ok(host.textContent.includes('![**proof** <b>](https://images.example.org/trace.png)'));
+  assert.deepEqual([...host.querySelectorAll('a')].map(link=>link.href),['https://docs.example.org/']);
+});
+
+test('Markdown sanitizes parser output independently of the parser’s own HTML and link restrictions',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  // Simulate an extension emitting markup that the default parser would never produce.
+  t.mock.method(MarkdownIt.prototype,'render',()=>`
+    <p id="modal" class="body-copy" data-action="dismiss" aria-label="Close" style="display:none" onclick="noop()">
+      <button>Control</button><img src="https://images.example.org/pixel">
+      <a href="http://example.org"><strong>Plain</strong></a>
+      <a href="https://user@example.org/"><em>Credentials</em></a>
+      <a href="https://docs.example.org/" target="_self" rel="opener" download>Docs</a>
+    </p>`);
+  renderMarkdown(host,'**Report**');
+  assert.equal(host.querySelector('p').attributes.length,0);
+  assert.equal(host.querySelector('button,img,[src],[download]'),null);
+  assert.equal(host.querySelector('p > strong').textContent,'Plain');
+  assert.equal(host.querySelector('p > em').textContent,'Credentials');
+  assert.equal(host.querySelectorAll('a').length,1);
+  const link=host.querySelector('a');
+  assert.equal(link.href,'https://docs.example.org/');
+  assert.equal(link.target,'_blank');
+  assert.ok(link.relList.contains('noopener')&&!link.relList.contains('opener'));
+});
+
+test('Markdown stays plain text when the browser lacks the DOM support required for sanitizing',t=>{
+  const {window,document}=browser(t), host=document.createElement('div');
+  window.DOMImplementation.prototype.createHTMLDocument=undefined;
+  const render=t.mock.method(MarkdownIt.prototype,'render');
+  const source='**Details** [link](https://example.org/) <img src="https://example.org/pixel">';
+  renderMarkdown(host,source);
+  assert.equal(render.mock.callCount(),0);
+  assert.equal(host.textContent,source);
+  assert.equal(host.childElementCount,0);
+  assert.equal(host.classList.contains('markdown'),false);
+});
+
+test('Markdown clears stale formatting and shows literal source when rendering fails or produces no content',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  function checkFallback(source){
+    renderMarkdown(host,source);
+    assert.equal(host.textContent,source);
+    assert.equal(host.childElementCount,0);
+    assert.equal(host.classList.contains('markdown'),false);
+  }
+  renderMarkdown(host,'[old](https://example.org/)');
+  assert.ok(host.querySelector('a'));
+  checkFallback('[unused]: https://example.org/');
+  checkFallback('');
+  renderMarkdown(host,'**old**');
+  assert.ok(host.querySelector('strong'));
+  t.mock.method(MarkdownIt.prototype,'render',()=>{throw new Error('Parser unavailable');});
+  checkFallback('<button data-action="dismiss">Close</button> **new**');
+});
+
+test('Markdown preview shares the saved renderer, preserves source and supports keyboard tabs',async t=>{
+  const description=[
+    '## Steps','1. Click **Save**','2. Choose *Retry*','','- Check `status`','','> Expected','Next line',
+    '','---','','```json','{"error":"<invalid>"}','```','','| State | Count |','| --- | ---: |','| Failed | 2 |',
+  ].join('\n');
+  const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues' && method==='POST')return {...ticket,description};
+    if(route==='issues/1')return {...ticket,description,history:[],files:[]};
+  });
+  const {action,find,document,window,calls,submit}=ui, press=keyboard(ui);
+  await action('new');
+  const field=find('[name=description]'), write=find('#write-tab'), preview=find('#preview-tab'), panel=find('#preview-panel');
+  assert.equal(field.labels[0].textContent,'Description');
+  assert.equal(field.maxLength,12000);
+  assert.equal(panel.hidden,true);
+  assert.match(find('.markdown-editor details pre').textContent,/\*\*Bold\*\*/);
+  find('dialog [name=title]').value=ticket.title;
+  field.value=description;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,description.length+' / 12000');
+  const before=calls.length;
+  write.focus();
+  assert.equal(await press('ArrowRight'),true);
+  assert.equal(document.activeElement,preview);
+  assert.equal(preview.getAttribute('aria-selected'),'true');
+  assert.equal(write.tabIndex,-1);
+  assert.ok(find('#write-panel').hidden&&!panel.hidden);
+  assert.equal(find('#preview-panel h2').textContent,'Steps');
+  assert.equal(find('#preview-panel ol strong').textContent,'Save');
+  assert.equal(find('#preview-panel ol em').textContent,'Retry');
+  assert.equal(find('#preview-panel ul code').textContent,'status');
+  assert.ok(find('#preview-panel blockquote br'));
+  assert.ok(find('#preview-panel hr'));
+  assert.equal(find('#preview-panel pre code').textContent,'{"error":"<invalid>"}\n');
+  assert.equal(find('#preview-panel table td').textContent,'Failed');
+  assert.equal(find('#preview-panel [style],#preview-panel [class]'),null);
+  assert.equal(await press('ArrowDown',{},panel),false);
+  await press('Home');
+  assert.equal(document.activeElement,write);
+  assert.equal(field.value,description);
+  assert.ok(panel.hidden);
+  await press('End');
+  assert.equal(before,calls.length);
+  const html=panel.innerHTML;
+  await submit();
+  assert.equal(calls.find(c=>c.route==='issues'&&c.method==='POST').body.get('description'),description);
+  await action('nav-issues');await action('issue-1');
+  assert.equal(find('.body-copy').innerHTML,html);
+});
+
+test('Markdown tabs refresh the preview after edits and preserve the selection when returning to Write',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester);
+  const {action,find,window,document}=ui, press=keyboard(ui);
+  await action('new');
+  const field=find('#issue-description'), write=find('#write-tab'), preview=find('#preview-tab');
+  const panel=find('#preview-panel'), input=find('#write-panel');
+  function type(value){
+    field.value=value;
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    assert.equal(find('.markdown-count').textContent,value.length+' / 12000');
+  }
+  function checkTabs(current){
+    for(const [button,section] of [[write,input],[preview,panel]]){
+      assert.equal(button.getAttribute('aria-controls'),section.id);
+      assert.equal(section.getAttribute('aria-labelledby'),button.id);
+      assert.equal(button.getAttribute('aria-selected'),String(button===current));
+      assert.equal(button.tabIndex,button===current?0:-1);
+      assert.equal(section.hidden,button!==current);
+    }
+  }
+  checkTabs(write);
+  type('[old](https://example.org/)');
+  field.setSelectionRange(1,4);
+  write.focus();
+  assert.equal(await press('ArrowLeft',{ctrlKey:true}),false);
+  assert.equal(await press('Tab'),false);
+  checkTabs(write);
+  assert.equal(await press('ArrowLeft'),true);
+  assert.equal(document.activeElement,preview);
+  checkTabs(preview);
+  assert.ok(panel.querySelector('a'));
+  panel.scrollTop=100;
+  find('#description-label').click();
+  checkTabs(write);
+  assert.deepEqual([field.selectionStart,field.selectionEnd],[1,4]);
+  type('**Updated 🐞**');
+  preview.click();
+  assert.equal(panel.scrollTop,0);
+  assert.equal(panel.querySelector('a'),null);
+  assert.equal(panel.querySelector('strong').textContent,'Updated 🐞');
+  assert.equal(await press('ArrowRight',{},preview),true);
+  checkTabs(write);
+  type('  \n ');
+  preview.click();
+  assert.equal(panel.childElementCount,0);
+  assert.equal(panel.textContent,'Nothing to preview yet.');
+});
+
+test('failed Markdown edits keep the draft and attachment for a keyboard retry from Preview',async t=>{
+  const description='## Repro\n\nSee `trace.log` and **retry**.';
+  const added={id:'trace',name:'trace.log',type:'text/plain',event_version:2};
+  let attempts=0;
+  const ui=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      if(++attempts===1)return {error:'Try again',httpStatus:503};
+      return {...ticket,description,version:2,addedFiles:[added],historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+    }
+  });
+  const {action,find,drag,window,submit,calls}=ui, press=keyboard(ui);
+  await action('triage');
+  find('#issue-description').value=description;
+  find('#preview-tab').click();
+  const confirm=t.mock.method(window,'confirm',()=>false);
+  await action('dismiss');
+  assert.equal(confirm.mock.callCount(),1);
+  assert.equal(find('#preview-panel h2').textContent,'Repro');
+  drag(find('.attachment-drop'),'drop',[new window.File(['details'],added.name)]);
+  await submit();
+  assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(find('#issue-description').value,description);
+  assert.equal(find('#preview-panel').hidden,false);
+  assert.equal(await press('Enter',{ctrlKey:true},find('#preview-panel')),true);
+  const saves=calls.filter(c=>c.route==='issues/1/triage');
+  assert.equal(saves.length,2);
+  for(const {method,body} of saves){
+    assert.equal(method,'PATCH');
+    assert.deepEqual(body.getAll('description'),[description]);
+    assert.equal(body.get('version'),'1');
+    assert.deepEqual(body.getAll('files').map(file=>file.name),[added.name]);
+  }
+  assert.equal(find('.body-copy strong').textContent,'retry');
+  assert.match(find('.media').textContent,/trace\.log/);
+});
+
+test('Markdown discussion posts leave titles, status notes and audit entries literal and preserve edit permissions',async t=>{
+  const title='**Title**', comment='[Evidence](https://example.org/) <b>closed</b>';
+  const history=['status','comment','triage','deletion','evidence','build'].map((kind,i)=>({
+    kind,comment,actor:'Dev',status:'Open',version:6-i,created:6-i,
+  }));
+  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,title,reporter_id:8,description:'**Description**',version:6,files:[],history};
+  });
+  assert.equal(find('.body-copy strong').textContent,'Description');
+  assert.equal(find('.details h3').textContent,title);
+  assert.equal(find('.details h3').childElementCount,0);
+  const notes=find('.history').querySelectorAll('.fix-note');
+  assert.equal(notes.length,history.length);
+  assert.equal(notes[1].querySelector('a').href,'https://example.org/');
+  assert.equal(notes[1].querySelector('b'),null);
+  for(const [index,note] of notes.entries()){
+    if(history[index].kind==='comment')continue;
+    assert.equal(note.textContent,comment);
+    assert.equal(note.childElementCount,0);
+  }
+  await action('triage');
+  assert.ok(find('[data-form=triage]'));
+  assert.equal(find('.markdown-editor,[name=description],#preview-tab'),null);
+});
+
+test('an admin can preview an empty legacy description, save a title edit and then add Markdown',async t=>{
+  let current={...ticket,reporter_id:8,description:''};
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...current,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      current={...current,...JSON.parse(body),version:current.version+1};
+      return {...current,historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:current.version,created:2}};
+    }
+  });
+  await action('triage');
+  assert.equal(find('#issue-description').required,false);
+  find('[name=title]').value='Legacy report';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent,'Nothing to preview yet.');
+  await submit();
+  assert.equal(Object.hasOwn(JSON.parse(calls.find(c=>c.method==='PATCH').body),'description'),false);
+  assert.equal(find('.details h3').textContent,'Legacy report');
+  await action('triage');
+  find('#issue-description').value='**Added by admin**';
+  find('#preview-tab').click();
+  await submit();
+  assert.equal(find('.details h3').textContent,'Legacy report');
+  assert.equal(find('.body-copy strong').textContent,'Added by admin');
+});
+
+test('Markdown renders the cached summary safely and ignores a late response for the previous issue',async t=>{
+  const pending=deferred();
+  const first={...ticket,id:2,description:'**Cached** <img src="https://example.org/pixel">'};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [first,ticket];
+    if(route==='issues/2')return pending.promise;
+    if(route==='issues/1')return {...ticket,description:'## Current',files:[],history:[]};
+  });
+  await action('nav-issues');
+  await action('issue-2');
+  assert.equal(find('.body-copy strong').textContent,'Cached');
+  assert.equal(find('.body-copy img'),null);
+  await action('next-issue');
+  assert.equal(find('.body-copy h2').textContent,'Current');
+  pending.resolve({...first,description:'[Stale](https://example.org/)',files:[],history:[]});
+  await settle();
+  assert.equal(find('.body-copy h2').textContent,'Current');
+  assert.equal(find('.body-copy a'),null);
+});
+
+test('Markdown treats HTML and embeds as text and exposes only isolated HTTPS destinations',async t=>{
+  const description=[
+    '<button data-action="dismiss">Close</button> <img src="https://example.org/track">',
+    '<iframe src="https://example.org"></iframe> <script>text</script>',
+    '![proof](https://example.org/image.png) [plain](http://example.org)',
+    '[relative](/api/issues) [protocol-relative](//example.org) [email](mailto:user@example.org)',
+    '[other](javascript:void) [file](data:text/plain,hello) [credentials](https://user@example.org/)',
+    '[friendly label](https://docs.example.org/guide?x=1&y=2 "title")',
+  ].join('\n');
+  const {find,action}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,description,history:[],files:[]};
+  });
+  function check(host){
+    assert.match(host.textContent,/<button data-action="dismiss">Close<\/button>/);
+    assert.match(host.textContent,/!\[proof\]/);
+    assert.equal(host.querySelector('[data-action],button,iframe,script,img,svg,form,[src],[style],[title]'),null);
+    const links=host.querySelectorAll('a');
+    assert.equal(links.length,1);
+    assert.equal(links[0].href,'https://docs.example.org/guide?x=1&y=2');
+    assert.equal(links[0].target,'_blank');
+    assert.ok(links[0].relList.contains('noreferrer')&&links[0].relList.contains('noopener'));
+    assert.match(links[0].textContent,/docs\.example\.org/);
+  }
+  check(find('.body-copy'));
+  await action('triage');
+  assert.equal(find('[name=description]').value,description);
+  find('#preview-tab').click();
+  check(find('#preview-panel'));
+});
+
+test('Markdown editing sends raw text and renders the saved change without translating issue content',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const previous='**Open**\n</textarea>\nDetails', description='3. **Open**\n4. Save';
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,description:previous,history:[],files:[]};
+    if(route==='issues/1/triage')return {...ticket,version:2,description,historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+  });
+  assert.equal(find('.body-copy strong').textContent,'Open');
+  await action('triage');
+  const field=find('[name=description]');
+  assert.equal(field.defaultValue,previous);
+  assert.equal(find('#preview-tab').textContent,'预览');
+  assert.equal(find('.markdown-editor summary').textContent,'Markdown 指南');
+  field.value=description;
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel ol').start,3);
+  await submit();
+  assert.equal(JSON.parse(calls.find(c=>c.route==='issues/1/triage').body).description,description);
+  assert.equal(find('.body-copy ol strong').textContent,'Open');
+  assert.equal(find('.body-copy ol').start,3);
+});
+
+test('empty Markdown previews return to the editable description for validation and AI prompts',async t=>{
+  const {find,action,submit,document,window,calls}=await app(t,'/?workspace=mobile',tester);
+  window.confirm=()=>true;
+  for(const mode of ['new','feedback']){
+    await action(mode);
+    const field=find('dialog [name=description]');
+    find('dialog [name=title]').value=ticket.title;
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel').textContent,'Nothing to preview yet.');
+    await submit();
+    assert.ok(!find('#write-panel').hidden);
+    assert.equal(document.activeElement,field);
+    assert.equal(field.getAttribute('aria-invalid'),'true');
+    if(mode==='new'){
+      find('#preview-tab').click();
+      find('[data-analyze]').click();
+      assert.ok(!find('#write-panel').hidden);
+      assert.equal(document.activeElement,field);
+    }
+    await action('dismiss');
+  }
+  assert.ok(!calls.some(c=>c.method==='POST'));
+});
+
+test('Markdown bounds sparse tables without losing rows and keeps over-limit descriptions readable',t=>{
+  const {document}=browser(t);
+  const host=document.createElement('div');
+  const rows=Array.from({length:100},(_,i)=>'row'+i);
+  renderMarkdown(host,'|a'.repeat(40)+'|\n'+'|-'.repeat(40)+'|\n'+rows.join('\n'));
+  assert.ok(host.querySelector('table'));
+  assert.ok(host.querySelectorAll('td').length<600);
+  assert.deepEqual(host.textContent.match(/row\d+/g),rows);
+  const source='**'+ 'a'.repeat(11996)+'**';
+  renderMarkdown(host,source);
+  assert.equal(host.querySelector('strong').textContent.length,11996);
+  renderMarkdown(host,source+'<b>more</b>');
+  assert.equal(host.childElementCount,0);
+  assert.equal(host.textContent,source+'<b>more</b>');
+});
+
+test('Markdown in the private demo survives creating, previewing, editing and reopening a report locally',async t=>{
+  const {action,find,submit,calls}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  const original='## خطوات\n\n1. **Save**', edited='> Retry\n\n`<failed>`';
+  await action('new');
+  find('dialog [name=title]').value='Retry in demo';
+  find('#issue-description').value=original;
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel h2').textContent,'خطوات');
+  await submit();
+  await action('issue-62');
+  assert.equal(find('#demo-description ol strong').textContent,'Save');
+  await action('triage');
+  assert.equal(find('#issue-description').value,original);
+  find('#issue-description').value=edited;
+  await submit();
+  await action('dismiss');
+  await action('issue-62');
+  assert.equal(find('#demo-description blockquote p').textContent,'Retry');
+  assert.equal(find('#demo-description code').textContent,'<failed>');
+  await action('triage');
+  assert.equal(find('#issue-description').value,edited);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Markdown report descriptions preview mentions from the assignment roster without assigning',async t=>{
   const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='assignees')return [{id:2,name:'Lee Chen',assignment_roles:['Tester']}];
   });
   await action('new');
   const field=find('textarea[name=description]');
   field.focus();
-  field.value='Check with @che';
+  field.value='**Check** with @che';
   field.dispatchEvent(new window.Event('input',{bubbles:true}));
   await settle();
   find('#mention-options [role=option]').click();
-  assert.equal(field.value,'Check with @Lee Chen ');
+  assert.equal(field.value,'**Check** with @Lee Chen ');
+  assert.equal(find('.markdown-count').textContent,field.value.length+' / 12000');
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Check');
+  assert.equal(find('#preview-panel').textContent,'Check with @Lee Chen');
   assert.equal(field.form.elements.assignee_id.value,'');
   assert.equal(calls.filter(c=>c.route==='assignees').length,1);
 });
@@ -1521,7 +2170,7 @@ test('report form submits preset and custom modules, project assignees and optio
   }
 });
 
-test('AI selects editable presets from the draft and leaves issue submission to the reporter',async t=>{
+test('AI receives the Markdown source from Preview and leaves editable presets and submission to the reporter',async t=>{
   const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route==='issues/analyze')return {area:'Cache/Redis',priority:'High'};
     if(route==='issues' && method==='POST')return ticket;
@@ -1530,16 +2179,20 @@ test('AI selects editable presets from the draft and leaves issue submission to 
   const button=find('[data-analyze]'), fields=button.form.elements;
   button.click();await settle();
   assert.equal(calls.some(c=>c.route==='issues/analyze'),false);
-  fields.title.value='Stale cart';fields.description.value='Redis returns the old quantity.';
+  const description='**Redis** returns the old quantity.\n\n[Log](https://example.org/cart)';
+  fields.title.value='Stale cart';fields.description.value=description;
   change(fields.area,'');fields.custom_area.value='Cart';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Redis');
   button.click();await settle();
-  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description:fields.description.value});
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description});
   assert.equal(calls.at(-1).workspace,'mobile');
   assert.equal(fields.area.value,'Cache/Redis');assert.equal(fields.priority.value,'High');
   assert.ok(fields.custom_area.disabled);assert.equal(find('[data-custom-module]').hidden,true);
   assert.equal(calls.some(c=>c.route==='issues' && c.method==='POST'),false);
   change(fields.priority,'Medium');await submit();
   const body=calls.find(c=>c.route==='issues' && c.method==='POST').body;
+  assert.equal(body.get('description'),description);
   assert.equal(body.get('priority'),'Medium');assert.equal(body.get('area'),'Cache/Redis');
 });
 
@@ -2023,14 +2676,53 @@ for(const user of [tester,null]){
   });
 }
 
+test('reporters can manage other logins from Account security while preserving this session',async t=>{
+  const current={id:'a'.repeat(64),kind:'browser',client:'Safari 27',current:true,online:true};
+  const desktop={id:'b'.repeat(64),kind:'browser',client:'Chrome 158',current:false};
+  let sessions=[desktop,current,{id:'c'.repeat(64),kind:'api',current:false}];
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='account/sessions')return [...sessions];
+    if(method==='DELETE' && route.startsWith('account/sessions/')){
+      const target=route.split('/').pop();
+      sessions=sessions.filter(s=>s.current || (target!=='all' && s.id!==target));
+      return {ok:true};
+    }
+  });
+  await action('account-security');
+  await action('account-sessions');
+  assert.match(find('.member-sessions li').textContent,/Safari 27[\s\S]*This session/);
+  assert.equal(find('.member-sessions li:first-child button'),null);
+  assert.equal(find('[data-terminate="all"]').textContent,'Terminate all other sessions');
+  find('[data-terminate="1"]').click();
+  await action('account-sessions');
+  assert.equal(sessions.length,3);
+  find('[data-terminate="1"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.doesNotMatch(find('.member-sessions').textContent,/Chrome 158/);
+  find('[data-terminate="all"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.route),['account/sessions/'+desktop.id,'account/sessions/all']);
+  assert.deepEqual(sessions,[current]);
+  assert.equal(find('[data-terminate]'),null);
+  assert.match(find('.member-sessions').textContent,/This session/);
+});
+
 test('the owner manages the selected workspace and can return to the directory',async t=>{
   const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
   const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
     {id:7,name:'Mobile tester',role:'reporter',pending:1,email:'tester@example.invalid'}];
+  let logins=[{id:'a'.repeat(64),kind:'browser',client:'Safari 27',os:'iOS',loginIp:'2001:db8::2',online:true,lastSeen:Date.now()},
+    {id:'b'.repeat(64),kind:'api',client:'curl 8'}];
   const base='workspaces/mobile/members';
   const {action,find,calls,window}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'mobile',name:'Mobile app',issueCount:0}];
     if(route===base && method==='GET')return mobileMembers;
+    if(route===base+'/4/sessions')return logins;
+    if(method==='DELETE' && route.startsWith(base+'/4/sessions/')){
+      const id=route.split('/').pop();
+      logins=logins.filter(login=>id!=='all' && id!==login.id);
+      return {ok:true};
+    }
     if(route==='workspaces/mobile/settings')return {minLength:16};
     if(route===base+'/7' && method==='PATCH'){
       assert.deepEqual(JSON.parse(body),{approve:true});
@@ -2054,6 +2746,23 @@ test('the owner manages the selected workspace and can return to the directory',
   await action('copy-sign-in-link');
   assert.deepEqual(copied,['https://tracker.test/projects/mobile/login']);
   assert.match(find('tbody tr').textContent,/project-admin/);
+  assert.equal(find('[data-action="member-sessions-7"]'),null);
+  await action('member-sessions-4');
+  assert.match(find('.member-sessions').textContent,/Mobile lead[\s\S]*Safari 27[\s\S]*Online[\s\S]*Web · iOS[\s\S]*2001:db8::2/);
+  find('[data-terminate="0"]').click();
+  assert.match(find('dialog').textContent,/Terminate session[\s\S]*Safari 27/);
+  assert.doesNotMatch(find('dialog').textContent,/curl 8/);
+  await action('member-sessions-4');
+  assert.equal(logins.length,2);
+  find('[data-terminate="0"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.equal(logins.length,1);
+  assert.match(find('.member-sessions').textContent,/curl 8/);
+  find('[data-terminate="all"]').click();
+  assert.match(find('dialog').textContent,/Terminate all sessions/);
+  find('[data-confirm-termination]').click();await settle();
+  assert.match(find('.member-sessions').textContent,/No active sessions/);
+  await action('dismiss');
   await action('approve-7');
   assert.match(find('tbody tr:nth-child(2)').textContent,/Active/);
   await action('invite-reporters');
@@ -3020,6 +3729,7 @@ test('with the handoff rule on, the status control offers only the statuses each
     const select=find('dialog [name=status]');
     assert.equal(select.getAttribute('aria-describedby'),find('dialog [data-status-rule]').id);
     assert.equal(find('dialog [data-status-rule]').hidden,false);
+    assert.equal(find('dialog [data-status-rule] [data-message]'),null);
     await action('dismiss');
   };
   await expect(1,['Open'],[handoffMessages.assigneeOnly,handoffMessages.closeWithoutFix]);
@@ -3442,6 +4152,7 @@ test('a UAT project-admin can open User management and export statistics without
   for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
     assert.equal(find(selector),null);
   assert.equal(find('[data-action="member-password-2"]'),null);
+  assert.equal(find('[data-action^="member-sessions-"]'),null);
   assert.equal(find('[data-action="member-password-9"]'),null);
   assert.ok(find('[data-action="member-password-10"]'));
   assert.ok(find('[data-action="member-password-11"]'));
@@ -3617,7 +4328,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(find('dialog').open,false);
 });
 
-test('members can edit issues they did not report, reload after conflicts, and post plain-text comments',async t=>{
+test('members can edit issues they did not report, reload after conflicts, and post Markdown comments',async t=>{
   let version=1, note='',assigned=null, conflict=true;
   const eligible={id:9,name:'Alex <QA>'};
   const {action,find,submit,calls,window}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
@@ -3654,8 +4365,10 @@ test('members can edit issues they did not report, reload after conflicts, and p
   find('[name=custom_area]').value='Custom mobile area';
   await submit();
   assert.equal(assigned,9);
-  await action('comment');find('[name=comment]').value='See <b>notes</b>';await submit();
-  assert.equal(find('.fix-note').textContent,'See <b>notes</b>');assert.equal(find('.fix-note').children.length,0);
+  await action('comment');find('[name=comment]').value='**See** <b>notes</b>';await submit();
+  assert.equal(find('.fix-note').textContent,'See <b>notes</b>');
+  assert.equal(find('.fix-note strong').textContent,'See');
+  assert.equal(find('.fix-note b'),null);
   await action('share-issue');
   assert.ok(find('dialog').classList.contains('share-modal'));
   assert.match(find('.share-intro').textContent,/Mobile <QA>/);
@@ -3669,12 +4382,14 @@ test('the reporter can edit the title and description, and only changed text is 
   const sent=[];
   const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
     if(route==='assignees') return [];
-    if(route==='issues/1') return {...ticket,files:[],history:[]};
+    if(route==='issues/1') return {...ticket,description:'**Save**\r\nTry again',files:[],history:[]};
     if(route==='issues/1/triage'){sent.push(JSON.parse(body));return {...ticket,version:ticket.version+1};}
   });
   await action('triage');
   assert.equal(find('[name=title]').value,ticket.title);
-  assert.equal(find('[name=description]').value,ticket.description);
+  assert.equal(find('[name=description]').value,'**Save**\nTry again');
+  find('#preview-tab').click();
+  assert.ok(find('#preview-panel br'));
   find('[name=title]').value='Revised title';
   await submit();
   assert.equal(sent.length,1);
@@ -4572,16 +5287,18 @@ test('feedback submits pasted screenshots and dropped files together',async t=>{
   await action('feedback');
   const {elements}=find('dialog form');
   elements.title.value='Menu';
-  elements.description.value='Tab skips the menu.';
+  elements.description.value='**Tab** skips the menu.';
   const paste=new window.Event('paste',{bubbles:true,cancelable:true});
   paste.clipboardData={files:[new window.File(['image'],'menu.png',{type:'image/png'})]};
   elements.description.dispatchEvent(paste);
   assert.ok(paste.defaultPrevented);
   drag(find('.attachment-drop'),'drop',[new window.File(['log'],'details.txt')]);
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Tab');
   await submit();
   const {body}=calls.find(call=>call.route==='feedback');
   assert.equal(body.get('type'),'Feature request');
-  assert.equal(body.get('description'),'Tab skips the menu.');
+  assert.equal(body.get('description'),'**Tab** skips the menu.');
   assert.deepEqual(body.getAll('files').map(file=>file.name),['menu.png','details.txt']);
   assert.equal(find('dialog h2').textContent,'Thank you for improving the Issue-tracker.');
 });
