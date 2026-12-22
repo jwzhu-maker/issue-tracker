@@ -6996,8 +6996,9 @@ test('admin requests a limit change without losing unsaved settings',async t=>{
     if(route==='issue-limit-requests')return {emailed:true};
   });
   await action('workspace-settings');
-  assert.equal(find('.issue-limit input').readOnly,true);
-  assert.equal(find('.issue-limit input').value,'99');
+  assert.equal(find('[name=issueLimit]'),null);
+  assert.equal(find('.issue-limit .usage-summary strong').textContent,'99');
+  assert.ok(find('[data-project-usage].usage-summary'));
   find('[name=minLength]').value='12';
   await action('request-issue-limit');
   await action('cancel-limit-request');
