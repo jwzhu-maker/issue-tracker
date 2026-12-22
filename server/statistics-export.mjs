@@ -102,7 +102,7 @@ function csvCell(value) {
 const issueHeaders = ['Issue number','Title','Status','Priority','Module','Description'];
 const reviewHeaders = ['Reviewed (UTC)','Requested by','Project context','Issues at review','Project health','Progress','Recommended actions'];
 
-const issueRow=type=>i=>[i.number,i.title,statusName(i.status,type),i.priority,i.area,i.description??''];
+const issueRow=project=>i=>[i.number,i.title,statusName(i.status,project),i.priority,i.area,i.description??''];
 const reviewRow=r=>[new Date(r.created),r.author,r.context,r.snapshot.total,r.report.health,r.report.progress,r.report.recommendations];
 
 // The CSV download is a ZIP with one table per file, so each file has a single header row
@@ -126,7 +126,7 @@ async function* recordRows(headers,records,convert){
 }
 function csvFiles(project,snapshot,counts,priorities,metrics,records){
   const files=[['statistics.csv',countRows(counts,priorities)],['outlook.csv',outlookRows(project,snapshot,metrics)]];
-  if(records)files.push(['issues.csv',recordRows(issueHeaders,records.issues,issueRow(project.projectType))],
+  if(records)files.push(['issues.csv',recordRows(issueHeaders,records.issues,issueRow(project))],
     ['reviews.csv',recordRows(reviewHeaders,records.reviews,reviewRow)]);
   return files;
 }
@@ -176,7 +176,7 @@ function zipStream(files,time,release){
 }
 
 export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records}={}) {
-  counts=Object.fromEntries(Object.entries(counts).map(([key,value])=>[statusName(key,project.projectType),value]));
+  counts=Object.fromEntries(Object.entries(counts).map(([key,value])=>[statusName(key,project),value]));
   let body, type;
   if(format==='csv'){
     type='application/zip';
@@ -189,7 +189,7 @@ export async function statisticsDownload(format, project, snapshot, counts, prio
       details={issues:[],reviews:[]};
       let count=0, bytes=0;
       const encoder=new TextEncoder();
-      for(const [name,convert] of [['issues',issueRow(project.projectType)],['reviews',reviewRow]]){
+      for(const [name,convert] of [['issues',issueRow(project)],['reviews',reviewRow]]){
         for await(const record of records[name]){
           const row=convert(record);
           bytes+=encoder.encode(JSON.stringify(row)).length;

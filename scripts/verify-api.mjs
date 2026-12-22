@@ -604,7 +604,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -1771,6 +1771,40 @@ try {
   assert.equal(discussed.history[1].actor_id,mobileReporter.id);
   assert.match(discussed.history[2].comment,/Assignee: Unassigned/);
   assert.equal((await json('GET','issues/1',undefined,webAdmin)).version,2);
+  const postPath=commentsPath+'/3';
+  await json('PATCH',postPath+'?workspace=web',{version:4,comment:'Other workspace'},activeMobile,403);
+  await json('PATCH',postPath,{version:4,comment:'Admin rewrite'},subAdmin,403);
+  await json('DELETE',commentsPath+'/1',{version:4,reason:'Status'},subAdmin,404);
+  await json('PATCH',commentsPath+'/2',{version:4,comment:'Triage'},activeMobile,404);
+  await json('PATCH',postPath,{version:4,comment:'  '},activeMobile,400);
+  await json('PATCH',postPath,{version:4,comment:note+'!'},activeMobile,400);
+  const corrected=await json('PATCH',postPath,{version:4,comment:'Revised **note**'},activeMobile);
+  assert.equal(corrected.historyEntry.comment_version,3);
+  await json('DELETE',postPath,{version:4},activeMobile,409);
+  assert.equal((await json('PATCH',postPath,{version:5,comment:'Revised **note**'},activeMobile)).version,5);
+  await db.prepare("UPDATE events SET created=1 WHERE issue_id=(SELECT id FROM issues WHERE workspace=? AND number=1) AND version=3").bind(project).run();
+  await json('PATCH',postPath,{version:5,comment:'Second correction'},activeMobile);
+  const revised=(await json('GET','issues/1',undefined,subAdmin)).history[1];
+  assert.equal(revised.version,3);
+  assert.equal(revised.comment,'Second correction');
+  assert.deepEqual(revised.revisions.map(r=>r.comment),[note,'Revised **note**']);
+  assert.equal(revised.edited_at>1,true);
+  await json('DELETE',postPath,{version:6,reason:'Too late'},activeMobile,403);
+  await json('DELETE',postPath,{version:6,reason:'  '},subAdmin,400);
+  await json('DELETE',postPath,{version:6,reason:'Duplicate'},subAdmin);
+  const removedPost=(await json('GET','issues/1',undefined,activeMobile)).history[1];
+  assert.equal(removedPost.comment,null);
+  assert.equal(removedPost.revisions,undefined);
+  assert.equal(removedPost.deleted.reason,'Duplicate');
+  assert.notEqual(removedPost.deleted.actor_id,mobileReporter.id);
+  const feed=await json('GET','activity',undefined,activeMobile);
+  assert.ok(feed.some(e=>e.kind==='comment-delete'&&e.comment==='Duplicate'));
+  assert.ok(!feed.some(e=>[note,'Revised **note**','Second correction'].includes(e.comment)));
+  await json('PATCH',postPath,{version:7,comment:'Restore'},activeMobile,404);
+  await json('DELETE',postPath,{version:7,reason:'Repeat'},subAdmin,404);
+  await json('POST',commentsPath,{version:7,comment:'Recent'},activeMobile);
+  await json('DELETE',commentsPath+'/8',{version:8},activeMobile);
+  assert.equal((await json('GET','issues/1',undefined,activeMobile)).history[0].deleted.actor_id,mobileReporter.id);
   // Both a browser and a tool must lose access after the account password changes.
   const scopedCookie=await cookieLogin(param), otherCookie=await cookieLogin('');
   const cookieRequest=(path,cookie,options={})=>call(path,{...options,headers:{cookie,...options.headers}});

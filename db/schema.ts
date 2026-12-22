@@ -60,8 +60,8 @@ export const issues=sqliteTable('issues',{id:id(),assignedAt:integer('assigned_a
   // Expiring a pending account checks all user references, including issue history.
   index('issues_reporter').on(t.reporter_id),
   index('issues_assignee').on(t.assignee_id).where(sql`assignee_id IS NOT NULL`)]);
-export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),fixed_in_build_version:text('fixed_in_build_version'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[
-  index('events_issue').on(t.issue_id,t.version),index('events_actor').on(t.actor_id)]);
+export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),comment_version:integer('comment_version'),fixed_in_build_version:text('fixed_in_build_version'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[
+  index('events_issue').on(t.issue_id,t.version),index('events_comment').on(t.issue_id,t.comment_version,t.version).where(sql`comment_version IS NOT NULL`),index('events_actor').on(t.actor_id)]);
 export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull(),bmp_scan_at:integer('bmp_scan_at').default(0),bmp_source_id:text('bmp_source_id')},t=>[index('files_issue').on(t.issue_id),
   index('files_bmp_scan').on(t.bmp_scan_at).where(sql`bmp_scan_at IS NOT NULL AND type NOT IN ('image/jpeg','image/png','image/webp','video/mp4','video/webm')`),
   uniqueIndex('files_bmp_source').on(t.bmp_source_id).where(sql`bmp_source_id IS NOT NULL`)]);
@@ -117,6 +117,7 @@ export const workspaceWorkAreas = sqliteTable('workspace_work_areas', {
   revision: integer('revision').notNull().default(0),
   // 1 turns on "the assignee fixes, the reporter closes" for status changes. Off by default.
   statuses: text('statuses'),
+  resolutionLabel: text('resolution_label'),
   handoffRule: integer('handoff_rule').notNull().default(0),
 });
 

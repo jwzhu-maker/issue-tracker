@@ -1,3 +1,4 @@
+import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
@@ -12,7 +13,7 @@ import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
-import {handoffRefusal,statusListError,statusKey,workflowText} from '../public/issue-workflow.js';
+import {handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
@@ -492,14 +493,15 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     if(browserLogin && cookies.size)await revokePresentedSessions(u.id);
     return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':sessionCookie(name,raw,ttl*86400)});
   }
-  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule,statuses FROM workspace_work_areas WHERE workspace=?',project);
+  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule,statuses,resolution_label FROM workspace_work_areas WHERE workspace=?',project);
   function workAreaSettingsFrom(row) {
     const projectType=row?.project_type??defaultProjectType;
     return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0,
+      ...(row?.resolution_label?{resolutionLabel:row.resolution_label}:{}),
       ...(row?.statuses?{statuses:JSON.parse(row.statuses)}:{}),handoffRule:row?.handoff_rule===1};
   }
   // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
-  const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision,project_type FROM workspace_work_areas WHERE workspace=?',project);
+  const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision,project_type,resolution_label FROM workspace_work_areas WHERE workspace=?',project);
 
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
   const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
@@ -551,6 +553,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       settings=limitsFrom(limits.results[0]);
       handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
       if(workspace&&rule.results[0]?.project_type)workspace.projectType=rule.results[0].project_type;
+      if(workspace&&rule.results[0]?.resolution_label)workspace.resolutionLabel=rule.results[0].resolution_label;
       if(workspace&&rule.results[0]?.statuses)workspace.statuses=JSON.parse(rule.results[0].statuses);
       if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
       if(summary)fixes=optional.shift().results;
@@ -1166,26 +1169,29 @@ The project administrator reviews the request after you confirm. If you did not 
       const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision)
         SELECT ?,?,?,1 WHERE ${areaRowWrite}
         ON CONFLICT(workspace) DO UPDATE SET project_type=excluded.project_type,work_areas=excluded.work_areas,revision=revision+1
-        WHERE revision=? RETURNING revision,handoff_rule`,project,projectType,JSON.stringify(workAreas),...areaRowArgs,b.revision).first();
+        WHERE revision=? RETURNING revision,handoff_rule,resolution_label`,project,projectType,JSON.stringify(workAreas),...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Work areas changed. Reopen Project settings to load the latest list.');
-      return json({projectType,workAreas,revision:saved.revision,handoffRule:saved.handoff_rule===1});
+      return json({projectType,workAreas,revision:saved.revision,handoffRule:saved.handoff_rule===1,...(saved.resolution_label?{resolutionLabel:saved.resolution_label}:{})});
     }
     if(section==='workflow' && !fileId && method==='PATCH') {
       const b=await readJSON(req);
       if(typeof b.handoffRule!=='boolean') fail(400,'Turn the assignee-fixes, reporter-closes rule on or off with true or false.');
       if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
       const current=await workAreaSettings(project);
+      // Omission preserves the preference for older clients. Null restores the project default.
+      const resolutionLabel=b.resolutionLabel===undefined?current.resolutionLabel??null:b.resolutionLabel;
+      if(resolutionLabel!==null&&!resolutionLabels.includes(resolutionLabel))fail(400,'Choose Fixed, Completed or the project default.');
       const requestedList=b.statuses===undefined?current.statuses??statuses:b.statuses;
       const list=Array.isArray(requestedList)?requestedList.map(statusKey):requestedList;
       const error=statusListError(list,b.handoffRule);
-      if(error)fail(400,workflowText(error,current.projectType));
+      if(error)fail(400,workflowText(error,{...current,resolutionLabel}));
       const encoded=JSON.stringify(list);
       const stored=encoded===JSON.stringify(statuses)?null:encoded;
       // A project without a saved row uses the default type and its template areas, which this keeps.
-      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,statuses,revision)
-        SELECT ?,?,?,?,1 WHERE ${areaRowWrite}
-        ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,statuses=excluded.statuses,revision=revision+1
-        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule,statuses`,project,defaultProjectType,Number(b.handoffRule),stored,...areaRowArgs,b.revision).first();
+      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,statuses,resolution_label,revision)
+        SELECT ?,?,?,?,?,1 WHERE ${areaRowWrite}
+        ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,statuses=excluded.statuses,resolution_label=excluded.resolution_label,revision=revision+1
+        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule,statuses,resolution_label`,project,defaultProjectType,Number(b.handoffRule),stored,resolutionLabel,...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Project settings changed. Reopen Project settings to load the latest workflow.');
       return json(workAreaSettingsFrom(saved));
     }
@@ -1536,7 +1542,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const groups=sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope);
     const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
     if (format) {
-      const {workAreas,projectType,statuses:configured=[]}=await workAreaSettings(scope);
+      const {workAreas,projectType,resolutionLabel,statuses:configured=[]}=await workAreaSettings(scope);
       const deadline='(SELECT deadline FROM workspace_limits WHERE workspace=?1) AS deadline';
       // UAT predates workspace records. Its earliest account or issue marks its recorded start.
       const projectQuery=scope===defaultWorkspace
@@ -1559,7 +1565,8 @@ The project administrator reviews the request after you confirm. If you did not 
         const project=metadata.results[0];
         if (!project) fail(404, 'Project not found.');
         project.projectType=projectType;
-        const counts = Object.fromEntries([...statuses,...configured].map(status => [status, priorityCounts()]));
+        project.resolutionLabel=resolutionLabel;
+        const counts = Object.fromEntries([...configured,...statuses].map(status => [status, priorityCounts()]));
         for (const row of breakdown.results) {
           const status=canonicalStatus(row.status);
           if(!Object.hasOwn(counts,status))counts[status]=priorityCounts();
@@ -1900,7 +1907,11 @@ ${link.href}`
     const r=await db.batch(writes);
     if(!r[0].meta.changes) fail(404,'Reporter not found.');
     return json({ok:true});}
-  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.fixed_in_build_version,e.created,e.version,u.name AS actor
+  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment_version,
+    CASE WHEN e.kind IN ('comment','comment-edit') AND EXISTS (
+      SELECT 1 FROM events d WHERE d.issue_id=e.issue_id AND d.comment_version=coalesce(e.comment_version,e.version)
+        AND d.kind='comment-delete') THEN NULL ELSE e.comment END AS comment,
+    e.fixed_in_build_version,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
     if(url.searchParams.has('days')){
@@ -2152,9 +2163,11 @@ ${link.href}`
       return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
     });
   }
-  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete))?$/);
+  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete)(?:\/(\d+))?)?$/);
   if(ticket){
     const number=Number(ticket[1]), operation=ticket[2];
+    const target=ticket[3]===undefined?null:Number(ticket[3]);
+    if(target!==null && (operation!=='comments'||!Number.isSafeInteger(target)||target<1))fail(404,'Comment not found.');
     if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
     const row=await sql(issueForUpdate,scope,number).first();
     if(!row) fail(404,'Issue not found.');
@@ -2165,7 +2178,7 @@ ${link.href}`
       // Site cleanup can remove attachments independently of the issue version.
       const currentFiles=()=>sql(`SELECT id,? AS issue_id,name,type,size,event_version FROM files
         WHERE issue_id=? ORDER BY event_version,rowid`,number,id);
-      if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
+      if(target!==null ? !['PATCH','DELETE'].includes(method) : method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
       await limit('issue-write:'+user.id,120,600000);
       return withUploadBudget(req,async()=>{
         const {b,files}=operation==='triage'?await readIssueBody():{b:await readJSON(req),files:[]};
@@ -2174,7 +2187,31 @@ ${link.href}`
         let update, note, newAssignee;
         const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
         const args=[id,scope,i.version,key,user.id];
-        if(operation==='comments'){
+        let kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
+        if(target!==null){
+          const post=await sql(`SELECT p.kind,p.actor_id,p.created,
+            coalesce((SELECT r.comment FROM events r WHERE r.issue_id=p.issue_id AND r.comment_version=p.version
+              AND r.kind='comment-edit' ORDER BY r.version DESC LIMIT 1),p.comment) AS comment
+            FROM events p WHERE p.issue_id=? AND p.version=? AND p.kind='comment'
+              AND NOT EXISTS (SELECT 1 FROM events d WHERE d.issue_id=p.issue_id AND d.comment_version=p.version
+                AND d.kind='comment-delete')`,id,target).first();
+          if(!post)fail(404,'Comment not found.');
+          const access=commentAccess(post,user);
+          const removing=method==='DELETE';
+          kind=removing?'comment-delete':'comment-edit';
+          if(removing){
+            if(!access.remove)fail(403,'Authors can delete their comments for 15 minutes. Ask an administrator for help.');
+            note=access.reason?field(b.reason,'deletion reason',500):null;
+          }else{
+            if(!access.edit)fail(403,'Only the author can edit a comment.');
+            note=field(b.comment,'comment',commentLimit);
+            if(note===post.comment)return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
+          }
+          // Recheck the role and the original deadline at commit, including slow requests.
+          const timed=removing&&!access.reason;
+          update=sql(`UPDATE issues SET updated=?,version=version+1 ${guard} AND ${currentCredential}
+            ${timed?"AND unixepoch('subsec')*1000 < ?":''}`,now,...args,...actorArgs,...(timed?[post.created+deleteWindow]:[]));
+        }else if(operation==='comments'){
           note=field(b.comment,'comment',commentLimit);
           update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
         }else if(operation==='delete'){
@@ -2219,18 +2256,17 @@ ${link.href}`
           }
           // The history keeps the replaced description, so an edit can be reviewed and undone. It comes last
           // because it can span several lines.
-          if(description!==i.description) changes.push('Description changed. Previous description:\n'+i.description);
+          if(description!==i.description) changes.push(descriptionMarker+i.description);
           if(!changes.length && !files.length) return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
           note=changes.join('\n')||null;
           update=sql(`UPDATE issues SET title=?,description=?,assigned_at=CASE WHEN assignee_id IS NOT ? THEN ? ELSE assigned_at END,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
             AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,assigneeId?now:null,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
             ...(editsAsAdmin?actorArgs:[]));
         }
-        const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
         const status=operation==='delete'?'Closed':i.status;
         const version=i.version+1;
-        const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
-          SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
+        const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,comment_version)
+          SELECT ?,?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind,target);
         await commitIssueChange([update,event],files,ref,version);
         if(newAssignee)await notifyAssignment(ref,version,newAssignee);
         const summary=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
@@ -2239,7 +2275,7 @@ ${link.href}`
         const stored=saved.results[0];
         const addedFiles=files.length?attachments.filter(file=>file.event_version===version):null;
         return json({...stored,files:attachments,...(addedFiles?{addedFiles}:{}),historyEntry:{
-          issue_id:number,actor_id:user.id,status,kind,comment:note,fixed_in_build_version:null,created:now,version,actor:user.name,
+          issue_id:number,actor_id:user.id,status,kind,...(target===null?{}:{comment_version:target}),comment:note,fixed_in_build_version:null,created:now,version,actor:user.name,
         }});
       });
     }
@@ -2272,7 +2308,7 @@ ${link.href}`
         const refusal=sameStatus
           ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
           : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
-        if(refusal && workflow?.handoff_rule===1) fail(403,workflowText(refusal,workflow.project_type));
+        if(refusal && workflow?.handoff_rule===1) fail(403,workflowText(refusal,{projectType:workflow.project_type,resolutionLabel:workflow.resolution_label}));
         const ruleGuard=' AND COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?';
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)

@@ -1,3 +1,4 @@
+import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
 import {trackerShortcuts} from './shortcuts.js';
@@ -7,7 +8,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
-import {defaultStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel} from './issue-workflow.js';
+import {defaultStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
@@ -24,12 +25,13 @@ import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews
 import {sample,colors} from './sample.js';
 // Only configured choices can be assigned. Include retired values still in use in filters and charts.
 let choicesForStatus=defaultStatuses,states=defaultStatuses;
-let activeProjectType=defaultProjectType;
-const software=()=>resolutionLabel(activeProjectType)==='Fixed';
-const completionPrompt=()=>software()?'Explain how the issue was fixed or what caused it.':'Describe the work completed.';
-function syncStatuses(choices=choicesForStatus,type=activeProjectType){
-  const typeChanged=activeProjectType!==type;
-  activeProjectType=type;
+let activeWorkflow={projectType:defaultProjectType};
+const software=()=>activeWorkflow.projectType===defaultProjectType;
+const usesFixed=()=>resolutionLabel(activeWorkflow)==='Fixed';
+const completionPrompt=()=>usesFixed()?'Explain how the issue was fixed or what caused it.':'Describe the work completed.';
+function syncStatuses(choices=choicesForStatus,workflow=activeWorkflow){
+  const typeChanged=resolutionLabel(activeWorkflow)!==resolutionLabel(workflow);
+  activeWorkflow={projectType:workflow.projectType??defaultProjectType,resolutionLabel:workflow.resolutionLabel??null};
   choicesForStatus=choices;
   const used=workspaceLoad?.paged?Object.keys(workspaceLoad.overview?.counts??{}):issues.map(i=>i.status);
   const next=[...new Set([...choices,...used])];
@@ -44,7 +46,21 @@ function syncStatuses(choices=choicesForStatus,type=activeProjectType){
     syncPicker(picker);
   }
 }
-const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeProjectType)):name;
+// A workflow edit does not change issue versions. Ignore late dashboard responses
+// and prefetched details from before a settings save.
+function applyWorkflow(workflow){
+  if(!workspaceLoad||!workflow||!Number.isSafeInteger(workflow.revision)||
+    workflow.revision<(workspaceLoad.workflowRevision??0))return false;
+  workspaceLoad.workflowRevision=workflow.revision;
+  const choices=workflow.statuses??defaultStatuses,type=workflow.projectType??defaultProjectType;
+  const changed=type!==activeWorkflow.projectType||(workflow.resolutionLabel??null)!==activeWorkflow.resolutionLabel||
+    workflow.handoffRule!==handoffRule||
+    choices.length!==choicesForStatus.length||choices.some((s,i)=>s!==choicesForStatus[i]);
+  handoffRule=workflow.handoffRule===true;
+  if(changed)syncStatuses(choices,workflow);
+  return changed;
+}
+const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeWorkflow)):name;
 function statusColor(name){
   return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
@@ -253,7 +269,7 @@ function syncDemo(){
   members=demo.state.members.map(m=>m.id===guest.id?{...m,name:t(guest.name)}:m);
   apiTokens=demo.state.tokens;
   handoffRule=demo.state.areaSettings.handoffRule;
-  syncStatuses(demo.state.areaSettings.statuses??defaultStatuses,demo.state.areaSettings.projectType??defaultProjectType);
+  syncStatuses(demo.state.areaSettings.statuses??defaultStatuses,demo.state.areaSettings);
   demoAttempts=demo.state.attempts;
   if(page==='health')healthReport=demoHealth(demo.state,issues);
   forgetIssueChoices();
@@ -309,7 +325,7 @@ function clearAccount() {
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
   me=null; otherWorkspaces=[]; detail=null; cleanup=null; videoMiB=defaultVideoMiB;
-  handoffRule=false; choicesForStatus=states=defaultStatuses; activeProjectType=defaultProjectType;
+  handoffRule=false; choicesForStatus=states=defaultStatuses; activeWorkflow={projectType:defaultProjectType};
   members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); excludeReporters=false; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
@@ -454,7 +470,7 @@ async function refreshDashboard(load,available){
       appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
-    syncStatuses();
+    if(!applyWorkflow(snapshot.workflow))syncStatuses();
     if(load.pendingTotal===pendingTotal)load.pendingTotal=null;
     load.issues='ready';
   }catch{
@@ -636,6 +652,13 @@ function refreshDueSection(section) {
       translateTree(list.children[index]);
       continue;
     }
+    const editor=row.querySelector('form');
+    if(editor&&Number(editor.dataset.workflowRevision)!==(workspaceLoad?.workflowRevision??0)&&
+      editor.dataset.version===String(issue.version)&&!statusDraftChanged(editor)){
+      refreshStatusRule(editor,issue);
+      syncStatusFields(editor);
+      editor.dataset.workflowRevision=String(workspaceLoad.workflowRevision);
+    }
     const attachments=String(issueAttachmentCount(issue));
     if(row.dataset.version!==String(issue.version)||row.dataset.attachments!==attachments||list.dataset.day!==today){
       row.firstElementChild.innerHTML=dueSummary(issue,today,true);
@@ -710,8 +733,8 @@ function maybeShowLoginAlert(){
   if(!pendingFixSummary.length)return;
   const days=pendingFixSummary;
   pendingFixSummary=[];
-  modal(software()?'Fixes to your reports':'Completed reports',`<div class="details"><p class="form-intro">Review the ${software()?'fixes':'completed work'} in My reports and close the issues when ready.</p>
-    <ul>${days.map(({day,count})=>'<li>'+esc(tf(software()?(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)'):(count===1?'1 issue completed on {day} (UTC)':'{count} issues completed on {day} (UTC)'),{count,day}))+'</li>').join('')}</ul>
+  modal(usesFixed()?'Fixes to your reports':'Completed reports',`<div class="details"><p class="form-intro">Review the ${usesFixed()?'fixes':'completed work'} in My reports and close the issues when ready.</p>
+    <ul>${days.map(({day,count})=>'<li>'+esc(tf(usesFixed()?(count===1?'1 issue fixed on {day} (UTC)':'{count} issues fixed on {day} (UTC)'):(count===1?'1 issue completed on {day} (UTC)':'{count} issues completed on {day} (UTC)'),{count,day}))+'</li>').join('')}</ul>
     <div class="actions">${action('nav-mine','My reports','primary')}</div></div>`);
   const epoch=accountEpoch;
   void send('reporter-fixes/seen',{reporterId:me.id,days}).catch(error=>{if(accountEpoch===epoch)toast(error.message,'error');});
@@ -820,7 +843,7 @@ async function refresh(includeFixSummary=false){
     issues=first?(first.legacy?first.items:sortIssues(first.items)):[];
     events=[];
     const load=workspaceLoad={paged:!first,before:first?.nextBefore,issues:first?.nextBefore===null?'ready':'loading',activity:'loading'};
-    syncStatuses(session.workspace?.statuses??defaultStatuses,session.workspace?.projectType??defaultProjectType);
+    syncStatuses(session.workspace?.statuses??defaultStatuses,session.workspace??{});
     if(load.paged){
       void refreshDashboard(load);
       if(Object.hasOwn(issueViews,page))startIssueSearch();
@@ -973,7 +996,7 @@ function projectSummary(){
 }
 function metrics(){const total=issueCount(),open=statusCount('Open'),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
 const custom=states.some(s=>!defaultStatuses.includes(s));
-const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',software()?'Fixed and closed':'Completed and closed','metric-resolved']];
+const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',usesFixed()?'Fixed and closed':'Completed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
@@ -1282,7 +1305,7 @@ function filterPicker(key){
     <button type="button" class="filter-toggle" id="${id}-filter"${key==='status'?hint('filter'):''} aria-expanded="false" aria-controls="${id}-options"></button>
     <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
       ${key==='created'?'':`<label><input type="checkbox" value="">${key==='reporter'?'Anyone':all}</label>${filterChoices(key)}`}
-      ${key==='status'?`<label><input type="checkbox" value="Resolved">Resolved (${resolutionLabel(activeProjectType)} and Closed)</label>`:''}
+      ${key==='status'?`<label><input type="checkbox" value="Resolved">Resolved (${resolutionLabel(activeWorkflow)} and Closed)</label>`:''}
     </div>
   </div>`;
 }
@@ -1891,7 +1914,7 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
   "status": "Fixed",
   "version": 1,
   "comment": "Restored the missing checkout button handler."
@@ -2179,26 +2202,66 @@ function workAreaForm(project,settings) {
       ${err}<div class="modal-actions">${action('reset-areas','Use template areas','outline')}<button class="primary">Save work areas</button></div>
     </form></details>`;
 }
-const statusLines=(list,type)=>list.map(s=>statusName(s,type)).join('\n');
-// Work areas and workflow can have unsaved edits in the same dialog.
+const statusLines=(list,workflow)=>list.map(s=>statusName(s,workflow)).join('\n');
+const draftWorkflow=form=>({projectType:form.dataset.type,resolutionLabel:form.elements.resolutionLabel.value||null});
+function previewWorkflow(form,relabel){
+  const workflow=draftWorkflow(form);
+  const field=form.elements.statuses;
+  if(relabel)field.value=field.value.split('\n').map(line=>
+    resolutionLabels.includes(line.trim())?resolutionLabel(workflow):line).join('\n');
+  for(const node of form.querySelectorAll('[data-workflow-text]')){
+    node.textContent=t(workflowText(node.dataset.workflowText,workflow));
+  }
+}
+// Editing the resolution line directly is equivalent to choosing the other label.
+function syncTypedLabel(form){
+  const names=form.elements.statuses.value.split('\n').map(s=>s.trim()).filter(s=>resolutionLabels.includes(s));
+  if(names.length===1&&names[0]!==resolutionLabel(draftWorkflow(form))){
+    form.elements.resolutionLabel.value=names[0];
+    previewWorkflow(form,false);
+  }
+}
+root.addEventListener('input',({target})=>{
+  if(target.matches('form[data-form="issue-workflow"] textarea[name="statuses"]'))syncTypedLabel(target.form);
+});
+root.addEventListener('change',({target})=>{
+  if(target.matches('form[data-form="issue-workflow"] select[name="resolutionLabel"]'))previewWorkflow(target.form,true);
+});
+const limitHelp=settings=>`${resolutionLabel(settings)} and closed issues count toward the limit.`;
+function refreshLimitHelp(dialog,saved){
+  for(const node of dialog.querySelectorAll('[data-limit-help]')){
+    node.textContent=t(limitHelp(saved));
+  }
+}
+// Preserve unsaved workflow edits while saving project type in the adjacent form.
 function refreshWorkflowType(dialog,type){
   const form=dialog.querySelector('[data-form="issue-workflow"]');
   if(!form||!type)return;
+  syncTypedLabel(form);
+  form.dataset.type=type;
   const field=form.elements.statuses;
-  const relabel=text=>text.split('\n').map(line=>statusName(statusKey(line.trim()),type)).join('\n');
-  const draft=relabel(field.value);
-  field.defaultValue=relabel(field.defaultValue);
-  field.value=draft;
-  for(const node of form.querySelectorAll('[data-workflow-text]')){
-    node.textContent=t(workflowText(node.dataset.workflowText,type));
-  }
+  const saved={projectType:type,resolutionLabel:form.dataset.savedLabel||null};
+  refreshLimitHelp(dialog,saved);
+  previewWorkflow(form,true);
+  field.defaultValue=statusLines(field.defaultValue.split('\n').map(statusKey),saved);
+}
+function showSavedWorkflow(form,saved){
+  refreshLimitHelp(form.closest('dialog'),saved);
+  form.dataset.savedLabel=form.elements.resolutionLabel.value=saved.resolutionLabel??'';
+  form.elements.statuses.defaultValue=form.elements.statuses.value=statusLines(saved.statuses??defaultStatuses,saved);
+  previewWorkflow(form,false);
 }
 function workflowForm(project,settings) {
   if(!settings) return '';
-  const label=text=>`<span data-workflow-text="${esc(text)}">${esc(workflowText(text,settings.projectType))}</span>`;
+  const label=text=>`<span data-workflow-text="${esc(text)}">${esc(workflowText(text,settings))}</span>`;
   return `<details class="assignment-settings"><summary>Issue workflow</summary>
-    <form data-form="issue-workflow" data-project="${esc(project)}" data-revision="${settings.revision}">
-      <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc(statusLines(settings.statuses??defaultStatuses,settings.projectType))}</textarea></label>
+    <form data-form="issue-workflow" data-project="${esc(project)}" data-revision="${settings.revision}"
+      data-type="${esc(settings.projectType??defaultProjectType)}" data-saved-label="${esc(settings.resolutionLabel??'')}">
+      <label>Resolution label<select name="resolutionLabel">
+        <option value="">Project default</option>
+        ${resolutionLabels.map(name=>option(name,settings.resolutionLabel)).join('')}
+      </select></label>
+      <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc(statusLines(settings.statuses??defaultStatuses,settings))}</textarea></label>
       <p class="help">${label('Add or remove lines to change the choices. New issues start with the first status. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.')}</p>
       <fieldset class="password-rules"><legend>Status changes</legend>
         <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>${label('The assignee fixes, the reporter closes')}</label></div>
@@ -2459,15 +2522,16 @@ function showWorkspaceSettings(project,settings){
   const archiveControls=lifecycle?`<section class="details"><h3>Project status</h3><p>${esc(lifecycle.status)}</p>
     ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions" data-lifecycle-id="${esc(lifecycle.id??'')}">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
   if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
+  if(project===workspaceCode&&applyWorkflow(settings.areaSettings))updateWorkspacePanels();
   // The site owner sees usage beside the quota field. A project administrator sees it read-only here.
   const usageSection=fullAccess?'':`<section class="details"><h3>Storage usage</h3>
     <p class="usage-summary" data-project-usage role="status">${esc(t('Loading attachment usage…'))}</p></section>`;
-  const limitHelp=`${resolutionLabel(settings.areaSettings?.projectType)} and closed issues count toward the limit.`;
+  const limitText=`<span data-limit-help>${limitHelp(settings.areaSettings)}</span>`;
   const limitSection=fullAccess || settings.issueLimit===undefined?'':`<section class="details issue-limit">
     <h3>Issue limit</h3>
     <p class="usage-summary">
       ${issueUsageMarkup(settings)}
-      <span class="limit-actions"><span>${limitHelp}</span>
+      <span class="limit-actions">${limitText}
         ${action('request-issue-limit','Request change','outline')}
       </span>
     </p>
@@ -2480,7 +2544,7 @@ function showWorkspaceSettings(project,settings){
       `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
     ${fullAccess && settings.issueLimit!==undefined?`${Number.isSafeInteger(settings.issueCount)?`<p class="usage-summary issue-limit">${issueUsageMarkup(settings)}</p>`:''}
       <label>Issue limit<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}"></label>
-      <p class="help"><span>Leave blank for unlimited issues.</span> ${limitHelp}</p>`:''}
+      <p class="help"><span>Leave blank for unlimited issues.</span> ${limitText}</p>`:''}
     ${fullAccess?`<p class="usage-summary" data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
       <p class="help">Leave blank for unlimited storage. A quota below current usage pauses new uploads until space is available.</p>
@@ -3063,24 +3127,62 @@ async function highlightHistoryMentions(note,loadNames){
     if(parts.length)node.replaceWith(...parts,text.slice(end));
   }
 }
-function historyEntry(event,files) {
+const commentOutcome=fields=>fields.remove?'Comment deleted':fields.target?'Comment updated':'Comment posted';
+const historyTime=time=>date(time)+' · '+shortTime(time);
+function discussion(post){
+  if(post.deleted){
+    const {actor,created,reason}=post.deleted;
+    return `<div class="comment-removed" data-no-i18n>${esc(tf('Deleted by {actor}',{actor:displayPerson(actor)}))} · ${historyTime(created)}
+      ${reason?`<p class="fix-note" dir="auto">${esc(reason)}</p>`:''}</div>`;
+  }
+  const access=commentAccess(post,participant());
+  const revisions=post.revisions?.length?`<details class="revisions">
+    <summary>${esc(t('View history'))}</summary>
+    ${post.revisions.map(r=>`<div><small>${historyTime(r.created)}</small><p class="fix-note" dir="auto">${esc(r.comment)}</p></div>`).join('')}
+    </details>`:'';
+  return `<div class="fix-note" dir="auto" data-history-comment data-discussion>${esc(post.comment)}</div>
+    ${post.edited_at?`<small class="comment-edited">${esc(t('Edited'))} · ${historyTime(post.edited_at)}</small>`:''}
+    ${revisions}
+    ${access.edit||access.remove?`<div class="comment-actions" data-version="${esc(post.version)}">
+      ${access.edit?action('edit-comment',esc(t('Edit comment')),'text-btn'):''}
+      ${access.remove?action('delete-comment',esc(t('Delete comment')),'text-btn'):''}
+    </div>`:''}`;
+}
+function historyEntry(event,files,change) {
   const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:statusLabel(event.status)});
   const evidenceCount = files.filter(file=>file.event_version===event.version).length;
-  // Status notes and generated audit entries also use the comment field.
-  const note = !event.comment ? '' : event.kind==='comment'
-    ? `<div class="fix-note" dir="auto" data-history-comment data-discussion>${esc(event.comment)}</div>`
-    : `<p class="fix-note" data-history-comment>${esc(event.comment)}</p>`;
+  const text=change?change.note:event.comment;
+  const note=event.kind==='comment'?discussion(event):text?`<p class="fix-note" data-history-comment>${esc(text)}</p>`:'';
+  const comparison=change?`<details class="description-changes"><summary>${esc(t('View changes'))} · ${esc(t('Description'))}</summary></details>`:'';
   const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
   return `<div class="history-entry"><i class="dot" style="--c:${statusColor(event.status)}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
-    ${note}${attachments}</div>`;
+    ${note}${comparison}${attachments}</div>`;
 }
-function renderHistory(region,{history,files}){
+function renderHistory(region,{history,files,description,historyPending,historyFailed}){
   commentObserver?.disconnect();
   commentObserver=null;
-  region.innerHTML=history.map(event=>historyEntry(event,files)).join('');
+  // A concurrent update can leave the old posts paired with a newer summary.
+  // Wait for matching history before showing superseded text or edit controls.
+  if(historyPending||historyFailed){region.replaceChildren();return;}
+  const changes=descriptionChanges(history,description);
+  region.innerHTML=history.map(event=>historyEntry(event,files,changes.get(event))).join('');
+  const comparisons=region.querySelectorAll('.description-changes');
+  let index=0;
+  for(const {before,after} of changes.values()){
+    const panel=comparisons[index++];
+    // Defer the comparison until the reader opens this specific revision.
+    panel.addEventListener('toggle',()=>{
+      if(!panel.open||panel.querySelector('.description-diff'))return;
+      const lines=descriptionDiff(before,after).map(([mark,line])=>{
+        const tag=mark==='-'?'del':mark==='+'?'ins':'span';
+        return `<${tag}>${mark} ${esc(line)}</${tag}>`;
+      });
+      panel.insertAdjacentHTML('beforeend',`<div class="description-diff" data-no-i18n dir="ltr">${lines.join('')}</div>`);
+    });
+  }
   // Share one directory lookup across immediate and scroll-triggered rendering.
   let names;
   const loadNames=()=>names??=mentionPeople({isCurrent:()=>region.isConnected})
@@ -3117,11 +3219,11 @@ function statusRule(currentStatus,subject) {
   if(handoffRule&&subject&&participant()){
     for(const s of choicesForStatus){
       const reason=handoffRefusal({...subject,status:currentStatus},s,{id:participant().id,admin:projectEditor()});
-      if(reason)refusals.set(s,workflowText(reason,activeProjectType));
+      if(reason)refusals.set(s,workflowText(reason,activeWorkflow));
     }
   }
   return {
-    options:[...new Set([...choicesForStatus,currentStatus])].map(s=>`<option ${defaultStatuses.includes(s)?'':'data-no-i18n'} value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(statusName(s,activeProjectType))}</option>`).join(''),
+    options:[...new Set([...choicesForStatus,currentStatus])].map(s=>`<option ${defaultStatuses.includes(s)?'':'data-no-i18n'} value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(statusName(s,activeWorkflow))}</option>`).join(''),
     help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
   };
 }
@@ -3130,7 +3232,7 @@ const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && handoffRul
   subject.assignee_id!==participant().id && !isWorkspaceAdmin(participant());
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
-  return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
+  return `<form data-form="${issue?'due-update':'update'}" data-workflow-revision="${workspaceLoad?.workflowRevision??0}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
     <div class="field-with-help">
       <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
@@ -3319,7 +3421,7 @@ function readDetail(load,id){
   const reads=load.detailReads??=new Map();
   if(reads.has(id))return reads.get(id);
   // A background read never signs the account out. The next request the reader makes does.
-  const read=api('issues/'+id,{isCurrent:()=>false}).then(fresh=>{
+  const read=api('issues/'+id+'?workflow=1',{isCurrent:()=>false}).then(fresh=>{
     const issue=normalizeIssue(fresh);
     if(issue.id!==id)throw Error('Issue unavailable.');
     saveDetail(load,issue);
@@ -3378,7 +3480,7 @@ async function loadIssueDetail(id,isCurrent,draft,reload=false){
     if(pending)issue=await pending.catch(()=>null);
     if(issue&&issue.version<knownIssueVersion(load,id))issue=null;
     if(!issue){
-      issue=normalizeIssue(await api('issues/'+id,{isCurrent}));
+      issue=normalizeIssue(await api('issues/'+id+'?workflow=1',{isCurrent}));
       saveDetail(load,issue);
     }
   }catch(error){
@@ -3408,7 +3510,7 @@ function updateOpenIssue(form,previous,updated,epoch){
   if(visible){
     const display={...previous,...(hasSummary?fields:{}),historyFailed:false,historyPending:false,awaitingVersion:false};
     if(complete&&historyEntry){
-      display.history=normalizeIssue({history:[historyEntry,...previous.history]}).history;
+      display.history=normalizeIssue({history:commentHistory([historyEntry,...previous.history])}).history;
       display.files=fields.files??[...previous.files,...addedFiles];
     }
     if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
@@ -3447,6 +3549,7 @@ function issueFiles(files){
   return files.length?'<h4>Attachments</h4><div class="media">'+files.map(attachmentView).join('')+'</div>':'';
 }
 function issueDetailContents(i){
+  if(applyWorkflow(i.workflow))updateWorkspacePanels();
   return `${issueSummary(i)}
     <div data-issue-files>${issueFiles(i.files)}</div>
     ${demo&&i.expiresAt?'<p class="demo-note">'+esc(tf('Temporary demo report. Removed on {date}.',{date:new Date(i.expiresAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})}))+'</p>':''}
@@ -3781,7 +3884,7 @@ function openMenuDialog(a,sourceMode){
 }
 async function demoDownload(format,includeDetails){
   // Take a snapshot before the asynchronous import. A sign-in may replace the workspace.
-  const rows=issues, projectType=activeProjectType, name=projectLabel(), now=Date.now(), attempts=sampleAttempts(demoAttempts,now);
+  const rows=issues, workflow=activeWorkflow, name=projectLabel(), now=Date.now(), attempts=sampleAttempts(demoAttempts,now);
   const counts=Object.fromEntries(states.map(s=>[s,Object.fromEntries(priorities.map(p=>[p,0]))]));
   for(const issue of rows)counts[issue.status][issue.priority]++;
   const records=includeDetails?{
@@ -3790,7 +3893,7 @@ async function demoDownload(format,includeDetails){
     reviews:sampleReviewLog(rows,attempts,now,locale()),
   }:undefined;
   const {statisticsDownload}=await import('./vendor/demo-export.js');
-  const response=await statisticsDownload(format,{name,code:'sample',projectType},new Date(now),counts,priorities,{records});
+  const response=await statisticsDownload(format,{name,code:'sample',...workflow},new Date(now),counts,priorities,{records});
   if(!response.ok)throw Error((await response.json()).error);
   return response;
 }
@@ -4142,7 +4245,7 @@ if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
     if(!trigger.closest('dialog[open]')||!trigger.isConnected)return;
   }
 }
-if(['share-issue','delete-issue','comment'].includes(a)&&!mayLeaveIssue(trigger.closest('#modal')))return;
+if(['share-issue','delete-issue','comment','edit-comment','delete-comment'].includes(a)&&!mayLeaveIssue(trigger.closest('#modal')))return;
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal(esc(tf('Share {issue}',{issue:code(detail.id)})),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(displayWorkspaceName())} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
@@ -4153,13 +4256,32 @@ if(a==='delete-issue' && detail && canDelete(detail)){
   modal(esc(tf('Delete {issue}',{issue:code(detail.id)})),`<form data-form="delete-issue"><p data-message="warning">${tf('Delete {title}? It is closed with an automatic comment saying it does not need a fix because it was deleted by {actor}. Its history and attachments are kept, and the activity history records who deleted it.',{title,actor})}</p>
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary danger">Delete issue</button></div></form>`);return;
 }
-if(a==='comment' && detail && participant()){
-  modal(esc(t('Add comment'))+' · '+esc(code(detail.id)),`<form data-form="comment">${markdownField('comment')}
-    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary"${hint('submit')}>Post comment</button></div></form>`,'comment-modal');
-  const comment=root.querySelector('[data-form="comment"] textarea');
-  enableMarkdown(comment);
-  enableMentions(comment,mentionPeople);
-  if(shortcut==='comment')comment.focus();
+if(['comment','edit-comment','delete-comment'].includes(a) && detail && participant()){
+  const version=Number(trigger.closest('[data-version]')?.dataset.version);
+  const post=detail.history.find(event=>event.version===version);
+  const access=commentAccess(post,participant());
+  const removing=a==='delete-comment', editing=a==='edit-comment';
+  if(editing&&!access.edit)return;
+  if(removing&&!access.remove){
+    trigger.remove();
+    toast('Authors can delete their comments for 15 minutes. Ask an administrator for help.','warning');
+    return;
+  }
+  const title=removing?'Delete comment':editing?'Edit comment':'Add comment';
+  const submit=removing?'Delete comment':editing?'Save changes':'Post comment';
+  modal(esc(t(title))+' · '+esc(code(detail.id)),`<form data-form="comment">
+    ${editing||removing?`<input type="hidden" name="target" value="${version}">`:''}
+    ${removing?`<input type="hidden" name="remove" value="1">
+      <p data-message="warning">The comment and its revisions will be hidden. The deletion stays in activity history.</p>
+      <blockquote class="comment-preview" dir="auto" data-no-i18n>${esc(post.comment)}</blockquote>
+      ${access.reason?'<label>Deletion reason (visible to members)<textarea name="reason" rows="3" maxlength="500" required></textarea></label>':''}`:markdownField('comment')}
+    ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary${removing?' danger':''}"${hint('submit')}>${submit}</button></div></form>`,'comment-modal');
+  if(!removing){
+    const comment=root.querySelector('[data-form="comment"] textarea');
+    enableMarkdown(comment,editing?post.comment:undefined);
+    enableMentions(comment,mentionPeople);
+    if(editing||shortcut==='comment')comment.focus();
+  }
   return;
 }
 if(a==='triage' && detail && participant() && !detail.awaitingVersion){
@@ -4249,7 +4371,7 @@ if(a==='export-stats' && canExport()){
   modal('Export statistics',`<div class="export-body">
     <div class="export-intro"><h3 data-no-i18n>${esc(publicSample()?t('Sample workspace'):displayWorkspaceName())}</h3>
       <p>All issues in this project as of download time, grouped by current status and priority.</p>
-      ${publicSample()?'':`<p>Includes project duration, daily rates, ${resolutionLabel(activeProjectType).toLowerCase()} and closed totals, and a deadline forecast.</p>`}</div>
+      ${publicSample()?'':`<p>Includes project duration, daily rates, ${resolutionLabel(activeWorkflow).toLowerCase()} and closed totals, and a deadline forecast.</p>`}</div>
     <div class="export-inclusions">
       ${publicSample()?'':'<label><input id="export-ai" type="checkbox"><span>Include AI comments using project statistics sent to OpenAI</span></label>'}
       <label><input type="checkbox" id="include-reviews" checked><span>Include issue list and saved AI project reviews</span></label>
@@ -4468,7 +4590,7 @@ function syncStatusFields(form) {
   const fixing=selected==='Fixed' && form.dataset.currentStatus!=='Fixed';
   form.querySelector('[data-evidence]').hidden = !['Fixed','Closed'].includes(selected);
   const closing=selected==='Closed' && form.dataset.currentStatus!=='Closed';
-  form.querySelector('[data-comment-label]').textContent=t(fixing?(software()?'Fix comment (required)':'Completion comment (required)'):'Comment');
+  form.querySelector('[data-comment-label]').textContent=t(fixing?(usesFixed()?'Fix comment (required)':'Completion comment (required)'):'Comment');
   form.elements.comment.placeholder=fixing?t(completionPrompt()):'';
   form.querySelector('[data-fix-comment]').hidden = !fixing&&!closing;
   form.elements.comment.disabled = !fixing&&!closing;
@@ -4537,7 +4659,7 @@ async function submitDemo(form,data,fields){
       if(page==='health')updateNavigationPanel();
       // Never reopen an issue the visitor closed while the save was running.
       if(form.closest('dialog')?.open)showIssueDetail(issue,true);
-      toast(mode==='comment'?'Comment posted':mode==='triage'?'Issue updated':'Issue deleted and closed');
+      toast(mode==='comment'?commentOutcome(fields):mode==='triage'?'Issue updated':'Issue deleted and closed');
     }
     return;
   }
@@ -4588,9 +4710,10 @@ async function submitDemo(form,data,fields){
         refreshWorkflowType(form.closest('dialog'),saved.projectType);
         updateWorkspacePanels();
       }
-      const changed=mode==='issue-workflow'&&form.elements.statuses.defaultValue!==form.elements.statuses.value;
+      const changed=mode==='issue-workflow'&&(form.elements.statuses.defaultValue!==form.elements.statuses.value||
+        form.dataset.savedLabel!==form.elements.resolutionLabel.value);
       if(changed){
-        form.elements.statuses.defaultValue=form.elements.statuses.value=statusLines(saved.statuses,saved.projectType);
+        showSavedWorkflow(form,saved);
         updateWorkspacePanels();
       }
       toast(changed?'Issue statuses saved':mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
@@ -4605,6 +4728,10 @@ const request=navigationRequest;
 submittingForm=true;
 let submissionFailed=false;
 try{
+ if(mode==='issue-workflow'){
+   syncTypedLabel(form);
+   b.resolutionLabel=form.elements.resolutionLabel.value;
+ }
  if(demo&&!publicForms.has(mode)){
    await submitDemo(form,data,b);
  }else if(mode==='email-reset'){
@@ -4690,7 +4817,11 @@ try{
  }else if(mode==='comment'||mode==='triage'){
    const previous=detail, epoch=accountEpoch, {id,version}=previous;
    let updated;
-   if(mode==='comment') updated=await send('issues/'+id+'/comments',{comment:b.comment,version});
+   if(mode==='comment'){
+     const path='issues/'+id+'/comments';
+     updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version},
+       b.remove?'DELETE':b.target?'PATCH':'POST');
+   }
    else {
      const payload={assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,
        area:b.custom_area??b.area,due_date:b.due_date,due_time:b.due_time,version};
@@ -4709,7 +4840,7 @@ try{
    if(epoch!==accountEpoch)return;
    updateOpenIssue(form,previous,updated,epoch);
    if(mode==='triage')void refreshVisibleHealth();
-   toast(mode==='comment'?'Comment posted':'Issue updated');
+   toast(mode==='comment'?commentOutcome(b):'Issue updated');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
    // Leave a paused preference intact when saving unrelated settings.
@@ -4778,10 +4909,7 @@ try{
    forgetIssueChoices();
    // Project settings stays open, so edits in its other sections are kept. The form takes the saved
    // list and revision, so it can be saved again.
-   if(form.dataset.project===workspaceCode&&saved.projectType!==activeProjectType){
-     syncStatuses(choicesForStatus,saved.projectType);
-     updateWorkspacePanels();
-   }
+   if(form.dataset.project===workspaceCode&&applyWorkflow({...saved,statuses:choicesForStatus,handoffRule}))updateWorkspacePanels();
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      workAreaControllers.get(form)?.(saved.workAreas);
@@ -4790,20 +4918,18 @@ try{
    toast('Work areas saved');
  }else if(mode==='issue-workflow'){
    const statuses=b.statuses.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-   const changed=statuses.join('\n')!==form.elements.statuses.defaultValue;
+   const labelChanged=b.resolutionLabel!==form.dataset.savedLabel;
+   const changed=labelChanged||statuses.join('\n')!==form.elements.statuses.defaultValue;
    const saved=await send('workspaces/'+form.dataset.project+'/workflow',{
      ...(changed?{statuses}:{}),
+     ...(labelChanged?{resolutionLabel:b.resolutionLabel||null}:{}),
      handoffRule:data.has('handoffRule'),revision:Number(form.dataset.revision),
    },'PATCH');
-   if(form.dataset.project===workspaceCode){
-     handoffRule=saved.handoffRule===true;
-     syncStatuses(saved.statuses??defaultStatuses,saved.projectType);
-     if(changed)updateWorkspacePanels();
-   }
+   if(form.dataset.project===workspaceCode&&applyWorkflow(saved))updateWorkspacePanels();
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      form.elements.handoffRule.checked=saved.handoffRule===true;
-     form.elements.statuses.defaultValue=form.elements.statuses.value=statusLines(saved.statuses??defaultStatuses,saved.projectType);
+     showSavedWorkflow(form,saved);
    }
    toast(changed?'Issue statuses saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
  }else if(mode==='housekeeping-confirm'){
@@ -4973,7 +5099,7 @@ try{
     } else updated=await send('issues/'+id,update,'PATCH');
   }catch(error){
     // The project turned the handoff rule on after this page loaded. Later status forms follow it.
-    if(error.status===403&&Object.values(handoffMessages).some(msg=>workflowText(msg,activeProjectType)===error.message))handoffRule=true;
+    if(error.status===403&&Object.values(handoffMessages).some(msg=>workflowText(msg,activeWorkflow)===error.message))handoffRule=true;
     if(!onHome||error.status!==409)throw error;
     conflict=error.message;
   }

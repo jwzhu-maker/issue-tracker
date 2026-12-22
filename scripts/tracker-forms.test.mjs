@@ -3756,6 +3756,51 @@ test('non-software projects show Completed for the same resolution in filters, h
   assert.ok(find('[data-fix-build]').hidden);
 });
 
+for(const [projectType,initial,override] of [['Module','Completed','Fixed'],[defaultProjectType,'Fixed','Completed'],['Construction','Completed','Fixed']]){
+  test(projectType+' can override the resolution label and restore its default',async t=>{
+    const user={...tester,role:'project-admin'};
+    const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+    let settings={projectType,workAreas:['General'],revision:1,handoffRule:false,statuses};
+    const {action,find,change,calls}=await app(t,'/?workspace=mobile',user,(route,method,body)=>{
+      if(route==='session')return {user,workspace:{code:'mobile',name:'Project',...settings}};
+      if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:settings};
+      if(route==='workspaces/mobile/workflow'){
+        const {resolutionLabel}=JSON.parse(body);
+        settings={...settings,resolutionLabel,revision:settings.revision+1};
+        return settings;
+      }
+      if(route==='issues')return [{...ticket,status:'Fixed'}];
+      if(route==='issues/1')return {...ticket,status:'Fixed',history:[],files:[],workflow:settings};
+    });
+    const workflow=()=>find('[data-form="issue-workflow"]');
+    await action('workspace-settings');
+    const fields=workflow().elements;
+    assert.equal(fields.resolutionLabel.value,'');
+    const lines=label=>['Open','In progress','PR Raised',label,'Closed'];
+    assert.equal(fields.statuses.value,lines(initial).join('\n'));
+    if(projectType==='Module')fields.statuses.value=lines(override).join('\n');
+    else change(fields.resolutionLabel,override);
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,override);
+    assert.equal(fields.statuses.value,lines(override).join('\n'));
+    assert.ok(find('#handoff-rule-help').textContent.includes(override));
+    await action('dismiss');
+    assert.equal(find('[data-action="metric-resolved"] strong').textContent,'1');
+    await action('issue-1');
+    const select=find('dialog [name=status]');
+    assert.equal(select.value,'Fixed');
+    assert.deepEqual([...select.options].map(o=>o.textContent),lines(override));
+    assert.equal(find('[data-fix-build]').hidden,projectType!==defaultProjectType);
+    await action('dismiss');
+    await action('workspace-settings');
+    assert.equal(workflow().elements.resolutionLabel.value,override);
+    change(workflow().elements.resolutionLabel,'');
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,null);
+    assert.equal(workflow().elements.statuses.value,lines(initial).join('\n'));
+  });
+}
+
 test('switching project type relabels the saved workflow and preserves draft custom stages',async t=>{
   const {action,find,change,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
     if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};
@@ -3773,6 +3818,49 @@ test('switching project type relabels the saved workflow and preserves draft cus
   change(areas.elements.typePreset,defaultProjectType);
   await submit(areas);
   assert.equal(field.value,'Open\nInspection\nFixed\nClosed');
+});
+
+test('issue editor follows saved status order after another admin changes the workflow',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...ticket,status:'PR Raised',assignee_id:tester.id};
+  let workflow={revision:3,projectType:defaultProjectType,statuses,handoffRule:true};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Shop',projectType:'Store opening'}};
+    if(route==='issues')return [issue];
+    if(route==='issues/1'){
+      assert.equal(url.searchParams.get('workflow'),'1');
+      return {...issue,workflow,files:[],history:[]};
+    }
+  });
+  const labels=()=>[...find('dialog [name=status]').options].map(o=>o.textContent);
+  await action('issue-1');
+  assert.deepEqual(labels(),statuses);
+  assert.equal(find('dialog [name=status]').value,'PR Raised');
+  assert.ok(find('dialog [name=status] option[value=Closed]').disabled);
+  await action('dismiss');
+  // A settings-only edit changes the order even when the cached issue version is current.
+  workflow={...workflow,revision:4,statuses:['Open','PR Raised','In progress','Fixed','Closed']};
+  await action('issue-1');
+  assert.deepEqual(labels(),workflow.statuses);
+  await action('dismiss');
+  workflow={...workflow,revision:3,statuses};
+  await action('issue-1');
+  assert.deepEqual(labels(),['Open','PR Raised','In progress','Fixed','Closed']);
+});
+
+test('due editor and status breakdown follow configured order when the login predates PR Raised',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...overdueTicket(1),status:'PR Raised'};
+  const {find,action}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{'PR Raised':1},recent:[issue],reported:[],due:{items:[issue],next:null},
+      workflow:{revision:5,projectType:defaultProjectType,statuses,handoffRule:false}};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,1);
+  const select=find('[data-due-id="1"] form').elements.status;
+  assert.deepEqual([...select.options].map(o=>o.textContent),statuses);
+  assert.deepEqual([...find('.break-legend').querySelectorAll('button span')].map(el=>el.textContent),statuses);
 });
 
 test('project admins edit status choices without changing existing issues',async t=>{
@@ -3891,7 +3979,10 @@ test('with the handoff rule on, an administrator may close or reopen in the repo
   assert.deepEqual(statusReasons(find),[handoffMessages.assigneeOnly]);
   await action('dismiss');await action('issue-4');
   assert.deepEqual(statusChoices(find),['Open']);
-  assert.deepEqual(statusReasons(find),[handoffMessages.unassigned,handoffMessages.closeWithoutFix]);
+  assert.deepEqual(statusReasons(find),[
+    handoffMessages.unassigned,
+    'Once the assignee marks this issue as Fixed, the reporter or an administrator can close it.',
+  ]);
 });
 
 test('with the handoff rule off, every status stays available as before',async t=>{
@@ -3913,8 +4004,17 @@ test('handoff rule reasons are translated with the status names',async t=>{
   assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Behoben','Geschlossen']);
   assert.deepEqual(statusReasons(find),[
     'In diesem Projekt kann nur die zuständige Person dieses Issue beginnen, pausieren oder beheben.',
-    'Nur ein behobenes Issue kann geschlossen werden. In diesem Projekt setzt die zuständige Person es auf „Behoben“, danach schließt es die meldende Person.',
+    'Sobald die zuständige Person dieses Issue auf „Behoben“ setzt, kann die meldende Person oder ein Administrator es schließen.',
   ]);
+});
+
+test('handoff help uses the translated Completed label outside software projects',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['de']}));
+  const {action,find}=await handoffApp(t,tester,true,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile',projectType:'Construction',handoffRule:true}};
+  });
+  await action('issue-1');
+  assert.ok(statusReasons(find).includes('Sobald die zuständige Person dieses Issue auf „Erledigt“ setzt, kann die meldende Person oder ein Administrator es schließen.'));
 });
 
 test('the server’s handoff refusal is shown in the status form and later forms follow the rule',async t=>{
@@ -7611,4 +7711,99 @@ test('unlimited issue usage shows the count without a percentage or meter',async
   assert.match(find('.issue-limit').textContent,/Total issues 125.*Unlimited/);
   assert.doesNotMatch(find('.issue-limit').textContent,/%/);
   assert.equal(find('.issue-limit meter'),null);
+});
+
+test('edit Markdown in place, inspect previous revisions, and confirm deletion',async t=>{
+  const post={actor:tester.name,actor_id:tester.id,created:Date.now(),version:2,kind:'comment',status:'Open',comment:'**First** <img>'};
+  let version=2;
+  const {find,action,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],version,history:[post]};
+    if(route==='issues/1/comments/2'){
+      const input=JSON.parse(body);
+      assert.equal(input.version,version++);
+      assert.equal(method,version===3?'PATCH':'DELETE');
+      return {...ticket,version,historyEntry:{...post,version,kind:method==='DELETE'?'comment-delete':'comment-edit',
+        comment_version:2,created:Date.now(),comment:input.comment??null}};
+    }
+  });
+  await action('edit-comment');
+  assert.equal(find('[name=comment]').defaultValue,post.comment);
+  find('[name=comment]').value='**Second**';
+  await submit();
+  assert.equal(find('[data-discussion] strong').textContent,'Second');
+  assert.match(find('.comment-edited').textContent,/Edited/);
+  assert.equal(find('.revisions p').textContent,post.comment);
+  assert.equal(find('.revisions img'),null);
+  await action('delete-comment');
+  assert.equal(find('.comment-preview').textContent,'**Second**');
+  assert.equal(find('[name=reason]'),null);
+  await submit();
+  assert.match(find('.comment-removed').textContent,/Deleted by Dev/);
+  assert.doesNotMatch(find('.history').textContent,/First|Second/);
+  assert.equal(find('.comment-actions'),null);
+});
+
+test('admins can moderate another author with a reason and cannot rewrite any other notes',async t=>{
+  const history=['comment','status','evidence','triage'].map((kind,i)=>({kind,version:4-i,
+    actor:'Alex',actor_id:2,created:1,status:'Fixed',comment:'Text'}));
+  const {find,document,action,submit}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,version:4,files:[],history};
+    if(route==='issues/1/comments/4'){
+      assert.equal(method,'DELETE');
+      assert.deepEqual(JSON.parse(body),{version:4,reason:'Duplicate <img>'});
+      return {...ticket,version:5,historyEntry:{actor:tester.name,kind:'comment-delete',version:5,comment_version:4,
+        created:Date.now(),comment:JSON.parse(body).reason}};
+    }
+  });
+  assert.equal(find('[data-action=edit-comment]'),null);
+  assert.equal(document.querySelectorAll('[data-action=delete-comment]').length,1);
+  await action('delete-comment');
+  assert.ok(find('[name=reason]').required);
+  find('[name=reason]').value='Duplicate <img>';
+  await submit();
+  assert.match(find('.comment-removed').textContent,/Duplicate <img>/);
+  assert.equal(find('.comment-removed img'),null);
+});
+
+test('historical description comparisons use adjacent revisions and keep other triage changes visible',async t=>{
+  const marker='Description changed. Previous description:\n';
+  const history=['Priority: Low → High\n'+marker+'Header\nMiddle\nEnd',marker+'Quoted',marker+'Header\nOriginal <img>\nEnd']
+    .map((comment,i)=>({kind:i===1?'comment':'triage',version:4-i,actor:'Dev',actor_id:1,created:1,status:'Open',comment}));
+  const {document,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:4,files:[],history,description:'Header\nLatest\nEnd'};
+  });
+  assert.equal(find('[data-action=delete-comment]'),null);
+  assert.ok(find('[data-action=edit-comment]'));
+  assert.equal(find('.fix-note').textContent,'Priority: Low → High');
+  const panels=document.querySelectorAll('.description-changes');
+  assert.equal(panels.length,2);
+  for(const panel of panels){
+    assert.match(panel.textContent,/View changes/);
+    assert.equal(panel.open,false);
+    panel.open=true;
+    await new Promise(resolve=>panel.addEventListener('toggle',resolve,{once:true}));
+  }
+  assert.equal(panels[0].querySelector('del').textContent,'- Middle');
+  assert.equal(panels[0].querySelector('ins').textContent,'+ Latest');
+  assert.equal(panels[1].querySelector('del').textContent,'- Original <img>');
+  assert.equal(panels[1].querySelector('ins').textContent,'+ Middle');
+  assert.equal(find('.description-diff img'),null);
+});
+
+test('a racing update never shows the just-deleted post during history reconciliation',async t=>{
+  const refresh=deferred();
+  let reads=0;
+  const post={actor:'Dev',actor_id:1,created:Date.now(),version:2,kind:'comment',status:'Open',comment:'Withdrawn'};
+  const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return ++reads===1?{...ticket,version:2,files:[],history:[post]}:refresh.promise;
+    if(route==='issues/1/comments/2')return {...ticket,version:4,historyEntry:{
+      ...post,version:3,kind:'comment-delete',comment_version:2,comment:null,
+    }};
+  });
+  await action('delete-comment');await submit();
+  assert.ok(find('[data-history-pending]'));
+  assert.doesNotMatch(find('.history').textContent,/Withdrawn/);
+  refresh.resolve({...ticket,version:4,files:[],history:[{...post,comment:null,deleted:{actor:'Dev',created:Date.now()}}]});
+  await settle();
+  assert.match(find('.history').textContent,/Deleted by Dev/);
 });
