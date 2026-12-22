@@ -3690,6 +3690,70 @@ test('admins can switch project templates and save a custom work area for the is
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
 });
 
+test('non-software projects show Completed for the same resolution in filters, history and updates',async t=>{
+  const user={...tester,role:'project-admin'};
+  const {action,find,change}=await app(t,'/?workspace=mobile',user,route=>{
+    if(route==='session')return {user,workspace:{code:'mobile',name:'Shop',projectType:'Store opening'}};
+    if(route==='issues')return [ticket,{...ticket,id:2,status:'Fixed'}];
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'status',version:2,created:1,status:'Fixed',actor:'Dev'}]};
+  });
+  assert.match(find('.break-legend').textContent,/Completed/);
+  assert.equal(find('[data-action="metric-resolved"] strong').textContent,'1');
+  await action('nav-issues');
+  assert.match(find('#status-options').textContent,/Completed and Closed/);
+  await action('issue-1');
+  assert.match(find('.history-action').textContent,/Completed/);
+  const select=find('dialog [name=status]');
+  assert.deepEqual([...select.options].map(o=>o.textContent),['Open','In progress','Completed','Closed']);
+  change(select,'Fixed');
+  assert.equal(select.selectedOptions[0].textContent,'Completed');
+  assert.equal(select.form.elements.comment.required,true);
+  assert.match(select.form.elements.comment.placeholder,/work completed/);
+  assert.ok(find('[data-fix-build]').hidden);
+});
+
+test('switching project type relabels the saved workflow and preserves draft custom stages',async t=>{
+  const {action,find,change,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};
+    if(route==='workspaces/mobile/work-areas')return {...JSON.parse(body),workAreas:['General'],revision:2};
+  });
+  await action('workspace-settings');
+  const areas=find('[data-form="work-areas"]'), workflow=find('[data-form="issue-workflow"]');
+  const field=workflow.elements.statuses;
+  field.value='Open\nInspection\nFixed\nClosed';
+  change(areas.elements.typePreset,'Construction');
+  await submit(areas);
+  assert.equal(field.value,'Open\nInspection\nCompleted\nClosed');
+  assert.equal(field.defaultValue,'Open\nIn progress\nCompleted\nClosed');
+  assert.match(find('#handoff-rule-help').textContent,/Completed/);
+  change(areas.elements.typePreset,defaultProjectType);
+  await submit(areas);
+  assert.equal(field.value,'Open\nInspection\nFixed\nClosed');
+});
+
+test('project admins edit status choices without changing existing issues',async t=>{
+  const statuses=['Queued','QA <review>','Closed'];
+  const {action,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile QA',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};
+    if(route==='workspaces/mobile/workflow')return {...JSON.parse(body),revision:2};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues')return [ticket,{...ticket,id:2,status:statuses[1]}];
+  });
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]');
+  assert.equal(form.elements.statuses.value,'Open\nIn progress\nFixed\nClosed');
+  form.elements.statuses.value=statuses.join('\n');
+  form.requestSubmit();await settle();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{revision:1,handoffRule:false,statuses});
+  assert.equal(find('[data-action="metric-resolved"] strong').textContent,'0');
+  await action('nav-issues');
+  assert.ok(find('#status-options').textContent.includes('QA <review>'));
+  await action('issue-1');
+  const select=find('dialog [name=status]');
+  assert.equal(select.value,'Open');
+  assert.deepEqual([...select.options].map(o=>o.value),[...statuses,'Open']);
+});
+
 test('admins turn the assignee-fixes, reporter-closes rule on and off in Project settings with the work-area revision',async t=>{
   let settings={projectType:'Store opening',workAreas:['General','Fit-out'],revision:2,handoffRule:false}, conflict=false;
   const {action,find,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
@@ -3710,8 +3774,8 @@ test('admins turn the assignee-fixes, reporter-closes rule on and off in Project
   const form=find('[data-form="issue-workflow"]'), toggle=form.elements.handoffRule;
   assert.equal(form.closest('details').querySelector('summary').textContent,'Issue workflow');
   assert.equal(toggle.type,'checkbox');assert.equal(toggle.checked,false,'the rule is off by default');
-  assert.equal(toggle.closest('label').textContent.trim(),'The assignee fixes, the reporter closes');
-  assert.match(find('#'+toggle.getAttribute('aria-describedby')).textContent,/only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it/);
+  assert.equal(toggle.closest('label').textContent.trim(),'The assignee completes, the reporter closes');
+  assert.match(find('#'+toggle.getAttribute('aria-describedby')).textContent,/only the assignee can move an issue to In progress or Completed, and only the reporter or an administrator can close or reopen it/);
   toggle.checked=true;form.requestSubmit();await settle();
   assert.deepEqual([calls.at(-1).route,calls.at(-1).method],['workspaces/mobile/workflow','PATCH']);
   assert.deepEqual(JSON.parse(calls.at(-1).body),{handoffRule:true,revision:2});

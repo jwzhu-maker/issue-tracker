@@ -191,6 +191,8 @@ dialog.export-modal { width: min(540px, 94vw); }
 .graph-tooltip .dot { width: 7px; height: 7px; }
 .donut { cursor: crosshair; }
 .donut:focus-visible { outline: 3px solid #bba1dc; outline-offset: 3px; }
+.break-legend { max-height: 240px; overflow-y: auto; }
+.break-legend button span, .pill, #status-options label { overflow-wrap: anywhere; white-space: normal; }
 .break-legend button.graph-active { color: var(--purple); }
 .break-legend button.graph-active span { text-decoration: underline; }
 @media(max-width:760px) { .metric-count strong { font-size: 27px; } }

@@ -1,3 +1,4 @@
+import {statusListError} from '../public/issue-workflow.js';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
 import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
 
@@ -57,7 +58,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -91,6 +92,12 @@ function normalizeRecord(section,row,project){
     row={...row,build_version:null};
   }
   // The issue workflow rule was added in version 5. Earlier archives restore with it off, as the project had it.
+  if(project.formatVersion<10 && section==='workAreas'){
+    if(Object.hasOwn(row,'statuses'))throw Error('Unexpected record fields in workAreas');
+    row={...row,statuses:null};
+  }
+  if(section==='workAreas'&&row.statuses!==null&&statusListError(JSON.parse(row.statuses),row.handoff_rule))
+    throw Error('Invalid project statuses');
   if(project.formatVersion<5 && section==='workAreas'){
     if(Object.hasOwn(row,'handoff_rule'))throw Error('Unexpected record fields in workAreas');
     row={...row,handoff_rule:0};
