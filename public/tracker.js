@@ -44,6 +44,19 @@ function syncStatuses(choices=choicesForStatus,type=activeProjectType){
     syncPicker(picker);
   }
 }
+// A workflow edit does not change issue versions. Ignore late dashboard responses
+// and prefetched details from before a settings save.
+function applyWorkflow(workflow){
+  if(!workspaceLoad||!workflow||!Number.isSafeInteger(workflow.revision)||
+    workflow.revision<(workspaceLoad.workflowRevision??0))return false;
+  workspaceLoad.workflowRevision=workflow.revision;
+  const choices=workflow.statuses??defaultStatuses,type=workflow.projectType??defaultProjectType;
+  const changed=type!==activeProjectType||workflow.handoffRule!==handoffRule||
+    choices.length!==choicesForStatus.length||choices.some((s,i)=>s!==choicesForStatus[i]);
+  handoffRule=workflow.handoffRule===true;
+  if(changed)syncStatuses(choices,type);
+  return changed;
+}
 const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeProjectType)):name;
 function statusColor(name){
   return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
@@ -454,7 +467,7 @@ async function refreshDashboard(load,available){
       appendDuePage(snapshot.due,page);
     }
     load.overview={...snapshot,today,total:Object.values(snapshot.counts).reduce((sum,n)=>sum+n,0)};
-    syncStatuses();
+    if(!applyWorkflow(snapshot.workflow))syncStatuses();
     if(load.pendingTotal===pendingTotal)load.pendingTotal=null;
     load.issues='ready';
   }catch{
@@ -635,6 +648,13 @@ function refreshDueSection(section) {
       else list.insertAdjacentHTML('beforeend',dueRow(issue,today,true,dueHidden(index)));
       translateTree(list.children[index]);
       continue;
+    }
+    const editor=row.querySelector('form');
+    if(editor&&Number(editor.dataset.workflowRevision)!==(workspaceLoad?.workflowRevision??0)&&
+      editor.dataset.version===String(issue.version)&&!statusDraftChanged(editor)){
+      refreshStatusRule(editor,issue);
+      syncStatusFields(editor);
+      editor.dataset.workflowRevision=String(workspaceLoad.workflowRevision);
     }
     const attachments=String(issueAttachmentCount(issue));
     if(row.dataset.version!==String(issue.version)||row.dataset.attachments!==attachments||list.dataset.day!==today){
@@ -2374,6 +2394,7 @@ function showWorkspaceSettings(project,settings){
   const archiveControls=lifecycle?`<section class="details"><h3>Project status</h3><p>${esc(lifecycle.status)}</p>
     ${lifecycle.deleteAt?archiveDeadline(lifecycle.deleteAt):''}<div class="actions" data-lifecycle-id="${esc(lifecycle.id??'')}">${projectLifecycleControls(project,lifecycle)}</div></section>`:'';
   if(lifecycle?.status==='Archive'){modal('Project settings',archiveControls,'project-settings-modal',true);return;}
+  if(project===workspaceCode&&applyWorkflow(settings.areaSettings))updateWorkspacePanels();
   // The site owner sees usage beside the quota field. A project administrator sees it read-only here.
   const usageSection=fullAccess?'':`<section class="details"><h3>Storage usage</h3>
     <p class="usage-summary" data-project-usage role="status">${esc(t('Loading attachment usage…'))}</p></section>`;
@@ -3045,7 +3066,7 @@ const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && handoffRul
   subject.assignee_id!==participant().id && !isWorkspaceAdmin(participant());
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
-  return `<form data-form="${issue?'due-update':'update'}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
+  return `<form data-form="${issue?'due-update':'update'}" data-workflow-revision="${workspaceLoad?.workflowRevision??0}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
     <div class="field-with-help">
       <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
@@ -3234,7 +3255,7 @@ function readDetail(load,id){
   const reads=load.detailReads??=new Map();
   if(reads.has(id))return reads.get(id);
   // A background read never signs the account out. The next request the reader makes does.
-  const read=api('issues/'+id,{isCurrent:()=>false}).then(fresh=>{
+  const read=api('issues/'+id+'?workflow=1',{isCurrent:()=>false}).then(fresh=>{
     const issue=normalizeIssue(fresh);
     if(issue.id!==id)throw Error('Issue unavailable.');
     saveDetail(load,issue);
@@ -3293,7 +3314,7 @@ async function loadIssueDetail(id,isCurrent,draft,reload=false){
     if(pending)issue=await pending.catch(()=>null);
     if(issue&&issue.version<knownIssueVersion(load,id))issue=null;
     if(!issue){
-      issue=normalizeIssue(await api('issues/'+id,{isCurrent}));
+      issue=normalizeIssue(await api('issues/'+id+'?workflow=1',{isCurrent}));
       saveDetail(load,issue);
     }
   }catch(error){
@@ -3362,6 +3383,7 @@ function issueFiles(files){
   return files.length?'<h4>Attachments</h4><div class="media">'+files.map(attachmentView).join('')+'</div>':'';
 }
 function issueDetailContents(i){
+  if(applyWorkflow(i.workflow))updateWorkspacePanels();
   return `${issueSummary(i)}
     <div data-issue-files>${issueFiles(i.files)}</div>
     ${demo&&i.expiresAt?'<p class="demo-note">'+esc(tf('Temporary demo report. Removed on {date}.',{date:new Date(i.expiresAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})}))+'</p>':''}
@@ -4694,10 +4716,7 @@ try{
    forgetIssueChoices();
    // Project settings stays open, so edits in its other sections are kept. The form takes the saved
    // list and revision, so it can be saved again.
-   if(form.dataset.project===workspaceCode&&saved.projectType!==activeProjectType){
-     syncStatuses(choicesForStatus,saved.projectType);
-     updateWorkspacePanels();
-   }
+   if(form.dataset.project===workspaceCode&&applyWorkflow({...saved,statuses:choicesForStatus,handoffRule}))updateWorkspacePanels();
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      workAreaControllers.get(form)?.(saved.workAreas);
@@ -4711,11 +4730,7 @@ try{
      ...(changed?{statuses}:{}),
      handoffRule:data.has('handoffRule'),revision:Number(form.dataset.revision),
    },'PATCH');
-   if(form.dataset.project===workspaceCode){
-     handoffRule=saved.handoffRule===true;
-     syncStatuses(saved.statuses??defaultStatuses,saved.projectType);
-     if(changed)updateWorkspacePanels();
-   }
+   if(form.dataset.project===workspaceCode&&applyWorkflow(saved))updateWorkspacePanels();
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      form.elements.handoffRule.checked=saved.handoffRule===true;

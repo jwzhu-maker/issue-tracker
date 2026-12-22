@@ -563,6 +563,16 @@ function exportBatch(project, groups) {
   return [{results:[{created:Date.now(),deadline:null,...project}]},{results:groups},{results:[{n:0}]},{results:[]}];
 }
 
+test('statistics list PR Raised in the saved workflow order before Fixed and Closed',async()=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const {request}=handler({
+    read:q=>q.includes('FROM workspace_work_areas')?{statuses:JSON.stringify(statuses)}:undefined,
+    batch:()=>exportBatch({code:'mobile',name:'Mobile'},[{status:'PR Raised',priority:'High',n:1}]),
+  });
+  const csv=await csvZip(await request('statistics?format=csv'));
+  assert.deepEqual(csv['statistics.csv'].split('\r\n').slice(1,6).map(line=>line.split('"')[1]),statuses);
+});
+
 test('CSV quotes multiline project names and keeps formula-like names literal in Excel',async()=>{
   const project = {code:'mobile', name:'=QA, "東京"\r\nTeam'};
   const {request}=handler({batch:()=>exportBatch(project,[

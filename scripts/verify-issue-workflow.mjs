@@ -165,6 +165,10 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await move(custom,other,'Open',400);
   await move(custom,other,'QA & review');
   assert.equal((await json('GET','issue-search?status=QA%20%26%20review',undefined,other.token)).items[0].id,custom.id);
+  const workflow={revision:6,projectType:'Software engineering',statuses:choices,handoffRule:false};
+  assert.deepEqual((await json('GET','issues/'+custom.id+'?workflow=1',undefined,other.token)).workflow,workflow);
+  assert.deepEqual((await json('GET','dashboard?today=2026-12-22',undefined,other.token)).workflow,workflow);
+  assert.equal((await read(custom.id)).workflow,undefined);
   await save(['Queued'],6);
   await save(choices,6,409);
   assert.equal((await read(custom.id)).status,'QA & review');
