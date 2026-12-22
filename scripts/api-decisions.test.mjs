@@ -200,6 +200,23 @@ test('a password reset racing a valid login prevents the stale credentials from 
   assert.ok(!('access_token' in await response.json()));
 });
 
+test('a tab login issues a secure API-path browser cookie and never returns a bearer token',async()=>{
+  const {request,calls}=signIn(user);
+  const response=await request('browser/login?workspace=mobile',{method:'POST',body:credentials,authenticated:false});
+  assert.equal(response.status,200);
+  const cookies=response.headers.getSetCookie();
+  assert.ok(!cookies.some(v=>v.startsWith('it_session')));
+  const session=cookies.find(v=>v.startsWith('it_account_'));
+  assert.match(session,/^it_account_7=([a-f0-9]{64}); Path=\/api; HttpOnly; SameSite=Lax; Secure; Max-Age=604800$/);
+  const [hash,,kind]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
+  assert.equal(kind,'browser');
+  assert.equal(hash,digest(session.split(';')[0].split('=')[1]));
+  const data=await response.json();
+  assert.equal(data.user.id,user.id);
+  assert.equal(data.access_token,undefined);
+  assert.equal((await request('browser/login?workspace=mobile',{method:'POST',body:{...credentials,api:true},authenticated:false})).status,400);
+});
+
 for(const isAPI of [true,false]){
   test(isAPI?'API tokens expire after one day and are returned without a cookie':'browser sessions last seven days and use the project-specific secure cookie',async()=>{
     const {request,calls}=signIn(user);
@@ -484,8 +501,12 @@ test('workspace provisioning requires valid first-admin details, reserves UAT an
   assert.equal((await create({name:'Mobile',code:'mobile'})).status,400);
   assert.ok(!calls.some(c=>c.kind==='batch'));
   const result=await create({name:'Mobile',code:'mobile',admin:{name:user.name,email:user.email,password}});
-  assert.equal(result.status,409);assert.equal(calls.at(-1).commands.length,3);
-  assert.match(calls.at(-1).commands[2].query,/INSERT INTO workspace_work_areas/);
+  assert.equal(result.status,409);
+  const {commands}=calls.find(c=>c.kind==='batch');
+  assert.equal(commands.length,4);
+  assert.match(commands[3].query,/INSERT INTO workspace_work_areas/);
+  assert.match(calls.at(-1).query,/WITH RECURSIVE suffix/);
+  assert.deepEqual(calls.at(-1).args,['mobile']);
 });
 
 test('a project-admin cannot manage peers through owner routes and owner changes require a real project and valid password',async()=>{
@@ -696,7 +717,7 @@ test('sign-in does the same hashing work for unknown, current and older accounts
   assert.equal(salt,'v3:fixture');assert.equal(hash,v3Hash(password,salt));
   assert.deepEqual([id,oldHash,oldSalt],[user.id,legacy.password,legacySalt]);
   const insert=calls.find(c=>c.query?.startsWith('INSERT INTO sessions'));
-  assert.match(insert.query,/password IN \(\?,\?\)/);assert.deepEqual(insert.args.slice(4,6),[legacy.password,hash]);
+  assert.match(insert.query,/password IN \(\?,\?\)/);assert.deepEqual(insert.args.slice(8,10),[legacy.password,hash]);
   // A v1 hash is upgraded when the password has no surrounding spaces, which v1 would have trimmed.
   const v1=signIn(user);
   assert.equal((await v1.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
@@ -835,6 +856,7 @@ test('account creation and outgoing mail require a single mailbox per recipient'
     const message={to:[email],subject:'Project',text:'Update'};
     assert.equal(await deliverTrackerEmail(mail,message),'rejected');
     assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],cc:[email]}),'rejected');
+    assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],bcc:[email]}),'rejected');
   }
   assert.equal(send.mock.callCount(),0);
   assert.equal(await deliverTrackerEmail(mail,{to:['qa+notify@example.invalid'],cc:[user.email],subject:'Project',text:'Update'}),'sent');

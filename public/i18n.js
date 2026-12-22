@@ -7,36 +7,47 @@ export const languages = [
 
 const dictionaries = {
   'zh-CN': {
+    'Create another issue':'继续创建问题',
     'Issue tracker':'问题跟踪器','Workspace':'工作区','Administration':'管理','Overview':'概览','All issues':'所有问题','My reports':'我的报告','User management':'用户管理','API access':'API 访问','Site management':'站点管理','Account security':'账户安全','Settings':'设置','Open another workspace':'打开其他工作区','Sample workspace':'示例工作区','Project sign-in':'项目登录','Guest user':'访客用户','Workspace preview':'工作区预览','Sign out':'退出登录','Sign in':'登录','Toggle menu':'切换菜单','Report issue':'报告问题','Workspace overview':'工作区概览','See what’s open, what’s been resolved, and which issues are due.':'查看哪些问题尚未解决、哪些已解决，以及哪些已到期。','Total issues':'问题总数','Open issues':'待处理问题','In progress':'处理中','All reported issues':'所有已报告问题','Awaiting work':'等待处理','Currently being worked on':'正在处理','Fixed and closed':'已修复并关闭','Issue activity':'问题活动','Reported and resolved issues over time':'问题报告与解决趋势','Status breakdown':'状态分布','Issues by current status':'按当前状态统计','Recent issues':'最近问题','View all':'查看全部','Issue':'问题','Status':'状态','Priority':'优先级','Reporter':'报告人','Assignee':'负责人','Open':'待处理','Fixed':'已修复','Closed':'已关闭','High':'高','Medium':'中','Low':'低','Unassigned':'未分配','No issues found':'未找到问题','Adjust the search or filters.':'请调整搜索或筛选条件。','Reported issues will appear here.':'已报告的问题将显示在此处。','Track issues across your workspace.':'跟踪工作区中的问题。','Issues you have reported to the workspace.':'您向工作区报告的问题。','Search issues':'搜索问题','Search issues…':'搜索问题…','All statuses':'所有状态','All priorities':'所有优先级','All assignments':'所有分配','Assigned to me':'分配给我','Newest first':'最新优先','Recently updated':'最近更新','Highest priority':'最高优先级','Display language':'显示语言','Browser default':'浏览器默认','Use browser language':'使用浏览器语言','Language preference':'语言偏好','Choose the language used for this issue tracker.':'选择此问题跟踪器使用的语言。','Save settings':'保存设置','Cancel':'取消','Settings saved':'设置已保存','Close':'关闭','Retry':'重试','Name':'姓名','Email':'电子邮箱','Password':'密码','Name or email':'姓名或邮箱','Reporter sign in':'报告人登录','Administrator sign in':'管理员登录','Request reporter access':'申请报告人访问权限','Request access':'申请访问','Already have an account? Sign in':'已有账户？登录','Module':'模块','Description':'描述','Assigned to':'分配给','Not assigned':'未分配','Issue title':'问题标题','General':'通用','Other…':'其他…','Optional':'可选','Due by date':'截止日期','Due by time':'截止时间','Save status':'保存状态','Update status':'更新状态','Attachments':'附件','Activity history':'活动历史','Add comment':'添加评论','Share issue':'分享问题','Edit issue':'编辑问题','Delete issue':'删除问题','Back':'返回','Post comment':'发布评论','Save triage':'保存分诊','Show more issues':'显示更多问题','Reported':'已报告','Resolved':'已解决'
   },
   'zh-TW': {
+    'Create another issue':'繼續建立問題',
     'Issue tracker':'問題追蹤器','Workspace':'工作區','Administration':'管理','Overview':'總覽','All issues':'所有問題','My reports':'我的回報','User management':'使用者管理','API access':'API 存取','Site management':'網站管理','Account security':'帳戶安全','Settings':'設定','Open another workspace':'開啟其他工作區','Sample workspace':'範例工作區','Project sign-in':'專案登入','Guest user':'訪客','Workspace preview':'工作區預覽','Sign out':'登出','Sign in':'登入','Toggle menu':'切換選單','Report issue':'回報問題','Workspace overview':'工作區總覽','See what’s open, what’s been resolved, and which issues are due.':'查看哪些問題尚未解決、哪些已解決，以及哪些已到期。','Total issues':'問題總數','Open issues':'待處理問題','In progress':'處理中','All reported issues':'所有已回報問題','Awaiting work':'等待處理','Currently being worked on':'目前處理中','Fixed and closed':'已修正並關閉','Issue activity':'問題活動','Reported and resolved issues over time':'問題回報與解決趨勢','Status breakdown':'狀態分布','Issues by current status':'依目前狀態統計','Recent issues':'最近問題','View all':'查看全部','Issue':'問題','Status':'狀態','Priority':'優先順序','Reporter':'回報者','Assignee':'負責人','Open':'待處理','Fixed':'已修正','Closed':'已關閉','High':'高','Medium':'中','Low':'低','Unassigned':'未指派','No issues found':'找不到問題','Adjust the search or filters.':'請調整搜尋或篩選條件。','Reported issues will appear here.':'已回報的問題會顯示在這裡。','Track issues across your workspace.':'追蹤工作區中的問題。','Issues you have reported to the workspace.':'您向工作區回報的問題。','Search issues':'搜尋問題','Search issues…':'搜尋問題…','All statuses':'所有狀態','All priorities':'所有優先順序','All assignments':'所有指派','Assigned to me':'指派給我','Newest first':'最新優先','Recently updated':'最近更新','Highest priority':'最高優先','Display language':'顯示語言','Browser default':'瀏覽器預設','Use browser language':'使用瀏覽器語言','Language preference':'語言偏好','Choose the language used for this issue tracker.':'選擇此問題追蹤器使用的語言。','Save settings':'儲存設定','Cancel':'取消','Settings saved':'設定已儲存','Close':'關閉','Retry':'重試','Name':'姓名','Email':'電子郵件','Password':'密碼','Name or email':'姓名或電子郵件','Reporter sign in':'回報者登入','Administrator sign in':'管理員登入','Request reporter access':'申請回報者權限','Request access':'申請存取','Already have an account? Sign in':'已有帳戶？登入','Module':'模組','Description':'說明','Assigned to':'指派給','Not assigned':'未指派','Issue title':'問題標題','General':'一般','Other…':'其他…','Optional':'選填','Due by date':'截止日期','Due by time':'截止時間','Save status':'儲存狀態','Update status':'更新狀態','Attachments':'附件','Activity history':'活動記錄','Add comment':'新增留言','Share issue':'分享問題','Edit issue':'編輯問題','Delete issue':'刪除問題','Back':'返回','Post comment':'發佈留言','Save triage':'儲存分流','Show more issues':'顯示更多問題','Reported':'已回報','Resolved':'已解決'
   },
   de: {
+    'Create another issue':'Weiteres Issue erstellen',
     'Issue tracker':'Issue-Tracker','Workspace':'Arbeitsbereich','Administration':'Verwaltung','Overview':'Übersicht','All issues':'Alle Issues','My reports':'Meine Meldungen','User management':'Benutzerverwaltung','API access':'API-Zugriff','Site management':'Website-Verwaltung','Account security':'Kontosicherheit','Settings':'Einstellungen','Open another workspace':'Anderen Arbeitsbereich öffnen','Sample workspace':'Beispiel-Arbeitsbereich','Project sign-in':'Projektanmeldung','Guest user':'Gast','Workspace preview':'Arbeitsbereich-Vorschau','Sign out':'Abmelden','Sign in':'Anmelden','Toggle menu':'Menü umschalten','Report issue':'Issue melden','Workspace overview':'Arbeitsbereichsübersicht','See what’s open, what’s been resolved, and which issues are due.':'Sehen Sie, welche Issues offen, gelöst oder fällig sind.','Total issues':'Issues gesamt','Open issues':'Offene Issues','In progress':'In Bearbeitung','Resolved':'Gelöst','All reported issues':'Alle gemeldeten Issues','Awaiting work':'Wartet auf Bearbeitung','Currently being worked on':'Wird gerade bearbeitet','Fixed and closed':'Behoben und geschlossen','Issue activity':'Issue-Aktivität','Reported and resolved issues over time':'Gemeldete und gelöste Issues im Zeitverlauf','Status breakdown':'Statusübersicht','Issues by current status':'Issues nach aktuellem Status','Recent issues':'Neueste Issues','View all':'Alle anzeigen','Issue':'Issue','Status':'Status','Priority':'Priorität','Reporter':'Meldende Person','Assignee':'Zuständig','Reported':'Gemeldet','Open':'Offen','Fixed':'Behoben','Closed':'Geschlossen','High':'Hoch','Medium':'Mittel','Low':'Niedrig','Unassigned':'Nicht zugewiesen','No issues found':'Keine Issues gefunden','Adjust the search or filters.':'Suche oder Filter anpassen.','Reported issues will appear here.':'Gemeldete Issues erscheinen hier.','Track issues across your workspace.':'Verfolgen Sie Issues in Ihrem Arbeitsbereich.','Issues you have reported to the workspace.':'Issues, die Sie gemeldet haben.','Search issues':'Issues suchen','Search issues…':'Issues suchen…','All statuses':'Alle Status','All priorities':'Alle Prioritäten','All assignments':'Alle Zuweisungen','Assigned to me':'Mir zugewiesen','Newest first':'Neueste zuerst','Recently updated':'Kürzlich aktualisiert','Highest priority':'Höchste Priorität','Display language':'Anzeigesprache','Browser default':'Browserstandard','Use browser language':'Browsersprache verwenden','Language preference':'Spracheinstellung','Choose the language used for this issue tracker.':'Wählen Sie die Sprache für diesen Issue-Tracker.','Save settings':'Einstellungen speichern','Cancel':'Abbrechen','Settings saved':'Einstellungen gespeichert','Close':'Schließen','Retry':'Erneut versuchen','Name':'Name','Email':'E-Mail','Password':'Passwort','Name or email':'Name oder E-Mail','Reporter sign in':'Reporter-Anmeldung','Administrator sign in':'Administrator-Anmeldung','Request reporter access':'Reporter-Zugriff anfordern','Request access':'Zugriff anfordern','Already have an account? Sign in':'Bereits registriert? Anmelden','Module':'Modul','Description':'Beschreibung','Assigned to':'Zugewiesen an','Not assigned':'Nicht zugewiesen','Issue title':'Issue-Titel','General':'Allgemein','Other…':'Andere…','Optional':'Optional','Due by date':'Fälligkeitsdatum','Due by time':'Fälligkeitszeit','Save status':'Status speichern','Update status':'Status aktualisieren','Attachments':'Anhänge','Activity history':'Aktivitätsverlauf','Add comment':'Kommentar hinzufügen','Share issue':'Issue teilen','Edit issue':'Problem bearbeiten','Delete issue':'Issue löschen','Back':'Zurück','Post comment':'Kommentar senden','Save triage':'Triage speichern','Show more issues':'Mehr Issues anzeigen'
   },
   fr: {
+    'Create another issue':'Créer un autre problème',
     'Issue tracker':'Suivi des problèmes','Workspace':'Espace de travail','Administration':'Administration','Overview':'Vue d’ensemble','All issues':'Tous les problèmes','My reports':'Mes signalements','User management':'Gestion des utilisateurs','API access':'Accès API','Site management':'Gestion du site','Account security':'Sécurité du compte','Settings':'Paramètres','Open another workspace':'Ouvrir un autre espace','Sample workspace':'Espace d’exemple','Project sign-in':'Connexion au projet','Guest user':'Invité','Workspace preview':'Aperçu de l’espace','Sign out':'Se déconnecter','Sign in':'Se connecter','Toggle menu':'Afficher le menu','Report issue':'Signaler un problème','Workspace overview':'Vue d’ensemble de l’espace','See what’s open, what’s been resolved, and which issues are due.':'Consultez les problèmes ouverts, résolus ou arrivés à échéance.','Total issues':'Total des problèmes','Open issues':'Problèmes ouverts','In progress':'En cours','Resolved':'Résolus','All reported issues':'Tous les problèmes signalés','Awaiting work':'En attente','Currently being worked on':'En cours de traitement','Fixed and closed':'Corrigés et fermés','Issue activity':'Activité des problèmes','Reported and resolved issues over time':'Problèmes signalés et résolus au fil du temps','Status breakdown':'Répartition par état','Issues by current status':'Problèmes par état actuel','Recent issues':'Problèmes récents','View all':'Tout afficher','Issue':'Problème','Status':'État','Priority':'Priorité','Reporter':'Auteur','Assignee':'Responsable','Reported':'Signalé','Open':'Ouvert','Fixed':'Corrigé','Closed':'Fermé','High':'Haute','Medium':'Moyenne','Low':'Basse','Unassigned':'Non attribué','No issues found':'Aucun problème trouvé','Adjust the search or filters.':'Modifiez la recherche ou les filtres.','Reported issues will appear here.':'Les problèmes signalés apparaîtront ici.','Track issues across your workspace.':'Suivez les problèmes de votre espace de travail.','Issues you have reported to the workspace.':'Problèmes que vous avez signalés.','Search issues':'Rechercher des problèmes','Search issues…':'Rechercher des problèmes…','All statuses':'Tous les états','All priorities':'Toutes les priorités','All assignments':'Toutes les attributions','Assigned to me':'Attribué à moi','Newest first':'Plus récents','Recently updated':'Récemment mis à jour','Highest priority':'Priorité la plus haute','Display language':'Langue d’affichage','Browser default':'Valeur du navigateur','Use browser language':'Utiliser la langue du navigateur','Language preference':'Préférence linguistique','Choose the language used for this issue tracker.':'Choisissez la langue de ce suivi des problèmes.','Save settings':'Enregistrer','Cancel':'Annuler','Settings saved':'Paramètres enregistrés','Close':'Fermer','Retry':'Réessayer','Name':'Nom','Email':'E-mail','Password':'Mot de passe','Name or email':'Nom ou e-mail','Reporter sign in':'Connexion du rapporteur','Administrator sign in':'Connexion administrateur','Request reporter access':'Demander un accès rapporteur','Request access':'Demander l’accès','Already have an account? Sign in':'Déjà inscrit ? Se connecter','Module':'Module','Description':'Description','Assigned to':'Attribué à','Not assigned':'Non attribué','Issue title':'Titre du problème','General':'Général','Other…':'Autre…','Optional':'Facultatif','Due by date':'Date d’échéance','Due by time':'Heure d’échéance','Save status':'Enregistrer l’état','Update status':'Mettre à jour l’état','Attachments':'Pièces jointes','Activity history':'Historique d’activité','Add comment':'Ajouter un commentaire','Share issue':'Partager le problème','Edit issue':'Modifier le problème','Delete issue':'Supprimer le problème','Back':'Retour','Post comment':'Publier','Save triage':'Enregistrer le triage','Show more issues':'Afficher plus de problèmes'
   },
   es: {
+    'Create another issue':'Crear otra incidencia',
     'Issue tracker':'Seguimiento de incidencias','Workspace':'Espacio de trabajo','Administration':'Administración','Overview':'Resumen','All issues':'Todas las incidencias','My reports':'Mis informes','User management':'Gestión de usuarios','API access':'Acceso a la API','Site management':'Gestión del sitio','Account security':'Seguridad de la cuenta','Settings':'Configuración','Open another workspace':'Abrir otro espacio','Sample workspace':'Espacio de ejemplo','Project sign-in':'Acceso al proyecto','Guest user':'Invitado','Workspace preview':'Vista previa del espacio','Sign out':'Cerrar sesión','Sign in':'Iniciar sesión','Toggle menu':'Alternar menú','Report issue':'Informar incidencia','Workspace overview':'Resumen del espacio','See what’s open, what’s been resolved, and which issues are due.':'Consulta qué incidencias están abiertas, cuáles se han resuelto y cuáles han llegado a su fecha límite.','Total issues':'Incidencias totales','Open issues':'Incidencias abiertas','In progress':'En curso','Resolved':'Resueltas','All reported issues':'Todas las incidencias informadas','Awaiting work':'Pendientes','Currently being worked on':'En proceso','Fixed and closed':'Corregidas y cerradas','Issue activity':'Actividad de incidencias','Reported and resolved issues over time':'Incidencias informadas y resueltas a lo largo del tiempo','Status breakdown':'Desglose por estado','Issues by current status':'Incidencias por estado actual','Recent issues':'Incidencias recientes','View all':'Ver todas','Issue':'Incidencia','Status':'Estado','Priority':'Prioridad','Reporter':'Informante','Assignee':'Responsable','Reported':'Informada','Open':'Abierta','Fixed':'Corregida','Closed':'Cerrada','High':'Alta','Medium':'Media','Low':'Baja','Unassigned':'Sin asignar','No issues found':'No se encontraron incidencias','Adjust the search or filters.':'Ajusta la búsqueda o los filtros.','Reported issues will appear here.':'Las incidencias informadas aparecerán aquí.','Track issues across your workspace.':'Sigue las incidencias de tu espacio de trabajo.','Issues you have reported to the workspace.':'Incidencias que has informado.','Search issues':'Buscar incidencias','Search issues…':'Buscar incidencias…','All statuses':'Todos los estados','All priorities':'Todas las prioridades','All assignments':'Todas las asignaciones','Assigned to me':'Asignadas a mí','Newest first':'Más recientes','Recently updated':'Actualizadas recientemente','Highest priority':'Mayor prioridad','Display language':'Idioma de visualización','Browser default':'Predeterminado del navegador','Use browser language':'Usar idioma del navegador','Language preference':'Preferencia de idioma','Choose the language used for this issue tracker.':'Elige el idioma de este seguimiento de incidencias.','Save settings':'Guardar configuración','Cancel':'Cancelar','Settings saved':'Configuración guardada','Close':'Cerrar','Retry':'Reintentar','Name':'Nombre','Email':'Correo electrónico','Password':'Contraseña','Name or email':'Nombre o correo','Reporter sign in':'Acceso de informante','Administrator sign in':'Acceso de administrador','Request reporter access':'Solicitar acceso de informante','Request access':'Solicitar acceso','Already have an account? Sign in':'¿Ya tienes cuenta? Inicia sesión','Module':'Módulo','Description':'Descripción','Assigned to':'Asignada a','Not assigned':'Sin asignar','Issue title':'Título de la incidencia','General':'General','Other…':'Otro…','Optional':'Opcional','Due by date':'Fecha límite','Due by time':'Hora límite','Save status':'Guardar estado','Update status':'Actualizar estado','Attachments':'Adjuntos','Activity history':'Historial de actividad','Add comment':'Añadir comentario','Share issue':'Compartir incidencia','Edit issue':'Editar incidencia','Delete issue':'Eliminar incidencia','Back':'Volver','Post comment':'Publicar comentario','Save triage':'Guardar triaje','Show more issues':'Mostrar más incidencias'
   },
   ms: {
+    'Create another issue':'Cipta isu lain',
     'Issue tracker':'Penjejak isu','Workspace':'Ruang kerja','Administration':'Pentadbiran','Overview':'Gambaran keseluruhan','All issues':'Semua isu','My reports':'Laporan saya','User management':'Pengurusan pengguna','API access':'Akses API','Site management':'Pengurusan laman','Account security':'Keselamatan akaun','Settings':'Tetapan','Open another workspace':'Buka ruang kerja lain','Sample workspace':'Ruang kerja contoh','Project sign-in':'Log masuk projek','Guest user':'Pengguna tetamu','Workspace preview':'Pratonton ruang kerja','Sign out':'Log keluar','Sign in':'Log masuk','Toggle menu':'Togol menu','Report issue':'Laporkan isu','Workspace overview':'Gambaran ruang kerja','See what’s open, what’s been resolved, and which issues are due.':'Lihat isu yang masih terbuka, yang sudah diselesaikan dan yang telah tiba tarikh akhirnya.','Total issues':'Jumlah isu','Open issues':'Isu terbuka','In progress':'Sedang dijalankan','Resolved':'Diselesaikan','All reported issues':'Semua isu dilaporkan','Awaiting work':'Menunggu tindakan','Currently being worked on':'Sedang diusahakan','Fixed and closed':'Dibaiki dan ditutup','Issue activity':'Aktiviti isu','Reported and resolved issues over time':'Isu dilaporkan dan diselesaikan mengikut masa','Status breakdown':'Pecahan status','Issues by current status':'Isu mengikut status semasa','Recent issues':'Isu terkini','View all':'Lihat semua','Issue':'Isu','Status':'Status','Priority':'Keutamaan','Reporter':'Pelapor','Assignee':'Penerima tugas','Reported':'Dilaporkan','Open':'Terbuka','Fixed':'Dibaiki','Closed':'Ditutup','High':'Tinggi','Medium':'Sederhana','Low':'Rendah','Unassigned':'Belum ditugaskan','No issues found':'Tiada isu ditemui','Adjust the search or filters.':'Laraskan carian atau penapis.','Reported issues will appear here.':'Isu yang dilaporkan akan muncul di sini.','Track issues across your workspace.':'Jejaki isu di seluruh ruang kerja anda.','Issues you have reported to the workspace.':'Isu yang anda laporkan.','Search issues':'Cari isu','Search issues…':'Cari isu…','All statuses':'Semua status','All priorities':'Semua keutamaan','All assignments':'Semua tugasan','Assigned to me':'Ditugaskan kepada saya','Newest first':'Terbaharu dahulu','Recently updated':'Dikemas kini baru-baru ini','Highest priority':'Keutamaan tertinggi','Display language':'Bahasa paparan','Browser default':'Lalai pelayar','Use browser language':'Gunakan bahasa pelayar','Language preference':'Keutamaan bahasa','Choose the language used for this issue tracker.':'Pilih bahasa untuk penjejak isu ini.','Save settings':'Simpan tetapan','Cancel':'Batal','Settings saved':'Tetapan disimpan','Close':'Tutup','Retry':'Cuba lagi','Name':'Nama','Email':'E-mel','Password':'Kata laluan','Name or email':'Nama atau e-mel','Reporter sign in':'Log masuk pelapor','Administrator sign in':'Log masuk pentadbir','Request reporter access':'Minta akses pelapor','Request access':'Minta akses','Already have an account? Sign in':'Sudah ada akaun? Log masuk','Module':'Modul','Description':'Penerangan','Assigned to':'Ditugaskan kepada','Not assigned':'Belum ditugaskan','Issue title':'Tajuk isu','General':'Umum','Other…':'Lain-lain…','Optional':'Pilihan','Due by date':'Tarikh akhir','Due by time':'Masa akhir','Save status':'Simpan status','Update status':'Kemas kini status','Attachments':'Lampiran','Activity history':'Sejarah aktiviti','Add comment':'Tambah komen','Share issue':'Kongsi isu','Edit issue':'Edit masalah','Delete issue':'Padam isu','Back':'Kembali','Post comment':'Hantar komen','Save triage':'Simpan triage','Show more issues':'Tunjukkan lebih banyak isu'
   },
   ja: {
+    'Create another issue':'続けて課題を作成',
     'Issue tracker':'課題トラッカー','Workspace':'ワークスペース','Administration':'管理','Overview':'概要','All issues':'すべての課題','My reports':'自分の報告','User management':'ユーザー管理','API access':'API アクセス','Site management':'サイト管理','Account security':'アカウントのセキュリティ','Settings':'設定','Open another workspace':'別のワークスペースを開く','Sample workspace':'サンプルワークスペース','Project sign-in':'プロジェクトにサインイン','Guest user':'ゲストユーザー','Workspace preview':'ワークスペースのプレビュー','Sign out':'サインアウト','Sign in':'サインイン','Toggle menu':'メニューを切り替え','Report issue':'課題を報告','Workspace overview':'ワークスペースの概要','See what’s open, what’s been resolved, and which issues are due.':'未解決の課題、解決済みの課題、期限を迎えた課題を確認できます。','Total issues':'課題の合計','Open issues':'未対応の課題','In progress':'対応中','Resolved':'解決済み','All reported issues':'報告されたすべての課題','Awaiting work':'対応待ち','Currently being worked on':'現在対応中','Fixed and closed':'修正してクローズ','Issue activity':'課題のアクティビティ','Reported and resolved issues over time':'課題の報告と解決の推移','Status breakdown':'ステータスの内訳','Issues by current status':'現在のステータス別の課題','Recent issues':'最近の課題','View all':'すべて表示','Issue':'課題','Status':'ステータス','Priority':'優先度','Reporter':'報告者','Assignee':'担当者','Reported':'報告日時','Open':'未対応','Fixed':'修正済み','Closed':'クローズ','High':'高','Medium':'中','Low':'低','Unassigned':'未割り当て','No issues found':'課題が見つかりません','Adjust the search or filters.':'検索条件またはフィルターを変更してください。','Reported issues will appear here.':'報告された課題がここに表示されます。','Track issues across your workspace.':'ワークスペース内の課題を追跡できます。','Issues you have reported to the workspace.':'あなたが報告した課題です。','Search issues':'課題を検索','Search issues…':'課題を検索…','All statuses':'すべてのステータス','All priorities':'すべての優先度','All assignments':'すべての割り当て','Assigned to me':'自分に割り当て','Newest first':'新しい順','Recently updated':'最近の更新順','Highest priority':'優先度の高い順','Display language':'表示言語','Browser default':'ブラウザーの既定値','Use browser language':'ブラウザーの言語を使用','Language preference':'言語設定','Choose the language used for this issue tracker.':'この課題トラッカーで使用する言語を選択します。','Save settings':'設定を保存','Cancel':'キャンセル','Settings saved':'設定を保存しました','Close':'閉じる','Retry':'再試行','Name':'名前','Email':'メール','Password':'パスワード','Name or email':'名前またはメール','Reporter sign in':'報告者としてサインイン','Administrator sign in':'管理者としてサインイン','Request reporter access':'報告者アクセスを申請','Request access':'アクセスを申請','Already have an account? Sign in':'アカウントをお持ちですか？ サインイン','Module':'モジュール','Description':'説明','Assigned to':'担当者','Not assigned':'未割り当て','Issue title':'課題のタイトル','General':'一般','Other…':'その他…','Optional':'任意','Due by date':'期限日','Due by time':'期限時刻','Save status':'ステータスを保存','Update status':'ステータスを更新','Attachments':'添付ファイル','Activity history':'アクティビティ履歴','Add comment':'コメントを追加','Share issue':'課題を共有','Edit issue':'問題を編集','Delete issue':'課題を削除','Back':'戻る','Post comment':'コメントを投稿','Save triage':'トリアージを保存','Show more issues':'さらに表示'
   },
   ko: {
+    'Create another issue':'다른 이슈 만들기',
     'Issue tracker':'이슈 트래커','Workspace':'작업 공간','Administration':'관리','Overview':'개요','All issues':'모든 이슈','My reports':'내 보고서','User management':'사용자 관리','API access':'API 액세스','Site management':'사이트 관리','Account security':'계정 보안','Settings':'설정','Open another workspace':'다른 작업 공간 열기','Sample workspace':'샘플 작업 공간','Project sign-in':'프로젝트 로그인','Guest user':'게스트 사용자','Workspace preview':'작업 공간 미리 보기','Sign out':'로그아웃','Sign in':'로그인','Toggle menu':'메뉴 전환','Report issue':'이슈 보고','Workspace overview':'작업 공간 개요','See what’s open, what’s been resolved, and which issues are due.':'미해결 이슈, 해결된 이슈, 기한이 된 이슈를 확인하세요.','Total issues':'전체 이슈','Open issues':'열린 이슈','In progress':'진행 중','Resolved':'해결됨','All reported issues':'보고된 모든 이슈','Awaiting work':'작업 대기','Currently being worked on':'현재 작업 중','Fixed and closed':'수정 및 종료','Issue activity':'이슈 활동','Reported and resolved issues over time':'시간별 보고 및 해결된 이슈','Status breakdown':'상태 분석','Issues by current status':'현재 상태별 이슈','Recent issues':'최근 이슈','View all':'모두 보기','Issue':'이슈','Status':'상태','Priority':'우선순위','Reporter':'보고자','Assignee':'담당자','Reported':'보고일','Open':'열림','Fixed':'수정됨','Closed':'종료됨','High':'높음','Medium':'중간','Low':'낮음','Unassigned':'미할당','No issues found':'이슈를 찾을 수 없습니다','Adjust the search or filters.':'검색 또는 필터를 조정하세요.','Reported issues will appear here.':'보고된 이슈가 여기에 표시됩니다.','Track issues across your workspace.':'작업 공간의 이슈를 추적하세요.','Issues you have reported to the workspace.':'작업 공간에 보고한 이슈입니다.','Search issues':'이슈 검색','Search issues…':'이슈 검색…','All statuses':'모든 상태','All priorities':'모든 우선순위','All assignments':'모든 할당','Assigned to me':'나에게 할당됨','Newest first':'최신순','Recently updated':'최근 업데이트순','Highest priority':'높은 우선순위순','Display language':'표시 언어','Browser default':'브라우저 기본값','Use browser language':'브라우저 언어 사용','Language preference':'언어 설정','Choose the language used for this issue tracker.':'이 이슈 트래커에서 사용할 언어를 선택하세요.','Save settings':'설정 저장','Cancel':'취소','Settings saved':'설정이 저장되었습니다','Close':'닫기','Retry':'다시 시도','Name':'이름','Email':'이메일','Password':'비밀번호','Name or email':'이름 또는 이메일','Reporter sign in':'보고자 로그인','Administrator sign in':'관리자 로그인','Request reporter access':'보고자 액세스 요청','Request access':'액세스 요청','Already have an account? Sign in':'계정이 있나요? 로그인','Module':'모듈','Description':'설명','Assigned to':'담당자','Not assigned':'미할당','Issue title':'이슈 제목','General':'일반','Other…':'기타…','Optional':'선택 사항','Due by date':'마감일','Due by time':'마감 시간','Save status':'상태 저장','Update status':'상태 업데이트','Attachments':'첨부 파일','Activity history':'활동 기록','Add comment':'댓글 추가','Share issue':'이슈 공유','Edit issue':'이슈 편집','Delete issue':'이슈 삭제','Back':'뒤로','Post comment':'댓글 게시','Save triage':'트리아지 저장','Show more issues':'이슈 더 보기'
   },
   pt: {
+    'Create another issue':'Criar outro problema',
     'Issue tracker':'Rastreador de problemas','Workspace':'Espaço de trabalho','Administration':'Administração','Overview':'Visão geral','All issues':'Todos os problemas','My reports':'Meus relatos','User management':'Gestão de usuários','API access':'Acesso à API','Site management':'Gestão do site','Account security':'Segurança da conta','Settings':'Configurações','Open another workspace':'Abrir outro espaço','Sample workspace':'Espaço de exemplo','Project sign-in':'Entrar no projeto','Guest user':'Visitante','Workspace preview':'Prévia do espaço','Sign out':'Sair','Sign in':'Entrar','Toggle menu':'Alternar menu','Report issue':'Relatar problema','Workspace overview':'Visão geral do espaço','See what’s open, what’s been resolved, and which issues are due.':'Veja quais os problemas em aberto, quais foram resolvidos e quais chegaram ao prazo limite.','Total issues':'Total de problemas','Open issues':'Problemas abertos','In progress':'Em andamento','Resolved':'Resolvidos','All reported issues':'Todos os problemas relatados','Awaiting work':'Aguardando trabalho','Currently being worked on':'Em tratamento','Fixed and closed':'Corrigidos e fechados','Issue activity':'Atividade dos problemas','Reported and resolved issues over time':'Problemas relatados e resolvidos ao longo do tempo','Status breakdown':'Detalhamento por status','Issues by current status':'Problemas por status atual','Recent issues':'Problemas recentes','View all':'Ver todos','Issue':'Problema','Status':'Status','Priority':'Prioridade','Reporter':'Relator','Assignee':'Responsável','Reported':'Relatado','Open':'Aberto','Fixed':'Corrigido','Closed':'Fechado','High':'Alta','Medium':'Média','Low':'Baixa','Unassigned':'Não atribuído','No issues found':'Nenhum problema encontrado','Adjust the search or filters.':'Ajuste a busca ou os filtros.','Reported issues will appear here.':'Os problemas relatados aparecerão aqui.','Track issues across your workspace.':'Acompanhe os problemas no seu espaço de trabalho.','Issues you have reported to the workspace.':'Problemas que você relatou.','Search issues':'Buscar problemas','Search issues…':'Buscar problemas…','All statuses':'Todos os status','All priorities':'Todas as prioridades','All assignments':'Todas as atribuições','Assigned to me':'Atribuídos a mim','Newest first':'Mais recentes','Recently updated':'Atualizados recentemente','Highest priority':'Maior prioridade','Display language':'Idioma de exibição','Browser default':'Padrão do navegador','Use browser language':'Usar idioma do navegador','Language preference':'Preferência de idioma','Choose the language used for this issue tracker.':'Escolha o idioma deste rastreador de problemas.','Save settings':'Salvar configurações','Cancel':'Cancelar','Settings saved':'Configurações salvas','Close':'Fechar','Retry':'Tentar novamente','Name':'Nome','Email':'E-mail','Password':'Senha','Name or email':'Nome ou e-mail','Reporter sign in':'Entrada do relator','Administrator sign in':'Entrada do administrador','Request reporter access':'Solicitar acesso de relator','Request access':'Solicitar acesso','Already have an account? Sign in':'Já tem uma conta? Entre','Module':'Módulo','Description':'Descrição','Assigned to':'Atribuído a','Not assigned':'Não atribuído','Issue title':'Título do problema','General':'Geral','Other…':'Outro…','Optional':'Opcional','Due by date':'Data limite','Due by time':'Hora limite','Save status':'Salvar status','Update status':'Atualizar status','Attachments':'Anexos','Activity history':'Histórico de atividades','Add comment':'Adicionar comentário','Share issue':'Compartilhar problema','Edit issue':'Editar problema','Delete issue':'Excluir problema','Back':'Voltar','Post comment':'Publicar comentário','Save triage':'Salvar triagem','Show more issues':'Mostrar mais problemas'
   },
   ar: {
+    'Create another issue':'إنشاء مشكلة أخرى',
     'Issue tracker':'متتبع المشكلات','Workspace':'مساحة العمل','Administration':'الإدارة','Overview':'نظرة عامة','All issues':'كل المشكلات','My reports':'بلاغاتي','User management':'إدارة المستخدمين','API access':'الوصول إلى API','Site management':'إدارة الموقع','Account security':'أمان الحساب','Settings':'الإعدادات','Open another workspace':'فتح مساحة عمل أخرى','Sample workspace':'مساحة عمل تجريبية','Project sign-in':'تسجيل دخول المشروع','Guest user':'مستخدم زائر','Workspace preview':'معاينة مساحة العمل','Sign out':'تسجيل الخروج','Sign in':'تسجيل الدخول','Toggle menu':'تبديل القائمة','Report issue':'الإبلاغ عن مشكلة','Workspace overview':'نظرة عامة على مساحة العمل','See what’s open, what’s been resolved, and which issues are due.':'اطّلع على المشكلات المفتوحة والمشكلات التي تم حلها وتلك التي حان موعدها.','Total issues':'إجمالي المشكلات','Open issues':'المشكلات المفتوحة','In progress':'قيد التنفيذ','Resolved':'تم حلها','All reported issues':'كل المشكلات المبلغ عنها','Awaiting work':'بانتظار العمل','Currently being worked on':'يجري العمل عليها','Fixed and closed':'تم إصلاحها وإغلاقها','Issue activity':'نشاط المشكلات','Reported and resolved issues over time':'المشكلات المبلغ عنها والمحلولة بمرور الوقت','Status breakdown':'تفصيل الحالة','Issues by current status':'المشكلات حسب الحالة الحالية','Recent issues':'المشكلات الأخيرة','View all':'عرض الكل','Issue':'المشكلة','Status':'الحالة','Priority':'الأولوية','Reporter':'المبلّغ','Assignee':'المسؤول','Reported':'تاريخ البلاغ','Open':'مفتوحة','Fixed':'تم إصلاحها','Closed':'مغلقة','High':'عالية','Medium':'متوسطة','Low':'منخفضة','Unassigned':'غير معيّنة','No issues found':'لم يتم العثور على مشكلات','Adjust the search or filters.':'عدّل البحث أو عوامل التصفية.','Reported issues will appear here.':'ستظهر المشكلات المبلغ عنها هنا.','Track issues across your workspace.':'تتبّع المشكلات في مساحة عملك.','Issues you have reported to the workspace.':'المشكلات التي أبلغت عنها.','Search issues':'البحث عن مشكلات','Search issues…':'البحث عن مشكلات…','All statuses':'كل الحالات','All priorities':'كل الأولويات','All assignments':'كل التعيينات','Assigned to me':'معيّنة لي','Newest first':'الأحدث أولاً','Recently updated':'المحدّثة مؤخراً','Highest priority':'الأعلى أولوية','Display language':'لغة العرض','Browser default':'لغة المتصفح الافتراضية','Use browser language':'استخدام لغة المتصفح','Language preference':'تفضيل اللغة','Choose the language used for this issue tracker.':'اختر لغة متتبع المشكلات هذا.','Save settings':'حفظ الإعدادات','Cancel':'إلغاء','Settings saved':'تم حفظ الإعدادات','Close':'إغلاق','Retry':'إعادة المحاولة','Name':'الاسم','Email':'البريد الإلكتروني','Password':'كلمة المرور','Name or email':'الاسم أو البريد الإلكتروني','Reporter sign in':'دخول المبلّغ','Administrator sign in':'دخول المسؤول','Request reporter access':'طلب وصول كمبلّغ','Request access':'طلب الوصول','Already have an account? Sign in':'لديك حساب؟ سجّل الدخول','Module':'الوحدة','Description':'الوصف','Assigned to':'معيّنة إلى','Not assigned':'غير معيّنة','Issue title':'عنوان المشكلة','General':'عام','Other…':'أخرى…','Optional':'اختياري','Due by date':'تاريخ الاستحقاق','Due by time':'وقت الاستحقاق','Save status':'حفظ الحالة','Update status':'تحديث الحالة','Attachments':'المرفقات','Activity history':'سجل النشاط','Add comment':'إضافة تعليق','Share issue':'مشاركة المشكلة','Edit issue':'تعديل المشكلة','Delete issue':'حذف المشكلة','Back':'رجوع','Post comment':'نشر التعليق','Save triage':'حفظ الفرز','Show more issues':'عرض مشكلات إضافية'
   },
   hi: {
+    'Create another issue':'एक और समस्या बनाएँ',
     'Issue tracker':'समस्या ट्रैकर','Workspace':'कार्यस्थान','Administration':'प्रशासन','Overview':'अवलोकन','All issues':'सभी समस्याएँ','My reports':'मेरी रिपोर्ट','User management':'उपयोगकर्ता प्रबंधन','API access':'API पहुँच','Site management':'साइट प्रबंधन','Account security':'खाता सुरक्षा','Settings':'सेटिंग','Open another workspace':'दूसरा कार्यस्थान खोलें','Sample workspace':'नमूना कार्यस्थान','Project sign-in':'प्रोजेक्ट साइन इन','Guest user':'अतिथि उपयोगकर्ता','Workspace preview':'कार्यस्थान पूर्वावलोकन','Sign out':'साइन आउट','Sign in':'साइन इन','Toggle menu':'मेनू खोलें/बंद करें','Report issue':'समस्या रिपोर्ट करें','Workspace overview':'कार्यस्थान अवलोकन','See what’s open, what’s been resolved, and which issues are due.':'देखें कि कौन सी समस्याएँ खुली हैं, कौन सी हल हो गई हैं और किनकी समय सीमा आ गई है।','Total issues':'कुल समस्याएँ','Open issues':'खुली समस्याएँ','In progress':'प्रगति में','Resolved':'हल हो गईं','All reported issues':'सभी रिपोर्ट की गई समस्याएँ','Awaiting work':'काम की प्रतीक्षा','Currently being worked on':'अभी काम चल रहा है','Fixed and closed':'ठीक और बंद','Issue activity':'समस्या गतिविधि','Reported and resolved issues over time':'समय के साथ रिपोर्ट और हल हुई समस्याएँ','Status breakdown':'स्थिति विवरण','Issues by current status':'वर्तमान स्थिति के अनुसार समस्याएँ','Recent issues':'हाल की समस्याएँ','View all':'सभी देखें','Issue':'समस्या','Status':'स्थिति','Priority':'प्राथमिकता','Reporter':'रिपोर्टर','Assignee':'जिम्मेदार','Reported':'रिपोर्ट की गई','Open':'खुली','Fixed':'ठीक की गई','Closed':'बंद','High':'उच्च','Medium':'मध्यम','Low':'कम','Unassigned':'असाइन नहीं','No issues found':'कोई समस्या नहीं मिली','Adjust the search or filters.':'खोज या फ़िल्टर बदलें।','Reported issues will appear here.':'रिपोर्ट की गई समस्याएँ यहाँ दिखेंगी।','Track issues across your workspace.':'अपने कार्यस्थान की समस्याओं पर नज़र रखें।','Issues you have reported to the workspace.':'आपके द्वारा रिपोर्ट की गई समस्याएँ।','Search issues':'समस्याएँ खोजें','Search issues…':'समस्याएँ खोजें…','All statuses':'सभी स्थितियाँ','All priorities':'सभी प्राथमिकताएँ','All assignments':'सभी असाइनमेंट','Assigned to me':'मुझे असाइन','Newest first':'नई पहले','Recently updated':'हाल में अपडेट','Highest priority':'उच्चतम प्राथमिकता','Display language':'दिखाने की भाषा','Browser default':'ब्राउज़र डिफ़ॉल्ट','Use browser language':'ब्राउज़र की भाषा उपयोग करें','Language preference':'भाषा प्राथमिकता','Choose the language used for this issue tracker.':'इस समस्या ट्रैकर की भाषा चुनें।','Save settings':'सेटिंग सहेजें','Cancel':'रद्द करें','Settings saved':'सेटिंग सहेजी गई','Close':'बंद करें','Retry':'फिर कोशिश करें','Name':'नाम','Email':'ईमेल','Password':'पासवर्ड','Name or email':'नाम या ईमेल','Reporter sign in':'रिपोर्टर साइन इन','Administrator sign in':'व्यवस्थापक साइन इन','Request reporter access':'रिपोर्टर पहुँच का अनुरोध','Request access':'पहुँच का अनुरोध','Already have an account? Sign in':'पहले से खाता है? साइन इन करें','Module':'मॉड्यूल','Description':'विवरण','Assigned to':'इन्हें असाइन','Not assigned':'असाइन नहीं','Issue title':'समस्या शीर्षक','General':'सामान्य','Other…':'अन्य…','Optional':'वैकल्पिक','Due by date':'नियत तारीख','Due by time':'नियत समय','Save status':'स्थिति सहेजें','Update status':'स्थिति अपडेट करें','Attachments':'अटैचमेंट','Activity history':'गतिविधि इतिहास','Add comment':'टिप्पणी जोड़ें','Share issue':'समस्या साझा करें','Edit issue':'समस्या संपादित करें','Delete issue':'समस्या हटाएँ','Back':'वापस','Post comment':'टिप्पणी पोस्ट करें','Save triage':'ट्रायेज सहेजें','Show more issues':'और समस्याएँ दिखाएँ'
   }
 };
@@ -604,23 +615,23 @@ for (const [code, values] of Object.entries(reporterVerificationTranslations)) {
 export const sampleIssueKeys = [
   'Checkout button unresponsive on mobile','Password reset email arrives late','Dashboard filters reset after refresh',
   'Incorrect total in exported report','Profile image appears stretched','Date picker overlaps the footer',
-  'Search ignores the selected category','Session expires while editing a draft','Unexpected spacing in the order summary',
+  'Search ignores the selected category','Session expires while editing a draft','Order total is cut off on mobile',
   'Sorting changes the active page','Saved view name is truncated','Duplicate rows in activity export',
   'Checkout','Authentication','Dashboard','Reporting','User profile','Calendar','Search',
   'During UAT, {issue}. This was observed while testing the {module} module.'
 ];
 const sampleIssueTranslations = {
-  'zh-CN':['移动端结账按钮无响应','密码重置邮件延迟送达','刷新后仪表板筛选条件被重置','导出报告中的总计不正确','个人资料图片显示拉伸','日期选择器与页脚重叠','搜索忽略所选类别','编辑草稿时会话过期','订单摘要中的间距异常','排序会更改当前页面','已保存的视图名称被截断','活动导出中出现重复行','结账','身份验证','仪表板','报告','用户资料','日历','搜索','UAT 期间发现了以下问题：{issue}。测试 {module} 模块时观察到了此问题。'],
-  'zh-TW':['行動版結帳按鈕無回應','密碼重設郵件延遲送達','重新整理後儀表板篩選條件被重設','匯出報告中的總計不正確','個人資料圖片顯示拉伸','日期選擇器與頁尾重疊','搜尋忽略所選類別','編輯草稿時工作階段過期','訂單摘要中的間距異常','排序會變更目前頁面','已儲存的檢視名稱被截斷','活動匯出中出現重複列','結帳','驗證','儀表板','報表','使用者資料','行事曆','搜尋','UAT 期間發現了以下問題：{issue}。測試 {module} 模組時觀察到了此問題。'],
-  de:['Checkout-Schaltfläche reagiert auf Mobilgeräten nicht','E-Mail zum Zurücksetzen des Passworts kommt verspätet an','Dashboard-Filter werden nach dem Aktualisieren zurückgesetzt','Falsche Summe im exportierten Bericht','Profilbild wird verzerrt dargestellt','Datumsauswahl überlappt die Fußzeile','Suche ignoriert die ausgewählte Kategorie','Sitzung läuft beim Bearbeiten eines Entwurfs ab','Unerwartete Abstände in der Bestellübersicht','Sortierung wechselt die aktive Seite','Name der gespeicherten Ansicht wird abgeschnitten','Doppelte Zeilen im Aktivitätsexport','Kasse','Authentifizierung','Dashboard','Berichte','Benutzerprofil','Kalender','Suche','Während des Abnahmetests trat folgendes Problem auf: {issue}. Es wurde beim Testen des Moduls „{module}“ festgestellt.'],
-  fr:['Le bouton de paiement ne répond pas sur mobile','L’e-mail de réinitialisation du mot de passe arrive en retard','Les filtres du tableau de bord se réinitialisent après l’actualisation','Total incorrect dans le rapport exporté','L’image de profil est étirée','Le sélecteur de date chevauche le pied de page','La recherche ignore la catégorie sélectionnée','La session expire pendant la modification d’un brouillon','Espacement inattendu dans le récapitulatif de commande','Le tri change la page active','Le nom de la vue enregistrée est tronqué','Lignes en double dans l’export de l’activité','Paiement','Authentification','Tableau de bord','Rapports','Profil utilisateur','Calendrier','Recherche','Pendant la recette, le problème suivant a été constaté : {issue}. Il a été observé lors du test du module {module}.'],
-  es:['El botón de pago no responde en dispositivos móviles','El correo para restablecer la contraseña llega tarde','Los filtros del panel se restablecen al actualizar','Total incorrecto en el informe exportado','La imagen de perfil aparece estirada','El selector de fecha se superpone al pie de página','La búsqueda ignora la categoría seleccionada','La sesión caduca al editar un borrador','Espaciado inesperado en el resumen del pedido','La ordenación cambia la página activa','El nombre de la vista guardada aparece truncado','Filas duplicadas en la exportación de actividad','Pago','Autenticación','Panel','Informes','Perfil de usuario','Calendario','Búsqueda','Durante las pruebas de aceptación, se detectó el siguiente problema: {issue}. Se observó al probar el módulo {module}.'],
-  ms:['Butang pembayaran tidak bertindak balas pada peranti mudah alih','E-mel tetapan semula kata laluan tiba lewat','Penapis papan pemuka ditetapkan semula selepas muat semula','Jumlah dalam laporan yang dieksport tidak tepat','Imej profil kelihatan diregangkan','Pemilih tarikh bertindih dengan pengaki','Carian mengabaikan kategori yang dipilih','Sesi tamat tempoh semasa mengedit draf','Jarak yang tidak dijangka dalam ringkasan pesanan','Pengisihan menukar halaman aktif','Nama paparan tersimpan dipendekkan','Baris pendua dalam eksport aktiviti','Pembayaran','Pengesahan','Papan pemuka','Pelaporan','Profil pengguna','Kalendar','Carian','Semasa UAT, isu berikut dikesan: {issue}. Isu ini diperhatikan ketika menguji modul {module}.'],
-  ja:['モバイルで購入手続きボタンが反応しない','パスワード再設定メールの到着が遅い','更新後にダッシュボードのフィルターがリセットされる','エクスポートしたレポートの合計が正しくない','プロフィール画像が引き伸ばされて表示される','日付選択がフッターに重なる','検索で選択したカテゴリが無視される','下書き編集中にセッションが切れる','注文概要の間隔が不自然','並べ替えると表示中のページが変わる','保存したビュー名が途中で切れる','アクティビティのエクスポートに重複行がある','購入手続き','認証','ダッシュボード','レポート','ユーザープロフィール','カレンダー','検索','UAT中に「{issue}」という問題が発生しました。{module}モジュールのテスト中に確認されました。'],
-  ko:['모바일에서 결제 버튼이 응답하지 않음','비밀번호 재설정 이메일이 늦게 도착함','새로 고침 후 대시보드 필터가 초기화됨','내보낸 보고서의 합계가 잘못됨','프로필 이미지가 늘어나 보임','날짜 선택기가 바닥글과 겹침','검색에서 선택한 카테고리가 무시됨','초안을 편집하는 동안 세션이 만료됨','주문 요약의 간격이 비정상적임','정렬하면 현재 페이지가 변경됨','저장된 보기 이름이 잘림','활동 내보내기에 중복 행이 있음','결제','인증','대시보드','보고','사용자 프로필','캘린더','검색','UAT 중 다음 문제가 발생했습니다: {issue}. {module} 모듈을 테스트하는 동안 확인되었습니다.'],
-  pt:['O botão de checkout não responde em dispositivos móveis','O e-mail de reposição da palavra-passe chega atrasado','Os filtros do painel são repostos após atualizar','Total incorreto no relatório exportado','A imagem de perfil aparece esticada','O seletor de data sobrepõe-se ao rodapé','A pesquisa ignora a categoria selecionada','A sessão expira durante a edição de um rascunho','Espaçamento inesperado no resumo da encomenda','A ordenação altera a página ativa','O nome da vista guardada aparece truncado','Linhas duplicadas na exportação de atividade','Finalização da compra','Autenticação','Painel','Relatórios','Perfil do utilizador','Calendário','Pesquisa','Durante o teste de aceitação, foi detetado o seguinte problema: {issue}. Foi observado ao testar o módulo {module}.'],
-  ar:['زر إتمام الشراء لا يستجيب على الهاتف المحمول','تصل رسالة إعادة تعيين كلمة المرور متأخرة','تُعاد تهيئة عوامل تصفية لوحة المعلومات بعد التحديث','الإجمالي غير صحيح في التقرير المُصدَّر','تظهر صورة الملف الشخصي ممدودة','يتداخل منتقي التاريخ مع التذييل','يتجاهل البحث الفئة المحددة','تنتهي الجلسة أثناء تعديل مسودة','تباعد غير متوقع في ملخص الطلب','يغيّر الفرز الصفحة النشطة','يظهر اسم العرض المحفوظ مبتورًا','صفوف مكررة في تصدير النشاط','إتمام الشراء','المصادقة','لوحة المعلومات','التقارير','الملف الشخصي للمستخدم','التقويم','البحث','أثناء اختبار القبول، ظهرت المشكلة التالية: {issue}. لوحظت أثناء اختبار وحدة {module}.'],
-  hi:['मोबाइल पर चेकआउट बटन प्रतिक्रिया नहीं देता','पासवर्ड रीसेट ईमेल देर से आता है','रीफ़्रेश करने के बाद डैशबोर्ड फ़िल्टर रीसेट हो जाते हैं','निर्यात की गई रिपोर्ट में कुल योग गलत है','प्रोफ़ाइल चित्र खिंचा हुआ दिखाई देता है','तारीख चयनकर्ता फ़ुटर पर आ जाता है','खोज चुनी गई श्रेणी को अनदेखा करती है','ड्राफ़्ट संपादित करते समय सत्र समाप्त हो जाता है','ऑर्डर सारांश में अनपेक्षित अंतर','क्रम बदलने पर सक्रिय पृष्ठ बदल जाता है','सहेजे गए दृश्य का नाम कट जाता है','गतिविधि निर्यात में डुप्लिकेट पंक्तियाँ','चेकआउट','प्रमाणीकरण','डैशबोर्ड','रिपोर्टिंग','उपयोगकर्ता प्रोफ़ाइल','कैलेंडर','खोज','UAT के दौरान यह समस्या मिली: {issue}। {module} मॉड्यूल का परीक्षण करते समय इसे देखा गया।']
+  'zh-CN':['移动端结账按钮无响应','密码重置邮件延迟送达','刷新后仪表板筛选条件被重置','导出报告中的总计不正确','个人资料图片显示拉伸','日期选择器与页脚重叠','搜索忽略所选类别','编辑草稿时会话过期','移动端订单总额显示不全','排序会更改当前页面','已保存的视图名称被截断','活动导出中出现重复行','结账','身份验证','仪表板','报告','用户资料','日历','搜索','UAT 期间发现了以下问题：{issue}。测试 {module} 模块时观察到了此问题。'],
+  'zh-TW':['行動版結帳按鈕無回應','密碼重設郵件延遲送達','重新整理後儀表板篩選條件被重設','匯出報告中的總計不正確','個人資料圖片顯示拉伸','日期選擇器與頁尾重疊','搜尋忽略所選類別','編輯草稿時工作階段過期','行動版訂單總額顯示不全','排序會變更目前頁面','已儲存的檢視名稱被截斷','活動匯出中出現重複列','結帳','驗證','儀表板','報表','使用者資料','行事曆','搜尋','UAT 期間發現了以下問題：{issue}。測試 {module} 模組時觀察到了此問題。'],
+  de:['Checkout-Schaltfläche reagiert auf Mobilgeräten nicht','E-Mail zum Zurücksetzen des Passworts kommt verspätet an','Dashboard-Filter werden nach dem Aktualisieren zurückgesetzt','Falsche Summe im exportierten Bericht','Profilbild wird verzerrt dargestellt','Datumsauswahl überlappt die Fußzeile','Suche ignoriert die ausgewählte Kategorie','Sitzung läuft beim Bearbeiten eines Entwurfs ab','Bestellsumme wird auf Mobilgeräten abgeschnitten','Sortierung wechselt die aktive Seite','Name der gespeicherten Ansicht wird abgeschnitten','Doppelte Zeilen im Aktivitätsexport','Kasse','Authentifizierung','Dashboard','Berichte','Benutzerprofil','Kalender','Suche','Während des Abnahmetests trat folgendes Problem auf: {issue}. Es wurde beim Testen des Moduls „{module}“ festgestellt.'],
+  fr:['Le bouton de paiement ne répond pas sur mobile','L’e-mail de réinitialisation du mot de passe arrive en retard','Les filtres du tableau de bord se réinitialisent après l’actualisation','Total incorrect dans le rapport exporté','L’image de profil est étirée','Le sélecteur de date chevauche le pied de page','La recherche ignore la catégorie sélectionnée','La session expire pendant la modification d’un brouillon','Total de la commande tronqué sur mobile','Le tri change la page active','Le nom de la vue enregistrée est tronqué','Lignes en double dans l’export de l’activité','Paiement','Authentification','Tableau de bord','Rapports','Profil utilisateur','Calendrier','Recherche','Pendant la recette, le problème suivant a été constaté : {issue}. Il a été observé lors du test du module {module}.'],
+  es:['El botón de pago no responde en dispositivos móviles','El correo para restablecer la contraseña llega tarde','Los filtros del panel se restablecen al actualizar','Total incorrecto en el informe exportado','La imagen de perfil aparece estirada','El selector de fecha se superpone al pie de página','La búsqueda ignora la categoría seleccionada','La sesión caduca al editar un borrador','El total del pedido se corta en el móvil','La ordenación cambia la página activa','El nombre de la vista guardada aparece truncado','Filas duplicadas en la exportación de actividad','Pago','Autenticación','Panel','Informes','Perfil de usuario','Calendario','Búsqueda','Durante las pruebas de aceptación, se detectó el siguiente problema: {issue}. Se observó al probar el módulo {module}.'],
+  ms:['Butang pembayaran tidak bertindak balas pada peranti mudah alih','E-mel tetapan semula kata laluan tiba lewat','Penapis papan pemuka ditetapkan semula selepas muat semula','Jumlah dalam laporan yang dieksport tidak tepat','Imej profil kelihatan diregangkan','Pemilih tarikh bertindih dengan pengaki','Carian mengabaikan kategori yang dipilih','Sesi tamat tempoh semasa mengedit draf','Jumlah pesanan terpotong pada telefon','Pengisihan menukar halaman aktif','Nama paparan tersimpan dipendekkan','Baris pendua dalam eksport aktiviti','Pembayaran','Pengesahan','Papan pemuka','Pelaporan','Profil pengguna','Kalendar','Carian','Semasa UAT, isu berikut dikesan: {issue}. Isu ini diperhatikan ketika menguji modul {module}.'],
+  ja:['モバイルで購入手続きボタンが反応しない','パスワード再設定メールの到着が遅い','更新後にダッシュボードのフィルターがリセットされる','エクスポートしたレポートの合計が正しくない','プロフィール画像が引き伸ばされて表示される','日付選択がフッターに重なる','検索で選択したカテゴリが無視される','下書き編集中にセッションが切れる','モバイルで注文合計が見切れる','並べ替えると表示中のページが変わる','保存したビュー名が途中で切れる','アクティビティのエクスポートに重複行がある','購入手続き','認証','ダッシュボード','レポート','ユーザープロフィール','カレンダー','検索','UAT中に「{issue}」という問題が発生しました。{module}モジュールのテスト中に確認されました。'],
+  ko:['모바일에서 결제 버튼이 응답하지 않음','비밀번호 재설정 이메일이 늦게 도착함','새로 고침 후 대시보드 필터가 초기화됨','내보낸 보고서의 합계가 잘못됨','프로필 이미지가 늘어나 보임','날짜 선택기가 바닥글과 겹침','검색에서 선택한 카테고리가 무시됨','초안을 편집하는 동안 세션이 만료됨','모바일에서 주문 합계가 잘림','정렬하면 현재 페이지가 변경됨','저장된 보기 이름이 잘림','활동 내보내기에 중복 행이 있음','결제','인증','대시보드','보고','사용자 프로필','캘린더','검색','UAT 중 다음 문제가 발생했습니다: {issue}. {module} 모듈을 테스트하는 동안 확인되었습니다.'],
+  pt:['O botão de checkout não responde em dispositivos móveis','O e-mail de reposição da palavra-passe chega atrasado','Os filtros do painel são repostos após atualizar','Total incorreto no relatório exportado','A imagem de perfil aparece esticada','O seletor de data sobrepõe-se ao rodapé','A pesquisa ignora a categoria selecionada','A sessão expira durante a edição de um rascunho','Total da encomenda cortado no telemóvel','A ordenação altera a página ativa','O nome da vista guardada aparece truncado','Linhas duplicadas na exportação de atividade','Finalização da compra','Autenticação','Painel','Relatórios','Perfil do utilizador','Calendário','Pesquisa','Durante o teste de aceitação, foi detetado o seguinte problema: {issue}. Foi observado ao testar o módulo {module}.'],
+  ar:['زر إتمام الشراء لا يستجيب على الهاتف المحمول','تصل رسالة إعادة تعيين كلمة المرور متأخرة','تُعاد تهيئة عوامل تصفية لوحة المعلومات بعد التحديث','الإجمالي غير صحيح في التقرير المُصدَّر','تظهر صورة الملف الشخصي ممدودة','يتداخل منتقي التاريخ مع التذييل','يتجاهل البحث الفئة المحددة','تنتهي الجلسة أثناء تعديل مسودة','إجمالي الطلب يظهر مقطوعًا على الهاتف','يغيّر الفرز الصفحة النشطة','يظهر اسم العرض المحفوظ مبتورًا','صفوف مكررة في تصدير النشاط','إتمام الشراء','المصادقة','لوحة المعلومات','التقارير','الملف الشخصي للمستخدم','التقويم','البحث','أثناء اختبار القبول، ظهرت المشكلة التالية: {issue}. لوحظت أثناء اختبار وحدة {module}.'],
+  hi:['मोबाइल पर चेकआउट बटन प्रतिक्रिया नहीं देता','पासवर्ड रीसेट ईमेल देर से आता है','रीफ़्रेश करने के बाद डैशबोर्ड फ़िल्टर रीसेट हो जाते हैं','निर्यात की गई रिपोर्ट में कुल योग गलत है','प्रोफ़ाइल चित्र खिंचा हुआ दिखाई देता है','तारीख चयनकर्ता फ़ुटर पर आ जाता है','खोज चुनी गई श्रेणी को अनदेखा करती है','ड्राफ़्ट संपादित करते समय सत्र समाप्त हो जाता है','मोबाइल पर ऑर्डर की कुल राशि कट जाती है','क्रम बदलने पर सक्रिय पृष्ठ बदल जाता है','सहेजे गए दृश्य का नाम कट जाता है','गतिविधि निर्यात में डुप्लिकेट पंक्तियाँ','चेकआउट','प्रमाणीकरण','डैशबोर्ड','रिपोर्टिंग','उपयोगकर्ता प्रोफ़ाइल','कैलेंडर','खोज','UAT के दौरान यह समस्या मिली: {issue}। {module} मॉड्यूल का परीक्षण करते समय इसे देखा गया।']
 };
 for (const [code, values] of Object.entries(sampleIssueTranslations)) {
   if (values.length !== sampleIssueKeys.length) throw Error('Incomplete sample issue translations for '+code);
@@ -1407,22 +1418,39 @@ for(const [code,[title,description]] of Object.entries(assignedIssueTranslations
   dictionaries[code]['Track issues assigned to you in this workspace.']=description;
 }
 
-const fixSummaryKeys=['Daily fix email to reporters (UTC)','Off','Send each reporter the previous day’s fix count only when at least one of their issues was fixed.','Fixes to your reports','Review the fixes in My reports and close the issues when ready.','1 issue fixed on {day} (UTC)','{count} issues fixed on {day} (UTC)'];
+const fixSummaryKeys=['Daily digest emails','Off','Off stops daily emails for everyone in this project. Choose a UTC hour for reporter fix counts. Personal digests use each member’s own schedule.','Daily digest emails are disabled by your project administrator.','Fixes to your reports','Review the fixes in My reports and close the issues when ready.','1 issue fixed on {day} (UTC)','{count} issues fixed on {day} (UTC)'];
 const fixSummaryTranslations={
-  'zh-CN':['报告人每日修复邮件（UTC）','关闭','仅当报告人提交的问题在前一天有修复时，才发送修复数量。','你报告的问题已修复','请在“我的报告”中验证修复，然后关闭相应问题。','{day}（UTC）修复了 1 个问题','{day}（UTC）修复了 {count} 个问题'],
-  'zh-TW':['回報者每日修復郵件（UTC）','關閉','僅在回報者提交的問題於前一天有修復時，才寄送修復數量。','你回報的問題已修復','請在「我的回報」中驗證修復，再關閉相應問題。','{day}（UTC）修復了 1 個問題','{day}（UTC）修復了 {count} 個問題'],
-  de:['Tägliche E-Mail zu behobenen Issues (UTC)','Aus','Eine E-Mail wird nur versandt, wenn am Vortag mindestens ein selbst gemeldetes Issue behoben wurde.','Behobene eigene Issues','Prüfe die Korrekturen unter „Meine Meldungen“ und schließe die Issues anschließend.','1 Issue am {day} behoben (UTC)','{count} Issues am {day} behoben (UTC)'],
-  fr:['Courriel quotidien sur les corrections (UTC)','Désactivé','Chaque auteur reçoit le nombre de ses tickets corrigés la veille si ce nombre est positif.','Corrections de vos signalements','Vérifiez les corrections dans vos signalements, puis fermez les tickets.','1 ticket corrigé le {day} (UTC)','{count} tickets corrigés le {day} (UTC)'],
-  es:['Correo diario de incidencias corregidas (UTC)','Desactivado','Cada persona recibe el total de incidencias propias corregidas el día anterior si hubo alguna.','Correcciones de tus incidencias','Revisa las correcciones en Mis informes y cierra las incidencias cuando corresponda.','1 incidencia corregida el {day} (UTC)','{count} incidencias corregidas el {day} (UTC)'],
-  ms:['E-mel pembetulan harian kepada pelapor (UTC)','Dimatikan','Hantar bilangan isu yang dibaiki semalam kepada pelapor hanya jika sekurang-kurangnya satu isu mereka dibaiki.','Pembetulan isu yang anda laporkan','Semak pembetulan dalam Laporan saya dan tutup isu apabila sedia.','1 isu dibaiki pada {day} (UTC)','{count} isu dibaiki pada {day} (UTC)'],
-  ja:['報告者への修正通知メールの配信時刻（UTC）','オフ','前日に報告者の課題が1件以上修正された場合、その件数をメールで知らせます。','報告した課題の修正','自分の報告で修正内容を確認し、確認できた課題をクローズしてください。','{day}（UTC）に1件修正','{day}（UTC）に{count}件修正'],
-  ko:['보고자에게 보내는 일일 수정 이메일(UTC)','끄기','전날 자신이 보고한 이슈가 하나 이상 수정된 경우에만 수정 건수를 이메일로 보냅니다.','보고한 이슈의 수정 내역','내 보고서에서 수정 사항을 확인하고 이슈를 닫으세요.','{day}(UTC)에 이슈 1건 수정','{day}(UTC)에 이슈 {count}건 수정'],
-  pt:['Email diário de correções aos autores (UTC)','Desativado','Cada autor recebe a contagem do dia anterior apenas se pelo menos um dos seus problemas tiver sido corrigido.','Correções dos seus problemas','Verifique as correções nos seus relatórios e feche os problemas quando estiverem resolvidos.','1 problema corrigido em {day} (UTC)','{count} problemas corrigidos em {day} (UTC)'],
-  ar:['بريد يومي للمبلّغين عن الإصلاحات (UTC)','متوقف','يتلقى كل مبلّغ عدد مشكلاته التي أُصلحت في اليوم السابق إذا أُصلحت واحدة منها على الأقل.','إصلاحات المشكلات التي أبلغت عنها','راجع الإصلاحات في تقاريري وأغلق المشكلات بعد التحقق منها.','أُصلحت مشكلة واحدة بتاريخ {day} (UTC)','عدد المشكلات التي أُصلحت بتاريخ {day} (UTC): {count}'],
-  hi:['रिपोर्टर को दैनिक सुधार ईमेल (UTC)','बंद','रिपोर्टर को पिछले दिन के सुधारों की संख्या तभी भेजें जब उसकी कम से कम एक समस्या ठीक हुई हो।','आपकी रिपोर्ट की गई समस्याओं के सुधार','मेरी रिपोर्ट में सुधारों की पुष्टि करें और समस्याएँ बंद करें।','{day} (UTC) को 1 समस्या ठीक हुई','{day} (UTC) को {count} समस्याएँ ठीक हुईं'],
+  'zh-CN':['每日摘要邮件','关闭','关闭后，项目中所有人都不会收到每日邮件。请选择发送修复数量的时间（UTC）。个人摘要按成员自己的时间发送。','项目管理员已关闭每日摘要邮件。','你报告的问题已修复','请在“我的报告”中验证修复，然后关闭相应问题。','{day}（UTC）修复了 1 个问题','{day}（UTC）修复了 {count} 个问题'],
+  'zh-TW':['每日摘要郵件','關閉','關閉後，專案所有人都不會收到每日郵件。請選擇傳送修復數量的時間（UTC）。個人摘要依成員自己的時間傳送。','專案管理員已關閉每日摘要郵件。','你回報的問題已修復','請在「我的回報」中驗證修復，再關閉相應問題。','{day}（UTC）修復了 1 個問題','{day}（UTC）修復了 {count} 個問題'],
+  de:['Tägliche E-Mail-Zusammenfassungen','Aus','Aus stoppt tägliche E-Mails für alle im Projekt. Die UTC-Uhrzeit gilt für die Anzahl der Korrekturen. Persönliche Zusammenfassungen folgen dem eigenen Zeitplan.','Die Projektverwaltung hat tägliche E-Mail-Zusammenfassungen deaktiviert.','Behobene eigene Issues','Prüfe die Korrekturen unter „Meine Meldungen“ und schließe die Issues anschließend.','1 Issue am {day} behoben (UTC)','{count} Issues am {day} behoben (UTC)'],
+  fr:['Résumés quotidiens par e-mail','Désactivé','La désactivation arrête les e-mails quotidiens pour tout le projet. Choisissez une heure UTC pour le bilan des corrections. Chaque membre garde son horaire personnel pour les résumés.','L’administrateur du projet a désactivé les résumés quotidiens par e-mail.','Corrections de vos signalements','Vérifiez les corrections dans vos signalements, puis fermez les tickets.','1 ticket corrigé le {day} (UTC)','{count} tickets corrigés le {day} (UTC)'],
+  es:['Resúmenes diarios por correo','Desactivado','Al desactivar esta opción se suspenden los correos diarios para todo el proyecto. Elija la hora UTC para el recuento de correcciones. Los resúmenes personales siguen el horario de cada miembro.','El administrador del proyecto ha desactivado los resúmenes diarios por correo.','Correcciones de tus incidencias','Revisa las correcciones en Mis informes y cierra las incidencias cuando corresponda.','1 incidencia corregida el {day} (UTC)','{count} incidencias corregidas el {day} (UTC)'],
+  ms:['E-mel ringkasan harian','Dimatikan','Mematikan pilihan ini menghentikan e-mel harian untuk semua ahli projek. Pilih waktu UTC untuk jumlah pembetulan. Ringkasan peribadi mengikut jadual setiap ahli.','Pentadbir projek telah mematikan e-mel ringkasan harian.','Pembetulan isu yang anda laporkan','Semak pembetulan dalam Laporan saya dan tutup isu apabila sedia.','1 isu dibaiki pada {day} (UTC)','{count} isu dibaiki pada {day} (UTC)'],
+  ja:['日次概要メール','オフ','オフにするとプロジェクト全員への日次メールが停止します。修正件数の送信時刻をUTCで選択してください。個人の概要には各自の設定時刻が使われます。','プロジェクト管理者が日次概要メールを無効にしています。','報告した課題の修正','自分の報告で修正内容を確認し、確認できた課題をクローズしてください。','{day}（UTC）に1件修正','{day}（UTC）に{count}件修正'],
+  ko:['일일 요약 이메일','끄기','끄면 프로젝트 전체의 일일 이메일이 중단됩니다. 수정 건수를 보낼 시간(UTC)을 선택하세요. 개인 요약은 각 회원의 일정에 따라 발송됩니다.','프로젝트 관리자가 일일 요약 이메일을 비활성화했습니다.','보고한 이슈의 수정 내역','내 보고서에서 수정 사항을 확인하고 이슈를 닫으세요.','{day}(UTC)에 이슈 1건 수정','{day}(UTC)에 이슈 {count}건 수정'],
+  pt:['Resumos diários por email','Desativado','Desativar suspende os emails diários para todo o projeto. Escolha a hora UTC para a contagem de correções. Os resumos pessoais seguem o horário de cada membro.','O administrador do projeto desativou os resumos diários por email.','Correções dos seus problemas','Verifique as correções nos seus relatórios e feche os problemas quando estiverem resolvidos.','1 problema corrigido em {day} (UTC)','{count} problemas corrigidos em {day} (UTC)'],
+  ar:['رسائل الملخص اليومي','متوقف','يوقف التعطيل الرسائل اليومية لجميع أعضاء المشروع. اختر ساعة بالتوقيت العالمي لإرسال عدد الإصلاحات. تتبع الملخصات الشخصية جدول كل عضو.','عطّل مسؤول المشروع رسائل الملخص اليومي.','إصلاحات المشكلات التي أبلغت عنها','راجع الإصلاحات في تقاريري وأغلق المشكلات بعد التحقق منها.','أُصلحت مشكلة واحدة بتاريخ {day} (UTC)','عدد المشكلات التي أُصلحت بتاريخ {day} (UTC): {count}'],
+  hi:['दैनिक सारांश ईमेल','बंद','बंद करने पर प्रोजेक्ट में किसी को दैनिक ईमेल नहीं मिलेगा। सुधारों की संख्या के लिए UTC समय चुनें। निजी सारांश हर सदस्य के अपने समय पर भेजे जाते हैं।','प्रोजेक्ट व्यवस्थापक ने दैनिक सारांश ईमेल बंद किए हैं।','आपकी रिपोर्ट की गई समस्याओं के सुधार','मेरी रिपोर्ट में सुधारों की पुष्टि करें और समस्याएँ बंद करें।','{day} (UTC) को 1 समस्या ठीक हुई','{day} (UTC) को {count} समस्याएँ ठीक हुईं'],
 };
 for(const [code,values] of Object.entries(fixSummaryTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(fixSummaryKeys.map((key,index)=>[key,values[index]])));
+}
+
+const commentMentionHelp={
+  'zh-CN':'输入 @ 即可提及团队成员。',
+  'zh-TW':'輸入 @ 即可提及團隊成員。',
+  de:'Geben Sie @ ein, um ein Teammitglied zu erwähnen.',
+  fr:'Tapez @ pour mentionner un membre de votre équipe.',
+  es:'Escribe @ para mencionar a un miembro del equipo.',
+  ms:'Taip @ untuk menyebut ahli pasukan.',
+  ja:'@ を入力するとチームメンバーにメンションできます。',
+  ko:'@를 입력하여 팀원을 멘션하세요.',
+  pt:'Digite @ para mencionar um membro da equipe.',
+  ar:'اكتب @ للإشارة إلى أحد أعضاء الفريق.',
+  hi:'टीम के किसी सदस्य का ज़िक्र करने के लिए @ टाइप करें।',
+};
+for(const [code,text] of Object.entries(commentMentionHelp)){
+  dictionaries[code]['Type @ to mention a team member.']=text;
 }
 
 const feedbackKeys=['Improve Issue-tracker','Submit a feature request or bug report to the Issue tracker workspace.','Feedback type','Feature request','Bug report','Submit','Thank you for improving the Issue-tracker.','Choose a feedback type.','Contact for follow-up','Enter your email for an automatic update when the work is done. You can also leave a handle for questions.'];
@@ -3725,6 +3753,34 @@ for(const [code,values] of Object.entries(transferTranslations)){
 }
 
 // Site owner workspace deletion (Site management → Delete workspace).
+const restoreKeys = [
+  'Restore workspace',
+  'Choose a trusted project export from this site. Existing workspaces cannot be overwritten.',
+  'Up to 100 MiB total, including up to 12 MiB of project records.',
+  'The workspace will be active. Reset administrator and member passwords and reissue pending invitations after restoration.',
+  'Restoring workspace…',
+  'Workspace restored',
+  'The project archive is invalid, incomplete or unsupported.',
+  'A workspace code is in use. If deletion is still running, wait for cleanup and try again.',
+  'A workspace code or record is already in use.',
+];
+const restoreTranslations = {
+  'zh-CN':['恢复工作区','请选择本站导出的可信项目归档。无法覆盖现有工作区。','总大小上限为 100 MiB，其中项目记录最多 12 MiB。','工作区将被激活。恢复后请重置管理员和成员密码，并重新发送待接受的邀请。','正在恢复工作区…','工作区已恢复','项目归档无效、不完整或不受支持。','工作区代码已被占用。如果仍在删除，请等待清理完成后重试。','工作区代码或记录已被占用。'],
+  'zh-TW':['還原工作區','請選擇從本站匯出的可信專案封存檔。無法覆寫現有工作區。','總大小上限為 100 MiB，其中專案記錄最多 12 MiB。','工作區將啟用。還原後請重設管理員和成員密碼，並重新傳送尚未接受的邀請。','正在還原工作區…','已還原工作區','專案封存檔無效、不完整或不受支援。','工作區代碼已被使用。若仍在刪除，請等清理完成後重試。','工作區代碼或記錄已被使用。'],
+  de:['Arbeitsbereich wiederherstellen','Wählen Sie einen vertrauenswürdigen Projektexport dieser Website. Bestehende Arbeitsbereiche können nicht überschrieben werden.','Maximal 100 MiB insgesamt, davon höchstens 12 MiB Projektdaten.','Der Arbeitsbereich wird aktiv. Setzen Sie danach die Passwörter für Administratoren und Mitglieder zurück und senden Sie offene Einladungen erneut.','Arbeitsbereich wird wiederhergestellt…','Arbeitsbereich wiederhergestellt','Das Projektarchiv ist ungültig, unvollständig oder nicht unterstützt.','Ein Arbeitsbereichscode ist belegt. Falls die Löschung noch läuft, warten Sie die Bereinigung ab und versuchen Sie es erneut.','Ein Arbeitsbereichscode oder Datensatz ist bereits belegt.'],
+  fr:['Restaurer un espace de travail','Choisissez une exportation fiable de ce site. Les espaces existants ne peuvent pas être écrasés.','100 Mio au total, dont 12 Mio de données de projet au maximum.','L’espace sera actif. Réinitialisez ensuite les mots de passe des administrateurs et des membres et renvoyez les invitations en attente.','Restauration en cours…','Espace de travail restauré','Archive de projet invalide, incomplète ou non prise en charge.','Un code est utilisé. Si la suppression est en cours, attendez la fin du nettoyage et réessayez.','Un code ou un enregistrement est déjà utilisé.'],
+  es:['Restaurar espacio de trabajo','Elige una exportación de confianza de este sitio. No se pueden sobrescribir espacios existentes.','Hasta 100 MiB en total, incluidos hasta 12 MiB de registros del proyecto.','El espacio estará activo. Después, restablece las contraseñas de administradores y miembros y reenvía las invitaciones pendientes.','Restaurando espacio de trabajo…','Espacio de trabajo restaurado','El archivo no es válido, está incompleto o no es compatible.','Un código está en uso. Si la eliminación sigue en curso, espera a que termine la limpieza y vuelve a intentarlo.','Ya se utiliza un código o registro.'],
+  ms:['Pulihkan ruang kerja','Pilih eksport projek yang dipercayai daripada laman ini. Ruang kerja sedia ada tidak boleh ditulis ganti.','Jumlah maksimum 100 MiB termasuk sehingga 12 MiB rekod projek.','Ruang kerja akan aktif. Tetapkan semula kata laluan pentadbir dan ahli serta hantar semula jemputan tertunda selepas pemulihan.','Memulihkan ruang kerja…','Ruang kerja dipulihkan','Arkib projek tidak sah, tidak lengkap atau tidak disokong.','Kod ruang kerja digunakan. Jika pemadaman masih berjalan, tunggu sehingga pembersihan selesai dan cuba lagi.','Kod atau rekod ruang kerja sudah digunakan.'],
+  ja:['ワークスペースを復元','このサイトからエクスポートした信頼できるファイルを選択してください。既存のワークスペースは上書きできません。','合計 100 MiB まで。プロジェクトの記録は最大 12 MiB です。','ワークスペースは有効になります。復元後に管理者とメンバーのパスワードをリセットし、保留中の招待を再送してください。','ワークスペースを復元中…','ワークスペースを復元しました','プロジェクトのアーカイブが無効、不完全、または未対応です。','コードが使用中です。削除中の場合はクリーンアップ後に再試行してください。','コードまたはレコードが既に使用されています。'],
+  ko:['워크스페이스 복원','이 사이트에서 내보낸 신뢰할 수 있는 프로젝트를 선택하세요. 기존 워크스페이스는 덮어쓸 수 없습니다.','전체 최대 100 MiB, 프로젝트 기록 최대 12 MiB.','워크스페이스가 활성화됩니다. 복원 후 관리자와 구성원의 비밀번호를 재설정하고 대기 중인 초대를 다시 보내세요.','워크스페이스 복원 중…','워크스페이스 복원 완료','프로젝트 파일이 잘못되었거나 불완전하거나 지원되지 않습니다.','코드가 사용 중입니다. 삭제 중이면 정리가 끝난 후 다시 시도하세요.','이미 사용 중인 코드 또는 기록입니다.'],
+  pt:['Restaurar espaço de trabalho','Escolha uma exportação confiável deste site. Espaços existentes não podem ser substituídos.','Até 100 MiB no total, incluindo até 12 MiB de registros do projeto.','O espaço ficará ativo. Após a restauração, redefina as senhas dos administradores e membros e reenvie os convites pendentes.','Restaurando espaço de trabalho…','Espaço de trabalho restaurado','Arquivo inválido, incompleto ou incompatível.','Um código está em uso. Se a exclusão estiver em andamento, aguarde a limpeza e tente novamente.','Um código ou registro já está em uso.'],
+  ar:['استعادة مساحة العمل','اختر ملف تصدير موثوقًا من هذا الموقع. لا يمكن استبدال المساحات الحالية.','الحد الإجمالي 100 MiB، منها 12 MiB كحد أقصى لسجلات المشروع.','ستكون المساحة نشطة. بعد الاستعادة أعد تعيين كلمات مرور المسؤولين والأعضاء وأعد إرسال الدعوات المعلقة.','جارٍ استعادة مساحة العمل…','تمت استعادة مساحة العمل','أرشيف المشروع غير صالح أو غير مكتمل أو غير مدعوم.','الرمز قيد الاستخدام. إذا كان الحذف جاريًا فانتظر انتهاء التنظيف وحاول مجددًا.','الرمز أو السجل مستخدم بالفعل.'],
+  hi:['कार्यस्थान पुनर्स्थापित करें','इस साइट से निर्यात की गई विश्वसनीय प्रोजेक्ट फ़ाइल चुनें। मौजूदा कार्यस्थान बदले नहीं जा सकते।','कुल 100 MiB तक, जिसमें अधिकतम 12 MiB प्रोजेक्ट रिकॉर्ड हो सकते हैं।','कार्यस्थान सक्रिय हो जाएगा। इसके बाद व्यवस्थापकों और सदस्यों के पासवर्ड रीसेट करें और लंबित आमंत्रण दोबारा भेजें।','कार्यस्थान पुनर्स्थापित हो रहा है…','कार्यस्थान पुनर्स्थापित हुआ','प्रोजेक्ट संग्रह अमान्य, अधूरा या असमर्थित है।','कोड उपयोग में है। यदि हटाने की प्रक्रिया जारी है तो सफ़ाई पूरी होने के बाद फिर प्रयास करें।','कोड या रिकॉर्ड पहले से उपयोग में है।'],
+};
+for(const [code,values] of Object.entries(restoreTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(restoreKeys.map((key,index)=>[key,values[index]])));
+}
+
 const housekeepingKeys = [
   "Delete workspace",
   "Delete this workspace?",
@@ -3769,7 +3825,556 @@ for(const [code,values] of Object.entries(housekeepingTranslations)){
   Object.assign(dictionaries[code], Object.fromEntries(housekeepingKeys.map((key,index)=>[key,values[index]])));
 }
 
-export const requiredTranslationKeys = [...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys];
+const signInKeys=['Change','Workspace code or link','Check your workspace, name or email, and password.'];
+for(const [code,values] of Object.entries({
+  'zh-CN':['更改','工作区代码或链接','请检查工作区、姓名或邮箱以及密码。'],
+  'zh-TW':['變更','工作區代碼或連結','請檢查工作區、姓名或電子郵件以及密碼。'],
+  de:['Ändern','Arbeitsbereichscode oder Link','Prüfe deinen Arbeitsbereich, deinen Namen oder deine E-Mail-Adresse und dein Passwort.'],
+  fr:['Modifier','Code ou lien de l’espace de travail','Vérifiez votre espace de travail, votre nom ou adresse e-mail et votre mot de passe.'],
+  es:['Cambiar','Código o enlace del espacio de trabajo','Comprueba tu espacio de trabajo, tu nombre o correo electrónico y tu contraseña.'],
+  ms:['Tukar','Kod atau pautan ruang kerja','Semak ruang kerja, nama atau e-mel dan kata laluan anda.'],
+  ja:['変更','ワークスペースのコードまたはリンク','ワークスペース、名前またはメールアドレス、パスワードを確認してください。'],
+  ko:['변경','작업 공간 코드 또는 링크','작업 공간, 이름 또는 이메일, 비밀번호를 확인하세요.'],
+  pt:['Alterar','Código ou link do espaço de trabalho','Verifique seu espaço de trabalho, nome ou e-mail e senha.'],
+  ar:['تغيير','رمز مساحة العمل أو رابطها','تحقق من مساحة العمل والاسم أو البريد الإلكتروني وكلمة المرور.'],
+  hi:['बदलें','कार्यस्थान कोड या लिंक','अपना कार्यस्थान, नाम या ईमेल और पासवर्ड जाँचें।']
+}))Object.assign(dictionaries[code],Object.fromEntries(signInKeys.map((key,index)=>[key,values[index]])));
+
+const terminationKeys=['This session','Terminate','Terminate session','Terminate all sessions','Terminate all other sessions','This session will end immediately.','Affected devices will need to sign in again.','Named API tokens remain active.'];
+const terminationTranslations={
+  'zh-CN':['当前会话','终止','终止会话','终止所有会话','终止所有其他会话','此会话将立即结束。','受影响的设备需要重新登录。','已命名的 API 令牌仍然有效。'],
+  'zh-TW':['目前的工作階段','終止','終止工作階段','終止所有工作階段','終止所有其他工作階段','此工作階段將立即結束。','受影響的裝置需要重新登入。','已命名的 API 權杖仍然有效。'],
+  de:['Diese Sitzung','Beenden','Sitzung beenden','Alle Sitzungen beenden','Alle anderen Sitzungen beenden','Diese Sitzung wird sofort beendet.','Auf betroffenen Geräten ist eine erneute Anmeldung erforderlich.','Benannte API-Token bleiben aktiv.'],
+  fr:['Cette session','Fermer','Fermer la session','Fermer toutes les sessions','Fermer les autres sessions','Cette session prendra fin immédiatement.','Une nouvelle connexion sera nécessaire sur les appareils concernés.','Les jetons API nommés restent actifs.'],
+  es:['Esta sesión','Cerrar','Cerrar sesión','Cerrar todas las sesiones','Cerrar las demás sesiones','Esta sesión finalizará de inmediato.','Se deberá iniciar sesión de nuevo en los dispositivos afectados.','Los tokens de API con nombre seguirán activos.'],
+  ms:['Sesi ini','Tamatkan','Tamatkan sesi','Tamatkan semua sesi','Tamatkan semua sesi lain','Sesi ini akan tamat serta-merta.','Peranti yang terlibat perlu log masuk semula.','Token API bernama kekal aktif.'],
+  ja:['現在のセッション','終了','セッションを終了','すべてのセッションを終了','他のすべてのセッションを終了','このセッションは直ちに終了します。','対象の端末では再ログインが必要になります。','名前付き API トークンは引き続き有効です。'],
+  ko:['현재 세션','종료','세션 종료','모든 세션 종료','다른 모든 세션 종료','이 세션은 즉시 종료됩니다.','해당 기기에서 다시 로그인해야 합니다.','이름이 지정된 API 토큰은 계속 유효합니다.'],
+  pt:['Esta sessão','Terminar','Terminar sessão','Terminar todas as sessões','Terminar as outras sessões','Esta sessão terminará imediatamente.','Será necessário voltar a iniciar sessão nos dispositivos afetados.','Os tokens de API com nome permanecem ativos.'],
+  ar:['الجلسة الحالية','إنهاء','إنهاء الجلسة','إنهاء جميع الجلسات','إنهاء جميع الجلسات الأخرى','ستنتهي هذه الجلسة فورًا.','يجب تسجيل الدخول مجددًا على الأجهزة المعنية.','تبقى رموز API المسماة نشطة.'],
+  hi:['यह सत्र','समाप्त करें','सत्र समाप्त करें','सभी सत्र समाप्त करें','अन्य सभी सत्र समाप्त करें','यह सत्र तुरंत समाप्त हो जाएगा।','प्रभावित डिवाइस पर फिर से साइन इन करना होगा।','नाम वाले API टोकन सक्रिय रहेंगे।'],
+};
+for(const [code,values] of Object.entries(terminationTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(terminationKeys.map((key,index)=>[key,values[index]])));
+}
+
+const sessionKeys=['Sessions','Active sessions','Online','Sign-in IP','Last seen','Online means active in the last 5 minutes.','No active sessions'];
+const sessionTranslations={
+  'zh-CN':['会话','活跃会话','在线','登录 IP','最后活动时间','在线表示过去 5 分钟内有活动。','没有活跃会话'],
+  'zh-TW':['工作階段','有效的工作階段','線上','登入 IP','最後活動時間','線上表示過去 5 分鐘內有活動。','沒有有效的工作階段'],
+  de:['Sitzungen','Aktive Sitzungen','Online','Anmelde-IP','Zuletzt aktiv','Online bedeutet, dass es in den letzten 5 Minuten Aktivität gab.','Keine aktiven Sitzungen'],
+  fr:['Sessions','Sessions actives','En ligne','IP de connexion','Dernière activité','En ligne indique une activité au cours des 5 dernières minutes.','Aucune session active'],
+  es:['Sesiones','Sesiones activas','En línea','IP de inicio de sesión','Última actividad','En línea indica actividad en los últimos 5 minutos.','Sin sesiones activas'],
+  ms:['Sesi','Sesi aktif','Dalam talian','IP log masuk','Kali terakhir aktif','Dalam talian bermaksud aktif dalam 5 minit terakhir.','Tiada sesi aktif'],
+  ja:['セッション','有効なセッション','オンライン','ログイン時のIP','最終アクセス','過去5分以内にアクセスがある場合はオンラインと表示されます。','有効なセッションはありません'],
+  ko:['세션','활성 세션','온라인','로그인 IP','마지막 활동','최근 5분 이내에 활동한 경우 온라인으로 표시됩니다.','활성 세션 없음'],
+  pt:['Sessões','Sessões ativas','Online','IP de início de sessão','Última atividade','Online indica atividade nos últimos 5 minutos.','Sem sessões ativas'],
+  ar:['الجلسات','الجلسات النشطة','متصل','عنوان IP عند تسجيل الدخول','آخر نشاط','متصل يعني وجود نشاط خلال آخر 5 دقائق.','لا توجد جلسات نشطة'],
+  hi:['सत्र','सक्रिय सत्र','ऑनलाइन','साइन इन का IP','पिछली गतिविधि','ऑनलाइन का अर्थ है पिछले 5 मिनट में सक्रिय।','कोई सक्रिय सत्र नहीं'],
+};
+for(const [code,values] of Object.entries(sessionTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(sessionKeys.map((key,index)=>[key,values[index]])));
+}
+
+const issueLimitKeys = [
+  'Issue limit','Request change','Request issue limit change','Requested issue limit','Reason',
+  'Leave blank for unlimited issues.','Fixed and closed issues count toward the limit.',
+  'Your request and contact details will appear in the Issue tracker workspace and be emailed to the site owner.',
+  'Request submitted and site owner notified.','Request submitted.','Choose a different issue limit.',
+  'Enter a positive whole number of issues.'
+];
+const issueLimitTranslations = {
+  'zh-CN':['问题数量上限','申请更改','申请更改问题数量上限','申请的新上限','原因','留空表示不限数量。','已修复和已关闭的问题也计入上限。','申请和联系方式将显示在 Issue tracker 工作区，并通过邮件发送给站点所有者。','申请已提交，已通知站点所有者。','申请已提交。','请选择不同的上限。','请输入正整数。'],
+  'zh-TW':['問題數量上限','申請變更','申請變更問題數量上限','申請的新上限','原因','留空表示不限數量。','已修復和已關閉的問題也計入上限。','申請和聯絡方式將顯示在 Issue tracker 工作區，並透過電子郵件傳給網站擁有者。','申請已提交，已通知網站擁有者。','申請已提交。','請選擇不同的上限。','請輸入正整數。'],
+  de:['Ticketlimit','Änderung beantragen','Änderung des Ticketlimits beantragen','Gewünschtes Limit','Grund','Leer lassen für unbegrenzte Tickets.','Behobene und geschlossene Tickets zählen mit.','Anfrage und Kontaktdaten erscheinen im Arbeitsbereich Issue tracker und gehen per E-Mail an den Websiteinhaber.','Anfrage gesendet und Websiteinhaber benachrichtigt.','Anfrage gesendet.','Wählen Sie ein anderes Limit.','Geben Sie eine positive ganze Zahl ein.'],
+  fr:['Limite de tickets','Demander une modification','Demander une modification de la limite','Limite demandée','Motif','Laissez vide pour un nombre illimité.','Les tickets corrigés et fermés sont comptés.','La demande et vos coordonnées apparaîtront dans l’espace Issue tracker et seront envoyées par e-mail au propriétaire du site.','Demande envoyée et propriétaire du site averti.','Demande envoyée.','Choisissez une autre limite.','Saisissez un entier positif.'],
+  es:['Límite de incidencias','Solicitar cambio','Solicitar cambio de límite','Límite solicitado','Motivo','Deja el campo vacío para no aplicar límite.','Se cuentan las incidencias corregidas y cerradas.','La solicitud y tus datos de contacto aparecerán en Issue tracker y se enviarán por correo al propietario del sitio.','Solicitud enviada y propietario del sitio avisado.','Solicitud enviada.','Elige otro límite.','Introduce un entero positivo.'],
+  ms:['Had isu','Minta perubahan','Minta perubahan had isu','Had yang diminta','Sebab','Biarkan kosong untuk isu tanpa had.','Isu yang dibaiki dan ditutup turut dikira.','Permintaan dan butiran hubungan anda akan dipaparkan dalam ruang kerja Issue tracker dan diemel kepada pemilik laman.','Permintaan dihantar dan pemilik laman dimaklumkan.','Permintaan dihantar.','Pilih had lain.','Masukkan nombor bulat positif.'],
+  ja:['課題数の上限','変更を申請','課題数の上限変更を申請','希望する上限','理由','空欄にすると無制限になります。','修正済み・終了済みの課題も含みます。','申請内容と連絡先は Issue tracker ワークスペースに表示され、サイト所有者にメールで送信されます。','申請を送信し、サイト所有者に通知しました。','申請を送信しました。','別の上限を選んでください。','正の整数を入力してください。'],
+  ko:['이슈 한도','변경 요청','이슈 한도 변경 요청','희망 한도','사유','비워 두면 무제한입니다.','수정되거나 종료된 이슈도 포함됩니다.','요청과 연락처는 Issue tracker 작업 공간에 표시되고 사이트 소유자에게 이메일로 전송됩니다.','요청을 제출하고 사이트 소유자에게 알렸습니다.','요청을 제출했습니다.','다른 한도를 선택하세요.','양의 정수를 입력하세요.'],
+  pt:['Limite de problemas','Solicitar alteração','Solicitar alteração do limite','Limite solicitado','Motivo','Deixe em branco para não aplicar limite.','Problemas corrigidos e fechados também contam.','A solicitação e o contato aparecerão no espaço Issue tracker e serão enviados por e-mail ao proprietário do site.','Solicitação enviada e proprietário do site avisado.','Solicitação enviada.','Escolha outro limite.','Insira um número inteiro positivo.'],
+  ar:['حد المشكلات','طلب تغيير','طلب تغيير حد المشكلات','الحد المطلوب','السبب','اتركه فارغًا لعدد غير محدود.','تُحتسب المشكلات التي تم إصلاحها أو إغلاقها.','سيظهر الطلب وبيانات الاتصال في مساحة عمل Issue tracker وسيتم إرسالهما بالبريد الإلكتروني إلى مالك الموقع.','تم إرسال الطلب وإخطار مالك الموقع.','تم إرسال الطلب.','اختر حدًا مختلفًا.','أدخل عددًا صحيحًا موجبًا.'],
+  hi:['समस्याओं की सीमा','बदलाव का अनुरोध','समस्याओं की सीमा बदलने का अनुरोध','अनुरोधित सीमा','कारण','असीमित समस्याओं के लिए खाली छोड़ें।','ठीक और बंद की गई समस्याएँ भी गिनी जाती हैं।','आपका अनुरोध और संपर्क विवरण Issue tracker कार्यक्षेत्र में दिखेंगे और साइट के मालिक को ईमेल किए जाएँगे।','अनुरोध भेजा गया और साइट के मालिक को सूचित किया गया।','अनुरोध भेजा गया।','अलग सीमा चुनें।','धनात्मक पूर्णांक दर्ज करें।']
+};
+for(const [code,values] of Object.entries(issueLimitTranslations)){
+  if(values.length!==issueLimitKeys.length)throw Error(code+' issue limit translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(issueLimitKeys.map((key,index)=>[key,values[index]])));
+}
+
+const demoKeys = [
+  'Interactive demo',
+  'Report and assign issues without signing in.',
+  'Changes stay in this browser.',
+  'Explore sample issues',
+  'Play video for {title}',
+  'View screenshots for {title}',
+  'Use sample data. Brief or inappropriate reports are removed after 3 days.',
+  'This demo report will be removed after 3 days.',
+  'Temporary demo report. Removed on {date}.',
+  '{code} reported as Open',
+  'Try adding a teammate or changing access. No emails are sent.',
+  'Use a fictional name and email. No emails are sent.',
+  'Reporter created',
+  'Demo tokens only. These examples cannot access the live API.',
+  'Try a request',
+  'API request',
+  'Run sample request',
+  'Simulated response',
+  'These settings apply only to your sample workspace.',
+  'Reset demo',
+  'Remove all your demo changes and attachments from this browser and restore the original samples?',
+  'Browser storage is unavailable. Changes last only until you reload this page.',
+  'Could not save the demo. Check browser storage and try again.',
+  'Explore example reviews of fictional issues. Try a sample scenario to add a review.',
+  'On a phone, open checkout and tap Pay three times. Nothing happens. The payment screen should open after the first tap.',
+  'The reset email arrived 18 minutes after the request. The link only lasts 15 minutes, so it was already expired.',
+  'Select Mobile in the traffic dashboard and refresh the page. The chart switches back to all devices instead of keeping the filter.',
+  'The export counts one order twice. The total should be $2,640. The two screenshots show the original and corrected reports.',
+  'Watch tour',
+  'Report an issue, assign it to Guest user and attach a screenshot. Change its status in Issues assigned to me, then find it in My reports.',
+  'The demo was reset in another tab.'
+];
+const demoTranslations = {
+  'zh-CN':[
+    '互动演示',
+    '无需登录即可报告和分配问题。',
+    '更改仅保存在此浏览器中。',
+    '查看示例问题',
+    '播放“{title}”的视频',
+    '查看“{title}”的截图',
+    '请使用示例数据。过于简单或内容不当的报告将在 3 天后删除。',
+    '此演示报告将在 3 天后删除。',
+    '临时演示报告。将于 {date} 删除。',
+    '{code} 已报告，状态为开放',
+    '试试添加团队成员或更改访问权限。演示不会发送邮件。',
+    '请使用虚构的姓名和邮箱地址。演示不会发送邮件。',
+    '已创建报告人',
+    '仅供演示。这些令牌无法访问真实 API。',
+    '试用请求',
+    'API 请求',
+    '运行示例请求',
+    '模拟响应',
+    '这些设置仅适用于你的示例工作区。',
+    '重置演示',
+    '清除此浏览器中的所有演示更改和附件，并恢复原始示例吗？',
+    '浏览器存储不可用。重新加载页面后，更改将丢失。',
+    '无法保存演示。请检查浏览器存储后重试。',
+    '查看虚构问题的示例评估。选择一个示例场景即可添加评估。',
+    '在手机上打开结账页面，连续点击三次“支付”都没有反应。第一次点击后就应打开支付页面。',
+    '申请重置密码 18 分钟后才收到邮件。链接的有效期只有 15 分钟，收到时已经过期。',
+    '在流量仪表板上选择“移动设备”，然后刷新页面。图表未保留筛选条件，又显示了所有设备的数据。',
+    '导出的报表重复计算了一笔订单。正确总额应为 $2,640。两张截图分别显示原始报表和修正后的报表。',
+    '观看演示',
+    '报告问题，将其分配给访客用户并附上截图。前往“分配给我的问题”更改状态，然后在“我的报告”中查看。',
+    '演示已在其他标签页中重置。'
+  ],
+  'zh-TW':[
+    '互動示範',
+    '不需登入就能回報和指派問題。',
+    '變更只會儲存在此瀏覽器中。',
+    '瀏覽範例問題',
+    '播放「{title}」的影片',
+    '查看「{title}」的螢幕截圖',
+    '請使用範例資料。過於簡略或內容不當的回報會在 3 天後刪除。',
+    '此示範回報會在 3 天後刪除。',
+    '暫時的示範回報。將於 {date} 刪除。',
+    '已回報 {code}，狀態為開啟',
+    '試著新增團隊成員或變更存取權。示範不會寄出電子郵件。',
+    '請使用虛構的姓名和電子郵件地址。示範不會寄出郵件。',
+    '已建立回報者',
+    '這些權杖僅供示範，無法存取實際的 API。',
+    '試用請求',
+    'API 請求',
+    '執行範例請求',
+    '模擬回應',
+    '這些設定僅適用於你的範例工作區。',
+    '重設示範',
+    '要清除此瀏覽器中的所有示範變更和附件，並還原原始範例嗎？',
+    '瀏覽器儲存空間無法使用。重新載入此頁面後，變更將會遺失。',
+    '無法儲存示範。請檢查瀏覽器儲存空間後再試一次。',
+    '查看虛構問題的範例評估。選擇範例情境即可新增評估。',
+    '在手機上開啟結帳頁面，連續點三次「付款」都沒有反應。第一次點選後就應開啟付款畫面。',
+    '申請重設密碼 18 分鐘後才收到電子郵件。連結只有 15 分鐘的有效期限，收到時已過期。',
+    '在流量儀表板選取「行動裝置」，然後重新整理頁面。圖表未保留篩選條件，又顯示了所有裝置的資料。',
+    '匯出的報表重複計算了一筆訂單。正確總額應為 $2,640。兩張截圖分別顯示原始及修正後的報表。',
+    '觀看示範',
+    '回報問題，指派給訪客並附上螢幕截圖。在「指派給我的問題」中變更狀態，然後前往「我的回報」查看。',
+    '示範已在其他分頁重設。'
+  ],
+  'de':[
+    'Interaktive Demo',
+    'Issues ohne Anmeldung melden und zuweisen.',
+    'Änderungen bleiben in diesem Browser.',
+    'Beispiele ansehen',
+    'Video zu „{title}“ abspielen',
+    'Screenshots zu „{title}“ ansehen',
+    'Bitte Beispieldaten verwenden. Sehr kurze oder unangemessene Meldungen werden nach 3 Tagen gelöscht.',
+    'Diese Demo-Meldung wird nach 3 Tagen gelöscht.',
+    'Vorläufige Demo-Meldung. Sie wird am {date} gelöscht.',
+    '{code} als offen gemeldet',
+    'Teammitglieder hinzufügen oder Zugriffsrechte ändern. Es werden keine E-Mails versendet.',
+    'Bitte einen fiktiven Namen und eine fiktive E-Mail-Adresse verwenden. Es werden keine E-Mails versendet.',
+    'Melder erstellt',
+    'Demo-Token können nicht auf die Live-API zugreifen.',
+    'Anfrage ausprobieren',
+    'API-Anfrage',
+    'Beispielanfrage ausführen',
+    'Simulierte Antwort',
+    'Diese Einstellungen gelten nur für den Beispiel-Arbeitsbereich.',
+    'Demo zurücksetzen',
+    'Alle Demo-Änderungen und Anhänge aus diesem Browser löschen und die ursprünglichen Beispiele wiederherstellen?',
+    'Der Browserspeicher ist nicht verfügbar. Beim Neuladen gehen die Änderungen verloren.',
+    'Demo konnte nicht gespeichert werden. Bitte den Browserspeicher prüfen und erneut versuchen.',
+    'Beispielbewertungen zu fiktiven Issues ansehen und mit einem Beispielszenario eine Bewertung hinzufügen.',
+    'Auf dem Smartphone zur Kasse gehen und dreimal auf „Bezahlen“ tippen. Nichts passiert. Die Zahlungsseite sollte sich beim ersten Tippen öffnen.',
+    'Die E-Mail zum Zurücksetzen kam erst nach 18 Minuten an. Der Link war nur 15 Minuten gültig und damit bereits abgelaufen.',
+    'Im Traffic-Dashboard „Mobil“ auswählen und die Seite neu laden. Das Diagramm zeigt wieder alle Geräte an und verliert den Filter.',
+    'Der Export zählt eine Bestellung doppelt. Die Summe sollte 2.640 $ betragen. Die Screenshots zeigen den ursprünglichen und den korrigierten Bericht.',
+    'Tour ansehen',
+    'Ein Issue melden, dem Gast zuweisen und einen Screenshot anhängen. Unter „Mir zugewiesene Issues“ den Status ändern. Das Issue erscheint unter „Meine Meldungen“.',
+    'Die Demo wurde in einem anderen Tab zurückgesetzt.'
+  ],
+  'fr':[
+    'Démo interactive',
+    'Signalez et attribuez des problèmes sans vous connecter.',
+    'Vos modifications restent dans ce navigateur.',
+    'Explorer les exemples',
+    'Lire la vidéo de « {title} »',
+    'Voir les captures d’écran de « {title} »',
+    'Utilisez des données fictives. Les signalements trop courts ou inappropriés sont supprimés après 3 jours.',
+    'Ce signalement de démonstration sera supprimé après 3 jours.',
+    'Signalement temporaire. Suppression prévue le {date}.',
+    '{code} signalé avec l’état Ouvert',
+    'Essayez d’ajouter un membre ou de modifier ses droits. Aucun e-mail ne sera envoyé.',
+    'Utilisez un nom et une adresse fictifs. Aucun e-mail ne sera envoyé.',
+    'Auteur créé',
+    'Ces jetons de démonstration ne donnent pas accès à l’API réelle.',
+    'Essayer une requête',
+    'Requête API',
+    'Exécuter l’exemple',
+    'Réponse simulée',
+    'Ces réglages s’appliquent uniquement à votre espace d’exemple.',
+    'Réinitialiser la démo',
+    'Effacer de ce navigateur vos modifications et pièces jointes de démonstration et restaurer les exemples d’origine ?',
+    'Le stockage du navigateur est indisponible. Les modifications seront perdues au rechargement de la page.',
+    'Impossible d’enregistrer la démo. Vérifiez le stockage du navigateur et réessayez.',
+    'Consultez des exemples d’évaluations de problèmes fictifs. Choisissez un scénario pour ajouter une évaluation.',
+    'Sur un téléphone, ouvrez la page de règlement et appuyez trois fois sur « Payer ». Rien ne se passe. L’écran de paiement devrait s’ouvrir dès le premier appui.',
+    'L’e-mail de réinitialisation est arrivé 18 minutes après la demande. Le lien, valable 15 minutes, avait déjà expiré.',
+    'Sélectionnez « Mobile » sur le tableau de bord du trafic, puis rechargez la page. Le graphique affiche de nouveau tous les appareils et perd le filtre.',
+    'L’export compte une commande deux fois. Le total devrait être de 2 640 $. Les deux captures montrent le rapport initial et le rapport corrigé.',
+    'Voir la démo',
+    'Signalez un problème, attribuez-le à Invité et joignez une capture d’écran. Modifiez son état dans « Problèmes qui me sont attribués », puis retrouvez-le dans « Mes signalements ».',
+    'La démo a été réinitialisée dans un autre onglet.'
+  ],
+  'es':[
+    'Demo interactiva',
+    'Informa y asigna incidencias sin iniciar sesión.',
+    'Los cambios se guardan en este navegador.',
+    'Explorar incidencias de ejemplo',
+    'Reproducir vídeo de «{title}»',
+    'Ver capturas de «{title}»',
+    'Usa datos ficticios. Los informes muy breves o inapropiados se eliminan después de 3 días.',
+    'Este informe de la demo se eliminará después de 3 días.',
+    'Informe temporal de la demo. Se eliminará el {date}.',
+    'Se ha registrado {code} como abierta',
+    'Prueba a añadir a alguien al equipo o cambiar su acceso. No se envían correos.',
+    'Usa un nombre y un correo ficticios. No se envían correos.',
+    'Se ha creado el informante',
+    'Estos tokens de demostración no permiten acceder a la API real.',
+    'Probar una solicitud',
+    'Solicitud a la API',
+    'Ejecutar solicitud de ejemplo',
+    'Respuesta simulada',
+    'Estos ajustes solo afectan a tu espacio de ejemplo.',
+    'Restablecer demo',
+    '¿Eliminar todos los cambios y adjuntos de la demo de este navegador y restaurar los ejemplos originales?',
+    'El almacenamiento del navegador no está disponible. Los cambios se perderán al recargar la página.',
+    'No se pudo guardar la demo. Comprueba el almacenamiento del navegador y vuelve a intentarlo.',
+    'Explora evaluaciones de incidencias ficticias. Elige un escenario de ejemplo para añadir una evaluación.',
+    'En el móvil, abre la página de compra y toca «Pagar» tres veces. No ocurre nada. La pantalla de pago debería abrirse al primer toque.',
+    'El correo de restablecimiento llegó 18 minutos después de la solicitud. El enlace solo dura 15 minutos, así que ya había caducado.',
+    'Selecciona «Móvil» en el panel de tráfico y actualiza la página. El gráfico vuelve a mostrar todos los dispositivos y pierde el filtro.',
+    'La exportación cuenta un pedido dos veces. El total debería ser de 2640 $. Las dos capturas muestran el informe original y el corregido.',
+    'Ver recorrido',
+    'Informa de una incidencia, asígnala a Invitado y adjunta una captura. Cambia su estado en «Incidencias asignadas a mí» y búscala en «Mis informes».',
+    'La demo se ha restablecido en otra pestaña.'
+  ],
+  'ms':[
+    'Demo interaktif',
+    'Laporkan dan tugaskan isu tanpa perlu log masuk.',
+    'Perubahan disimpan dalam pelayar ini sahaja.',
+    'Terokai contoh isu',
+    'Mainkan video untuk {title}',
+    'Lihat tangkapan skrin untuk {title}',
+    'Gunakan data contoh. Laporan yang terlalu ringkas atau tidak sesuai akan dipadam selepas 3 hari.',
+    'Laporan demo ini akan dipadam selepas 3 hari.',
+    'Laporan demo sementara. Akan dipadam pada {date}.',
+    '{code} dilaporkan sebagai Terbuka',
+    'Cuba tambah ahli pasukan atau ubah akses. Tiada e-mel akan dihantar.',
+    'Gunakan nama dan alamat e-mel rekaan. Tiada e-mel akan dihantar.',
+    'Pelapor dicipta',
+    'Token demo ini tidak boleh mengakses API sebenar.',
+    'Cuba permintaan',
+    'Permintaan API',
+    'Jalankan permintaan contoh',
+    'Respons simulasi',
+    'Tetapan ini hanya digunakan untuk ruang kerja contoh anda.',
+    'Tetapkan semula demo',
+    'Padam semua perubahan dan lampiran demo daripada pelayar ini dan pulihkan contoh asal?',
+    'Storan pelayar tidak tersedia. Perubahan akan hilang apabila halaman dimuatkan semula.',
+    'Demo tidak dapat disimpan. Semak storan pelayar dan cuba lagi.',
+    'Lihat contoh penilaian isu rekaan. Pilih senario contoh untuk menambah penilaian.',
+    'Buka halaman pembayaran pada telefon dan ketik Bayar tiga kali. Tiada apa yang berlaku. Skrin pembayaran sepatutnya dibuka selepas ketikan pertama.',
+    'E-mel tetapan semula tiba 18 minit selepas permintaan. Pautan hanya sah selama 15 minit, jadi pautan itu telah tamat tempoh.',
+    'Pilih Mudah alih pada papan pemuka trafik dan muat semula halaman. Carta kembali menunjukkan semua peranti dan penapis hilang.',
+    'Eksport mengira satu pesanan dua kali. Jumlah yang betul ialah $2,640. Kedua-dua tangkapan skrin menunjukkan laporan asal dan laporan yang dibetulkan.',
+    'Tonton demo',
+    'Laporkan isu, tugaskannya kepada Pengguna tetamu dan lampirkan tangkapan skrin. Tukar status dalam “Isu yang diberikan kepada saya” dan cari isu itu dalam “Laporan saya”.',
+    'Demo telah ditetapkan semula dalam tab lain.'
+  ],
+  'ja':[
+    '体験デモ',
+    'サインインせずに課題を報告・割り当てできます。',
+    '変更はこのブラウザーにのみ保存されます。',
+    'サンプル課題を見る',
+    '「{title}」の動画を再生',
+    '「{title}」のスクリーンショットを表示',
+    'サンプルデータをお使いください。短すぎる報告や不適切な報告は 3 日後に削除されます。',
+    'このデモの報告は 3 日後に削除されます。',
+    '一時的なデモの報告です。{date} に削除されます。',
+    '{code} を未対応として報告しました',
+    'メンバーの追加やアクセス権の変更を試せます。メールは送信されません。',
+    '架空の名前とメールアドレスをお使いください。メールは送信されません。',
+    '報告者を作成しました',
+    'デモ用トークンでは実際の API にアクセスできません。',
+    'リクエストを試す',
+    'API リクエスト',
+    'サンプルリクエストを実行',
+    '模擬レスポンス',
+    'この設定はサンプルワークスペースにのみ適用されます。',
+    'デモをリセット',
+    'このブラウザーに保存されたデモの変更と添付ファイルをすべて削除し、元のサンプルに戻しますか？',
+    'ブラウザーのストレージを使用できません。ページを再読み込みすると変更は失われます。',
+    'デモを保存できませんでした。ブラウザーのストレージを確認して、もう一度お試しください。',
+    '架空の課題の評価例を確認できます。シナリオを選んで評価を追加してみましょう。',
+    'スマートフォンで購入手続きに進み、「支払う」を 3 回タップしても反応しません。最初のタップで支払い画面が開くはずです。',
+    'リセットメールが届いたのは申請の 18 分後でした。リンクの有効時間は 15 分なので、すでに期限切れでした。',
+    'アクセス状況のダッシュボードで「モバイル」を選んでページを再読み込みすると、フィルターが解除され、グラフにすべてのデバイスが表示されます。',
+    'エクスポートで注文が 1 件重複して集計されています。正しい合計は $2,640 です。2 枚の画像で修正前後のレポートを比較できます。',
+    '動画を見る',
+    '課題を報告し、ゲストユーザーに割り当て、スクリーンショットを添付します。「自分が担当する課題」でステータスを変更し、「自分の報告」で確認します。',
+    '別のタブでデモがリセットされました。'
+  ],
+  'ko':[
+    '체험 데모',
+    '로그인 없이 이슈를 보고하고 담당자를 지정하세요.',
+    '변경 사항은 이 브라우저에만 저장됩니다.',
+    '샘플 이슈 살펴보기',
+    '‘{title}’ 동영상 재생',
+    '‘{title}’ 스크린샷 보기',
+    '샘플 데이터를 사용하세요. 지나치게 짧거나 부적절한 보고는 3일 후 삭제됩니다.',
+    '이 데모 보고는 3일 후 삭제됩니다.',
+    '임시 데모 보고입니다. {date}에 삭제됩니다.',
+    '{code} 이슈를 열림 상태로 보고했습니다',
+    '팀원을 추가하거나 접근 권한을 변경해 보세요. 이메일은 발송되지 않습니다.',
+    '가상의 이름과 이메일 주소를 사용하세요. 이메일은 발송되지 않습니다.',
+    '보고자를 만들었습니다',
+    '데모 토큰으로는 실제 API에 접근할 수 없습니다.',
+    '요청 체험하기',
+    'API 요청',
+    '샘플 요청 실행',
+    '모의 응답',
+    '이 설정은 샘플 작업 공간에만 적용됩니다.',
+    '데모 초기화',
+    '이 브라우저에서 데모 변경 사항과 첨부 파일을 모두 삭제하고 원래 샘플을 복원할까요?',
+    '브라우저 저장소를 사용할 수 없습니다. 페이지를 새로고침하면 변경 사항이 사라집니다.',
+    '데모를 저장하지 못했습니다. 브라우저 저장소를 확인하고 다시 시도하세요.',
+    '가상 이슈의 평가 예시를 살펴보세요. 샘플 시나리오를 선택해 평가를 추가할 수 있습니다.',
+    '휴대폰에서 주문 화면을 열고 결제 버튼을 세 번 눌러도 반응이 없습니다. 처음 누르면 결제 화면이 열려야 합니다.',
+    '재설정 이메일이 요청 후 18분 만에 도착했습니다. 링크는 15분 동안만 유효해서 이미 만료된 상태였습니다.',
+    '트래픽 대시보드에서 모바일을 선택하고 페이지를 새로고침하면 필터가 풀리면서 차트가 모든 기기 보기로 돌아갑니다.',
+    '내보낸 보고서에서 주문 한 건이 두 번 집계됩니다. 올바른 합계는 $2,640입니다. 두 스크린샷에서 수정 전후의 보고서를 비교할 수 있습니다.',
+    '영상 보기',
+    '이슈를 보고하고 게스트 사용자에게 할당한 후 스크린샷을 첨부하세요. 나에게 할당된 이슈에서 상태를 변경한 뒤 내 보고서에서 확인하세요.',
+    '다른 탭에서 데모가 초기화되었습니다.'
+  ],
+  'pt':[
+    'Demonstração interativa',
+    'Relate e atribua problemas sem iniciar sessão.',
+    'As alterações ficam neste navegador.',
+    'Explorar problemas de exemplo',
+    'Reproduzir vídeo de «{title}»',
+    'Ver capturas de ecrã de «{title}»',
+    'Use dados fictícios. Relatos muito breves ou inadequados são eliminados após 3 dias.',
+    'Este relato de demonstração será eliminado após 3 dias.',
+    'Relato temporário. Será eliminado em {date}.',
+    '{code} registado como aberto',
+    'Experimente adicionar um membro ou alterar o acesso. Não serão enviados e-mails.',
+    'Use um nome e um e-mail fictícios. Não serão enviados e-mails.',
+    'Relator criado',
+    'Estes tokens de demonstração não permitem aceder à API real.',
+    'Testar um pedido',
+    'Pedido à API',
+    'Executar pedido de exemplo',
+    'Resposta simulada',
+    'Estas definições aplicam-se apenas ao seu espaço de exemplo.',
+    'Repor demonstração',
+    'Remover todas as alterações e anexos da demonstração deste navegador e restaurar os exemplos originais?',
+    'O armazenamento do navegador está indisponível. As alterações serão perdidas ao recarregar a página.',
+    'Não foi possível guardar a demonstração. Verifique o armazenamento do navegador e tente novamente.',
+    'Explore avaliações de problemas fictícios. Escolha um cenário de exemplo para adicionar uma avaliação.',
+    'No telemóvel, abra a página de finalização da compra e toque três vezes em Pagar. Nada acontece. O ecrã de pagamento deveria abrir logo ao primeiro toque.',
+    'O e-mail de reposição chegou 18 minutos após o pedido. Como a ligação só é válida durante 15 minutos, já tinha expirado.',
+    'Selecione «Móvel» no painel de tráfego e recarregue a página. O gráfico perde o filtro e volta a mostrar todos os dispositivos.',
+    'A exportação conta uma encomenda duas vezes. O total deveria ser de 2640 $. As capturas mostram o relatório original e o corrigido.',
+    'Ver demonstração',
+    'Relate um problema, atribua-o a Visitante e anexe uma captura de ecrã. Altere o estado em «Problemas atribuídos a mim» e consulte «Meus relatos».',
+    'A demonstração foi reposta noutro separador.'
+  ],
+  'ar':[
+    'عرض تجريبي تفاعلي',
+    'أبلغ عن المشكلات وأسندها دون تسجيل الدخول.',
+    'تُحفظ التغييرات في هذا المتصفح فقط.',
+    'استكشف أمثلة المشكلات',
+    'تشغيل فيديو «{title}»',
+    'عرض لقطات شاشة «{title}»',
+    'استخدم بيانات تجريبية. تُحذف البلاغات القصيرة جدًا أو غير اللائقة بعد 3 أيام.',
+    'سيُحذف هذا البلاغ التجريبي بعد 3 أيام.',
+    'بلاغ تجريبي مؤقت. سيُحذف في {date}.',
+    'تم تسجيل {code} بحالة مفتوحة',
+    'جرّب إضافة عضو إلى الفريق أو تغيير صلاحياته. لن تُرسل أي رسائل بريد إلكتروني.',
+    'استخدم اسمًا وعنوان بريد إلكتروني وهميين. لن تُرسل أي رسائل.',
+    'تم إنشاء حساب المُبلّغ',
+    'هذه الرموز للتجربة فقط ولا تتيح الوصول إلى واجهة API الفعلية.',
+    'جرّب طلبًا',
+    'طلب API',
+    'تنفيذ طلب تجريبي',
+    'استجابة محاكاة',
+    'تنطبق هذه الإعدادات على مساحة العمل التجريبية فقط.',
+    'إعادة ضبط العرض التجريبي',
+    'هل تريد إزالة جميع تغييراتك ومرفقاتك التجريبية من هذا المتصفح واستعادة الأمثلة الأصلية؟',
+    'مساحة تخزين المتصفح غير متاحة. ستفقد التغييرات عند إعادة تحميل الصفحة.',
+    'تعذّر حفظ العرض التجريبي. تحقق من مساحة تخزين المتصفح وحاول مجددًا.',
+    'استكشف أمثلة لتقييمات مشكلات افتراضية. اختر سيناريو تجريبيًا لإضافة تقييم.',
+    'افتح صفحة إتمام الشراء على الهاتف واضغط على «دفع» ثلاث مرات. لا يحدث شيء. من المفترض أن تظهر شاشة الدفع عند الضغطة الأولى.',
+    'وصلت رسالة إعادة التعيين بعد 18 دقيقة من الطلب. انتهت صلاحية الرابط قبل وصوله لأنه صالح لمدة 15 دقيقة فقط.',
+    'اختر «الهاتف المحمول» في لوحة الزيارات ثم أعد تحميل الصفحة. يعود المخطط إلى عرض كل الأجهزة ويفقد عامل التصفية.',
+    'يُحتسب أحد الطلبات مرتين عند التصدير. يجب أن يكون المجموع 2,640 دولارًا. تعرض اللقطتان التقرير الأصلي والتقرير المصحح.',
+    'شاهد الجولة',
+    'أبلغ عن مشكلة وأسندها إلى المستخدم الزائر وأرفق لقطة شاشة. غيّر حالتها في «المشكلات المعيّنة لي» ثم ابحث عنها في «بلاغاتي».',
+    'أُعيد ضبط العرض التجريبي في علامة تبويب أخرى.'
+  ],
+  'hi':[
+    'इंटरैक्टिव डेमो',
+    'बिना साइन इन किए समस्याएँ रिपोर्ट करें और सौंपें।',
+    'बदलाव सिर्फ़ इस ब्राउज़र में सेव होते हैं।',
+    'नमूना समस्याएँ देखें',
+    '{title} का वीडियो चलाएँ',
+    '{title} के स्क्रीनशॉट देखें',
+    'नमूना डेटा इस्तेमाल करें। बहुत छोटी या अनुचित रिपोर्ट 3 दिन बाद हटा दी जाती हैं।',
+    'यह डेमो रिपोर्ट 3 दिन बाद हटा दी जाएगी।',
+    'अस्थायी डेमो रिपोर्ट। इसे {date} को हटा दिया जाएगा।',
+    '{code} को खुली समस्या के रूप में रिपोर्ट किया गया',
+    'टीम का सदस्य जोड़ें या उसकी पहुँच बदलकर देखें। कोई ईमेल नहीं भेजा जाएगा।',
+    'काल्पनिक नाम और ईमेल पता इस्तेमाल करें। कोई ईमेल नहीं भेजा जाएगा।',
+    'रिपोर्टकर्ता बनाया गया',
+    'इन डेमो टोकन से असली API का इस्तेमाल नहीं किया जा सकता।',
+    'अनुरोध आज़माएँ',
+    'API अनुरोध',
+    'नमूना अनुरोध चलाएँ',
+    'नमूना जवाब',
+    'ये सेटिंग सिर्फ़ आपके नमूना कार्यस्थान पर लागू होती हैं।',
+    'डेमो रीसेट करें',
+    'इस ब्राउज़र से डेमो के सभी बदलाव और अटैचमेंट हटाकर मूल नमूने वापस लाएँ?',
+    'ब्राउज़र का स्टोरेज उपलब्ध नहीं है। पेज दोबारा लोड करने पर बदलाव मिट जाएँगे।',
+    'डेमो सेव नहीं हो पाया। ब्राउज़र का स्टोरेज जाँचें और फिर से कोशिश करें।',
+    'काल्पनिक समस्याओं के नमूना आकलन देखें। आकलन जोड़ने के लिए कोई नमूना स्थिति चुनें।',
+    'फ़ोन पर चेकआउट खोलें और भुगतान बटन को तीन बार टैप करें। कोई प्रतिक्रिया नहीं मिलती। पहली बार टैप करते ही भुगतान की स्क्रीन खुलनी चाहिए।',
+    'रीसेट ईमेल अनुरोध के 18 मिनट बाद मिला। लिंक सिर्फ़ 15 मिनट के लिए मान्य था, इसलिए उसकी अवधि पहले ही समाप्त हो गई थी।',
+    'ट्रैफ़िक डैशबोर्ड में मोबाइल चुनें और पेज फिर से लोड करें। फ़िल्टर हट जाता है और चार्ट में फिर से सभी डिवाइस दिखने लगते हैं।',
+    'एक्सपोर्ट में एक ऑर्डर दो बार गिना गया। सही कुल राशि $2,640 है। दोनों स्क्रीनशॉट में मूल और सुधारी गई रिपोर्ट दिखाई गई हैं।',
+    'डेमो देखें',
+    'समस्या रिपोर्ट करें, उसे अतिथि उपयोगकर्ता को सौंपें और स्क्रीनशॉट जोड़ें। “मुझे असाइन की गई समस्याएँ” में उसकी स्थिति बदलें और फिर उसे “मेरी रिपोर्ट” में देखें।',
+    'दूसरे टैब में डेमो रीसेट किया गया।'
+  ],
+};
+for(const [code,values] of Object.entries(demoTranslations)){
+  if(values.length!==demoKeys.length)throw Error(code+' demo translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(demoKeys.map((key,index)=>[key,values[index]])));
+}
+
+export const requiredTranslationKeys = [...signInKeys,...terminationKeys,...sessionKeys,...demoKeys,...issueLimitKeys,...messageKeys,...accessRequestKeys,...issueNavigationKeys,...followUpKeys,...fixSummaryKeys,...healthKeys,...feedbackKeys,...dueIssueKeys,...summaryKeys,...memberAccessKeys,...uploadKeys,...adminLoadKeys,...workspaceLoadKeys,...projectAreaKeys,...assignmentKeys,...projectReviewKeys,...sampleReviewKeys,...projectReportKeys,...issueFlowKeys,...labelAndPlaceholderKeys,...documentationHeadingKeys,...authenticationKeys,...systemWorkspaceKeys,...freeWorkspaceKeys,...passwordRuleKeys,settingsConflict,settingsReload,...authenticatorKeys,...reporterVerificationKeys,...siteManagementKeys,...managementAndStorageKeys,...apiDocumentationKeys,...apiTokenKeys,...sampleIssueKeys,...issueDeletionKeys,...uxReviewKeys,...buildKeys,...issueWorkflowKeys,...reviewFixKeys,...housekeepingKeys,...restoreKeys];
+
+const accountKeys=[
+  'Accounts','Choose an account','Sign in with another account',
+  'A new tab opens in this workspace. This tab stays signed in.',
+  'Sign out all accounts on this browser','Sign out all accounts',
+  'This signs out every Issue tracker workspace in this browser. Other browsers and API tokens stay active.',
+];
+const accountTranslations={
+  'zh-CN':['账号','选择账号','使用其他账号登录','将在新标签页中打开此工作区。当前标签页将保持登录状态。','退出此浏览器中的所有账号','退出所有账号','这会退出此浏览器中所有问题跟踪器工作区的账号。其他浏览器的登录状态和 API 令牌不受影响。'],
+  'zh-TW':['帳號','選擇帳號','使用其他帳號登入','將在新分頁開啟此工作區。目前分頁會保持登入狀態。','登出此瀏覽器中的所有帳號','登出所有帳號','此瀏覽器中所有問題追蹤器工作區的帳號都會登出。其他瀏覽器的登入狀態和 API 權杖不受影響。'],
+  de:['Konten','Konto auswählen','Mit einem anderen Konto anmelden','Dieser Arbeitsbereich öffnet sich in einem neuen Tab. In diesem Tab bleiben Sie angemeldet.','Alle Konten in diesem Browser abmelden','Alle Konten abmelden','Sie werden in diesem Browser aus allen Arbeitsbereichen des Issue-Trackers abgemeldet. Anmeldungen in anderen Browsern und API-Tokens bleiben aktiv.'],
+  fr:['Comptes','Choisir un compte','Se connecter avec un autre compte','Cet espace de travail s’ouvre dans un nouvel onglet. Votre session reste ouverte dans cet onglet.','Déconnecter tous les comptes de ce navigateur','Déconnecter tous les comptes','Vous serez déconnecté de tous les espaces de suivi des problèmes dans ce navigateur. Les sessions des autres navigateurs et les jetons API resteront actifs.'],
+  es:['Cuentas','Elige una cuenta','Iniciar sesión con otra cuenta','Este espacio de trabajo se abrirá en otra pestaña. La sesión actual seguirá abierta.','Cerrar todas las sesiones en este navegador','Cerrar todas las sesiones','Se cerrarán las sesiones de todos los espacios de trabajo del gestor de incidencias en este navegador. Las sesiones de otros navegadores y los tokens de API seguirán activos.'],
+  ms:['Akaun','Pilih akaun','Log masuk dengan akaun lain','Ruang kerja ini dibuka dalam tab baharu. Anda kekal log masuk dalam tab ini.','Log keluar semua akaun dalam pelayar ini','Log keluar semua akaun','Anda akan dilog keluar daripada semua ruang kerja penjejak isu dalam pelayar ini. Sesi dalam pelayar lain dan token API kekal aktif.'],
+  ja:['アカウント','アカウントを選択','別のアカウントでログイン','このワークスペースを新しいタブで開きます。現在のタブではログイン状態が続きます。','このブラウザのすべてのアカウントからログアウト','すべてのアカウントからログアウト','このブラウザで課題トラッカーのすべてのワークスペースからログアウトします。他のブラウザのセッションと API トークンは引き続き有効です。'],
+  ko:['계정','계정 선택','다른 계정으로 로그인','새 탭에서 이 작업 공간이 열립니다. 현재 탭의 로그인은 유지됩니다.','이 브라우저의 모든 계정에서 로그아웃','모든 계정에서 로그아웃','이 브라우저에서 이슈 트래커의 모든 작업 공간을 로그아웃합니다. 다른 브라우저의 세션과 API 토큰은 계속 유효합니다.'],
+  pt:['Contas','Escolher uma conta','Entrar com outra conta','Este espaço de trabalho será aberto em outra aba. Sua sessão continuará ativa na aba atual.','Sair de todas as contas neste navegador','Sair de todas as contas','Você sairá de todos os espaços de trabalho do rastreador de problemas neste navegador. As sessões em outros navegadores e os tokens de API continuarão ativos.'],
+  ar:['الحسابات','اختيار حساب','تسجيل الدخول بحساب آخر','ستُفتح مساحة العمل هذه في علامة تبويب جديدة. ستبقى مسجّل الدخول في علامة التبويب الحالية.','تسجيل الخروج من جميع الحسابات في هذا المتصفح','تسجيل الخروج من جميع الحسابات','سيتم تسجيل خروجك من جميع مساحات عمل متتبّع المشكلات في هذا المتصفح. ستبقى الجلسات في المتصفحات الأخرى ورموز API نشطة.'],
+  hi:['खाते','खाता चुनें','दूसरे खाते से साइन इन करें','यह कार्यस्थल नए टैब में खुलेगा। इस टैब में आप साइन इन रहेंगे।','इस ब्राउज़र के सभी खातों से साइन आउट करें','सभी खातों से साइन आउट करें','इस ब्राउज़र में समस्या ट्रैकर के सभी कार्यस्थलों से आप साइन आउट हो जाएँगे। दूसरे ब्राउज़र के सत्र और API टोकन सक्रिय रहेंगे।'],
+};
+for(const [code,values] of Object.entries(accountTranslations)){
+  if(values.length!==accountKeys.length)throw Error(code+' account translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(accountKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...accountKeys);
+
+const markdownKeys=[
+  'Write','Preview','Markdown guide','Nothing to preview yet.','Heading','Bold','Italic','List item','Quote','Link','Code',
+  'Use attachments for images and videos.',
+];
+const markdownTranslations={
+  'zh-CN':['编写','预览','Markdown 指南','暂无可预览的内容。','标题','粗体','斜体','列表项','引用','链接','代码','请通过附件添加图片和视频。'],
+  'zh-TW':['撰寫','預覽','Markdown 指南','目前沒有可預覽的內容。','標題','粗體','斜體','清單項目','引用','連結','程式碼','請透過附件加入圖片和影片。'],
+  de:['Schreiben','Vorschau','Markdown-Hilfe','Noch kein Inhalt für die Vorschau.','Überschrift','Fett','Kursiv','Listeneintrag','Zitat','Link','Code','Fügen Sie Bilder und Videos als Anhänge hinzu.'],
+  fr:['Écrire','Aperçu','Guide Markdown','Rien à prévisualiser pour le moment.','Titre','Gras','Italique','Élément de liste','Citation','Lien','Code','Ajoutez les images et les vidéos en pièces jointes.'],
+  es:['Escribir','Vista previa','Guía de Markdown','Aún no hay contenido para la vista previa.','Encabezado','Negrita','Cursiva','Elemento de lista','Cita','Enlace','Código','Adjunta las imágenes y los vídeos como archivos.'],
+  ms:['Tulis','Pratonton','Panduan Markdown','Belum ada kandungan untuk dipratonton.','Tajuk','Tebal','Condong','Item senarai','Petikan','Pautan','Kod','Tambahkan imej dan video sebagai lampiran.'],
+  ja:['入力','プレビュー','Markdown ガイド','プレビューする内容がありません。','見出し','太字','斜体','リスト項目','引用','リンク','コード','画像や動画は添付ファイルとして追加してください。'],
+  ko:['작성','미리 보기','Markdown 가이드','아직 미리 볼 내용이 없습니다.','제목','굵게','기울임꼴','목록 항목','인용','링크','코드','이미지와 동영상은 첨부 파일로 추가하세요.'],
+  pt:['Escrever','Pré-visualizar','Guia de Markdown','Ainda não há conteúdo para pré-visualizar.','Título','Negrito','Itálico','Item da lista','Citação','Ligação','Código','Adicione as imagens e os vídeos como anexos.'],
+  ar:['كتابة','معاينة','دليل Markdown','لا يوجد محتوى لمعاينته بعد.','عنوان','غامق','مائل','عنصر قائمة','اقتباس','رابط','شفرة','أضف الصور ومقاطع الفيديو كمرفقات.'],
+  hi:['लिखें','पूर्वावलोकन','Markdown गाइड','अभी पूर्वावलोकन के लिए कुछ नहीं है।','शीर्षक','बोल्ड','इटैलिक','सूची आइटम','उद्धरण','लिंक','कोड','चित्र और वीडियो अटैचमेंट के रूप में जोड़ें।'],
+};
+for(const [code,values] of Object.entries(markdownTranslations)){
+  if(values.length!==markdownKeys.length)throw Error(code+' Markdown translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(markdownKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...markdownKeys);
+
+// Strings added by the review follow-ups: personal issue email settings, keyboard shortcut help,
+// live restore errors, copy confirmations, and reporter invitation and reset allowances.
+const reviewFollowUpKeys=["Issue emails", "Daily digest + urgent alerts", "Daily digest only", "Immediate assignments and reopens only", "Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.", "Daily digest hour", "Time zone", "Keyboard shortcuts", "Issue list", "Issue dialog", "Image preview", "Pages and dialogs", "Forms and help", "Select next issue", "Select previous issue", "Open issue", "Scroll issue down", "Scroll issue up", "Previous issue", "Next issue", "Previous image", "Next image", "Scroll image down", "Scroll image up", "Scroll down", "Scroll up", "Page up or previous page", "Page down or next page", "Collapse focused section", "Expand focused section", "Submit issue or feedback form", "The project archive exceeds 100 MiB.", "Select a complete project TAR file.", "The archive exceeds the 12 MiB limit for project records.", "Project link copied", "Issue link copied", "Invitation sent. An administrator approves access after the email is confirmed.", "The site owner resets their password through owner recovery.", "You have sent several password reset emails today. Try again tomorrow.", "This member has received several password reset emails today. Try again tomorrow.", "You have sent several invitations today. Try again tomorrow.", "This project cannot accept more invitations from members today. Try again tomorrow.", "Today’s feedback attachment allowance has been reached. Send the feedback without files or try again tomorrow.", "Previously fixed in build version", "Only the assignee or an administrator can change the fix build."];
+const reviewFollowUpTranslations={
+  "zh-CN":["问题邮件", "每日摘要 + 紧急提醒", "仅每日摘要", "仅即时通知分配和重新打开", "紧急提醒包括分配给你的高优先级问题和重新打开的问题。空摘要不会发送。保存设置后将取代单独的项目修复数量邮件。", "每日摘要时间", "时区", "键盘快捷键", "问题列表", "问题对话框", "图片预览", "页面和对话框", "表单和帮助", "选择下一个问题", "选择上一个问题", "打开问题", "向下滚动问题", "向上滚动问题", "上一个问题", "下一个问题", "上一张图片", "下一张图片", "向下滚动图片", "向上滚动图片", "向下滚动", "向上滚动", "向上翻页或上一页", "向下翻页或下一页", "折叠当前区域", "展开当前区域", "提交问题或反馈表单", "项目归档超过 100 MiB。", "请选择完整的项目 TAR 文件。", "归档中的项目记录超过 12 MiB 上限。", "已复制项目链接", "已复制问题链接", "邀请已发送。邮箱确认后，由管理员批准访问。", "站点所有者需通过所有者恢复来重置密码。", "你今天已发送多封密码重置邮件。请明天再试。", "该成员今天已收到多封密码重置邮件。请明天再试。", "你今天已发送多份邀请。请明天再试。", "该项目今天无法再接受成员发出的邀请。请明天再试。", "今天的反馈附件额度已用完。请不带文件发送反馈，或明天再试。", "之前修复的构建版本", "只有负责人或管理员可以更改修复构建版本。"],
+  "zh-TW":["問題郵件", "每日摘要 + 緊急提醒", "僅每日摘要", "僅即時通知指派和重新開啟", "緊急提醒包括指派給你的高優先順序問題和重新開啟的問題。空白摘要不會寄出。儲存設定後將取代單獨的專案修復數量郵件。", "每日摘要時間", "時區", "鍵盤快速鍵", "問題清單", "問題對話框", "圖片預覽", "頁面和對話框", "表單和說明", "選取下一個問題", "選取上一個問題", "開啟問題", "向下捲動問題", "向上捲動問題", "上一個問題", "下一個問題", "上一張圖片", "下一張圖片", "向下捲動圖片", "向上捲動圖片", "向下捲動", "向上捲動", "向上翻頁或上一頁", "向下翻頁或下一頁", "收合目前區段", "展開目前區段", "送出問題或意見表單", "專案封存超過 100 MiB。", "請選擇完整的專案 TAR 檔案。", "封存中的專案記錄超過 12 MiB 上限。", "已複製專案連結", "已複製問題連結", "邀請已寄出。電子郵件確認後，由管理員核准存取。", "網站擁有者需透過擁有者復原來重設密碼。", "你今天已寄出多封密碼重設郵件。請明天再試。", "這位成員今天已收到多封密碼重設郵件。請明天再試。", "你今天已寄出多份邀請。請明天再試。", "這個專案今天無法再接受成員寄出的邀請。請明天再試。", "今天的意見附件額度已用完。請不附檔案送出意見，或明天再試。", "先前修復的建置版本", "只有負責人或管理員可以變更修復建置版本。"],
+  "de":["Ticket-E-Mails", "Tägliche Zusammenfassung + dringende Hinweise", "Nur tägliche Zusammenfassung", "Nur sofortige Zuweisungen und Wiedereröffnungen", "Dringende Hinweise betreffen Ihnen zugewiesene Tickets mit hoher Priorität und wiedereröffnete Tickets. Leere Zusammenfassungen werden nicht gesendet. Das Speichern ersetzt eine separate Projekt-E-Mail mit der Anzahl behobener Tickets.", "Uhrzeit der täglichen Zusammenfassung", "Zeitzone", "Tastenkürzel", "Ticketliste", "Ticketdialog", "Bildvorschau", "Seiten und Dialoge", "Formulare und Hilfe", "Nächstes Ticket auswählen", "Vorheriges Ticket auswählen", "Ticket öffnen", "Ticket nach unten scrollen", "Ticket nach oben scrollen", "Vorheriges Ticket", "Nächstes Ticket", "Vorheriges Bild", "Nächstes Bild", "Bild nach unten scrollen", "Bild nach oben scrollen", "Nach unten scrollen", "Nach oben scrollen", "Seite nach oben oder vorherige Seite", "Seite nach unten oder nächste Seite", "Fokussierten Abschnitt einklappen", "Fokussierten Abschnitt ausklappen", "Ticket- oder Feedbackformular senden", "Das Projektarchiv ist größer als 100 MiB.", "Wählen Sie eine vollständige Projekt-TAR-Datei aus.", "Das Archiv überschreitet das Limit von 12 MiB für Projektdatensätze.", "Projektlink kopiert", "Ticketlink kopiert", "Einladung gesendet. Nach Bestätigung der E-Mail gibt ein Administrator den Zugang frei.", "Der Websitebetreiber setzt sein Passwort über die Inhaber-Wiederherstellung zurück.", "Sie haben heute bereits mehrere E-Mails zum Zurücksetzen des Passworts gesendet. Versuchen Sie es morgen erneut.", "Dieses Mitglied hat heute bereits mehrere E-Mails zum Zurücksetzen des Passworts erhalten. Versuchen Sie es morgen erneut.", "Sie haben heute bereits mehrere Einladungen gesendet. Versuchen Sie es morgen erneut.", "Dieses Projekt kann heute keine weiteren Einladungen von Mitgliedern annehmen. Versuchen Sie es morgen erneut.", "Das heutige Kontingent für Feedback-Anhänge ist aufgebraucht. Senden Sie das Feedback ohne Dateien oder versuchen Sie es morgen erneut.", "Zuvor behoben in Build-Version", "Nur die zugewiesene Person oder ein Administrator kann den Fix-Build ändern."],
+  "fr":["E-mails sur les tickets", "Résumé quotidien + alertes urgentes", "Résumé quotidien uniquement", "Attributions et réouvertures immédiates uniquement", "Les alertes urgentes concernent les tickets de priorité haute qui vous sont attribués et les tickets rouverts. Les résumés vides ne sont pas envoyés. L’enregistrement remplace l’e-mail distinct du projet indiquant le nombre de corrections.", "Heure du résumé quotidien", "Fuseau horaire", "Raccourcis clavier", "Liste des tickets", "Fenêtre du ticket", "Aperçu de l’image", "Pages et fenêtres", "Formulaires et aide", "Sélectionner le ticket suivant", "Sélectionner le ticket précédent", "Ouvrir le ticket", "Faire défiler le ticket vers le bas", "Faire défiler le ticket vers le haut", "Ticket précédent", "Ticket suivant", "Image précédente", "Image suivante", "Faire défiler l’image vers le bas", "Faire défiler l’image vers le haut", "Faire défiler vers le bas", "Faire défiler vers le haut", "Page précédente ou défilement vers le haut", "Page suivante ou défilement vers le bas", "Réduire la section active", "Développer la section active", "Envoyer le formulaire de ticket ou de retour", "L’archive du projet dépasse 100 Mio.", "Sélectionnez un fichier TAR de projet complet.", "L’archive dépasse la limite de 12 Mio pour les enregistrements du projet.", "Lien du projet copié", "Lien du ticket copié", "Invitation envoyée. Un administrateur approuve l’accès une fois l’e-mail confirmé.", "Le propriétaire du site réinitialise son mot de passe via la récupération propriétaire.", "Vous avez déjà envoyé plusieurs e-mails de réinitialisation aujourd’hui. Réessayez demain.", "Ce membre a déjà reçu plusieurs e-mails de réinitialisation aujourd’hui. Réessayez demain.", "Vous avez déjà envoyé plusieurs invitations aujourd’hui. Réessayez demain.", "Ce projet ne peut plus accepter d’invitations de membres aujourd’hui. Réessayez demain.", "Le quota de pièces jointes aux retours est atteint pour aujourd’hui. Envoyez le retour sans fichiers ou réessayez demain.", "Précédemment corrigé dans la version", "Seule la personne assignée ou un administrateur peut modifier la version du correctif."],
+  "es":["Correos de incidencias", "Resumen diario + avisos urgentes", "Solo resumen diario", "Solo asignaciones y reaperturas inmediatas", "Los avisos urgentes cubren las incidencias de prioridad alta asignadas a ti y las incidencias reabiertas. Los resúmenes vacíos no se envían. Guardar la configuración sustituye el correo aparte del proyecto con el número de correcciones.", "Hora del resumen diario", "Zona horaria", "Atajos de teclado", "Lista de incidencias", "Diálogo de incidencia", "Vista previa de imagen", "Páginas y diálogos", "Formularios y ayuda", "Seleccionar la siguiente incidencia", "Seleccionar la incidencia anterior", "Abrir incidencia", "Desplazar la incidencia hacia abajo", "Desplazar la incidencia hacia arriba", "Incidencia anterior", "Incidencia siguiente", "Imagen anterior", "Imagen siguiente", "Desplazar la imagen hacia abajo", "Desplazar la imagen hacia arriba", "Desplazar hacia abajo", "Desplazar hacia arriba", "Retroceder página o página anterior", "Avanzar página o página siguiente", "Contraer la sección enfocada", "Expandir la sección enfocada", "Enviar el formulario de incidencia o de comentarios", "El archivo del proyecto supera los 100 MiB.", "Selecciona un archivo TAR completo del proyecto.", "El archivo supera el límite de 12 MiB para los registros del proyecto.", "Enlace del proyecto copiado", "Enlace de la incidencia copiado", "Invitación enviada. Un administrador aprueba el acceso cuando se confirma el correo.", "El propietario del sitio restablece su contraseña mediante la recuperación de propietario.", "Hoy ya has enviado varios correos de restablecimiento de contraseña. Inténtalo mañana.", "Este miembro ya ha recibido hoy varios correos de restablecimiento de contraseña. Inténtalo mañana.", "Hoy ya has enviado varias invitaciones. Inténtalo mañana.", "Este proyecto no puede aceptar más invitaciones de miembros hoy. Inténtalo mañana.", "Se ha agotado el límite diario de archivos adjuntos en comentarios. Envía el comentario sin archivos o inténtalo mañana.", "Corregido anteriormente en la versión", "Solo la persona asignada o un administrador puede cambiar la versión de la corrección."],
+  "ms":["E-mel isu", "Ringkasan harian + makluman segera", "Ringkasan harian sahaja", "Tugasan dan pembukaan semula serta-merta sahaja", "Makluman segera meliputi isu keutamaan tinggi yang ditugaskan kepada anda dan isu yang dibuka semula. Ringkasan kosong tidak dihantar. Menyimpan tetapan menggantikan e-mel kiraan pembaikan projek yang berasingan.", "Waktu ringkasan harian", "Zon waktu", "Pintasan papan kekunci", "Senarai isu", "Dialog isu", "Pratonton imej", "Halaman dan dialog", "Borang dan bantuan", "Pilih isu seterusnya", "Pilih isu sebelumnya", "Buka isu", "Tatal isu ke bawah", "Tatal isu ke atas", "Isu sebelumnya", "Isu seterusnya", "Imej sebelumnya", "Imej seterusnya", "Tatal imej ke bawah", "Tatal imej ke atas", "Tatal ke bawah", "Tatal ke atas", "Halaman ke atas atau halaman sebelumnya", "Halaman ke bawah atau halaman seterusnya", "Runtuhkan bahagian yang difokuskan", "Kembangkan bahagian yang difokuskan", "Hantar borang isu atau maklum balas", "Arkib projek melebihi 100 MiB.", "Pilih fail TAR projek yang lengkap.", "Arkib melebihi had 12 MiB untuk rekod projek.", "Pautan projek disalin", "Pautan isu disalin", "Jemputan dihantar. Pentadbir meluluskan akses selepas e-mel disahkan.", "Pemilik laman menetapkan semula kata laluan melalui pemulihan pemilik.", "Anda telah menghantar beberapa e-mel set semula kata laluan hari ini. Cuba lagi esok.", "Ahli ini telah menerima beberapa e-mel set semula kata laluan hari ini. Cuba lagi esok.", "Anda telah menghantar beberapa jemputan hari ini. Cuba lagi esok.", "Projek ini tidak boleh menerima lebih banyak jemputan daripada ahli hari ini. Cuba lagi esok.", "Had lampiran maklum balas hari ini telah dicapai. Hantar maklum balas tanpa fail atau cuba lagi esok.", "Pernah dibaiki dalam versi binaan", "Hanya penerima tugasan atau pentadbir boleh menukar versi binaan pembaikan."],
+  "ja":["課題メール", "日次サマリー + 緊急通知", "日次サマリーのみ", "割り当てと再オープンの即時通知のみ", "緊急通知の対象は、あなたに割り当てられた優先度「高」の課題と再オープンされた課題です。空のサマリーは送信されません。設定を保存すると、プロジェクト別の修正件数メールの代わりになります。", "日次サマリーの時刻", "タイムゾーン", "キーボードショートカット", "課題一覧", "課題ダイアログ", "画像プレビュー", "ページとダイアログ", "フォームとヘルプ", "次の課題を選択", "前の課題を選択", "課題を開く", "課題を下にスクロール", "課題を上にスクロール", "前の課題", "次の課題", "前の画像", "次の画像", "画像を下にスクロール", "画像を上にスクロール", "下にスクロール", "上にスクロール", "上へページ送りまたは前のページ", "下へページ送りまたは次のページ", "フォーカス中のセクションを折りたたむ", "フォーカス中のセクションを展開", "課題またはフィードバックのフォームを送信", "プロジェクトアーカイブが 100 MiB を超えています。", "完全なプロジェクト TAR ファイルを選択してください。", "アーカイブのプロジェクトレコードが上限の 12 MiB を超えています。", "プロジェクトのリンクをコピーしました", "課題のリンクをコピーしました", "招待を送信しました。メールの確認後、管理者がアクセスを承認します。", "サイト所有者のパスワードは所有者用の復旧手順でリセットします。", "本日はすでにパスワード再設定メールを複数送信しています。明日もう一度お試しください。", "このメンバーは本日すでにパスワード再設定メールを複数受け取っています。明日もう一度お試しください。", "本日はすでに招待を複数送信しています。明日もう一度お試しください。", "このプロジェクトでは本日これ以上メンバーからの招待を受け付けられません。明日もう一度お試しください。", "本日のフィードバック添付ファイルの上限に達しました。ファイルなしで送信するか、明日もう一度お試しください。", "以前に修正されたビルドバージョン", "修正ビルドを変更できるのは担当者または管理者のみです。"],
+  "ko":["이슈 이메일", "일일 요약 + 긴급 알림", "일일 요약만", "할당 및 재오픈 즉시 알림만", "긴급 알림은 나에게 할당된 높은 우선순위 이슈와 다시 열린 이슈를 대상으로 합니다. 빈 요약은 보내지 않습니다. 설정을 저장하면 별도의 프로젝트 수정 건수 이메일을 대신합니다.", "일일 요약 시간", "시간대", "키보드 단축키", "이슈 목록", "이슈 대화 상자", "이미지 미리 보기", "페이지 및 대화 상자", "양식 및 도움말", "다음 이슈 선택", "이전 이슈 선택", "이슈 열기", "이슈 아래로 스크롤", "이슈 위로 스크롤", "이전 이슈", "다음 이슈", "이전 이미지", "다음 이미지", "이미지 아래로 스크롤", "이미지 위로 스크롤", "아래로 스크롤", "위로 스크롤", "한 페이지 위로 또는 이전 페이지", "한 페이지 아래로 또는 다음 페이지", "포커스된 섹션 접기", "포커스된 섹션 펼치기", "이슈 또는 피드백 양식 제출", "프로젝트 보관 파일이 100MiB를 초과합니다.", "완전한 프로젝트 TAR 파일을 선택하세요.", "보관 파일의 프로젝트 레코드가 12MiB 한도를 초과합니다.", "프로젝트 링크를 복사했습니다", "이슈 링크를 복사했습니다", "초대를 보냈습니다. 이메일이 확인되면 관리자가 접근을 승인합니다.", "사이트 소유자는 소유자 복구로 비밀번호를 재설정합니다.", "오늘 이미 비밀번호 재설정 이메일을 여러 번 보냈습니다. 내일 다시 시도하세요.", "이 구성원은 오늘 이미 비밀번호 재설정 이메일을 여러 번 받았습니다. 내일 다시 시도하세요.", "오늘 이미 초대를 여러 번 보냈습니다. 내일 다시 시도하세요.", "이 프로젝트는 오늘 구성원의 초대를 더 받을 수 없습니다. 내일 다시 시도하세요.", "오늘의 피드백 첨부 파일 한도에 도달했습니다. 파일 없이 피드백을 보내거나 내일 다시 시도하세요.", "이전에 수정된 빌드 버전", "담당자나 관리자만 수정 빌드를 변경할 수 있습니다."],
+  "pt":["E-mails de problemas", "Resumo diário + alertas urgentes", "Somente resumo diário", "Somente atribuições e reaberturas imediatas", "Os alertas urgentes abrangem problemas de alta prioridade atribuídos a você e problemas reabertos. Resumos vazios não são enviados. Salvar as configurações substitui o e-mail separado do projeto com a contagem de correções.", "Horário do resumo diário", "Fuso horário", "Atalhos de teclado", "Lista de problemas", "Diálogo do problema", "Visualização da imagem", "Páginas e diálogos", "Formulários e ajuda", "Selecionar o próximo problema", "Selecionar o problema anterior", "Abrir problema", "Rolar o problema para baixo", "Rolar o problema para cima", "Problema anterior", "Próximo problema", "Imagem anterior", "Próxima imagem", "Rolar a imagem para baixo", "Rolar a imagem para cima", "Rolar para baixo", "Rolar para cima", "Página acima ou página anterior", "Página abaixo ou próxima página", "Recolher a seção em foco", "Expandir a seção em foco", "Enviar o formulário de problema ou de feedback", "O arquivo do projeto excede 100 MiB.", "Selecione um arquivo TAR completo do projeto.", "O arquivo excede o limite de 12 MiB para registros do projeto.", "Link do projeto copiado", "Link do problema copiado", "Convite enviado. Um administrador aprova o acesso depois que o e-mail for confirmado.", "O proprietário do site redefine a senha pela recuperação de proprietário.", "Você já enviou vários e-mails de redefinição de senha hoje. Tente novamente amanhã.", "Este membro já recebeu vários e-mails de redefinição de senha hoje. Tente novamente amanhã.", "Você já enviou vários convites hoje. Tente novamente amanhã.", "Este projeto não pode aceitar mais convites de membros hoje. Tente novamente amanhã.", "O limite diário de anexos de feedback foi atingido. Envie o feedback sem arquivos ou tente novamente amanhã.", "Corrigido anteriormente na versão", "Somente o responsável ou um administrador pode alterar a versão da correção."],
+  "ar":["رسائل المشكلات", "ملخص يومي + تنبيهات عاجلة", "ملخص يومي فقط", "الإسنادات وإعادة الفتح الفورية فقط", "تشمل التنبيهات العاجلة المشكلات ذات الأولوية العالية المسندة إليك والمشكلات المعاد فتحها. لا تُرسل الملخصات الفارغة. حفظ الإعدادات يحل محل رسالة عدد الإصلاحات المنفصلة للمشروع.", "موعد الملخص اليومي", "المنطقة الزمنية", "اختصارات لوحة المفاتيح", "قائمة المشكلات", "نافذة المشكلة", "معاينة الصورة", "الصفحات والنوافذ", "النماذج والمساعدة", "تحديد المشكلة التالية", "تحديد المشكلة السابقة", "فتح المشكلة", "تمرير المشكلة لأسفل", "تمرير المشكلة لأعلى", "المشكلة السابقة", "المشكلة التالية", "الصورة السابقة", "الصورة التالية", "تمرير الصورة لأسفل", "تمرير الصورة لأعلى", "التمرير لأسفل", "التمرير لأعلى", "صفحة لأعلى أو الصفحة السابقة", "صفحة لأسفل أو الصفحة التالية", "طي القسم المحدد", "توسيع القسم المحدد", "إرسال نموذج المشكلة أو الملاحظات", "يتجاوز أرشيف المشروع 100 ميبيبايت.", "اختر ملف TAR كاملًا للمشروع.", "يتجاوز الأرشيف حد 12 ميبيبايت لسجلات المشروع.", "تم نسخ رابط المشروع", "تم نسخ رابط المشكلة", "تم إرسال الدعوة. يوافق المسؤول على الوصول بعد تأكيد البريد الإلكتروني.", "يعيد مالك الموقع تعيين كلمة المرور عبر استرداد المالك.", "أرسلت عدة رسائل لإعادة تعيين كلمة المرور اليوم. حاول مرة أخرى غدًا.", "تلقى هذا العضو عدة رسائل لإعادة تعيين كلمة المرور اليوم. حاول مرة أخرى غدًا.", "أرسلت عدة دعوات اليوم. حاول مرة أخرى غدًا.", "لا يمكن لهذا المشروع قبول المزيد من دعوات الأعضاء اليوم. حاول مرة أخرى غدًا.", "تم بلوغ الحد اليومي لمرفقات الملاحظات. أرسل الملاحظات بدون ملفات أو حاول مرة أخرى غدًا.", "تم الإصلاح سابقًا في الإصدار", "يمكن للمسؤول عن المشكلة أو المشرف فقط تغيير إصدار الإصلاح."],
+  "hi":["समस्या ईमेल", "दैनिक सारांश + तत्काल अलर्ट", "केवल दैनिक सारांश", "केवल तुरंत असाइनमेंट और दोबारा खुलने की सूचना", "तत्काल अलर्ट में आपको असाइन की गई उच्च प्राथमिकता वाली समस्याएँ और दोबारा खोली गई समस्याएँ शामिल हैं। खाली सारांश नहीं भेजे जाते। सेटिंग्स सहेजने पर प्रोजेक्ट का अलग सुधार-संख्या ईमेल बंद हो जाता है।", "दैनिक सारांश का समय", "समय क्षेत्र", "कीबोर्ड शॉर्टकट", "समस्या सूची", "समस्या संवाद", "छवि पूर्वावलोकन", "पेज और संवाद", "फ़ॉर्म और सहायता", "अगली समस्या चुनें", "पिछली समस्या चुनें", "समस्या खोलें", "समस्या को नीचे स्क्रॉल करें", "समस्या को ऊपर स्क्रॉल करें", "पिछली समस्या", "अगली समस्या", "पिछली छवि", "अगली छवि", "छवि को नीचे स्क्रॉल करें", "छवि को ऊपर स्क्रॉल करें", "नीचे स्क्रॉल करें", "ऊपर स्क्रॉल करें", "एक पेज ऊपर या पिछला पेज", "एक पेज नीचे या अगला पेज", "चुना हुआ अनुभाग संक्षिप्त करें", "चुना हुआ अनुभाग विस्तृत करें", "समस्या या फ़ीडबैक फ़ॉर्म भेजें", "प्रोजेक्ट आर्काइव 100 MiB से बड़ा है।", "पूरी प्रोजेक्ट TAR फ़ाइल चुनें।", "आर्काइव में प्रोजेक्ट रिकॉर्ड की 12 MiB सीमा पार हो गई है।", "प्रोजेक्ट लिंक कॉपी किया गया", "समस्या लिंक कॉपी किया गया", "आमंत्रण भेजा गया। ईमेल की पुष्टि के बाद व्यवस्थापक पहुँच स्वीकृत करता है।", "साइट स्वामी अपना पासवर्ड स्वामी पुनर्प्राप्ति से रीसेट करता है।", "आपने आज कई पासवर्ड रीसेट ईमेल भेजे हैं। कल फिर से प्रयास करें।", "इस सदस्य को आज कई पासवर्ड रीसेट ईमेल मिल चुके हैं। कल फिर से प्रयास करें।", "आपने आज कई आमंत्रण भेजे हैं। कल फिर से प्रयास करें।", "यह प्रोजेक्ट आज सदस्यों से और आमंत्रण स्वीकार नहीं कर सकता। कल फिर से प्रयास करें।", "आज की फ़ीडबैक अटैचमेंट सीमा पूरी हो गई है। फ़ाइलों के बिना फ़ीडबैक भेजें या कल फिर से प्रयास करें।", "पहले इस बिल्ड संस्करण में ठीक किया गया", "केवल असाइनी या व्यवस्थापक ही सुधार बिल्ड बदल सकते हैं।"],
+};
+for(const [code,values] of Object.entries(reviewFollowUpTranslations)){
+  if(values.length!==reviewFollowUpKeys.length)throw Error(code+' review follow-up translations are incomplete.');
+  Object.assign(dictionaries[code],Object.fromEntries(reviewFollowUpKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...reviewFollowUpKeys);
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

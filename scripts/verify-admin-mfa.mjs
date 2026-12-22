@@ -57,12 +57,19 @@ export async function verifyAdminMfa({db,call,json,owner,password,encryptionKey}
   try{confirmed=await request('account/mfa/confirm','POST',{proof,factor:code});}
   finally{delayed.resume();}
   assert.equal(confirmed.status,200);
+  // Enrollment ends this browser's session, so it also clears saved attachment previews.
+  assert.equal(confirmed.headers.get('Clear-Site-Data'),'"cache"');
   const {recoveryCodes}=await confirmed.json();
   assert.equal(recoveryCodes.length,8);
   assert.equal((await delayed.response).status,401);
   assert.equal((await request('issues','GET',undefined,secondCookie)).status,401);
   await json('GET','issues',undefined,named.access_token,401);
   await json('GET','issues',undefined,legacy,401);
+  const tabLogin=await call('v2/browser/login'+query,{method:'POST',headers:{'cf-connecting-ip':'192.0.2.199'},
+    body:JSON.stringify({identity,password})});
+  assert.equal(tabLogin.status,401);
+  assert.equal(tabLogin.headers.get('set-cookie'),null);
+  assert.equal((await tabLogin.json()).secondFactorRequired,true);
   for(const admin of [false,true]){
     const missing=await login(undefined,{admin,api:!admin});
     assert.equal(missing.status,401);assert.equal(missing.headers.get('set-cookie'),null);
@@ -110,7 +117,9 @@ export async function verifyAdminMfa({db,call,json,owner,password,encryptionKey}
   assert.ok(Number(daily.headers.get('Retry-After'))>600);
   await db.prepare('DELETE FROM attempts WHERE bucket IN (?,?)').bind(bucket('mfa-factor'),bucket('mfa-factor-day')).run();
   assert.equal((await request('account/mfa/remove','POST',{currentPassword:password,factor:'not-valid'},recoveredCookie)).status,403);
-  assert.equal((await request('account/mfa/remove','POST',{currentPassword:password,factor:recoveryCodes[1]},recoveredCookie)).status,200);
+  const removed=await request('account/mfa/remove','POST',{currentPassword:password,factor:recoveryCodes[1]},recoveredCookie);
+  assert.equal(removed.status,200);
+  assert.equal(removed.headers.get('Clear-Site-Data'),'"cache"');
   // A successful factor clears both counts.
   assert.equal(await db.prepare('SELECT 1 FROM attempts WHERE bucket IN (?,?)').bind(bucket('mfa-factor'),bucket('mfa-factor-day')).first(),null);
   assert.equal((await request('issues','GET',undefined,recoveredCookie)).status,401);

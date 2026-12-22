@@ -64,10 +64,34 @@ export async function verifyIssueBuilds({db,call,apiCommit}) {
     await send('issues','POST',{...report,build_version},400);
   const form=new FormData();
   form.set('build_version','1.5 (37)');
-  form.set('title','Multipart report'); form.set('description','Sent with the upload form.'); form.set('web_commit',webCommit);
+  // Browser multipart encoding expands each newline to CRLF. Accept the editor's full
+  // 12,000 characters of Markdown, keep the original source, and still reject one more.
+  const markdown='## Steps\n\n'+'- Log\n'.repeat(1998)+'OK';
+  assert.equal(markdown.length,12000);
+  form.set('title','Multipart report'); form.set('description',markdown); form.set('web_commit',webCommit);
   const uploaded=await send('issues','POST',form,201);
+  assert.equal((await send('issues/'+uploaded.id,'GET',undefined,200)).description,markdown);
+  form.set('description',markdown+'!');
+  await send('issues','POST',form,400);
   assert.equal(uploaded.build_version,'1.5 (37)');
   assert.deepEqual([uploaded.web_commit,uploaded.api_commit],[webCommit,apiCommit]);
+
+  // Under "the assignee fixes, the reporter closes", only the assignee or an administrator
+  // changes a Fixed issue's build. Adding evidence stays open to every member.
+  const reporter=await sql("INSERT INTO users(workspace,name,email,password,salt,role,created) VALUES(?,'Build Reporter','build-reporter@example.org','','','reporter',?) RETURNING id",
+    workspace,now).first('id');
+  const reporterToken=randomBytes(32).toString('hex');
+  await sql("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'api')",createHash('sha256').update(reporterToken).digest('hex'),reporter,now+day).run();
+  const asReporter=async(target,body,expected)=>{
+    const response=await call(target,{method:'PATCH',body:JSON.stringify(body),headers:{authorization:'Bearer '+reporterToken,'content-type':'application/json'}});
+    assert.equal(response.status,expected,(await response.json()).error);
+  };
+  await sql("INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule) VALUES(?,'Software engineering',1)",workspace).run();
+  await asReporter(path,{status:'Fixed',version:6,fixed_in_build_version:'v9'},403);
+  assert.equal((await send(path,'GET',undefined,200)).fixed_in_build_version,null);
+  await send(path,'PATCH',{status:'Fixed',version:6,fixed_in_build_version:'v4'},200);
+  await sql('DELETE FROM workspace_work_areas WHERE workspace=?',workspace).run();
+  await asReporter(path,{status:'Fixed',version:7,fixed_in_build_version:'v4.1'},200);
 
   const count=await sql('SELECT COUNT(*) AS n FROM issues WHERE workspace=?',workspace).first('n');
   for(const web_commit of ['fedcba9','F'.repeat(40),webCommit+'-dirty',42,true])

@@ -32,6 +32,7 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   const documents=await Promise.all(responses.map(response=>response.json()));
   assert.deepEqual(responses.map(response=>response.status).sort(),[200,201],JSON.stringify(documents));
   assert.deepEqual(documents[0],documents[1]);
+  assert.equal(documents[0].attachment_count,1);
   assert.equal((await post(first,'unsame')).status,409,'A different file with the same name and size conflicts');
   assert.equal((await post(second)).status,201,'Submission keys are scoped to the actor');
   const {fileId,id}=await sql('SELECT f.id AS fileId,i.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.reporter_id=?',first.actor).first();

@@ -92,7 +92,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     dialog.showModal();
   }
 
-  const nativeControls='input,textarea,select,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]';
+  const nativeControls='input,textarea,select,#preview-panel,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]';
   function issueLinks(){
     return [...root.querySelectorAll('main .issue-link:enabled')].filter(link=>!link.closest('[hidden]'));
   }
@@ -107,8 +107,9 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
       event.ctrlKey||event.metaKey||event.shiftKey||
       target.closest?.(nativeControls))return;
+    // A dialog opened over another one, such as the issue-limit request over Project settings, is the surface.
     const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.attachment-viewer[open]')||
-      root.querySelector('#modal[open]');
+      root.querySelector('#modal[open] dialog[open]')||root.querySelector('#modal[open]');
     if(dialog?.matches('.attachment-viewer')&&dialog.querySelector('video'))return;
     const inside=dialog&&!dialog.contains(target)?dialog:target;
     const sidebar=!dialog&&(root.querySelector('#workspace-navigation.shown')||inside.closest?.('.sidebar'));
