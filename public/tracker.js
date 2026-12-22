@@ -1990,6 +1990,19 @@ async function loadProjectSettings(project,isCurrent){
     root.querySelector('#modal .dialog-head button').focus({preventScroll:true});
   }
 }
+function usageMeter(used,limit,label){
+  return `<meter min="0" max="${limit}" high="${Math.floor(limit*0.9)}" value="${Math.min(used,limit)}" aria-label="${esc(t(label))}"></meter>`;
+}
+function issueUsageMarkup({issueCount,issueLimit}){
+  // Older Workers send the limit alone. Never imply that an unknown count is zero.
+  if(!Number.isSafeInteger(issueCount))return `<strong>${esc(issueLimit??t('Unlimited'))}</strong>`;
+  const capped=Number.isSafeInteger(issueLimit)&&issueLimit>0;
+  const count=issueCount.toLocaleString(locale());
+  const total=capped?tf('{count} issues',{count:count+' / '+issueLimit.toLocaleString(locale())}):t('Total issues')+' '+count;
+  const percent=capped?(issueCount/issueLimit).toLocaleString(locale(),{style:'percent',maximumFractionDigits:0,roundingMode:'floor'}):t('Unlimited');
+  return `<span class="usage-row"><strong dir="auto">${esc(total)}</strong> <span>${esc(percent)}</span></span>
+    ${capped?usageMeter(issueCount,issueLimit,'Issue limit'):''}`;
+}
 function projectUsageMarkup(usage){
   const total=`<strong>${size(usage.usedBytes)}</strong> · ${esc(tf(usage.fileCount===1?'{count} attachment':'{count} attachments',{count:usage.fileCount}))}`;
   // Older Workers return only the total.
@@ -1997,7 +2010,7 @@ function projectUsageMarkup(usage){
   const quotaBytes=Number.isSafeInteger(usage.storageMiB)?usage.storageMiB*1024*1024:null;
   const quota=quotaBytes===null?esc(tf('Quota: {quota}',{quota:t('Unlimited')})):
     esc(tf('Quota: {quota} ({percent}% used)',{quota:size(quotaBytes),percent:Math.floor(usage.usedBytes/quotaBytes*100)}));
-  const meter=quotaBytes===null?'':`<meter min="0" max="${quotaBytes}" high="${Math.floor(quotaBytes*0.9)}" value="${Math.min(usage.usedBytes,quotaBytes)}" aria-label="${esc(t('Attachment storage used'))}"></meter>`;
+  const meter=quotaBytes===null?'':usageMeter(usage.usedBytes,quotaBytes,'Attachment storage used');
   const types=[['Screenshots and images',usage.imageBytes],['Videos',usage.videoBytes],['Other files',usage.otherBytes]]
     .map(([label,bytes])=>`<span class="usage-row"><span>${esc(t(label))}</span> <span>${size(bytes)}</span></span>`).join('');
   return `<span class="usage-row"><span>${total}</span> <span>${quota}</span></span>
@@ -2147,11 +2160,10 @@ function showWorkspaceSettings(project,settings){
   const limitSection=fullAccess || settings.issueLimit===undefined?'':`<section class="details issue-limit">
     <h3>Issue limit</h3>
     <p class="usage-summary">
-      <span class="usage-row">
-        <strong>${esc(settings.issueLimit??t('Unlimited'))}</strong>
+      ${issueUsageMarkup(settings)}
+      <span class="limit-actions"><span>Fixed and closed issues count toward the limit.</span>
         ${action('request-issue-limit','Request change','outline')}
       </span>
-      <span>Fixed and closed issues count toward the limit.</span>
     </p>
     <p data-limit-result role="status" hidden></p>
   </section>`;
@@ -2160,7 +2172,8 @@ function showWorkspaceSettings(project,settings){
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
       `<p class="form-intro" data-no-i18n>${esc(settings.name)} · ${esc(project)}</p>`}
-    ${fullAccess && settings.issueLimit!==undefined?`<label>Issue limit<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}"></label>
+    ${fullAccess && settings.issueLimit!==undefined?`${Number.isSafeInteger(settings.issueCount)?`<p class="usage-summary issue-limit">${issueUsageMarkup(settings)}</p>`:''}
+      <label>Issue limit<input name="issueLimit" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.issueLimit??''}"></label>
       <p class="help"><span>Leave blank for unlimited issues.</span> Fixed and closed issues count toward the limit.</p>`:''}
     ${fullAccess?`<p class="usage-summary" data-project-usage role="status">${Object.hasOwn(settings,'usedBytes')?projectUsageMarkup(settings):esc(t('Loading attachment usage…'))}</p>
       <label>Attachment storage quota (MiB)<input name="storageMiB" type="number" min="1" step="1" placeholder="Unlimited" value="${settings.storageMiB??''}"></label>
