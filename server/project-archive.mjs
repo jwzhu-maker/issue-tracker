@@ -1,4 +1,4 @@
-import {statusListError} from '../public/issue-workflow.js';
+import {statusListError,resolutionLabels} from '../public/issue-workflow.js';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
 import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
 
@@ -58,7 +58,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -71,6 +71,10 @@ function normalizeRecord(section,row,project){
     }
     if(section==='issues')row={request_hash:null,...row};
     if(section==='settings')row={reporter_digest_hour:-1,unresolved_days:30,...row};
+  }
+  if(project.formatVersion<11 && section==='events'){
+    if(Object.hasOwn(row,'comment_version'))throw Error('Unexpected record fields in events');
+    row={...row,comment_version:null};
   }
   if(project.formatVersion<9 && (section==='members'||section==='issues')){
     const defaults=section==='issues'?{assigned_at:null}:
@@ -92,6 +96,13 @@ function normalizeRecord(section,row,project){
     row={...row,build_version:null};
   }
   // The issue workflow rule was added in version 5. Earlier archives restore with it off, as the project had it.
+  if(section==='workAreas'){
+    if(project.formatVersion<12){
+      if(Object.hasOwn(row,'resolution_label'))throw Error('Unexpected record fields in workAreas');
+      row={...row,resolution_label:null};
+    }
+    if(row.resolution_label!==null&&!resolutionLabels.includes(row.resolution_label))throw Error('Invalid resolution label');
+  }
   if(project.formatVersion<10 && section==='workAreas'){
     if(Object.hasOwn(row,'statuses'))throw Error('Unexpected record fields in workAreas');
     row={...row,statuses:null};

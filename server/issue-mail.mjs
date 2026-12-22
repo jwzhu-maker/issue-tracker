@@ -9,7 +9,7 @@ const active=`FROM users u JOIN workspaces w ON w.code=u.workspace
   WHERE u.blocked=0 AND u.pending=0 AND l.delete_at IS NULL`;
 const recipient=`SELECT u.id,u.email,u.workspace,w.name AS project,coalesce(w.current_code,w.code) AS code ${active}`;
 const daily="coalesce(u.issue_mail,'hybrid') IN ('hybrid','daily')";
-const fields='(SELECT project_type FROM workspace_work_areas WHERE workspace=i.workspace) AS projectType,coalesce(i.number,i.id) AS number,i.title,i.priority,i.due_date,i.due_time,i.status,r.name AS reporter';
+const fields='(SELECT project_type FROM workspace_work_areas WHERE workspace=i.workspace) AS projectType,(SELECT resolution_label FROM workspace_work_areas WHERE workspace=i.workspace) AS resolutionLabel,coalesce(i.number,i.id) AS number,i.title,i.priority,i.due_date,i.due_time,i.status,r.name AS reporter';
 const reporterJoin='LEFT JOIN users r ON r.id=i.reporter_id AND r.workspace=i.workspace';
 
 export const mailModes=['hybrid','daily','instant','off'];
@@ -91,7 +91,7 @@ async function summary(env,u,c,now){
       if(yesterday(i.created))add('Reported yesterday');
       if(i.status==='Fixed')add('Awaiting your verification');
     }
-    if(JSON.parse(i.fixes).some(yesterday))add(resolutionLabel(i.projectType)+' by you yesterday');
+    if(JSON.parse(i.fixes).some(yesterday))add(resolutionLabel(i)+' by you yesterday');
   }
   return groups.size?issueMessage(env.TRUSTED_FRONTEND_ORIGIN,u,'Daily issue summary',groups,c):null;
 }

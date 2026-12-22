@@ -211,3 +211,16 @@ test('demo saves continue in memory after the browser closes the database',async
     assert.equal(demo.state.marker,2);
   }finally{delete globalThis.window;}
 });
+
+test('demo revisions keep the original post and track description changes',()=>{
+  const state=newDemo(now), created=submit(state);
+  const initial=change(state,created,'comment',{comment:'Initial'});
+  const updated=change(state,initial,'comment',{target:'2',comment:'Update'},now+day);
+  assert.equal(updated.history[0].comment,'Update');
+  assert.equal(updated.history[0].revisions[0].comment,'Initial');
+  const removed=change(state,updated,'comment',{target:'2',remove:'1',reason:'Duplicate'},now+day);
+  assert.equal(removed.history[0].comment,null);
+  assert.equal(removed.history[0].deleted.reason,'Duplicate');
+  const triaged=change(state,removed,'triage',{...fields,description:'New description'},now+day);
+  assert.ok(triaged.history[0].comment.endsWith(fields.description));
+});

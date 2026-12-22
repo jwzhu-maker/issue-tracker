@@ -1,7 +1,7 @@
 import {canApproximateName,nameRank} from '../public/issue-people.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
-import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryProjection} from './issue-reads.mjs';
+import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryProjection, workflowPayload} from './issue-reads.mjs';
 
 const pageSize=50, day=86400000;
 const positiveId=n=>Number.isSafeInteger(n)&&n>0;
@@ -41,7 +41,7 @@ const missingDueDate="(i.due_date IS NULL OR i.due_date='')";
 
 export async function dashboardIssues(db,sql,user,today,now){
   const firstDay=Math.floor(now/day)*day-29*day;
-  const [counts,recent,reported,due]=await db.batch([
+  const [counts,recent,reported,due,settings]=await db.batch([
     sql(`SELECT ${issueStatus} AS status,count(*) AS n,
       count(CASE WHEN ${missingDueDate} THEN 1 END) AS undated,
       ${priorities.map(p=>`count(CASE WHEN i.priority=? THEN 1 END) AS "${p}"`).join(',')}
@@ -49,11 +49,13 @@ export async function dashboardIssues(db,sql,user,today,now){
     sql(summaryProjection+' WHERE i.workspace=? ORDER BY i.created DESC,'+publicNumber+' DESC LIMIT 5',user.workspace),
     sql('SELECT (created/86400000)*86400000 AS created,count(*) AS n FROM issues WHERE workspace=? AND created>=? AND created<? GROUP BY 1',user.workspace,firstDay,firstDay+30*day),
     dueQuery(sql,user,today,null),
+    sql(`SELECT ${workflowPayload} AS workflow FROM workspace_work_areas WHERE workspace=?`,user.workspace),
   ]);
   const priorityCounts=Object.fromEntries(priorities.map(p=>[p,counts.results.reduce((sum,row)=>sum+row[p],0)]));
   const unresolvedWithoutDueDate=counts.results.filter(row=>!['Fixed','Closed'].includes(row.status))
     .reduce((sum,row)=>sum+row.undated,0);
-  return {priorityCounts,unresolvedWithoutDueDate,counts:Object.fromEntries(counts.results.map(r=>[r.status,r.n])),recent:recent.results,
+  const workflow=settings.results[0]?.workflow;
+  return {...(workflow?{workflow:JSON.parse(workflow)}:{}),priorityCounts,unresolvedWithoutDueDate,counts:Object.fromEntries(counts.results.map(r=>[r.status,r.n])),recent:recent.results,
     reported:reported.results,due:issuePage(due.results,dueOrder)};
 }
 
