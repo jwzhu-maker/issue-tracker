@@ -1,3 +1,4 @@
+import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
@@ -1906,7 +1907,11 @@ ${link.href}`
     const r=await db.batch(writes);
     if(!r[0].meta.changes) fail(404,'Reporter not found.');
     return json({ok:true});}
-  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.fixed_in_build_version,e.created,e.version,u.name AS actor
+  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment_version,
+    CASE WHEN e.kind IN ('comment','comment-edit') AND EXISTS (
+      SELECT 1 FROM events d WHERE d.issue_id=e.issue_id AND d.comment_version=coalesce(e.comment_version,e.version)
+        AND d.kind='comment-delete') THEN NULL ELSE e.comment END AS comment,
+    e.fixed_in_build_version,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
     if(url.searchParams.has('days')){
@@ -2158,9 +2163,11 @@ ${link.href}`
       return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
     });
   }
-  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete))?$/);
+  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete)(?:\/(\d+))?)?$/);
   if(ticket){
     const number=Number(ticket[1]), operation=ticket[2];
+    const target=ticket[3]===undefined?null:Number(ticket[3]);
+    if(target!==null && (operation!=='comments'||!Number.isSafeInteger(target)||target<1))fail(404,'Comment not found.');
     if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
     const row=await sql(issueForUpdate,scope,number).first();
     if(!row) fail(404,'Issue not found.');
@@ -2171,7 +2178,7 @@ ${link.href}`
       // Site cleanup can remove attachments independently of the issue version.
       const currentFiles=()=>sql(`SELECT id,? AS issue_id,name,type,size,event_version FROM files
         WHERE issue_id=? ORDER BY event_version,rowid`,number,id);
-      if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
+      if(target!==null ? !['PATCH','DELETE'].includes(method) : method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
       await limit('issue-write:'+user.id,120,600000);
       return withUploadBudget(req,async()=>{
         const {b,files}=operation==='triage'?await readIssueBody():{b:await readJSON(req),files:[]};
@@ -2180,7 +2187,31 @@ ${link.href}`
         let update, note, newAssignee;
         const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
         const args=[id,scope,i.version,key,user.id];
-        if(operation==='comments'){
+        let kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
+        if(target!==null){
+          const post=await sql(`SELECT p.kind,p.actor_id,p.created,
+            coalesce((SELECT r.comment FROM events r WHERE r.issue_id=p.issue_id AND r.comment_version=p.version
+              AND r.kind='comment-edit' ORDER BY r.version DESC LIMIT 1),p.comment) AS comment
+            FROM events p WHERE p.issue_id=? AND p.version=? AND p.kind='comment'
+              AND NOT EXISTS (SELECT 1 FROM events d WHERE d.issue_id=p.issue_id AND d.comment_version=p.version
+                AND d.kind='comment-delete')`,id,target).first();
+          if(!post)fail(404,'Comment not found.');
+          const access=commentAccess(post,user);
+          const removing=method==='DELETE';
+          kind=removing?'comment-delete':'comment-edit';
+          if(removing){
+            if(!access.remove)fail(403,'Authors can delete their comments for 15 minutes. Ask an administrator for help.');
+            note=access.reason?field(b.reason,'deletion reason',500):null;
+          }else{
+            if(!access.edit)fail(403,'Only the author can edit a comment.');
+            note=field(b.comment,'comment',commentLimit);
+            if(note===post.comment)return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
+          }
+          // Recheck the role and the original deadline at commit, including slow requests.
+          const timed=removing&&!access.reason;
+          update=sql(`UPDATE issues SET updated=?,version=version+1 ${guard} AND ${currentCredential}
+            ${timed?"AND unixepoch('subsec')*1000 < ?":''}`,now,...args,...actorArgs,...(timed?[post.created+deleteWindow]:[]));
+        }else if(operation==='comments'){
           note=field(b.comment,'comment',commentLimit);
           update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
         }else if(operation==='delete'){
@@ -2225,18 +2256,17 @@ ${link.href}`
           }
           // The history keeps the replaced description, so an edit can be reviewed and undone. It comes last
           // because it can span several lines.
-          if(description!==i.description) changes.push('Description changed. Previous description:\n'+i.description);
+          if(description!==i.description) changes.push(descriptionMarker+i.description);
           if(!changes.length && !files.length) return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
           note=changes.join('\n')||null;
           update=sql(`UPDATE issues SET title=?,description=?,assigned_at=CASE WHEN assignee_id IS NOT ? THEN ? ELSE assigned_at END,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
             AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,assigneeId?now:null,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
             ...(editsAsAdmin?actorArgs:[]));
         }
-        const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
         const status=operation==='delete'?'Closed':i.status;
         const version=i.version+1;
-        const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
-          SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
+        const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,comment_version)
+          SELECT ?,?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind,target);
         await commitIssueChange([update,event],files,ref,version);
         if(newAssignee)await notifyAssignment(ref,version,newAssignee);
         const summary=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
@@ -2245,7 +2275,7 @@ ${link.href}`
         const stored=saved.results[0];
         const addedFiles=files.length?attachments.filter(file=>file.event_version===version):null;
         return json({...stored,files:attachments,...(addedFiles?{addedFiles}:{}),historyEntry:{
-          issue_id:number,actor_id:user.id,status,kind,comment:note,fixed_in_build_version:null,created:now,version,actor:user.name,
+          issue_id:number,actor_id:user.id,status,kind,...(target===null?{}:{comment_version:target}),comment:note,fixed_in_build_version:null,created:now,version,actor:user.name,
         }});
       });
     }

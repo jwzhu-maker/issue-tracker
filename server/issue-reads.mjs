@@ -1,3 +1,4 @@
+import {commentHistory} from '../public/issue-history.js';
 import {defaultStatuses as statuses,statusKey} from '../public/issue-workflow.js';
 import {recordProjectActivity} from './project-lifecycle.mjs';
 import {accountCookie,browserCookies,cookieHashes} from './browser-sessions.mjs';
@@ -155,7 +156,7 @@ const detailQuery=includeWorkflow=>`, target AS (${issueTarget(scope,'?6')}), pa
       'size',f.size,'event_version',f.event_version) FROM files f WHERE f.issue_id=(SELECT id FROM target)
     UNION ALL
     SELECT 'event',0,-e.id,json_object('issue_id',?6,'actor_id',e.actor_id,'status',
-      CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END,'kind',e.kind,'comment',e.comment,'fixed_in_build_version',e.fixed_in_build_version,
+      CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END,'kind',e.kind,'comment_version',e.comment_version,'comment',e.comment,'fixed_in_build_version',e.fixed_in_build_version,
       'created',e.created,'version',e.version,'actor',u.name)
       FROM events e JOIN users u ON u.id=e.actor_id WHERE e.issue_id=(SELECT id FROM target)
   ) SELECT accessStatus,namedToken,workspace,useDue,activityDue,kind,payload FROM access LEFT JOIN parts ON true ORDER BY kind,ordinal,sequence`;
@@ -198,5 +199,8 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
   const children=kind=>results.filter(row=>row.kind===kind).map(row=>JSON.parse(row.payload));
   const contact=results.find(row=>row.kind==='contact');
   const workflow=children('workflow')[0];
-  return {...JSON.parse(issue.payload),...(workflow?{workflow}:{}),...(contact?{feedback_contact:contact.payload}:{}),files:children('file'),history:children('event')};
+  return {...JSON.parse(issue.payload),...(workflow?{workflow}:{}),...(contact?{feedback_contact:contact.payload}:{}),files:children('file'),history:commentHistory(children('event').map(event=>{
+    if(event.comment_version===null)delete event.comment_version;
+    return event;
+  }))};
 }

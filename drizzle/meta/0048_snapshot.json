@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ba2a5430-fc4f-4710-967f-8716a99ce796",
+  "id": "4a57495a-ee94-422a-af92-d54e96732b1d",
   "prevId": "a080d6ef-da56-4bb4-8482-ca6850499635",
   "tables": {
     "admin_mfa": {
@@ -423,6 +423,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "comment_version": {
+          "name": "comment_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "fixed_in_build_version": {
           "name": "fixed_in_build_version",
           "type": "text",
@@ -453,6 +460,16 @@
             "version"
           ],
           "isUnique": false
+        },
+        "events_comment": {
+          "name": "events_comment",
+          "columns": [
+            "issue_id",
+            "comment_version",
+            "version"
+          ],
+          "isUnique": false,
+          "where": "comment_version IS NOT NULL"
         },
         "events_actor": {
           "name": "events_actor",
@@ -1916,13 +1933,6 @@
         },
         "statuses": {
           "name": "statuses",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "resolution_label": {
-          "name": "resolution_label",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
