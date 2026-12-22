@@ -1,3 +1,4 @@
+import {resolutionLabel} from '../public/issue-workflow.js';
 import {deliverTrackerEmail,isMailbox,sendTrackerEmail} from './email.mjs';
 
 const eligible=`FROM reporter_fix_days d JOIN users u ON u.id=d.reporter_id
@@ -12,14 +13,15 @@ export async function sendReporterFixEmails(env,now=Date.now()){
     SELECT d.rowid ${eligible} AND d.retry_at<=?1 ORDER BY d.retry_at,d.rowid LIMIT 8
   ) RETURNING reporter_id,day`).bind(now,leaseUntil).all();
   for(const {reporter_id,day} of results){
-    const row=await db.prepare(`SELECT u.email,w.name,d.fixed_count ${eligible}
+    const row=await db.prepare(`SELECT u.email,w.name,(SELECT project_type FROM workspace_work_areas WHERE workspace=w.code) AS projectType,d.fixed_count ${eligible}
       AND d.reporter_id=?2 AND d.day=?3 AND d.retry_at=?4`).bind(now,reporter_id,day,leaseUntil).first();
     if(!row)continue;
     const count=row.fixed_count;
-    const summary=count===1?'1 issue you reported was fixed':`${count} issues you reported were fixed`;
+    const label=resolutionLabel(row.projectType);
+    const summary=(count===1?'1 issue you reported was ':`${count} issues you reported were `)+label.toLowerCase();
     const sent=env.RESEND_API_KEY && env.WORKSPACE_EMAIL_FROM && await sendTrackerEmail(env,{
-      to:[row.email],subject:`Fixed issues · ${row.name} · ${day}`,
-      text:`${summary} in “${row.name}” on ${day} (UTC). Open My reports to verify the fixes and close the issues when ready.`,
+      to:[row.email],subject:`${label} issues · ${row.name} · ${day}`,
+      text:`${summary} in “${row.name}” on ${day} (UTC). Open My reports to verify the ${label==='Fixed'?'fixes':'work'} and close the issues when ready.`,
     },`reporter-fixes/${reporter_id}/${day}`);
     if(sent){
       await db.prepare('UPDATE reporter_fix_days SET retry_at=NULL WHERE reporter_id=? AND day=? AND retry_at=?')

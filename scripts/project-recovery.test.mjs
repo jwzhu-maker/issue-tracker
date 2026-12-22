@@ -37,7 +37,7 @@ function legacyArchive(entries,{keepBuilds=false}={}){
       if(name.startsWith('issues/'))for(const row of value){delete row.assigned_at;delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
       if(name.startsWith('files/'))for(const row of value){delete row.path;delete row.bmp_source_id;}
       // The issue workflow rule was added after version 1.
-      if(name.startsWith('workAreas/'))for(const row of value)delete row.handoff_rule;
+      if(name.startsWith('workAreas/'))for(const row of value){delete row.handoff_rule;delete row.statuses;}
       data=Buffer.from(JSON.stringify(value));
     }
     const header=Buffer.alloc(512);
@@ -86,7 +86,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("UPDATE workspaces SET current_code='recovery-demo' WHERE code='fixture'"),
     db.prepare("INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(1,'fixture','Lead','lead@example.invalid','private-password-hash','salt','admin',1)"),
     db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('source-session',1,?,'api')").bind(Date.now()+60000),
-    db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision,handoff_rule) VALUES('fixture','Construction','[\"General\",\"Boring\"]',3,1)"),
+    db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision,handoff_rule,statuses) VALUES('fixture','Construction','[\"General\",\"Boring\"]',3,1,?)").bind('["Open","Review","Fixed","Closed"]'),
     db.prepare(issueInsert(1)),db.prepare(eventInsert(1)),
     db.prepare("UPDATE users SET issue_mail='off',digest_zone='Asia/Tokyo',digest_hour=7,digest_day='2026-06-18',digest_retry=123 WHERE id=1"),
     db.prepare("UPDATE issues SET assigned_at=42 WHERE id=1"),
@@ -105,9 +105,9 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     ['attachments/bytes-00000000.bin','attachments/BYTES-11111111.BIN','attachments/登录错误.png']);
   // Archive tools without PAX support still see an ASCII name with the extension.
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
-  assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1}]);
+  assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,statuses:'["Open","Review","Fixed","Closed"]'}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,9);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,10);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
   assert.deepEqual(records('events').map(r=>r.issue_id),[1]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
@@ -153,7 +153,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       assert.equal(login.status,200);
       const headers={Authorization:'Bearer '+(await login.json()).access_token};
       const areas=await (await call('work-areas','GET',undefined,headers)).json();
-      assert.deepEqual(areas,{projectType:'Construction',workAreas:['General','Boring'],revision:3,handoffRule});
+      assert.deepEqual(areas,{projectType:'Construction',workAreas:['General','Boring'],revision:3,handoffRule,...(archived?{}:{statuses:['Open','Review','Fixed','Closed']})});
       const issue=await call('issues/1','GET',undefined,headers);
       assert.equal(issue.status,200);
       const detail=await issue.json();
@@ -274,4 +274,13 @@ test('statistics workbook aligns every cell to the top and dates to the left',as
   }
   const reviewTime=strFromU8(files['xl/worksheets/sheet3.xml']).match(/<c r="A2" s="(\d+)"/)[1];
   assert.match(styles[reviewTime],/horizontal="left" vertical="top"/);
+});
+
+test('custom project type exports Completed in both totals and issue rows',async()=>{
+  const project={name:'Museum',code:'museum',projectType:'Exhibition'};
+  const issue={number:1,title:'Display',status:'Fixed',priority:'Low',area:'Exhibit'};
+  const files=await csvZip(await statisticsDownload('csv',project,new Date(),{Fixed:{Low:1}},['Low'],
+    {records:{issues:[issue],reviews:[]}}));
+  for(const name of ['statistics.csv','issues.csv'])assert.match(files[name],/"Completed"/);
+  assert.equal(issue.status,'Fixed');
 });

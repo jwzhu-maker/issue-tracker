@@ -116,6 +116,7 @@ export const workspaceWorkAreas = sqliteTable('workspace_work_areas', {
   workAreas: text('work_areas', {mode:'json'}).$type<string[]>(),
   revision: integer('revision').notNull().default(0),
   // 1 turns on "the assignee fixes, the reporter closes" for status changes. Off by default.
+  statuses: text('statuses'),
   handoffRule: integer('handoff_rule').notNull().default(0),
 });
 

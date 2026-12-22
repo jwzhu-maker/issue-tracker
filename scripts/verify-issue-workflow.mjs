@@ -152,4 +152,39 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.equal(response.status,409,'the rule turned on between the check and the write refuses the change');
   assert.deepEqual(await read(raced.id).then(({status,version})=>({status,version})),{status:'Open',version:racedVersion});
   assert.equal((await json('GET','work-areas',undefined,other.token)).handoffRule,true);
+
+  const save=(statuses,revision,expected=200,handoffRule=false)=>json('PATCH',workflowRoute,{statuses,revision,handoffRule},admin.token,expected);
+  for(const invalid of [[],['Fixed'],['Ready','ready'],['New'],['Resolved'],['__proto__']])await save(invalid,5,400);
+  await save(['Ready'],5,400,true);
+  const choices=['Queued','QA & review','Closed'];
+  await json('PATCH',workflowRoute,{statuses:choices,revision:5,handoffRule:false},other.token,403);
+  assert.deepEqual((await save(choices,5)).statuses,choices);
+  assert.deepEqual((await sessionWorkspace(other)).statuses,choices);
+  const custom=await report('Custom status');
+  assert.equal(custom.status,'Queued');
+  await move(custom,other,'Open',400);
+  await move(custom,other,'QA & review');
+  assert.equal((await json('GET','issue-search?status=QA%20%26%20review',undefined,other.token)).items[0].id,custom.id);
+  await save(['Queued'],6);
+  await save(choices,6,409);
+  assert.equal((await read(custom.id)).status,'QA & review');
+  assert.equal((await json('GET','issues?status=QA%20%26%20review',undefined,other.token)).items[0].id,custom.id);
+  assert.equal((await json('GET','statistics',undefined,admin.token)).by_status['QA & review'],1);
+  await move(custom,other,'Queued');
+  await move(custom,other,'QA & review',400);
+  await save(['Open','Review','Fixed','Closed'],7,200,true);
+  await refuse(custom,other,'Review',handoffMessages.assigneeOnly);
+  await move(custom,assignee,'Review');
+  await move(custom,assignee,'Fixed');
+
+  await json('PATCH',areasRoute,{projectType:'Construction',workAreas:['Site'],revision:8},admin.token);
+  assert.equal((await sessionWorkspace(other)).projectType,'Construction');
+  assert.deepEqual((await save(['Open','Review','Completed','Closed'],9,200,true)).statuses,['Open','Review','Fixed','Closed']);
+  await save(['Open','Fixed','Completed'],10,400);
+  await move(custom,reporter,'Open');
+  const completion={status:'Completed',comment:'Inspection passed',version:(await read(custom.id)).version};
+  await json('PATCH','issues/'+custom.id,completion,other.token,403);
+  assert.equal((await json('PATCH','issues/'+custom.id,completion,assignee.token)).status,'Fixed');
+  assert.ok((await json('GET','issues?status=Completed',undefined,other.token)).items.some(i=>i.id===custom.id));
+  await move(custom,reporter,'Closed');
 }

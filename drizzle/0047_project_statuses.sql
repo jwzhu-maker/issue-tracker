@@ -1,0 +1,1 @@
+ALTER TABLE `workspace_work_areas` ADD `statuses` text;
