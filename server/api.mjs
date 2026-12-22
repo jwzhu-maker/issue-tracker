@@ -537,7 +537,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
@@ -1283,7 +1283,7 @@ The project administrator reviews the request after you confirm. If you did not 
         if(!result[0].meta.changes)fail(409,'These project settings changed. Reopen Project settings and review the latest values.');
         const saved=limitsFrom(result.at(-1).results[0]);
         return json({ok:true,...result.at(-2).results[0],videoMiB:saved.videoMiB,requireReporterVerification:saved.requireReporterVerification!==0,
-          passwordPolicy:passwordPolicyFromSettings(saved)});
+          dailyDigestsEnabled:saved.reporterDigestHour>=0,passwordPolicy:passwordPolicyFromSettings(saved)});
       }
     }
     if(section==='attachments') {

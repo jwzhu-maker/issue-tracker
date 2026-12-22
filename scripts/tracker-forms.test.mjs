@@ -2426,11 +2426,32 @@ test('the reporter overview does not offer administrator statistics exports',asy
   assert.equal(find('[data-action="export-stats"]'),null);
 });
 
+test('project Off pauses daily options, preserves preferences and allows immediate alerts',async t=>{
+  const user={...tester,issueMail:{mode:'daily',hour:7,zone:'Asia/Tokyo'}};
+  const saves=[];
+  const {action,change,submit,find}=await app(t,'/?workspace=mobile',user,(route,method,body)=>{
+    if(route==='session')return {user,workspace:{name:'Mobile',code:'mobile'},dailyDigestsEnabled:false};
+    if(route==='account/settings'){saves.push(JSON.parse(body));return {user};}
+  });
+  await action('settings');
+  assert.match(find('dialog').textContent,/disabled by your project administrator/);
+  for(const mode of ['daily','hybrid'])assert.ok(find(`[name=issueMail] option[value="${mode}"]`).disabled);
+  assert.ok(find('[name=digestHour]').disabled);
+  assert.ok(find('[name=digestZone]').disabled);
+  await submit();
+  assert.equal(saves[0].issueMail,undefined);
+  await action('settings');
+  change(find('[name=issueMail]'),'instant');
+  await submit();
+  assert.deepEqual(saves[1].issueMail,{mode:'instant',hour:7,zone:'Asia/Tokyo'});
+});
+
 test('browser language is detected for guests and a signed-in language preference can be saved',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['fr-CA']}));
   let selected=null;
   const localized={...tester,locale:null};
   const {action,change,submit,find,document,calls}=await app(t,'/?workspace=mobile',localized,(route,method,body)=>{
+    if(route==='session')return {user:localized,workspace:{name:'Mobile',code:'mobile'},dailyDigestsEnabled:true};
     if(route==='issues')return [{...ticket,assignee:'Open'},{...ticket,id:2,assignee:null}];
     if(route==='account/settings'&&method==='PATCH'){
       selected=JSON.parse(body).locale;

@@ -27,6 +27,7 @@ test('digests go to the accounts that have waited longest, not always the lowest
   const {raw,DB}=await database();
   const now=Date.parse('2025-06-15T01:00Z');
   raw.prepare("INSERT INTO workspaces(code,name,created) VALUES('digest-order','Digest order',0)").run();
+  raw.exec("INSERT INTO workspace_limits(workspace,reporter_digest_hour) VALUES('digest-order',0)");
   const ids=[];
   for(let n=1;n<=9;n++){
     // Eight accounts were served yesterday; the ninth, with the highest ID, has waited since June 10.
@@ -74,6 +75,9 @@ test('a configured preview goes once to its active member without consuming the 
   const now=Date.now();
   const env={DB,RESEND_API_KEY:'key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',TRUSTED_FRONTEND_ORIGIN:'https://tracker.test',
     DIGEST_PREVIEW_ONCE:'example:1:'+now};
+  await sendConfiguredPreview({...env,DIGEST_PREVIEW_ONCE:'example:1:'+(now-2)},now);
+  assert.equal(sent.length,0);
+  raw.exec("INSERT INTO workspace_limits(workspace,reporter_digest_hour) VALUES('example',0)");
   await sendConfiguredPreview(env,now+3600001);
   await sendConfiguredPreview({...env,DIGEST_PREVIEW_ONCE:'other:1:'+(now-1)},now);
   assert.equal(sent.length,0);
