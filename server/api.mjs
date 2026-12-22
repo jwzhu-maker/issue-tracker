@@ -12,7 +12,7 @@ import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
-import {handoffRefusal} from '../public/issue-workflow.js';
+import {handoffRefusal,statusListError} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
@@ -492,15 +492,15 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     if(browserLogin && cookies.size)await revokePresentedSessions(u.id);
     return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':sessionCookie(name,raw,ttl*86400)});
   }
-  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
+  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule,statuses FROM workspace_work_areas WHERE workspace=?',project);
   function workAreaSettingsFrom(row) {
     const projectType=row?.project_type??defaultProjectType;
     return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0,
-      handoffRule:row?.handoff_rule===1};
+      ...(row?.statuses?{statuses:JSON.parse(row.statuses)}:{}),handoffRule:row?.handoff_rule===1};
   }
   // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
-  const handoffStatement=project=>sql('SELECT handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
-  const handoffRuleOn=async project=>await handoffStatement(project).first('handoff_rule')===1;
+  const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision FROM workspace_work_areas WHERE workspace=?',project);
+
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
   const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
@@ -534,6 +534,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       ]);
       settings=limitsFrom(limits.results[0]);
       handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
+      if(workspace&&rule.results[0]?.statuses)workspace.statuses=JSON.parse(rule.results[0].statuses);
       if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
@@ -1156,11 +1157,16 @@ The project administrator reviews the request after you confirm. If you did not 
       const b=await readJSON(req);
       if(typeof b.handoffRule!=='boolean') fail(400,'Turn the assignee-fixes, reporter-closes rule on or off with true or false.');
       if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
+      const list=b.statuses===undefined?(await workAreaSettings(project)).statuses??statuses:b.statuses;
+      const error=statusListError(list,b.handoffRule);
+      if(error)fail(400,error);
+      const encoded=JSON.stringify(list);
+      const stored=encoded===JSON.stringify(statuses)?null:encoded;
       // A project without a saved row uses the default type and its template areas, which this keeps.
-      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,revision)
-        SELECT ?,?,?,1 WHERE ${areaRowWrite}
-        ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,revision=revision+1
-        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule`,project,defaultProjectType,Number(b.handoffRule),...areaRowArgs,b.revision).first();
+      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,statuses,revision)
+        SELECT ?,?,?,?,1 WHERE ${areaRowWrite}
+        ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,statuses=excluded.statuses,revision=revision+1
+        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule,statuses`,project,defaultProjectType,Number(b.handoffRule),stored,...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Project settings changed. Reopen Project settings to load the latest workflow.');
       return json(workAreaSettingsFrom(saved));
     }
@@ -1510,7 +1516,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const groups=sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope);
     const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
     if (format) {
-      const {workAreas}=await workAreaSettings(scope);
+      const {workAreas,statuses:configured=[]}=await workAreaSettings(scope);
       const deadline='(SELECT deadline FROM workspace_limits WHERE workspace=?1) AS deadline';
       // UAT predates workspace records. Its earliest account or issue marks its recorded start.
       const projectQuery=scope===defaultWorkspace
@@ -1525,17 +1531,18 @@ The project administrator reviews the request after you confirm. If you did not 
         sql(`SELECT COUNT(*) AS n FROM issues i JOIN events e ON e.issue_id=i.id WHERE i.workspace=? AND ${resolutionTransition}`,scope),
         // The configured list can exceed D1's 100 bind parameters. Bind it as one JSON value.
         sql(`SELECT CASE WHEN area IN (SELECT value FROM json_each(?)) THEN area ELSE 'Other' END AS module, COUNT(*) AS n
-          FROM issues WHERE workspace=? AND status IN ('New','Open','In progress') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,JSON.stringify(workAreas),scope),
+          FROM issues WHERE workspace=? AND status NOT IN ('Fixed','Closed') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,JSON.stringify(workAreas),scope),
         ...(details?.statements??[]),
       ]);
       let streaming=false;
       try{
         const project=metadata.results[0];
         if (!project) fail(404, 'Project not found.');
-        const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
+        const counts = Object.fromEntries([...statuses,...configured].map(status => [status, priorityCounts()]));
         for (const row of breakdown.results) {
           const status=canonicalStatus(row.status);
-          if (statuses.includes(status) && priorities.includes(row.priority)) counts[status][row.priority]+=row.n;
+          if(!Object.hasOwn(counts,status))counts[status]=priorityCounts();
+          if(priorities.includes(row.priority))counts[status][row.priority]+=row.n;
         }
         const metrics=projectOutlook(project,now,counts,history.results[0].n,modules.results);
         let analysis=method==='POST' ? 'No issues to analyze.' : 'Not requested.';
@@ -1556,11 +1563,14 @@ The project administrator reviews the request after you confirm. If you did not 
         if(details&&!streaming)await details.release();
       }
     }
-    const rows=(await groups.all()).results;
-    const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:priorityCounts()};
+    const [groupsResult,workflow]=await Promise.all([groups.all(),handoffStatement(scope).first()]);
+    const rows=groupsResult.results;
+    const configured=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
+    const report={total:0,by_status:Object.fromEntries(configured.map(s=>[s,0])),by_priority:priorityCounts()};
     for(const row of rows){
       const status=canonicalStatus(row.status);
-      if(!statuses.includes(status)||!priorities.includes(row.priority)) continue;
+      if(!priorities.includes(row.priority)) continue;
+      if(!Object.hasOwn(report.by_status,status))report.by_status[status]=0;
       report.total+=row.n;report.by_status[status]+=row.n;report.by_priority[row.priority]+=row.n;
     }
     return json(report);
@@ -1990,14 +2000,14 @@ ${link.href}`
     const ref=submissionKey ? await digest(JSON.stringify(['issue',project,reporterId,submissionKey])) : crypto.randomUUID();
     let requestHash=null;
     async function submissionResult(status=200){
-      const row=await sql(`SELECT COALESCE(i.number,i.id) AS id,i.created,i.request_hash,i.web_commit,i.api_commit,u.name AS reporter,a.name AS assignee
+      const row=await sql(`SELECT COALESCE(i.number,i.id) AS id,(SELECT status FROM events WHERE issue_id=i.id AND version=1) AS initialStatus,i.created,i.request_hash,i.web_commit,i.api_commit,u.name AS reporter,a.name AS assignee
         FROM issues i JOIN users u ON u.id=i.reporter_id LEFT JOIN users a ON a.id=? AND a.workspace=i.workspace
         WHERE i.ref=? AND i.workspace=? AND i.reporter_id=? AND ${activeCredential}`,
         assignee,ref,project,reporterId,key,user.id).first();
       if(!row)return null;
       if(row.request_hash!==requestHash)fail(409,'This submission key was used for a different issue. Start a new report.');
       // A retry after later edits still receives the original creation result.
-      return json({id:row.id,title,description,priority,area,status:'Open',reporter_id:reporterId,attachment_count:files.length,
+      return json({id:row.id,title,description,priority,area,status:row.initialStatus??'Open',reporter_id:reporterId,attachment_count:files.length,
         created:row.created,updated:row.created,version:1,reporter:row.reporter,assignee_id:assignee,
         assignee:row.assignee,due_date:dueDate,due_time:dueTime,build_version:buildVersion,web_commit:row.web_commit,api_commit:row.api_commit},status);
     }
@@ -2018,12 +2028,12 @@ ${link.href}`
     // rowid ordering for legacy rows with a NULL public number.
     const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assigned_at,assignee_id,due_date,due_time,web_commit,api_commit,build_version,feedback_contact)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
-        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?,?,?,?
+        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,COALESCE((SELECT json_extract(statuses,'$[0]') FROM workspace_work_areas WHERE workspace=?),'Open'),?,?,?,1,?,?,?,?,?,?,?,?
       WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
-      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
+      project,project,project,ref,requestHash,title,description,priority,area,project,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
       key,user.id,assignee,project,assignee,ref),
-      sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,'Open',?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
+      sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,status,?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
     try { await commitIssueChange(commands,files,ref,1,project); }
     catch(error){
       if(submissionKey){
@@ -2217,7 +2227,9 @@ ${link.href}`
       return withUploadBudget(req,async()=>{
         const {b,files}=await readIssueBody();
         const status=canonicalStatus(b.status);
-        if(!statuses.includes(status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
+        const workflow=await handoffStatement(scope).first();
+        const choices=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
+        if((status!==i.status&&!choices.includes(status))||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
         if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
         const sameStatus=status===i.status;
@@ -2239,18 +2251,18 @@ ${link.href}`
         const refusal=sameStatus
           ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
           : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
-        if(refusal && await handoffRuleOn(scope)) fail(403,refusal);
-        const ruleGuard=refusal?' AND NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)':'';
+        if(refusal && workflow?.handoff_rule===1) fail(403,refusal);
+        const ruleGuard=' AND COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?';
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;
         const kind=!sameStatus?'status':buildChanged?'build':'evidence';
         const commands=[sql('UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+ruleGuard,
-            status,build,now,id,scope,b.version,key,user.id,...(refusal?[scope]:[])),
+            status,build,now,id,scope,b.version,key,user.id,scope,workflow?.revision??0),
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1',
             id,user.id,status,now,b.version+1,comment,kind,status==='Fixed' && kind!=='evidence'?build:null)];
         await commitIssueChange(commands,files,ref,b.version+1);
-        if(['Fixed','Closed'].includes(i.status)&&['Open','In progress'].includes(status)&&i.assignee_id)
+        if(['Fixed','Closed'].includes(i.status)&&!['Fixed','Closed'].includes(status)&&i.assignee_id)
           await notifyAssignment(ref,b.version+1,i.assignee_id,true);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
       });

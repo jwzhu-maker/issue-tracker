@@ -11,8 +11,9 @@ export const resolutionTransition = `e.kind='status' AND e.status IN ('Fixed','C
 export function projectOutlook(project, snapshot, counts, resolutions, modules) {
   const subtotal = group => Object.values(group).reduce((sum, count) => sum + count, 0);
   const fixed = subtotal(counts.Fixed), closed = subtotal(counts.Closed);
-  const backlog = subtotal(counts.Open) + subtotal(counts['In progress']);
-  const high = counts.Open.High + counts['In progress'].High;
+  const active=Object.entries(counts).filter(([s])=>!['Fixed','Closed'].includes(s));
+  const backlog=active.reduce((n,[,group])=>n+subtotal(group),0);
+  const high=active.reduce((n,[,group])=>n+group.High,0);
   const total = fixed + closed + backlog;
   const days = Math.max(1, Math.floor(snapshot / day) - Math.floor(project.created / day) + 1);
   const resolvedPerDay = resolutions / days;
