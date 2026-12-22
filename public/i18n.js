@@ -4395,6 +4395,25 @@ for(const [code,values] of Object.entries(reviewFollowUpTranslations)){
 }
 requiredTranslationKeys.push(...reviewFollowUpKeys);
 
+const peopleFilterKeys=['Filter by reporter','All reporters','Include','Exclude','Created on','All dates','Add date'];
+const peopleFilterTranslations={
+  'zh-CN':['按报告人筛选','所有报告人','包含','排除','创建日期','所有日期','添加日期'],
+  'zh-TW':['依回報者篩選','所有回報者','包含','排除','建立日期','所有日期','新增日期'],
+  de:['Nach meldender Person filtern','Alle meldenden Personen','Einschließen','Ausschließen','Erstellt am','Alle Daten','Datum hinzufügen'],
+  fr:['Filtrer par auteur','Tous les auteurs','Inclure','Exclure','Créé le','Toutes les dates','Ajouter une date'],
+  es:['Filtrar por informante','Todos los informantes','Incluir','Excluir','Fecha de creación','Todas las fechas','Añadir fecha'],
+  ms:['Tapis mengikut pelapor','Semua pelapor','Sertakan','Kecualikan','Tarikh dicipta','Semua tarikh','Tambah tarikh'],
+  ja:['報告者で絞り込む','すべての報告者','含める','除外する','作成日','すべての日付','日付を追加'],
+  ko:['보고자별 필터링','모든 보고자','포함','제외','생성일','모든 날짜','날짜 추가'],
+  pt:['Filtrar por relator','Todos os relatores','Incluir','Excluir','Data de criação','Todas as datas','Adicionar data'],
+  ar:['تصفية حسب المبلّغ','جميع المبلّغين','تضمين','استبعاد','تاريخ الإنشاء','كل التواريخ','إضافة تاريخ'],
+  hi:['रिपोर्टर के अनुसार फ़िल्टर करें','सभी रिपोर्टर','शामिल करें','हटाएँ','बनाने की तारीख','सभी तारीखें','तारीख जोड़ें'],
+};
+for(const [code,values] of Object.entries(peopleFilterTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(peopleFilterKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...peopleFilterKeys);
+
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
 

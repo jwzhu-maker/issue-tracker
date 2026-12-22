@@ -2439,7 +2439,7 @@ try {
   const rankedMore=await bulkRead('issue-search?order=priority&after='+encodeURIComponent(ranked.next));
   assert.deepEqual(rankedMore.items.slice(0,2).map(i=>i.id),[1,1205]);
   const memberId=await db.prepare(`INSERT INTO users(workspace,name,email,password,salt,role,created)
-    VALUES('bulk','Browser reporter','browse@example.invalid','','','reporter',?) RETURNING id`).bind(Date.now()).first('id');
+    VALUES('bulk','William Tester','browse@example.invalid','','','reporter',?) RETURNING id`).bind(Date.now()).first('id');
   const memberKey=randomBytes(32).toString('hex');
   await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'api')").bind(
     createHash('sha256').update(memberKey).digest('hex'),memberId,Date.now()+600000).run();
@@ -2450,6 +2450,24 @@ try {
   const personal=await memberRead('issue-search?mine=1&areas=1');
   assert.deepEqual(personal.items.map(i=>i.id),[9]);assert.deepEqual(personal.areas,['Work 09']);
   assert.deepEqual((await memberRead('issue-search?assignment=mine')).items.map(i=>i.id),[7]);
+  const participants=await bulkRead('issue-search?people=1');
+  assert.deepEqual(participants.people.map(p=>[p.role,p.id]).sort(),
+    [['assignment',memberId],['reporter',memberId],['reporter',bulk.user.id]].sort());
+  for(const q of ['william','wilam','willam']){
+    const matches=await bulkRead('issue-search?q='+q);
+    assert.deepEqual(matches.items.map(i=>i.id),[9,7]);
+    assert.equal(matches.total,2);
+  }
+  assert.equal((await bulkRead('issue-search?reporter='+bulk.user.id+'&reporter='+memberId)).total,1205);
+  assert.equal((await bulkRead('issue-search?assignment=none&assignment='+memberId)).total,1205);
+  const narrowed=await bulkRead('issue-search?excludeReporter='+memberId+'&assignment='+memberId+'&q=wilam');
+  assert.deepEqual(narrowed.items.map(i=>i.id),[7]);
+  const range=start=>start+','+(start+86400000);
+  const byDate=await bulkRead('issue-search?created='+range(browseStart-3*86400000)+'&created='+range(browseStart+1204));
+  assert.deepEqual(byDate.items.map(i=>i.id),[1205,1204]);
+  assert.equal((await bulkRead('issue-search?created='+range(browseStart+1204-86400000))).total,1203);
+  for(const invalid of ['reporter=0','excludeReporter=-1','assignment=abc','created=12,15','created=bad'])
+    await bulkRead('issue-search?'+invalid,400);
   // A restored legacy issue's public number comes from its global row ID. Place
   // it directly after a cursor, between newer numbered issues and the bulk seed.
   const addMixed=db.prepare(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
