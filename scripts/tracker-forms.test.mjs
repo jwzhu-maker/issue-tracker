@@ -4586,6 +4586,12 @@ test('members can reassign and unassign from issue details, refreshing history, 
   const {find,action,change,calls}=ui;
   await action('nav-issues');await action('issue-4');
   const picker=()=>find('dialog [name=assignee_id]'), save=()=>find('[data-form=assignment] .primary');
+  const updates=find('dialog .history + .issue-updates');
+  assert.equal(updates.firstElementChild,picker().form);
+  assert.equal(picker().form.nextElementSibling,find('dialog [name=status]').form);
+  assert.equal(save().textContent,'Save assignment');
+  assert.equal(find('dialog .properties select'),null);
+  assert.match(find('dialog .properties').textContent,/Former <QA>/);
   assert.equal(picker().value,'8');
   assert.deepEqual([...picker().options].map(o=>o.text),['Not assigned','Dev · Backend developer','Former <QA>']);
   assert.ok(save().disabled);
@@ -4594,6 +4600,7 @@ test('members can reassign and unassign from issue details, refreshing history, 
   assert.equal(save().disabled,false);
   save().click();await settle();
   assert.equal(picker().value,'1');
+  assert.equal(find('dialog .properties > div:nth-child(2) span').textContent,'Dev');
   assert.ok(save().disabled);
   assert.match(find('.history').textContent,/Assignee changed/);
   assert.equal(find('main [data-action=issue-4]').closest('tr').cells[4].textContent,'Dev');

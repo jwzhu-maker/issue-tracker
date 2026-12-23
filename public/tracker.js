@@ -3200,7 +3200,7 @@ function assignmentForm(issue){
     <label>Assigned to<select name="assignee_id"${hint('assignee_id')} disabled>
       <option value="${esc(current)}" data-no-i18n>${esc(displayPerson(issue.assignee)||t('Not assigned'))}</option>
     </select></label>
-    <button class="primary"${hint('submit')} disabled>Save changes</button>${err}
+    <button class="primary"${hint('submit')} disabled>Save assignment</button>${err}
   </form>`;
 }
 function assignmentChanged(form){
@@ -3226,14 +3226,13 @@ async function loadAssignmentOptions(form,issue,roster){
     error.querySelector('button').onclick=()=>loadAssignmentOptions(form,issue);
   }
 }
-function issueSummary(i,editable=false){
+function issueSummary(i){
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
     <div class="body-copy" dir="auto"${demo?' id="demo-description"':''}></div>
     <div class="properties">
-      ${editable?assignmentForm(i):''}
       <div><small>Reporter</small><span data-no-i18n>${esc(displayPerson(i.reporter))}</span></div>
-      ${editable?'':`<div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</span></div>`}
+      <div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</span></div>
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
@@ -3513,7 +3512,7 @@ function issueFiles(files){
 }
 function issueDetailContents(i){
   if(applyWorkflow(i.workflow))updateWorkspacePanels();
-  return `${issueSummary(i,participant()&&!i.awaitingVersion)}
+  return `${issueSummary(i)}
     <div data-issue-files>${issueFiles(i.files)}</div>
     ${demo&&i.expiresAt?'<p class="demo-note">'+esc(tf('Temporary demo report. Removed on {date}.',{date:new Date(i.expiresAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})}))+'</p>':''}
     ${participant()&&!i.awaitingVersion?`<div class="actions issue-actions">
@@ -3523,7 +3522,11 @@ function issueDetailContents(i){
     <h4 id="activity-history-title">Activity history</h4>
     ${i.historyPending||i.historyFailed?`<p class="help" role="status" ${i.historyFailed?'data-message="error"':''} data-history-pending>`+historyLoadNotice(i)+'</p>':''}
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0"></div>
-    ${participant()&&!i.awaitingVersion?statusForm(i.status,null,i):''}${me?'':'<p class="help sample-workspace-note">This issue is part of the sample workspace.</p>'}`;
+    ${participant()&&!i.awaitingVersion?`<div class="issue-updates">
+      ${assignmentForm(i)}
+      ${statusForm(i.status,null,i)}
+    </div>`:''}
+    ${me?'':'<p class="help sample-workspace-note">This issue is part of the sample workspace.</p>'}`;
 }
 function bindIssueDetail(i,draft){
   renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'));
