@@ -154,6 +154,22 @@ dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bot
 @media (prefers-reduced-motion: reduce) { .upload-progress progress:indeterminate { animation: none; background-position: center; } }
 .dialog-head h2, .space b, .media a, .media small { overflow-wrap: anywhere; }
 
+.properties form[data-form="assignment"] {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin: 0;
+  border: 0;
+  padding: 0 0 4px;
+  min-width: 0;
+}
+.properties [data-form="assignment"] label { flex: 1 1 180px; min-width: 0; margin: 0; }
+.properties [data-form="assignment"] select { text-overflow: ellipsis; }
+.properties [data-form="assignment"] .primary { min-height: 39px; }
+.properties [data-form="assignment"] .primary:disabled { cursor: default; }
+.properties [data-form="assignment"] .form-error { flex-basis: 100%; margin: 0; }
 .issue-actions{flex-wrap:wrap;margin:16px 0}
 
 .report-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }

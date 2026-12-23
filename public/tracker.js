@@ -614,8 +614,11 @@ function dueSection() {
 }
 // An unrelated save can remove another editor's row from the due list.
 const recoveredDrafts=new WeakMap();
+function statusDraft(form){
+  return {status:form.elements.status.value,comment:form.elements.comment.value,build:fixBuildChanged(form)?form.elements.fixed_in_build_version.value:null,files:stagedAttachments(form)};
+}
 function recoverDueDraft(section,form,id){
-  const draft={status:form.elements.status.value,comment:form.elements.comment.value,build:fixBuildChanged(form)?form.elements.fixed_in_build_version.value:null,files:stagedAttachments(form)};
+  const draft=statusDraft(form);
   const panel=document.createElement('div');
   panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(statusLabel(draft.status))}<textarea readonly></textarea></label>
     <span data-no-i18n>${draft.files.map(file=>esc(file.name)).join(', ')}</span>
@@ -2668,15 +2671,19 @@ function createWorkspaceForm() {
 let issueChoices=null;
 function cachedIssueChoices(){return issueChoices?.epoch===accountEpoch?issueChoices.value:null;}
 function forgetIssueChoices(){issueChoices=null;}
+function loadWorkAreas(){
+  if(demo)return loadIssueChoices();
+  return api('work-areas').catch(error=>{
+    if(error.status===404) return {workAreas:moduleChoices};
+    throw error;
+  });
+}
 function loadIssueChoices(){
   if(demo)return Promise.resolve({assignees:members.filter(u=>!u.blocked),workAreas:demo.state.areaSettings.workAreas});
   if(issueChoices?.epoch!==accountEpoch) issueChoices={epoch:accountEpoch,value:null,request:null};
   const cache=issueChoices;
   if(cache.request) return cache.request;
-  const request=Promise.all([api('assignees'),api('work-areas').catch(error=>{
-    if(error.status===404) return {workAreas:moduleChoices};
-    throw error;
-  })]).then(([assignees,{workAreas}])=>{
+  const request=Promise.all([api('assignees'),loadWorkAreas()]).then(([assignees,{workAreas}])=>{
     if(issueChoices===cache) cache.value={assignees,workAreas};
     return {assignees,workAreas};
   }).finally(()=>{if(cache.request===request) cache.request=null;});
@@ -3008,7 +3015,7 @@ const isDeleted=issue=>issue.status==='Closed' && issue.history?.find(e=>e.kind=
 const canDelete=issue=>canEditText(issue)&&!isDeleted(issue);
 // Only the reporter or an administrator may change an issue's title and description. The server enforces this.
 const canEditText=issue=>projectEditor() || (me && me.id===issue.reporter_id);
-async function mentionPeople(options){
+async function loadIssueMembers(options){
   return demo?(await loadIssueChoices()).assignees:api('assignees',options);
 }
 async function highlightHistoryMentions(note,loadNames){
@@ -3076,7 +3083,7 @@ function historyEntry(event,files,change) {
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
     ${note}${comparison}${attachments}</div>`;
 }
-function renderHistory(region,{history,files,description,historyPending,historyFailed}){
+function renderHistory(region,{history,files,description,historyPending,historyFailed},roster){
   commentObserver?.disconnect();
   commentObserver=null;
   // A concurrent update can leave the old posts paired with a newer summary.
@@ -3100,7 +3107,7 @@ function renderHistory(region,{history,files,description,historyPending,historyF
   }
   // Share one directory lookup across immediate and scroll-triggered rendering.
   let names;
-  const loadNames=()=>names??=mentionPeople({isCurrent:()=>region.isConnected})
+  const loadNames=()=>names??=(roster??loadIssueMembers({isCurrent:()=>region.isConnected}))
     .then(people=>people.map(person=>person.name).sort((a,b)=>b.length-a.length));
   const posts=[];
   for(const note of region.querySelectorAll('[data-history-comment]')){
@@ -3187,13 +3194,46 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
   form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence&&!(form.elements.status.value==='Fixed'&&fixBuildChanged(form));
 }
 const issueDialogTitle=id=>esc(code(id))+' · '+esc(projectLabel());
-function issueSummary(i){
+function assignmentForm(issue){
+  const current=issue.assignee_id??'';
+  return `<form data-form="assignment" data-current-assignee="${esc(current)}">
+    <label>Assigned to<select name="assignee_id"${hint('assignee_id')} disabled>
+      <option value="${esc(current)}" data-no-i18n>${esc(displayPerson(issue.assignee)||t('Not assigned'))}</option>
+    </select></label>
+    <button class="primary"${hint('submit')} disabled>Save changes</button>${err}
+  </form>`;
+}
+function assignmentChanged(form){
+  return Boolean(form&&form.elements.assignee_id.value!==form.dataset.currentAssignee);
+}
+async function loadAssignmentOptions(form,issue,roster){
+  const isCurrent=()=>form.isConnected&&form.closest('dialog').open;
+  const select=form.elements.assignee_id, error=form.querySelector('.form-error');
+  error.hidden=true;
+  try{
+    const people=await (roster??loadIssueMembers({isCurrent}));
+    if(!isCurrent())return;
+    // Keep an inactive assignee visible until the user chooses a replacement.
+    const inactive=issue.assignee_id!=null&&!people.some(person=>person.id===issue.assignee_id);
+    select.innerHTML=assigneeOptions(people)+(inactive?
+      `<option value="${esc(issue.assignee_id)}" data-no-i18n>${esc(displayPerson(issue.assignee))}</option>`:'');
+    select.value=form.dataset.currentAssignee;
+    select.disabled=false;
+  }catch(reason){
+    if(!isCurrent())return;
+    error.hidden=false;
+    error.innerHTML=esc(t(reason.message))+' <button type="button" class="text-btn">'+esc(t('Retry'))+'</button>';
+    error.querySelector('button').onclick=()=>loadAssignmentOptions(form,issue);
+  }
+}
+function issueSummary(i,editable=false){
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
     <div class="body-copy" dir="auto"${demo?' id="demo-description"':''}></div>
     <div class="properties">
+      ${editable?assignmentForm(i):''}
       <div><small>Reporter</small><span data-no-i18n>${esc(displayPerson(i.reporter))}</span></div>
-      <div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</span></div>
+      ${editable?'':`<div><small>Assignee</small><span ${i.assignee?'data-no-i18n':''}>${esc(displayPerson(i.assignee)||'Unassigned')}</span></div>`}
       <div><small>Work area</small><span data-no-i18n>${esc(issueText(i,'area'))}</span></div>
       ${i.due_date||i.due_time?`<div><small>Due by</small><span data-no-i18n>${esc(dueBy(i))}</span></div>`:''}
       <div><small>Reported</small><span data-no-i18n>${date(i.created)}</span></div>
@@ -3254,7 +3294,8 @@ function refreshIssueNavigation(list){
 }
 // Notes and files can still be staged even after changing the status back.
 function issueDraftChanged(container){
-  return statusDraftChanged(container?.querySelector('form[data-form="update"]'));
+  return assignmentChanged(container?.querySelector('form[data-form="assignment"]'))||
+    statusDraftChanged(container?.querySelector('form[data-form="update"]'));
 }
 function statusDraftChanged(form){
   return Boolean(form&&(form.elements.status.value!==form.dataset.currentStatus||
@@ -3414,6 +3455,12 @@ async function loadIssueDetail(id,isCurrent,draft,reload=false){
   bindIssueDetail(issue,draft);
   prefetchNeighbors(id);
 }
+// Reassigning a ticket should keep unfinished status notes and evidence.
+function pendingStatusDraft(form){
+  if(form.dataset.form!=='assignment')return null;
+  const editor=form.closest('dialog').querySelector('[data-form="update"]');
+  return statusDraftChanged(editor)?statusDraft(editor):null;
+}
 function updateOpenIssue(form,previous,updated,epoch){
   const {id,version}=previous;
   const {historyEntry,addedFiles=[],...fields}=updated??{};
@@ -3429,8 +3476,9 @@ function updateOpenIssue(form,previous,updated,epoch){
       display.files=fields.files??[...previous.files,...addedFiles];
     }
     if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
-    showIssueDetail(display,true);
-    if(!complete)void reconcileIssueDetail(display,epoch,hasSummary);
+    const draft=pendingStatusDraft(form);
+    showIssueDetail(display,true,draft);
+    if(!complete)void reconcileIssueDetail(display,epoch,hasSummary,draft);
   }else if(!hasSummary){
     // An older Worker returned only an acknowledgement. Update the list from
     // the authoritative detail without reopening an issue the user closed.
@@ -3465,7 +3513,7 @@ function issueFiles(files){
 }
 function issueDetailContents(i){
   if(applyWorkflow(i.workflow))updateWorkspacePanels();
-  return `${issueSummary(i)}
+  return `${issueSummary(i,participant()&&!i.awaitingVersion)}
     <div data-issue-files>${issueFiles(i.files)}</div>
     ${demo&&i.expiresAt?'<p class="demo-note">'+esc(tf('Temporary demo report. Removed on {date}.',{date:new Date(i.expiresAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})}))+'</p>':''}
     ${participant()&&!i.awaitingVersion?`<div class="actions issue-actions">
@@ -3479,9 +3527,16 @@ function issueDetailContents(i){
 }
 function bindIssueDetail(i,draft){
   renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'));
-  renderHistory(root.querySelector('#modal .history'),i);
+  const picker=root.querySelector('#modal form[data-form="assignment"]');
+  const roster=picker?loadIssueMembers({isCurrent:()=>picker.isConnected&&picker.closest('dialog').open}):null;
+  renderHistory(root.querySelector('#modal .history'),i,roster);
   detail=i;
   if(participant()&&!i.awaitingVersion){
+    void loadAssignmentOptions(picker,i,roster);
+    picker.onchange=()=>{
+      picker.querySelector('button.primary').disabled=!assignmentChanged(picker);
+      picker.querySelector('.form-error').hidden=true;
+    };
     const form=root.querySelector('#modal form[data-form="update"]');
     const addFiles=enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
     if(draft){
@@ -3494,7 +3549,7 @@ function bindIssueDetail(i,draft){
     }
   }
 }
-async function reconcileIssueDetail(display,epoch,hasSummary){
+async function reconcileIssueDetail(display,epoch,hasSummary,draft=null){
   let fresh;
   try{fresh=normalizeIssue(await api('issues/'+display.id));}
   catch{
@@ -3512,7 +3567,7 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
   if(!hasSummary&&pending&&pending.closest('dialog').open){
     // With an acknowledgement-only Worker, editing stays disabled until the
     // authoritative version arrives. No editable draft is replaced here.
-    showIssueDetail(fresh,true);
+    showIssueDetail(fresh,true,draft);
   }else if(fresh.version===display.version){
     display.history=fresh.history;
     display.files=fresh.files;
@@ -4194,18 +4249,17 @@ if(['comment','edit-comment','delete-comment'].includes(a) && detail && particip
   if(!removing){
     const comment=root.querySelector('[data-form="comment"] textarea');
     enableMarkdown(comment,editing?post.comment:undefined);
-    enableMentions(comment,mentionPeople);
+    enableMentions(comment,loadIssueMembers);
     if(editing||shortcut==='comment')comment.focus();
   }
   return;
 }
 if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   const epoch=accountEpoch, revision=modalRevision, selected=detail;
-  const {assignees,workAreas}=await loadIssueChoices();
+  const {workAreas}=await loadWorkAreas();
   if(epoch!==accountEpoch||revision!==modalRevision||detail!==selected)return;
   if(!mayLeaveIssue(trigger.closest('#modal')))return;
   const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
-  const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
     ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(issueText(selected,'title'))}"></label>
     ${markdownField('description')}`:''}
@@ -4214,9 +4268,6 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
-    <label>Assigned to<select name="assignee_id">${assigneeOptions(assignees)}
-      ${inactive?`<option value="${esc(selected.assignee_id)}" data-no-i18n>${esc(selected.assignee)}</option>`:''}
-    </select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31" value="${esc(selected.due_date??'')}"></label>
       <label>Due by time <small>Optional</small><input type="time" name="due_time" value="${esc(selected.due_time??'')}"></label>
@@ -4225,7 +4276,6 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   const form=root.querySelector('[data-form="triage"]');
   enableMarkdown(form.elements.description,issueText(selected,'description'));
   form.elements.area.value=selected.area;
-  form.elements.assignee_id.value=selected.assignee_id??'';
   form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));
   enableAttachments(form,videoMiB);
   if(shortcut)form.elements[shortcut].focus();
@@ -4545,7 +4595,7 @@ async function saveDemo(change){
 // Reuse the workspace forms, but complete guest submissions entirely in the private store.
 async function submitDemo(form,data,fields){
   const mode=form.dataset.form;
-  if(['new','triage','comment','delete-issue','update','due-update'].includes(mode)){
+  if(['new','triage','assignment','comment','delete-issue','update','due-update'].includes(mode)){
     const due=mode==='due-update', source=due?form.dataset:detail;
     const edit={mode,id:Number(source?.id),version:Number(source?.version),fields,files:data.getAll('files')};
     if(mode==='triage'&&source.sample&&fields.title===issueText(source,'title')&&
@@ -4574,8 +4624,8 @@ async function submitDemo(form,data,fields){
       updateWorkspacePanels();
       if(page==='health')updateNavigationPanel();
       // Never reopen an issue the visitor closed while the save was running.
-      if(form.closest('dialog')?.open)showIssueDetail(issue,true);
-      toast(mode==='comment'?commentOutcome(fields):mode==='triage'?'Issue updated':'Issue deleted and closed');
+      if(form.closest('dialog')?.open)showIssueDetail(issue,true,pendingStatusDraft(form));
+      toast(mode==='comment'?commentOutcome(fields):mode==='delete-issue'?'Issue deleted and closed':'Issue updated');
     }
     return;
   }
@@ -4647,6 +4697,15 @@ try{
  if(mode==='issue-workflow'){
    syncTypedLabel(form);
    b.resolutionLabel=form.elements.resolutionLabel.value;
+ }
+ if(mode==='assignment'){
+   if(!assignmentChanged(form)||!data.has('assignee_id'))return;
+   form.elements.assignee_id.disabled=true;
+ }
+ if(mode==='update'){
+   const assignment=form.closest('dialog').querySelector('[data-form="assignment"]');
+   if(assignmentChanged(assignment)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
+   assignment.inert=true;
  }
  if(demo&&!publicForms.has(mode)){
    await submitDemo(form,data,b);
@@ -4730,7 +4789,7 @@ try{
    }finally{
      startLoginReminders(fixes);
    }
- }else if(mode==='comment'||mode==='triage'){
+ }else if(mode==='comment'||mode==='triage'||mode==='assignment'){
    const previous=detail, epoch=accountEpoch, {id,version}=previous;
    let updated;
    if(mode==='comment'){
@@ -4738,8 +4797,10 @@ try{
      updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version},
        b.remove?'DELETE':b.target?'PATCH':'POST');
    }
-   else {
-     const payload={assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,
+   else if(mode==='assignment'){
+     updated=await send('issues/'+id+'/triage',{version,assignee_id:b.assignee_id?Number(b.assignee_id):null},'PATCH');
+   }else {
+     const payload={priority:b.priority,
        area:b.custom_area??b.area,due_date:b.due_date,due_time:b.due_time,version};
      for(const name of ['title','description']){
        const field=form.elements.namedItem(name);
@@ -4755,7 +4816,7 @@ try{
    }
    if(epoch!==accountEpoch)return;
    updateOpenIssue(form,previous,updated,epoch);
-   if(mode==='triage')void refreshVisibleHealth();
+   if(mode!=='comment')void refreshVisibleHealth();
    toast(mode==='comment'?commentOutcome(b):'Issue updated');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
@@ -5134,7 +5195,7 @@ try{
     reload.dataset.action='retry-project-settings:'+form.dataset.project;
     el.append(' ',reload);
   }
-  if(error.status===409 && detail && ['update','comment','triage','delete-issue'].includes(mode)){
+  if(error.status===409 && detail && ['update','comment','triage','assignment','delete-issue'].includes(mode)){
     // The saved copy is out of date, so going back to the issue reads it again too.
     workspaceLoad?.details?.delete(detail.id);
     const reload=document.createElement('button');
@@ -5145,7 +5206,12 @@ try{
   }
 }finally{
   submittingForm=false;busy=false;
-  if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;
+  if(form.isConnected&&mode==='update')form.closest('dialog').querySelector('[data-form="assignment"]').inert=false;
+  if(form.isConnected&&mode==='assignment'&&data.has('assignee_id')){
+    form.elements.assignee_id.disabled=false;
+    submit.disabled=!assignmentChanged(form);
+  }else if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);
+  else if(mode!=='assignment')submit.disabled=false;
   maybeShowLoginAlert();
   // A submission that succeeded after signing in again elsewhere settles the page's account. Its
   // own outcome decides this: an error shown by an earlier attempt may still be on the form.
