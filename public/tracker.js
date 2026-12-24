@@ -4609,8 +4609,20 @@ if(a==='confirm-logout-all'&&me){
 }
 if(a==='copy-key'&&detail&&me){
   const key=code(detail.id);
-  try{await navigator.clipboard.writeText(key);toast('Issue key copied');}
-  catch{toast(key);}
+  const notice=trigger.closest('.issue-actions')?.querySelector('[role="status"]');
+  try{
+    await window.navigator.clipboard.writeText(key);
+    if(notice?.isConnected)setMessage(notice,'success',t('Issue key copied'));
+  }catch{
+    if(!notice?.closest('dialog[open]'))return;
+    const field=document.createElement('input');
+    field.readOnly=true;
+    field.setAttribute('aria-label',t('Copy issue key'));
+    field.value=key;
+    notice.replaceChildren(field);
+    field.focus();
+    field.select();
+  }
   return;
 }
 if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
