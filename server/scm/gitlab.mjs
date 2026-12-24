@@ -37,6 +37,8 @@ export const gitlab={
   },
   async receive(req,bytes,env,[repo]){
     if(!await tokenMatches(req.headers.get('x-gitlab-token'),repo.secret))return null;
+    const type=req.headers.get('x-gitlab-event');
+    if(type&&type!=='Merge Request Hook')return [];
     const body=JSON.parse(new TextDecoder().decode(bytes));
     const mr=body?.object_attributes;
     if(body?.object_kind!=='merge_request'||!positive(mr?.iid)||

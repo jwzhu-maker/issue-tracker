@@ -70,6 +70,8 @@ export const github={
   },
   async receive(req,bytes,env,repos){
     if(!await authentic(bytes,req.headers.get('x-hub-signature-256'),env.GITHUB_WEBHOOK_SECRET))return null;
+    const type=req.headers.get('x-github-event');
+    if(type&&!['pull_request','installation','installation_repositories'].includes(type))return [];
     const body=JSON.parse(new TextDecoder().decode(bytes));
     const id=body?.installation?.id;
     if(!positive(id))return [];

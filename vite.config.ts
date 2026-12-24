@@ -20,6 +20,9 @@ const localBindingConfig = {
   main: "./worker/index.ts",
   triggers: { crons: ["*/5 * * * *", "1-59/5 * * * *", "2-59/5 * * * *", "3-59/5 * * * *", "4-59/5 * * * *"] },
   compatibility_flags: ["nodejs_compat"],
+  ratelimits: [
+    { name: "SCM_HOOK_LIMITER", namespace_id: "501", simple: { limit: 240, period: 60 as const } },
+  ],
   d1_databases: d1
     ? [
         {
