@@ -1,3 +1,4 @@
+import {issueTarget} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
 import {digest,readBody} from './security.mjs';
 import {defer,hour,refresh,scan} from './jobs.mjs';
@@ -104,6 +105,7 @@ export async function webhook(req,env,ctx,provider,id){
 }
 
 export async function development(env,user,number,key,cursor,fail){
+  if(!Number.isSafeInteger(number)||number<=0)fail(404,'Issue not found.');
   const lifecycle=user.workspace==='uat'?0:user.lifecycleId;
   const bindings=operatorRepositories(env).filter(r=>r.lifecycle===lifecycle&&r.readers.includes(user.id)).map(r=>r.binding);
   const enabled=enabledProviders(env,user.workspace);
@@ -115,31 +117,34 @@ export async function development(env,user,number,key,cursor,fail){
   }
   const now=Date.now(),cutoff=now-24*hour;
   // Check grants, workspace, aliases, session and snapshots in the same read.
-  const {results}=await env.DB.prepare(`WITH target AS (
+  // Start with the single authorized issue, then its indexed links. CROSS JOIN
+  // prevents SQLite from starting with a site-wide scan of cached requests.
+  // Only the final page needs full snapshots.
+  const {results}=await env.DB.prepare(`WITH target AS MATERIALIZED (
       SELECT i.id,i.workspace,l.id AS lifecycle FROM issues i
       JOIN ${projects} l ON l.workspace=i.workspace AND l.delete_at IS NULL
       JOIN users u ON u.workspace=l.workspace AND u.id=? AND u.blocked=0 AND u.pending=0
       JOIN sessions s ON s.user_id=u.id AND s.token=? AND s.kind='browser' AND s.expires>?
-      WHERE l.id=? AND coalesce(i.number,i.id)=?
+      WHERE l.id=? AND i.id=(${issueTarget('l.workspace','?')})
     ), visible AS (
       SELECT value AS binding,0 AS delayed FROM json_each(?)
-      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?) FROM scm_connections c JOIN target t ON c.lifecycle=t.lifecycle AND c.workspace=t.workspace
+      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?) FROM target t
+      CROSS JOIN scm_connections c ON c.lifecycle=t.lifecycle AND c.workspace=t.workspace
       WHERE c.state='active' AND c.verified>? AND c.provider IN (SELECT value FROM json_each(?))
         AND ? IN (SELECT value FROM json_each(c.readers))
-    ), matches AS (
-      SELECT DISTINCT p.id,p.snapshot,p.verified FROM target t
-      JOIN scm_links x ON x.issue=t.id JOIN workspace_codes c ON c.code=x.code AND c.workspace=t.workspace
-      JOIN scm_pulls p ON p.id=x.pull AND p.lifecycle=t.lifecycle AND p.workspace=t.workspace
-      WHERE p.binding IN (SELECT binding FROM visible) AND p.verified>?
     ), page AS (
-      SELECT * FROM matches ORDER BY json_extract(snapshot,'$.state') IN ('Open','Draft') DESC,
-        coalesce(nullif(json_extract(snapshot,'$.updated'),0),verified) DESC,id DESC LIMIT 51 OFFSET ?
+      SELECT DISTINCT p.id,json_extract(p.snapshot,'$.state') IN ('Open','Draft') AS active,
+        coalesce(nullif(json_extract(p.snapshot,'$.updated'),0),p.verified) AS updated
+        FROM target t CROSS JOIN scm_links x ON x.issue=t.id
+        CROSS JOIN scm_pulls p ON p.id=x.pull AND p.lifecycle=t.lifecycle AND p.workspace=t.workspace
+        JOIN workspace_codes c ON c.code=x.code AND c.workspace=t.workspace
+        WHERE p.binding IN (SELECT binding FROM visible) AND p.verified>?
+        ORDER BY active DESC,updated DESC,p.id DESC LIMIT 51 OFFSET ?
     )
-    SELECT page.snapshot,page.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed
-      FROM target LEFT JOIN page ON 1=1
-      ORDER BY json_extract(snapshot,'$.state') IN ('Open','Draft') DESC,
-        coalesce(nullif(json_extract(snapshot,'$.updated'),0),verified) DESC,page.id DESC`)
-    .bind(user.id,key,now,lifecycle,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
+    SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed
+      FROM target LEFT JOIN page ON 1=1 LEFT JOIN scm_pulls p ON p.id=page.id
+      ORDER BY page.active DESC,page.updated DESC,page.id DESC`)
+    .bind(user.id,key,now,lifecycle,number,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
   if(!results.length)fail(404,'Issue not found.');
   if(!results[0].enabled)return {enabled:false};
   return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,

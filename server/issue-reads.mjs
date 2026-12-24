@@ -131,7 +131,7 @@ function listQuery(params) {
 }
 
 // Detail reads and edits resolve legacy row IDs and workspace numbers the same way.
-const issueTarget=(workspace,number)=>`
+export const issueTarget=(workspace,number)=>`
     SELECT id FROM issues WHERE id=${number} AND number IS NULL AND workspace=${workspace}
     UNION ALL
     SELECT id FROM issues WHERE workspace=${workspace} AND number=${number} LIMIT 1`;

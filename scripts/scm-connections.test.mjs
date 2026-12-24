@@ -231,3 +231,22 @@ test('signed installation removals invalidate all managed snapshots for that des
   assert.equal((await call()).connections[0].state,'denied');
   assert.equal(db.prepare('SELECT verified FROM scm_pulls').get().verified,null);
 });
+
+test('legacy issue numbers resolve through reserved aliases and stop matching on release',async t=>{
+  const {db,state,call,pulls,start,activate}=await githubFixture(t);
+  const legacy=db.prepare("SELECT id FROM issues WHERE workspace='app' AND number=7").get().id;
+  db.prepare('UPDATE issues SET number=NULL WHERE id=?').run(legacy);
+  db.exec(`UPDATE workspaces SET current_code='app-mobile' WHERE code='app';
+    UPDATE workspaces SET current_code='new-app' WHERE code='app';`);
+  state.pr.title='APP-MOBILE-'+legacy;
+  state.pr.head.ref='other';
+  const c=await activate(await start());
+  await call('/'+c.id,'PATCH',{revision:c.revision,readers:[2],approved:true});
+  assert.equal((await pulls(legacy)).pulls[0].number,'41');
+  db.exec(`DELETE FROM workspace_codes WHERE code='app-mobile';
+    UPDATE workspaces SET current_code='app-mobile' WHERE code='web';`);
+  assert.deepEqual((await pulls(legacy)).pulls,[]);
+  assert.deepEqual(await pulls(7,3),{enabled:false});
+  await call('issues/0/pull-requests','GET',undefined,2,404);
+  await call('issues/9999999999999999999/pull-requests','GET',undefined,2,404);
+});
