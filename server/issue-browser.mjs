@@ -51,13 +51,25 @@ export async function workedIssuePage(sql,user,params,fail){
   }
   // Filter before grouping so a later edit (by anyone) cannot hide work in an earlier period.
   const order='work.workedAt DESC,'+publicNumber+' DESC';
-  const rows=await sql(`WITH work AS (
-      SELECT issue_id,max(created) AS workedAt FROM events WHERE actor_id=?${period} GROUP BY issue_id
+  // A comment also stores the issue's status. Only status events actually changed it.
+  // Group repeated actions before returning the page, without reading comment bodies.
+  const rows=await sql(`WITH actions AS (
+      SELECT issue_id,
+        CASE WHEN kind='status' AND version=1 THEN 'report' ELSE kind END AS actionKind,
+        CASE WHEN kind='status' AND version>1 THEN CASE status WHEN 'New' THEN 'Open' ELSE status END END AS target,
+        count(*) AS n,max(created) AS lastAt
+      FROM events WHERE actor_id=?${period} GROUP BY issue_id,actionKind,target
+    ), work AS (
+      SELECT issue_id,max(lastAt) AS workedAt,
+        json_group_array(json_object('kind',actionKind,'status',target,'count',n,'lastAt',lastAt)) AS workActions
+      FROM actions GROUP BY issue_id
     )
-    SELECT ${summaryColumns},work.workedAt ${issueJoins} JOIN work ON work.issue_id=i.id
+    SELECT ${summaryColumns},work.workedAt,work.workActions ${issueJoins} JOIN work ON work.issue_id=i.id
     WHERE i.workspace=? ${after?'AND (work.workedAt,'+publicNumber+')<(?,?)':''}
     ORDER BY ${order} LIMIT ?`,...args,user.workspace,...(after??[]),pageSize+1).all();
-  return issuePage(rows.results,i=>[i.workedAt,i.id]);
+  const page=issuePage(rows.results,i=>[i.workedAt,i.id]);
+  for(const issue of page.items)issue.workActions=JSON.parse(issue.workActions);
+  return page;
 }
 
 const missingDueDate="(i.due_date IS NULL OR i.due_date='')";

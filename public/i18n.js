@@ -4495,6 +4495,26 @@ for(const [code,values] of Object.entries(workTranslations)){
 }
 requiredTranslationKeys.push(...workKeys);
 
+const workActionKeys=['Reported the issue','Added a comment','Edited a comment','Deleted a comment','Updated issue details',
+  'Deleted the issue','Added evidence','Changed the fix build','Fixed the issue','Completed the issue','Changed status to {status}'];
+const workActionTranslations={
+  'zh-CN':['报告了问题','添加了评论','编辑了评论','删除了评论','更新了问题详情','删除了问题','添加了证据','更改了修复版本','修复了问题','完成了问题','将状态更改为“{status}”'],
+  'zh-TW':['回報了問題','新增了留言','編輯了留言','刪除了留言','更新了問題詳情','刪除了問題','新增了佐證','變更了修正版本','修正了問題','完成了問題','將狀態變更為「{status}」'],
+  de:['Issue gemeldet','Kommentar hinzugefügt','Kommentar bearbeitet','Kommentar gelöscht','Issue-Details aktualisiert','Issue gelöscht','Nachweis hinzugefügt','Build der Korrektur geändert','Issue behoben','Issue abgeschlossen','Status auf „{status}“ geändert'],
+  fr:['Problème signalé','Commentaire ajouté','Commentaire modifié','Commentaire supprimé','Détails du problème mis à jour','Problème supprimé','Justificatif ajouté','Version du correctif modifiée','Problème corrigé','Problème traité','Statut passé à « {status} »'],
+  es:['Incidencia comunicada','Comentario añadido','Comentario editado','Comentario eliminado','Detalles de la incidencia actualizados','Incidencia eliminada','Evidencia añadida','Versión de la corrección modificada','Incidencia corregida','Incidencia completada','Estado cambiado a «{status}»'],
+  ms:['Melaporkan isu','Menambah ulasan','Mengedit ulasan','Memadamkan ulasan','Mengemas kini butiran isu','Memadamkan isu','Menambah bukti','Menukar binaan pembaikan','Membaiki isu','Menyelesaikan isu','Menukar status kepada {status}'],
+  ja:['課題を報告','コメントを追加','コメントを編集','コメントを削除','課題の詳細を更新','課題を削除','証拠を追加','修正ビルドを変更','課題を修正','課題を完了','ステータスを「{status}」に変更'],
+  ko:['이슈 보고','댓글 추가','댓글 수정','댓글 삭제','이슈 세부 정보 업데이트','이슈 삭제','증빙 자료 추가','수정 빌드 변경','이슈 수정','이슈 완료','상태를 {status}(으)로 변경'],
+  pt:['Problema relatado','Comentário adicionado','Comentário editado','Comentário excluído','Detalhes do problema atualizados','Problema excluído','Evidência adicionada','Versão da correção alterada','Problema corrigido','Problema concluído','Status alterado para {status}'],
+  ar:['أبلغت عن المشكلة','أضفت تعليقًا','عدّلت تعليقًا','حذفت تعليقًا','حدّثت تفاصيل المشكلة','حذفت المشكلة','أضفت دليلًا','غيّرت إصدار الإصلاح','أصلحت المشكلة','أكملت العمل على المشكلة','غيّرت الحالة إلى {status}'],
+  hi:['समस्या की रिपोर्ट की','टिप्पणी जोड़ी','टिप्पणी संपादित की','टिप्पणी हटाई','समस्या का विवरण अपडेट किया','समस्या हटाई','प्रमाण जोड़ा','सुधार का बिल्ड बदला','समस्या ठीक की','समस्या पर काम पूरा किया','स्थिति बदलकर {status} की'],
+};
+for(const [code,values] of Object.entries(workActionTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(workActionKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...workActionKeys);
+
 const boardKeys=['List','Board','Retired status','Showing {shown} of {total}','Drag a card to another column to update its status.'];
 const boardTranslations={
   'zh-CN':['列表','看板','已停用的状态','已显示 {shown} 条，共 {total} 条','将卡片拖到其他列即可更新状态。'],

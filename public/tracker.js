@@ -1452,6 +1452,21 @@ function workPanel(){
     <div class="work-results"><ul class="due-list"></ul><div class="work-notice"></div></div>
   </details><div class="panel-head reports-heading"><h2>My reports</h2></div>`;
 }
+const workActionLabels={
+  report:'Reported the issue',comment:'Added a comment','comment-edit':'Edited a comment',
+  'comment-delete':'Deleted a comment',triage:'Updated issue details',deletion:'Deleted the issue',
+  evidence:'Added evidence',build:'Changed the fix build',
+};
+function workActionSummary(actions){
+  if(!actions?.length)return '';
+  const labels=[...actions].sort((a,b)=>b.lastAt-a.lastAt).map(({kind,status,count})=>{
+    const label=kind!=='status'?t(workActionLabels[kind]??'Updated issue details'):
+      status==='Fixed'?t(usesFixed()?'Fixed the issue':'Completed the issue'):
+      tf('Changed status to {status}',{status:statusLabel(status)});
+    return esc(label)+(count>1?' ×'+count.toLocaleString(locale()):'');
+  });
+  return `<div class="work-actions" data-no-i18n>${labels.join(' · ')}</div>`;
+}
 function showWorkedIssues(){
   const container=root.querySelector('.work-results');
   if(!container)return;
@@ -1462,7 +1477,10 @@ function showWorkedIssues(){
   const notice=!period?'Choose a valid date range.':loading?'Loading…':failed?'Could not load all issues.':
     !items.length?'No activity in this period.':'';
   const rows=items.slice(shown).map(issue=>`<li class="due-row">
-    <button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">${issueLabel(issue)}</button>
+    <div class="work-issue">
+      <button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">${issueLabel(issue)}</button>
+      ${workActionSummary(issue.workActions)}
+    </div>
     <div class="due-meta">${status(issue.status)}<span>${esc(t('My last activity'))}</span>
       <time data-no-i18n datetime="${new Date(issue.workedAt).toISOString()}">${date(issue.workedAt,{dateStyle:'medium'})} · ${shortTime(issue.workedAt)}</time>
     </div></li>`).join('');

@@ -1404,7 +1404,8 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .work-results .due-row {
   padding: 12px var(--panel-inset); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
 }
-.work-results .issue-link { flex: 1 1 16rem; min-width: 0; }
+.work-issue { flex: 1 1 16rem; min-width: 0; }
+.work-actions { margin-top: 5px; color: #644381; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .work-results .due-meta { margin: 0; }
 .work-notice > .help, .work-notice > .outline { margin: 0 var(--panel-inset) 16px; }
 .work-results .due-list:not(:empty) + .work-notice > :first-child { margin-top: 14px; }
