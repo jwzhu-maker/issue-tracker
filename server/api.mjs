@@ -21,7 +21,7 @@ import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
-import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage} from './issue-browser.mjs';
+import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage, workedIssuePage} from './issue-browser.mjs';
 import {statisticsDownload} from './statistics-export.mjs';
 import {statisticsRecords} from './statistics-records.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
@@ -1473,6 +1473,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(p==='/api/dashboard')return json(await dashboardIssues(db,sql,user,today,now));
     return json(await dueIssuePage(sql,user,today,url.searchParams.get('after'),fail));
   }
+  if(method==='GET' && p==='/api/issue-worked')return json(await workedIssuePage(sql,user,url.searchParams,fail));
   if(method==='GET' && p==='/api/issue-latest')return json(await latestIssueQuery(sql,user).first());
   if(method==='GET' && p==='/api/issue-areas')return json(await issueAreaPage(sql,user,url.searchParams));
   if(method==='GET' && p==='/api/issue-search'){

@@ -659,21 +659,21 @@ for (const [code, values] of Object.entries(issueDeletionTranslations)) {
 }
 
 const assignmentKeys = [
-  'Project settings','Assignment roles','Project member','Choose a member','Custom roles (one per line)',
+  'Save assignment','Project settings','Assignment roles','Project member','Choose a member','Custom roles (one per line)',
   'Save roles','Assignment roles saved',...assignmentRoleChoices,
 ];
 const assignmentTranslations = {
-  'zh-CN':['项目设置','分派角色','项目成员','选择成员','自定义角色（每行一个）','保存角色','已保存分派角色','测试人员','开发人员','PM（项目经理）','BA（业务分析师）','PD（项目总监）','后端开发人员','Web 开发人员','iOS 开发人员','Android 开发人员','移动开发人员'],
-  'zh-TW':['專案設定','指派角色','專案成員','選擇成員','自訂角色（每行一個）','儲存角色','已儲存指派角色','測試人員','開發人員','PM（專案經理）','BA（商業分析師）','PD（專案總監）','後端開發人員','Web 開發人員','iOS 開發人員','Android 開發人員','行動應用程式開發人員'],
-  de:['Projekteinstellungen','Aufgabenrollen','Projektmitglied','Mitglied auswählen','Eigene Rollen (eine pro Zeile)','Rollen speichern','Aufgabenrollen gespeichert','Tester','Entwickler','PM (Projektmanager)','BA (Business-Analyst)','PD (Projektdirektor)','Backend-Entwickler','Webentwickler','iOS-Entwickler','Android-Entwickler','Mobile-Entwickler'],
-  fr:['Paramètres du projet','Rôles d’attribution','Membre du projet','Choisir un membre','Rôles personnalisés (un par ligne)','Enregistrer les rôles','Rôles enregistrés','Testeur','Développeur','PM (chef de projet)','BA (analyste métier)','PD (directeur de projet)','Développeur back-end','Développeur web','Développeur iOS','Développeur Android','Développeur mobile'],
-  es:['Configuración del proyecto','Roles de asignación','Miembro del proyecto','Elegir un miembro','Roles personalizados (uno por línea)','Guardar roles','Roles guardados','Responsable de pruebas','Desarrollador','PM (gestor del proyecto)','BA (analista de negocio)','PD (director del proyecto)','Desarrollador de backend','Desarrollador web','Desarrollador iOS','Desarrollador Android','Desarrollador móvil'],
-  ms:['Tetapan projek','Peranan tugasan','Ahli projek','Pilih ahli','Peranan tersuai (satu setiap baris)','Simpan peranan','Peranan tugasan disimpan','Penguji','Pembangun','PM (pengurus projek)','BA (penganalisis perniagaan)','PD (pengarah projek)','Pembangun bahagian belakang','Pembangun web','Pembangun iOS','Pembangun Android','Pembangun mudah alih'],
-  ja:['プロジェクト設定','担当ロール','プロジェクトメンバー','メンバーを選択','カスタムロール（1行に1件）','ロールを保存','担当ロールを保存しました','テスター','開発者','PM（プロジェクトマネージャー）','BA（ビジネスアナリスト）','PD（プロジェクトディレクター）','バックエンド開発者','Web開発者','iOS開発者','Android開発者','モバイル開発者'],
-  ko:['프로젝트 설정','배정 역할','프로젝트 구성원','구성원 선택','사용자 지정 역할 (줄당 하나)','역할 저장','배정 역할을 저장했습니다','테스터','개발자','PM (프로젝트 관리자)','BA (비즈니스 분석가)','PD (프로젝트 총괄)','백엔드 개발자','웹 개발자','iOS 개발자','Android 개발자','모바일 개발자'],
-  pt:['Configurações do projeto','Funções de atribuição','Membro do projeto','Escolha um membro','Funções personalizadas (uma por linha)','Salvar funções','Funções salvas','Testador','Desenvolvedor','PM (gerente de projeto)','BA (analista de negócios)','PD (diretor de projeto)','Desenvolvedor de back-end','Desenvolvedor web','Desenvolvedor iOS','Desenvolvedor Android','Desenvolvedor mobile'],
-  ar:['إعدادات المشروع','أدوار الإسناد','عضو المشروع','اختر عضوًا','أدوار مخصصة (دور في كل سطر)','حفظ الأدوار','تم حفظ أدوار الإسناد','مختبِر','مطوّر','PM (مدير المشروع)','BA (محلل أعمال)','PD (المدير المشرف على المشروع)','مطوّر الواجهات الخلفية','مطوّر ويب','مطوّر iOS','مطوّر Android','مطوّر تطبيقات الجوال'],
-  hi:['प्रोजेक्ट सेटिंग','असाइनमेंट भूमिकाएँ','प्रोजेक्ट सदस्य','सदस्य चुनें','कस्टम भूमिकाएँ (प्रति पंक्ति एक)','भूमिकाएँ सहेजें','असाइनमेंट भूमिकाएँ सहेजी गईं','परीक्षक','डेवलपर','PM (प्रोजेक्ट मैनेजर)','BA (व्यवसाय विश्लेषक)','PD (प्रोजेक्ट निदेशक)','बैकएंड डेवलपर','वेब डेवलपर','iOS डेवलपर','Android डेवलपर','मोबाइल डेवलपर'],
+  'zh-CN':['保存分配','项目设置','分派角色','项目成员','选择成员','自定义角色（每行一个）','保存角色','已保存分派角色','测试人员','开发人员','PM（项目经理）','BA（业务分析师）','PD（项目总监）','后端开发人员','Web 开发人员','iOS 开发人员','Android 开发人员','移动开发人员'],
+  'zh-TW':['儲存指派','專案設定','指派角色','專案成員','選擇成員','自訂角色（每行一個）','儲存角色','已儲存指派角色','測試人員','開發人員','PM（專案經理）','BA（商業分析師）','PD（專案總監）','後端開發人員','Web 開發人員','iOS 開發人員','Android 開發人員','行動應用程式開發人員'],
+  de:['Zuweisung speichern','Projekteinstellungen','Aufgabenrollen','Projektmitglied','Mitglied auswählen','Eigene Rollen (eine pro Zeile)','Rollen speichern','Aufgabenrollen gespeichert','Tester','Entwickler','PM (Projektmanager)','BA (Business-Analyst)','PD (Projektdirektor)','Backend-Entwickler','Webentwickler','iOS-Entwickler','Android-Entwickler','Mobile-Entwickler'],
+  fr:['Enregistrer l’attribution','Paramètres du projet','Rôles d’attribution','Membre du projet','Choisir un membre','Rôles personnalisés (un par ligne)','Enregistrer les rôles','Rôles enregistrés','Testeur','Développeur','PM (chef de projet)','BA (analyste métier)','PD (directeur de projet)','Développeur back-end','Développeur web','Développeur iOS','Développeur Android','Développeur mobile'],
+  es:['Guardar asignación','Configuración del proyecto','Roles de asignación','Miembro del proyecto','Elegir un miembro','Roles personalizados (uno por línea)','Guardar roles','Roles guardados','Responsable de pruebas','Desarrollador','PM (gestor del proyecto)','BA (analista de negocio)','PD (director del proyecto)','Desarrollador de backend','Desarrollador web','Desarrollador iOS','Desarrollador Android','Desarrollador móvil'],
+  ms:['Simpan tugasan','Tetapan projek','Peranan tugasan','Ahli projek','Pilih ahli','Peranan tersuai (satu setiap baris)','Simpan peranan','Peranan tugasan disimpan','Penguji','Pembangun','PM (pengurus projek)','BA (penganalisis perniagaan)','PD (pengarah projek)','Pembangun bahagian belakang','Pembangun web','Pembangun iOS','Pembangun Android','Pembangun mudah alih'],
+  ja:['担当者を保存','プロジェクト設定','担当ロール','プロジェクトメンバー','メンバーを選択','カスタムロール（1行に1件）','ロールを保存','担当ロールを保存しました','テスター','開発者','PM（プロジェクトマネージャー）','BA（ビジネスアナリスト）','PD（プロジェクトディレクター）','バックエンド開発者','Web開発者','iOS開発者','Android開発者','モバイル開発者'],
+  ko:['담당자 저장','프로젝트 설정','배정 역할','프로젝트 구성원','구성원 선택','사용자 지정 역할 (줄당 하나)','역할 저장','배정 역할을 저장했습니다','테스터','개발자','PM (프로젝트 관리자)','BA (비즈니스 분석가)','PD (프로젝트 총괄)','백엔드 개발자','웹 개발자','iOS 개발자','Android 개발자','모바일 개발자'],
+  pt:['Salvar atribuição','Configurações do projeto','Funções de atribuição','Membro do projeto','Escolha um membro','Funções personalizadas (uma por linha)','Salvar funções','Funções salvas','Testador','Desenvolvedor','PM (gerente de projeto)','BA (analista de negócios)','PD (diretor de projeto)','Desenvolvedor de back-end','Desenvolvedor web','Desenvolvedor iOS','Desenvolvedor Android','Desenvolvedor mobile'],
+  ar:['حفظ الإسناد','إعدادات المشروع','أدوار الإسناد','عضو المشروع','اختر عضوًا','أدوار مخصصة (دور في كل سطر)','حفظ الأدوار','تم حفظ أدوار الإسناد','مختبِر','مطوّر','PM (مدير المشروع)','BA (محلل أعمال)','PD (المدير المشرف على المشروع)','مطوّر الواجهات الخلفية','مطوّر ويب','مطوّر iOS','مطوّر Android','مطوّر تطبيقات الجوال'],
+  hi:['असाइनमेंट सहेजें','प्रोजेक्ट सेटिंग','असाइनमेंट भूमिकाएँ','प्रोजेक्ट सदस्य','सदस्य चुनें','कस्टम भूमिकाएँ (प्रति पंक्ति एक)','भूमिकाएँ सहेजें','असाइनमेंट भूमिकाएँ सहेजी गईं','परीक्षक','डेवलपर','PM (प्रोजेक्ट मैनेजर)','BA (व्यवसाय विश्लेषक)','PD (प्रोजेक्ट निदेशक)','बैकएंड डेवलपर','वेब डेवलपर','iOS डेवलपर','Android डेवलपर','मोबाइल डेवलपर'],
 };
 for (const [code, values] of Object.entries(assignmentTranslations)) {
   Object.assign(dictionaries[code], Object.fromEntries(assignmentKeys.map((key,index)=>[key,values[index]])));
@@ -4423,19 +4423,31 @@ for(const [code,values] of Object.entries(reviewFollowUpTranslations)){
 }
 requiredTranslationKeys.push(...reviewFollowUpKeys);
 
-const peopleFilterKeys=['Filter by reporter','All reporters','Include','Exclude','Created on','All dates','Add date'];
+const peopleFilterKeys=['Created by','Anyone','Include','Exclude','Created date','Any time','Add date',
+  'Today','Yesterday','Last 7 days','Last 30 days','Custom date range','Specific dates','From','To','Apply'];
 const peopleFilterTranslations={
-  'zh-CN':['按报告人筛选','所有报告人','包含','排除','创建日期','所有日期','添加日期'],
-  'zh-TW':['依回報者篩選','所有回報者','包含','排除','建立日期','所有日期','新增日期'],
-  de:['Nach meldender Person filtern','Alle meldenden Personen','Einschließen','Ausschließen','Erstellt am','Alle Daten','Datum hinzufügen'],
-  fr:['Filtrer par auteur','Tous les auteurs','Inclure','Exclure','Créé le','Toutes les dates','Ajouter une date'],
-  es:['Filtrar por informante','Todos los informantes','Incluir','Excluir','Fecha de creación','Todas las fechas','Añadir fecha'],
-  ms:['Tapis mengikut pelapor','Semua pelapor','Sertakan','Kecualikan','Tarikh dicipta','Semua tarikh','Tambah tarikh'],
-  ja:['報告者で絞り込む','すべての報告者','含める','除外する','作成日','すべての日付','日付を追加'],
-  ko:['보고자별 필터링','모든 보고자','포함','제외','생성일','모든 날짜','날짜 추가'],
-  pt:['Filtrar por relator','Todos os relatores','Incluir','Excluir','Data de criação','Todas as datas','Adicionar data'],
-  ar:['تصفية حسب المبلّغ','جميع المبلّغين','تضمين','استبعاد','تاريخ الإنشاء','كل التواريخ','إضافة تاريخ'],
-  hi:['रिपोर्टर के अनुसार फ़िल्टर करें','सभी रिपोर्टर','शामिल करें','हटाएँ','बनाने की तारीख','सभी तारीखें','तारीख जोड़ें'],
+  'zh-CN':['创建人','任何人','包含','排除','创建日期','不限时间','添加日期',
+    '今天','昨天','最近 7 天','最近 30 天','自定义日期范围','指定日期','开始日期','结束日期','应用'],
+  'zh-TW':['建立者','任何人','包含','排除','建立日期','不限時間','新增日期',
+    '今天','昨天','最近 7 天','最近 30 天','自訂日期範圍','指定日期','開始日期','結束日期','套用'],
+  de:['Erstellt von','Alle','Einschließen','Ausschließen','Erstellungsdatum','Jederzeit','Datum hinzufügen',
+    'Heute','Gestern','Letzte 7 Tage','Letzte 30 Tage','Eigener Zeitraum','Einzelne Tage','Von','Bis','Anwenden'],
+  fr:['Créé par','Tout le monde','Inclure','Exclure','Date de création','Toutes les dates','Ajouter une date',
+    'Aujourd’hui','Hier','7 derniers jours','30 derniers jours','Période personnalisée','Dates précises','Du','Au','Appliquer'],
+  es:['Creado por','Cualquier persona','Incluir','Excluir','Fecha de creación','Cualquier fecha','Añadir fecha',
+    'Hoy','Ayer','Últimos 7 días','Últimos 30 días','Intervalo personalizado','Fechas específicas','Desde','Hasta','Aplicar'],
+  ms:['Dicipta oleh','Sesiapa sahaja','Sertakan','Kecualikan','Tarikh dicipta','Bila-bila masa','Tambah tarikh',
+    'Hari ini','Semalam','7 hari terakhir','30 hari terakhir','Julat tarikh tersuai','Tarikh tertentu','Dari','Hingga','Gunakan'],
+  ja:['作成者','すべてのユーザー','含める','除外する','作成日','全期間','日付を追加',
+    '今日','昨日','過去7日間','過去30日間','期間を指定','個別の日付','開始日','終了日','適用'],
+  ko:['작성자','모든 사용자','포함','제외','생성일','전체 기간','날짜 추가',
+    '오늘','어제','최근 7일','최근 30일','기간 지정','특정 날짜','시작일','종료일','적용'],
+  pt:['Criado por','Qualquer pessoa','Incluir','Excluir','Data de criação','Qualquer data','Adicionar data',
+    'Hoje','Ontem','Últimos 7 dias','Últimos 30 dias','Intervalo personalizado','Datas específicas','De','Até','Aplicar'],
+  ar:['أنشأه','أي شخص','تضمين','استبعاد','تاريخ الإنشاء','أي وقت','إضافة تاريخ',
+    'اليوم','أمس','آخر 7 أيام','آخر 30 يومًا','نطاق زمني مخصص','تواريخ محددة','من','إلى','تطبيق'],
+  hi:['बनाने वाला','कोई भी','शामिल करें','हटाएँ','बनाने की तारीख','किसी भी समय','तारीख जोड़ें',
+    'आज','कल','पिछले 7 दिन','पिछले 30 दिन','तारीख की सीमा चुनें','खास तारीखें','से','तक','लागू करें'],
 };
 for(const [code,values] of Object.entries(peopleFilterTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(peopleFilterKeys.map((key,index)=>[key,values[index]])));
@@ -4472,6 +4484,65 @@ for(const [code,label] of Object.entries({
   hi:'अधिक जानकारी या स्पष्टीकरण की आवश्यकता है',
 }))dictionaries[code][clarificationKey]=label;
 requiredTranslationKeys.push(clarificationKey);
+
+const workKeys=['My work','Issues you reported, commented on, or updated.','Issues I worked on','Today','Yesterday','All time',
+  'Custom range','Start date','End date','My last activity','Choose a valid date range.','No activity in this period.'];
+const workTranslations={
+  'zh-CN':['我的工作','您报告、评论或更新过的问题。','我处理过的问题','今天','昨天','全部时间','自定义日期范围','开始日期','结束日期','我的最近活动','请选择有效的日期范围。','此时间段内没有活动。'],
+  'zh-TW':['我的工作','您回報、留言或更新過的問題。','我處理過的問題','今天','昨天','所有時間','自訂日期範圍','開始日期','結束日期','我的最近活動','請選擇有效的日期範圍。','此期間沒有活動。'],
+  de:['Meine Arbeit','Issues, die Sie gemeldet, kommentiert oder aktualisiert haben.','Von mir bearbeitete Issues','Heute','Gestern','Gesamter Zeitraum','Eigener Zeitraum','Startdatum','Enddatum','Meine letzte Aktivität','Wählen Sie einen gültigen Zeitraum.','Keine Aktivität in diesem Zeitraum.'],
+  fr:['Mon travail','Problèmes que vous avez signalés, commentés ou mis à jour.','Problèmes sur lesquels j’ai travaillé','Aujourd’hui','Hier','Depuis le début','Période personnalisée','Date de début','Date de fin','Ma dernière activité','Choisissez une période valide.','Aucune activité pendant cette période.'],
+  es:['Mi trabajo','Incidencias que has comunicado, comentado o actualizado.','Incidencias en las que he trabajado','Hoy','Ayer','Todo el historial','Intervalo personalizado','Fecha de inicio','Fecha de fin','Mi última actividad','Elige un intervalo de fechas válido.','No hay actividad en este periodo.'],
+  ms:['Kerja saya','Isu yang anda laporkan, ulas atau kemas kini.','Isu yang saya usahakan','Hari ini','Semalam','Sepanjang masa','Julat tersuai','Tarikh mula','Tarikh tamat','Aktiviti terakhir saya','Pilih julat tarikh yang sah.','Tiada aktiviti dalam tempoh ini.'],
+  ja:['自分の作業','自分が報告、コメント、更新した課題。','自分が作業した課題','今日','昨日','全期間','期間指定','開始日','終了日','自分の最終操作','有効な期間を選択してください。','この期間の活動はありません。'],
+  ko:['내 작업','내가 보고하거나 댓글을 달거나 업데이트한 이슈입니다.','내가 작업한 이슈','오늘','어제','전체 기간','기간 지정','시작일','종료일','내 마지막 활동','올바른 기간을 선택하세요.','이 기간에 활동이 없습니다.'],
+  pt:['Meu trabalho','Problemas que você relatou, comentou ou atualizou.','Problemas em que trabalhei','Hoje','Ontem','Todo o período','Período personalizado','Data inicial','Data final','Minha última atividade','Escolha um intervalo de datas válido.','Nenhuma atividade neste período.'],
+  ar:['عملي','المشكلات التي أبلغت عنها أو علّقت عليها أو حدّثتها.','المشكلات التي عملت عليها','اليوم','أمس','كل الوقت','نطاق مخصص','تاريخ البدء','تاريخ الانتهاء','آخر نشاط لي','اختر نطاق تواريخ صالحًا.','لا يوجد نشاط في هذه الفترة.'],
+  hi:['मेरा काम','वे समस्याएँ जिनकी आपने रिपोर्ट की, जिन पर टिप्पणी की या जिन्हें अपडेट किया।','जिन समस्याओं पर मैंने काम किया','आज','कल','अब तक','कस्टम अवधि','आरंभ तिथि','समाप्ति तिथि','मेरी पिछली गतिविधि','मान्य तिथि सीमा चुनें।','इस अवधि में कोई गतिविधि नहीं है।'],
+};
+for(const [code,values] of Object.entries(workTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(workKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...workKeys);
+
+const workActionKeys=['Reported the issue','Added a comment','Edited a comment','Deleted a comment','Updated issue details',
+  'Deleted the issue','Added evidence','Changed the fix build','Fixed the issue','Completed the issue','Changed status to {status}'];
+const workActionTranslations={
+  'zh-CN':['报告了问题','添加了评论','编辑了评论','删除了评论','更新了问题详情','删除了问题','添加了证据','更改了修复版本','修复了问题','完成了问题','将状态更改为“{status}”'],
+  'zh-TW':['回報了問題','新增了留言','編輯了留言','刪除了留言','更新了問題詳情','刪除了問題','新增了佐證','變更了修正版本','修正了問題','完成了問題','將狀態變更為「{status}」'],
+  de:['Issue gemeldet','Kommentar hinzugefügt','Kommentar bearbeitet','Kommentar gelöscht','Issue-Details aktualisiert','Issue gelöscht','Nachweis hinzugefügt','Build der Korrektur geändert','Issue behoben','Issue abgeschlossen','Status auf „{status}“ geändert'],
+  fr:['Problème signalé','Commentaire ajouté','Commentaire modifié','Commentaire supprimé','Détails du problème mis à jour','Problème supprimé','Justificatif ajouté','Version du correctif modifiée','Problème corrigé','Problème traité','Statut passé à « {status} »'],
+  es:['Incidencia comunicada','Comentario añadido','Comentario editado','Comentario eliminado','Detalles de la incidencia actualizados','Incidencia eliminada','Evidencia añadida','Versión de la corrección modificada','Incidencia corregida','Incidencia completada','Estado cambiado a «{status}»'],
+  ms:['Melaporkan isu','Menambah ulasan','Mengedit ulasan','Memadamkan ulasan','Mengemas kini butiran isu','Memadamkan isu','Menambah bukti','Menukar binaan pembaikan','Membaiki isu','Menyelesaikan isu','Menukar status kepada {status}'],
+  ja:['課題を報告','コメントを追加','コメントを編集','コメントを削除','課題の詳細を更新','課題を削除','証拠を追加','修正ビルドを変更','課題を修正','課題を完了','ステータスを「{status}」に変更'],
+  ko:['이슈 보고','댓글 추가','댓글 수정','댓글 삭제','이슈 세부 정보 업데이트','이슈 삭제','증빙 자료 추가','수정 빌드 변경','이슈 수정','이슈 완료','상태를 {status}(으)로 변경'],
+  pt:['Problema relatado','Comentário adicionado','Comentário editado','Comentário excluído','Detalhes do problema atualizados','Problema excluído','Evidência adicionada','Versão da correção alterada','Problema corrigido','Problema concluído','Status alterado para {status}'],
+  ar:['أبلغت عن المشكلة','أضفت تعليقًا','عدّلت تعليقًا','حذفت تعليقًا','حدّثت تفاصيل المشكلة','حذفت المشكلة','أضفت دليلًا','غيّرت إصدار الإصلاح','أصلحت المشكلة','أكملت العمل على المشكلة','غيّرت الحالة إلى {status}'],
+  hi:['समस्या की रिपोर्ट की','टिप्पणी जोड़ी','टिप्पणी संपादित की','टिप्पणी हटाई','समस्या का विवरण अपडेट किया','समस्या हटाई','प्रमाण जोड़ा','सुधार का बिल्ड बदला','समस्या ठीक की','समस्या पर काम पूरा किया','स्थिति बदलकर {status} की'],
+};
+for(const [code,values] of Object.entries(workActionTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(workActionKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...workActionKeys);
+
+const boardKeys=['List','Board','Retired status','Showing {shown} of {total}','Drag a card to another column to update its status.'];
+const boardTranslations={
+  'zh-CN':['列表','看板','已停用的状态','已显示 {shown} 条，共 {total} 条','将卡片拖到其他列即可更新状态。'],
+  'zh-TW':['清單','看板','已停用的狀態','已顯示 {shown} 筆，共 {total} 筆','將卡片拖曳至其他欄即可更新狀態。'],
+  de:['Liste','Board','Inaktiver Status','{shown} von {total} angezeigt','Ziehe eine Karte in eine andere Spalte, um den Status zu ändern.'],
+  fr:['Liste','Tableau','Statut retiré','{shown} sur {total} affichés','Faites glisser une carte dans une autre colonne pour changer son statut.'],
+  es:['Lista','Tablero','Estado retirado','Se muestran {shown} de {total}','Arrastra una tarjeta a otra columna para cambiar su estado.'],
+  ms:['Senarai','Papan','Status dinyahaktifkan','Memaparkan {shown} daripada {total}','Seret kad ke lajur lain untuk mengemas kini statusnya.'],
+  ja:['リスト','ボード','廃止されたステータス','{total} 件中 {shown} 件を表示','カードを別の列にドラッグするとステータスが変わります。'],
+  ko:['목록','보드','사용 중지된 상태','{total}개 중 {shown}개 표시','카드를 다른 열로 드래그하여 상태를 변경하세요.'],
+  pt:['Lista','Quadro','Estado desativado','A mostrar {shown} de {total}','Arraste um cartão para outra coluna para alterar o estado.'],
+  ar:['قائمة','لوحة','حالة متوقفة','عرض {shown} من {total}','اسحب بطاقة إلى عمود آخر لتحديث حالتها.'],
+  hi:['सूची','बोर्ड','निष्क्रिय स्थिति','{total} में से {shown} दिखाए जा रहे हैं','स्थिति बदलने के लिए कार्ड को दूसरे कॉलम में खींचें।'],
+};
+for(const [code,values] of Object.entries(boardTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(boardKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...boardKeys);
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

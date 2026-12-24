@@ -1831,8 +1831,12 @@ try {
   await json('GET','issues',undefined,subAdmin);
   // Quota tests seed counters directly so the suite stays independent of upload volume.
   const bucketKey=value=>createHash('sha256').update(value).digest('hex');
-  const seedLimit=(key,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
-    .bind(bucketKey(key),total,Date.now()+600000).run();
+  const seedLimit=async (key,total)=>{
+    const expires=Date.now()+600000;
+    await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+      .bind(bucketKey(key),total,expires).run();
+    return expires;
+  };
   const quotaLogin=await json('POST','login',{identity:account.email,password,api:true});
   // Simulate a transport error after a successful commit. Every recorded attachment must still download.
   const ambiguous=await api(evidenceRequest('Closed',10,null,quotaLogin.access_token),{
@@ -1879,12 +1883,23 @@ try {
   assert.equal((await signInFrom('2001:db8:5:8::1')).status,200);
   // Once failures from every client exhaust the shared ceiling, a correct password from an unknown
   // browser is answered exactly like a wrong guess. A browser that signed in before still gets in.
-  await seedLimit('auth-account-all:'+identityKey(account.name),100);
+  const sharedExpiry=await seedLimit('auth-account-all:'+identityKey(account.name),100);
+  // Both replies must count down to the same expiry, even across a second boundary.
+  async function checkRetryAfter(request){
+    const start=Date.now();
+    const response=await request();
+    const end=Date.now();
+    assert.equal(response.status,429);
+    const retry=response.headers.get('Retry-After');
+    assert.match(retry,/^[1-9]\d*$/);
+    assert.ok(Number(retry)>=Math.ceil((sharedExpiry-end)/1000));
+    assert.ok(Number(retry)<=Math.ceil((sharedExpiry-start)/1000));
+    return response;
+  }
   // Check the very first sign-in at the limit, before another failure can increment the counter.
-  const unknownBrowser=await signInFrom('203.0.113.12'), wrong=await guessFrom('203.0.113.11');
-  assert.equal(wrong.status,429);assert.equal(unknownBrowser.status,429);
+  const unknownBrowser=await checkRetryAfter(()=>signInFrom('203.0.113.12'));
+  const wrong=await checkRetryAfter(()=>guessFrom('203.0.113.11'));
   assert.deepEqual(await unknownBrowser.json(),await wrong.json());
-  assert.equal(unknownBrowser.headers.get('Retry-After'),wrong.headers.get('Retry-After'));
   assert.equal((await signInFrom('203.0.113.9',account.name,'it_device='+'0'.repeat(64))).status,429);
   assert.equal((await signInFrom('203.0.113.13',account.name,knownBrowser)).status,200);
   // The owner's sign-in leaves the shared count in place for the rest of its window.
@@ -2484,7 +2499,54 @@ try {
   const personal=await memberRead('issue-search?mine=1&areas=1');
   assert.deepEqual(personal.items.map(i=>i.id),[9]);assert.deepEqual(personal.areas,['Work 09']);
   assert.deepEqual((await memberRead('issue-search?assignment=mine')).items.map(i=>i.id),[7]);
-  const participants=await bulkRead('issue-search?people=1');
+  // A user can work on someone else's reports. Neither assignment nor a teammate's later
+  // changes count. The same issue can also match several different time periods.
+  await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+    SELECT id,?,status,'comment',1000,2 FROM issues WHERE workspace='bulk' AND number BETWEEN 10 AND 62`).bind(memberId).run();
+  for(const [actor,created,version] of [[memberId,1999,3],[memberId,2000,4],[bulk.user.id,2100,5]]){
+    await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+      SELECT id,?,status,'triage',?,? FROM issues WHERE workspace='bulk' AND number=10`).bind(actor,created,version).run();
+  }
+  const workQuery='issue-worked?start=1000&end=2000';
+  const firstWork=await memberRead(workQuery);
+  assert.equal(firstWork.items.length,50);
+  assert.equal(firstWork.items[0].workedAt,1999);
+  assert.deepEqual(firstWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'triage',status:null,count:1,lastAt:1999},
+    {kind:'comment',status:null,count:1,lastAt:1000},
+  ]);
+  const remainingWork=await memberRead(workQuery+'&after='+encodeURIComponent(firstWork.next));
+  assert.deepEqual([...firstWork.items,...remainingWork.items].map(i=>i.id),[10,...Array.from({length:52},(_,i)=>62-i)]);
+  assert.equal(remainingWork.next,null);
+  assert.equal((await memberRead('issue-worked')).items[0].workedAt,2000);
+  assert.deepEqual((await bulkRead('issue-worked')).items.map(i=>i.id),[10]);
+  // A later change by another actor and an out-of-range comment must not change this summary.
+  for(const [version,actor,kind,status] of [
+    [1,memberId,'status','Open'],[3,memberId,'status','In progress'],[4,memberId,'comment','In progress'],
+    [5,memberId,'comment','In progress'],[6,memberId,'status','Fixed'],[7,bulk.user.id,'status','Open'],
+    [8,memberId,'comment','Open'],
+  ]){
+    await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+      SELECT id,?,?,?,1000+?,? FROM issues WHERE workspace='bulk' AND number=11`).bind(actor,status,kind,version,version).run();
+  }
+  const [workedIssue]=(await memberRead('issue-worked?start=1001&end=1008')).items;
+  assert.equal(workedIssue.status,'Open');
+  assert.equal(workedIssue.workedAt,1006);
+  assert.deepEqual(workedIssue.workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'status',status:'Fixed',count:1,lastAt:1006},
+    {kind:'comment',status:null,count:2,lastAt:1005},
+    {kind:'status',status:'In progress',count:1,lastAt:1003},
+    {kind:'report',status:null,count:1,lastAt:1001},
+  ]);
+  assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
+  await bulkRead('issue-worked?workspace=uat',403);
+  await json('GET','issue-worked',undefined,undefined,401);
+  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]'])
+    await bulkRead('issue-worked?'+invalid,400);
+  // The project administrator created the bulk issues. A regular member can filter by that creator.
+  const participants=await memberRead('issue-search?people=1');
+  assert.equal(participants.people.find(p=>p.id===bulk.user.id&&p.role==='reporter').name,'Bulk lead');
+  assert.equal((await memberRead('issue-search?reporter='+bulk.user.id)).total,1204);
   assert.deepEqual(participants.people.map(p=>[p.role,p.id]).sort(),
     [['assignment',memberId],['reporter',memberId],['reporter',bulk.user.id]].sort());
   for(const q of ['william','wilam','willam']){
@@ -2500,7 +2562,13 @@ try {
   const byDate=await bulkRead('issue-search?created='+range(browseStart-3*86400000)+'&created='+range(browseStart+1204));
   assert.deepEqual(byDate.items.map(i=>i.id),[1205,1204]);
   assert.equal((await bulkRead('issue-search?created='+range(browseStart+1204-86400000))).total,1203);
-  for(const invalid of ['reporter=0','excludeReporter=-1','assignment=abc','created=12,15','created=bad'])
+  const end=browseStart+1204;
+  for(const hours of [47,48,49,720]){
+    const matches=await bulkRead('issue-search?created='+(end-hours*3600000)+','+end);
+    assert.equal(matches.total,1203);
+    assert.equal(matches.items[0].id,1203);
+  }
+  for(const invalid of ['created=86400000,0','created=0,0','reporter=0','excludeReporter=-1','assignment=abc','created=12,15','created=bad'])
     await bulkRead('issue-search?'+invalid,400);
   // A restored legacy issue's public number comes from its global row ID. Place
   // it directly after a cursor, between newer numbered issues and the bulk seed.
