@@ -163,6 +163,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('PATCH',path+'/lifecycle',{status:'Active'},admin,400)).error,
     'Provide the lifecycleId from the project settings or workspace list.');
   assert.equal((await row()).delete_at,archivedRow.delete_at);
+  // An unanswered handover request goes with the project.
+  await db.prepare('INSERT INTO admin_handovers(workspace,from_user,to_user,created) SELECT workspace,min(id),max(id),? FROM users WHERE workspace=? GROUP BY workspace').bind(now,project).run();
   await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
   await json('GET','issues/'+issue.id,undefined,archivedAdmin,401);
   await mode('Active',admin,401);
@@ -173,7 +175,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await tick(now+3600000);await tick(now+3600000);
   assert.equal(await row(),null);
   assert.equal(await bucket.head(file),null);
-  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas']){
+  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE workspace=?').bind(project).first(),null);
   }
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
@@ -196,6 +198,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await restore(resign(savedTar,'"digest_zone": "UTC"','"digest_zone": "Mar"'))).status,400);
   // Assignment roles must be a JSON list, as the write path requires.
   assert.equal((await restore(resign(savedTar,'"assignment_roles": "[]"','"assignment_roles": "{}"'))).status,400);
+  assert.equal((await restore(resign(savedTar,'"first_admin": 1','"first_admin": 2'))).status,400);
   assert.equal(await row(),null);
   const eventSequence=await db.prepare("SELECT seq FROM sqlite_sequence WHERE name='events'").first('seq');
   await db.prepare("UPDATE sqlite_sequence SET seq=1 WHERE name='events'").run();
@@ -204,6 +207,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal(await row(),null);
   const recovered=await restore(savedTar);
   assert.equal(recovered.status,201,await recovered.text());
+  assert.deepEqual((await db.prepare('SELECT id FROM users WHERE workspace=? AND first_admin=1').bind(project).all()).results,
+    [{id:JSON.parse(files.get('members/members-1.json')).find(member=>member.first_admin===1).id}]);
   assert.equal(await db.prepare("SELECT report FROM project_reviews WHERE workspace=? AND fingerprint='pending-claim'").bind(project).first('report'),null);
   // Restored fix counts keep their numbers but are not mailed long after the fact.
   assert.deepEqual(await db.prepare(`SELECT fixed_count,retry_at FROM reporter_fix_days WHERE day='2020-01-01'

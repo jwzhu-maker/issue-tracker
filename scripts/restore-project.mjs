@@ -4,6 +4,7 @@ import {open,mkdir,readFile,readdir,rename,rm,rmdir} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {flagFirstAdmin} from '../server/admin-handover.mjs';
 import {readArchive,tables} from '../server/project-archive.mjs';
 import {threeMonthsAfter} from '../server/project-lifecycle.mjs';
 import {projectArchiveFields} from '../server/project-export.mjs';
@@ -48,6 +49,7 @@ async function finishRestore(db,project,counters,attachments,attachmentBytes,sha
     if(actual!==expected)throw Error('Restored row count mismatch in '+section);
   }
   await db.prepare('DROP TABLE recovery_verified_files').run();
+  await db.prepare(flagFirstAdmin).bind(project.workspace).run();
   if(project.workspace!=='uat'){
     // Recreate the empty owner workspace so a trusted operator can bootstrap access.
     await db.batch([
