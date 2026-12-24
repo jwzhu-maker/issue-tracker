@@ -261,6 +261,8 @@ You may use, modify and share it at no charge. If you share a modified version, 
 
 If you improve it, please send the change back as a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## GitHub pull requests
+## Pull requests on issues
 
-The optional [GitHub App pilot](docs/github-pull-requests.md) links pull requests to issues using keys in titles and source branches. The setup guide covers repository permissions, explicit reader access, Worker secrets and verification.
+Connect GitHub.com, GitLab.com, Bitbucket Cloud or AWS CodeCommit in **Project settings → Repository connections**. After an administrator grants access, members can put a copied issue key in a title or source branch and follow the request in **Development** on the issue. The tracker leaves issue status and assignments unchanged.
+
+See [Repository connections](docs/repository-connections.md) for deployment, access controls, provider setup, verification and recovery. Sites using the [operator-managed GitHub pilot](docs/github-pull-requests.md) can keep their existing configuration.
