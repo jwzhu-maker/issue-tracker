@@ -118,6 +118,17 @@ export async function verifyBrowserAccounts({db,call,password}){
   assert.match(signedOut.headers.get('set-cookie'),/^it_session_tab-accounts=; Path=\/; .*Max-Age=0/);
   await send(tester,path,'GET',undefined,401);
   assert.equal((await send(developer,'session')).user.id,developer.id);
+  // An account whose own cookie is gone must not take the workspace cookie of another login with it.
+  const workspaceLogin='it_session_tab-accounts='+jar.get(second);
+  const orphan=await fetch(as(tester,'logout'),{method:'POST',headers:{cookie:workspaceLogin}});
+  assert.equal(orphan.status,200);
+  assert.equal(orphan.headers.get('set-cookie'),null);
+  assert.equal((await send(developer,'session','GET',undefined,200,{cookie:workspaceLogin})).user.id,developer.id);
+  // The account's own workspace cookie still goes, even after the session has lapsed.
+  const own=await login(tester);
+  await sql('UPDATE sessions SET expires=? WHERE user_id=?',now-1,tester.id).run();
+  const lapsed=await fetch(as(tester,'logout'),{method:'POST',headers:{cookie:'it_session_tab-accounts='+jar.get(own)}});
+  assert.match(lapsed.headers.get('set-cookie'),/^it_session_tab-accounts=; Path=\/; .*Max-Age=0/);
   const named=await login(tester);
   assert.equal((await send(tester,path)).status,'Closed');
   // Neither an API token nor a login on another browser is part of this jar.

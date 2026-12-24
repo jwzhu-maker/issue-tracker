@@ -32,7 +32,7 @@ function workbookFeatures(issueCount) {
 
 // One row per status with its priority counts, plus a total row. Both formats share it.
 function countTable(counts, priorities) {
-  const statuses = Object.entries(counts).map(([status, group]) => {
+  const statuses = counts.map(([status, group]) => {
     const values = priorities.map(priority => group[priority]);
     return {status, values, subtotal: values.reduce((sum, value) => sum + value, 0)};
   });
@@ -175,8 +175,9 @@ function zipStream(files,time,release){
   });
 }
 
-export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records}={}) {
-  counts=Object.fromEntries(Object.entries(counts).map(([key,value])=>[statusName(key,project),value]));
+export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records, statuses=[]}={}) {
+  // Objects list names such as 10 before all others, so the caller passes the workflow order.
+  counts=[...new Set([...statuses,...Object.keys(counts)])].map(key=>[statusName(key,project),counts[key]]);
   let body, type;
   if(format==='csv'){
     type='application/zip';

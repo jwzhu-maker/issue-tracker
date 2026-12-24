@@ -173,7 +173,9 @@ async function snapshot(db,project,id,now,credential){
 // change to them alone does not mean the workspace changed after its archive was downloaded.
 const deliveryFields={members:['digest_day','digest_retry'],fixDays:['retry_at']};
 export function housekeepingSnapshotMatches(){
-  const checks=sources.map(([section,from,fields,where])=>{
+  // The deadline job also adds and leases its own rows. They follow from the deadline and the
+  // administrators, which the lifecycle, settings and member checks still compare.
+  const checks=sources.filter(([section])=>section!=='deadlineEmails').map(([section,from,fields,where])=>{
     const ignored=deliveryFields[section]??[];
     const columns=fields.split(' ').filter(name=>!ignored.includes(name)).map(name=>`'${name}',r.${name}`).join(',');
     const saved=ignored.length?`json_remove(saved.payload,${ignored.map(name=>`'$.${name}'`).join(',')})`:'saved.payload';
