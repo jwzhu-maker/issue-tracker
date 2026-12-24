@@ -700,7 +700,7 @@ function showDueReminder(rows) {
     ${rest?`<p class="help due-modal-more" data-no-i18n>${esc(rest)}</p>`:''}
     <div class="due-modal-actions">${action('go-to-due-issues','Go to Due issues','primary')}</div>`,'due-modal');
 }
-function dueUpdateResult(result,id) {
+function statusUpdateResult(result,id) {
   if(result?.id!==id||!Number.isSafeInteger(result.version)||result.version<1||
       typeof result.title!=='string'||typeof result.priority!=='string'||
       (!states.includes(result.status)&&result.status!=='New'))return null;
@@ -1427,10 +1427,146 @@ function refreshAreaChoices(){
     (target||root.querySelector('#work-area-filter')).focus();
   }
 }
+let boardView=false;
+const showingBoard=()=>page==='issues'&&boardView;
+const issueDescription=()=>showingBoard()&&participant()?'Drag a card to another column to update its status.':issueViews[page][1];
+function issueLayout(){
+  if(page!=='issues')return '';
+  return `<div class="issue-layout" role="group" aria-label="All issues">
+    <button type="button" data-action="view-list" aria-pressed="${!boardView}">${ic('rows',16)}List</button>
+    <button type="button" data-action="view-board" aria-pressed="${boardView}">${ic('columns',16)}Board</button>
+  </div>`;
+}
+function issueCard(issue){
+  const assignee=displayPerson(issue.assignee);
+  const person=assignee?`<i class="person c${issue.assignee_id%4}">${esc(initial(assignee))}</i>`:ic('user',15);
+  const move=participant()?`<label class="card-move" title="Update status">${ic('move',16)}
+    <select aria-label="${esc(t('Update status')+' · '+code(issue.id))}">${statusRule(issue.status,issue).options}</select>
+  </label>`:'';
+  return `<div class="issue-card" data-card="${issue.id}" data-version="${issue.version}" draggable="${Boolean(participant())}">
+    <button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">
+      ${issueLabel(issue)}
+      <span class="card-area" data-no-i18n>${esc(issueText(issue,'area'))}</span>
+      ${issue.due_date?`<span class="card-due" data-no-i18n>${ic('calendar',13)}${esc(dueBy(issue))}</span>`:''}
+      <span class="card-meta">
+        <span class="pri ${esc(slug(issue.priority))}"><i></i>${esc(issue.priority)}</span>
+        <span class="card-person" data-no-i18n>${person}<span>${esc(assignee||t('Unassigned'))}</span></span>
+      </span>
+    </button>${move}
+  </div>`;
+}
+function issueResults(rows){
+  if(!showingBoard()||!rows.length)return table(rows);
+  const groups=new Map(states.map(s=>[s,[]]));
+  for(const issue of rows){
+    // A search can finish before the dashboard tells us about a retired status.
+    if(!groups.has(issue.status))groups.set(issue.status,[]);
+    groups.get(issue.status).push(issue);
+  }
+  return `<div class="issue-board">${[...groups].map(([name,items],index)=>{
+    const active=choicesForStatus.includes(name);
+    return `<section class="board-column" data-column="${esc(name)}" aria-labelledby="column-${index}" style="--stage:${statusColor(name)}">
+      <h2 id="column-${index}" data-no-i18n><span>${esc(statusLabel(name))}</span><small>${items.length}</small></h2>
+      ${active?'':'<p class="help">Retired status</p>'}
+      ${items.map(issueCard).join('')||'<div class="board-empty">'+ic('issues',19)+'</div>'}
+    </section>`;
+  }).join('')}</div>`;
+}
+
+let draggedCard=null;
+function endCardDrag(){
+  draggedCard?.classList.remove('dragging');
+  draggedCard=null;
+  root.querySelector('.board-column.drag-over')?.classList.remove('drag-over');
+}
+root.addEventListener('dragstart',event=>{
+  const card=event.target.closest('.issue-card[draggable="true"]');
+  if(!card)return;
+  if(busy||event.target.closest('.card-move')){event.preventDefault();return;}
+  draggedCard=card;
+  event.dataTransfer.effectAllowed='move';
+  event.dataTransfer.setData('application/x-issue-id',card.dataset.card);
+  card.classList.add('dragging');
+});
+root.addEventListener('dragend',endCardDrag);
+root.addEventListener('dragover',event=>{
+  if(!draggedCard?.isConnected)return;
+  const column=event.target.closest('.board-column');
+  const previous=root.querySelector('.board-column.drag-over');
+  if(previous!==column)previous?.classList.remove('drag-over');
+  if(!column||column.contains(draggedCard)||!choicesForStatus.includes(column.dataset.column))return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect='move';
+  const disabled=[...draggedCard.querySelector('select').options].some(option=>option.value===column.dataset.column&&option.disabled);
+  column.classList.toggle('drag-over',!disabled);
+});
+root.addEventListener('drop',event=>{
+  const card=draggedCard, column=event.target.closest('.board-column');
+  if(!card?.isConnected||!column)return;
+  event.preventDefault();
+  endCardDrag();
+  void moveCard(card,column.dataset.column);
+});
+root.addEventListener('change',event=>{
+  if(!event.target.matches('.card-move select'))return;
+  const card=event.target.closest('.issue-card'), target=event.target.value;
+  event.target.value=card.closest('.board-column').dataset.column;
+  void moveCard(card,target);
+});
+async function moveCard(card,target){
+  const id=Number(card.dataset.card), version=Number(card.dataset.version);
+  if(busy||!participant()||!showingBoard()||!choicesForStatus.includes(target))return;
+  const list=workspaceLoad?.list;
+  const issue=list?.loading&&!list.items.length?list.preview?.find(row=>row.id===id):findIssue(id);
+  if(!issue||version!==issue.version){toast('Issue unavailable.','error');return;}
+  if(target===issue.status)return;
+  const reason=statusRule(issue.status,issue).refusals.get(target);
+  if(reason){toast(reason,'error');return;}
+  if(target==='Fixed'){
+    // A resolution needs the member's own comment. Reuse the editor for evidence and builds too.
+    issueListSelector='.issue-board';
+    openIssue(id,[],false,null,{status:target,comment:'',files:[],focusComment:true});
+    return;
+  }
+  const epoch=accountEpoch;
+  busy=true;
+  card.setAttribute('aria-busy','true');
+  try{
+    if(demo){
+      await saveDemo(state=>editDemoIssue(state,{mode:'update',id,version,fields:{status:target}}));
+      updateWorkspacePanels();
+    }else{
+      let result,conflict;
+      try{result=await send('issues/'+id,{status:target,version},'PATCH');}
+      catch(error){
+        if(error.status!==409)throw error;
+        conflict=error.message;
+      }
+      if(epoch!==accountEpoch)return;
+      const saved=statusUpdateResult(result,id)??statusUpdateResult(await api('issues/'+id),id);
+      if(epoch!==accountEpoch)return;
+      if(!saved)throw Error('Issue unavailable.');
+      rememberIssue(saved);
+      if(!workspaceLoad?.paged)updateWorkspacePanels();
+      void refreshActivity();
+      if(conflict){toast(conflict,'error');return;}
+    }
+    toast('Status saved');
+  }catch(error){
+    if(epoch===accountEpoch){
+      if(workspaceLoad?.paged&&[400,403].includes(error.status))void refreshDashboard(workspaceLoad);
+      toast(error.message,'error');
+    }
+  }finally{
+    card.removeAttribute('aria-busy');
+    busy=false;
+  }
+}
+
 function issueView(){
-  const [title,description]=issueViews[page];
+  const [title]=issueViews[page];
   const {html,total}=results();
-  return `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div>${reportButton()}</div><section class="panel"><div class="toolbar"><div class="search">${ic('search',16)}
+  return `<div class="page-heading"><div><h1>${title}</h1><p>${issueDescription()}</p></div>${issueLayout()}${reportButton()}</div><section class="panel"><div class="toolbar"><div class="search">${ic('search',16)}
     <input id="query"${hint('search')} maxlength="512" aria-label="Search issues" placeholder="Search issues…" value="${esc(q)}"
       role="combobox" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-controls="name-suggestions">
     <div id="name-suggestions" role="listbox" aria-label="Name" hidden></div>
@@ -1442,6 +1578,10 @@ function issueView(){
   </div></div><div id="results">${html}</div></section>`;
 }
 function resultCount(total){
+  if(showingBoard()&&Number.isSafeInteger(total)){
+    const shown=workspaceLoad?.paged?workspaceLoad.list.items.length:Math.min(visibleRows,total);
+    if(shown<total)return tf('Showing {shown} of {total}',{shown:shown.toLocaleString(locale()),total:total.toLocaleString(locale())});
+  }
   return Number.isSafeInteger(total)?t('Total issues')+' '+total.toLocaleString(locale()):'';
 }
 async function moreIssueAreas(){
@@ -1676,12 +1816,12 @@ function results(){
       '<p role="status" class="help" data-message="error">'+esc(t(list.refused.message))+(list.refused.retry?' '+action('more-issues','Retry','text-btn'):'')+'</p>':list.failed?
       '<p role="status" class="help" data-message="error">Could not load all issues. '+action('more-issues','Retry','text-btn')+'</p>':
       list.next?autoMoreIssues():'';
-    return {html:(rows.length||(!loading&&!list.failed)?table(rows):'')+notice,total:list?.total};
+    return {html:(rows.length||(!loading&&!list.failed)?issueResults(rows):'')+notice,total:list?.total};
   }
   const rows=issues.filter(issueViewMatcher());
   rows.sort(compareIssueRows);
   const incomplete=workspaceLoad&&workspaceLoad.issues!=='ready';
-  const html=(incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?table(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
+  const html=(incomplete?loadNotice('issues'):'')+((!incomplete||rows.length)?issueResults(rows.slice(0,visibleRows)):'')+(rows.length>visibleRows?autoMoreIssues(): '');
   return {html,total:incomplete?undefined:rows.length};
 }
 // The button still works by click or keyboard; scrolling near it also loads the next issues.
@@ -1690,7 +1830,7 @@ let moreIssuesObserver=null;
 function watchMoreIssues(){
   moreIssuesObserver?.disconnect();
   const button=root.querySelector('#results [data-auto-more]');
-  if(!button||typeof IntersectionObserver!=='function')return;
+  if(showingBoard()||!button||typeof IntersectionObserver!=='function')return;
   moreIssuesObserver=new IntersectionObserver(entries=>{
     if(!entries.some(entry=>entry.isIntersecting))return;
     moreIssuesObserver.disconnect();
@@ -1706,7 +1846,21 @@ function updateResults(){
   const {html,total}=results(), rows=lastTableRows;
   const count=root.querySelector('.issue-result-count'), value=resultCount(total);
   if(count.textContent!==value)count.textContent=value;
+  const board=element.querySelector('.issue-board');
+  if(board&&element.boardHtml===html)return;
+  const left=board?.scrollLeft;
+  const offsets=board&&new Map(Array.from(board.children,col=>[col.dataset.column,col.scrollTop]));
   if(!appendResults(element,html,rows)){element.innerHTML=html;translateTree(element);}
+  element.boardHtml=showingBoard()?html:null;
+  if(board&&showingBoard()){
+    const next=element.querySelector('.issue-board');
+    if(next)next.scrollLeft=left;
+    for(const col of element.querySelectorAll('.board-column'))col.scrollTop=offsets.get(col.dataset.column)??0;
+    if(focused?.matches('.card-move select')){
+      const id=focused.closest('.issue-card').dataset.card;
+      element.querySelector(`[data-card="${id}"] select`)?.focus();
+    }
+  }
   element.renderedRows=rows;
   keepFocus(element,focused,element.querySelectorAll('tbody tr')[shown]);
   watchMoreIssues();
@@ -3233,6 +3387,7 @@ function statusRule(currentStatus,subject) {
     }
   }
   return {
+    refusals,
     options:[...new Set([...choicesForStatus,currentStatus])].map(s=>`<option ${defaultStatuses.includes(s)?'':'data-no-i18n'} value="${esc(s)}" ${s===currentStatus?'selected':''} ${refusals.has(s)?'disabled':''}>${esc(statusName(s,activeWorkflow))}</option>`).join(''),
     help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
   };
@@ -3637,6 +3792,7 @@ function bindIssueDetail(i,draft){
       if(draft.build!=null)form.elements.fixed_in_build_version.value=draft.build;
       syncStatusFields(form);
       addFiles(draft.files);
+      if(draft.focusComment)form.elements.comment.focus();
     }
   }
 }
@@ -4070,6 +4226,13 @@ if(a==='more-due-shown'||a==='due-show-less'){
   if(!dueExpanded)section?.querySelector('#due-issues-title')?.focus();
   return;
 }
+if(a==='view-board'||a==='view-list'){
+  boardView=a==='view-board';
+  root.querySelector('.page-heading p').textContent=t(issueDescription());
+  for(const button of trigger.parentElement.children)button.setAttribute('aria-pressed',String(button===trigger));
+  updateResults();
+  return;
+}
 if(a==='more-issues'){
   if(workspaceLoad?.paged){if(workspaceLoad.list)void loadMoreIssues(workspaceLoad.list);}
   else{visibleRows+=50;updateResults();}
@@ -4082,9 +4245,9 @@ if(previewSample||a.startsWith('issue-')){
   const dialog=trigger.closest('#modal');
   if(!mayLeaveIssue(dialog))return;
   if(dialog&&formDraftChanged(dialog)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
-  const list=trigger.closest('.issue-table,.due-list,.example-list');
+  const list=trigger.closest('.issue-table,.issue-board,.due-list,.example-list');
   // An issue can appear in both Due and Recent. The list may be rebuilt while the dialog is open.
-  if(list)issueListSelector=list.matches('.example-list')?'.example-list':list.matches('.due-list')?'.due-list':'.issue-table';
+  if(list)issueListSelector=['.issue-board','.issue-table','.due-list','.example-list'].find(selector=>list.matches(selector));
   if(!previewSample&&list?.closest('[data-recent-issues]'))return openRecentIssue(Number(a.slice(6)));
   const sequence=list?Array.from(list.querySelectorAll('.issue-link,.example-title'),link=>Number(link.dataset.action.slice(6))):
     trigger.closest('#modal')?issueSequence:[];
@@ -5174,7 +5337,7 @@ try{
   if(onHome){
     // A successful save may return only an acknowledgement on an older Worker.
     // A conflict likewise needs the latest row, but never another write.
-    const issue=dueUpdateResult(updated,id)??dueUpdateResult(await api('issues/'+id),id);
+    const issue=statusUpdateResult(updated,id)??statusUpdateResult(await api('issues/'+id),id);
     if(epoch!==accountEpoch)return;
     if(!issue)throw Error('Issue unavailable.');
     rememberIssue(issue);
