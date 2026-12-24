@@ -15,15 +15,20 @@ import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
 import {attachmentField, enableAttachments, stagedAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
-const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
-let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, feedbackVideoMiB, passwordPolicy={...defaultPasswordPolicy};
-// Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
-let handoffRule=false;
 import {ic,iconMask,brand,artwork} from './visuals.js';
 import {buildLabel, pageBuild} from './build-label.js';
 import {defaultProjectType, projectTemplates, moduleChoices, priorities, commentLimit} from './issue-options.js';
 import {sampleAttempts, sampleReviewLog, sampleScenarios} from './sample-reviews.js';
 import {sample,colors} from './sample.js';
+import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
+import {openDemo} from './demo-storage.js';
+
+// Keep each page's state and event handlers scoped to its own tracker instance.
+export function mountTracker(){
+const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
+let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, feedbackVideoMiB, passwordPolicy={...defaultPasswordPolicy};
+// Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
+let handoffRule=false;
 // Only configured choices can be assigned. Include retired values still in use in filters and charts.
 let choicesForStatus=defaultStatuses,states=defaultStatuses;
 let activeWorkflow={projectType:defaultProjectType};
@@ -65,8 +70,6 @@ const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeW
 function statusColor(name){
   return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
-import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
-import {openDemo} from './demo-storage.js';
 const root=document.getElementById('tracker');
 document.addEventListener('paste',pasteAttachments);
 // A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
@@ -188,7 +191,7 @@ const workspaceNav=[['overview','Overview','overview'],
   ['reviews','AI project reviews','bars']];
 const adminNav=[['users','User management','users'],['api','API access','code']];
 const currentAssignment=()=>page==='assigned'?['mine']:filters.assignment;
-const emptyFilters=()=>({status:[],priority:[],area:[],due:[],assignment:[],reporter:[],created:[]});
+const emptyFilters=()=>({status:[],priority:[],area:[],due:[],assignment:[],reporter:[],created:null});
 let filters=emptyFilters(), excludeReporters=false, ordering='newest', visibleRows=50;
 let me=null,{issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]},page='overview',range=7,q='',members=[],sessionError='';
 let rosterProject=null, pageLoad=null;
@@ -615,8 +618,11 @@ function dueSection() {
 }
 // An unrelated save can remove another editor's row from the due list.
 const recoveredDrafts=new WeakMap();
+function statusDraft(form){
+  return {status:form.elements.status.value,comment:form.elements.comment.value,build:fixBuildChanged(form)?form.elements.fixed_in_build_version.value:null,files:stagedAttachments(form)};
+}
 function recoverDueDraft(section,form,id){
-  const draft={status:form.elements.status.value,comment:form.elements.comment.value,build:fixBuildChanged(form)?form.elements.fixed_in_build_version.value:null,files:stagedAttachments(form)};
+  const draft=statusDraft(form);
   const panel=document.createElement('div');
   panel.innerHTML=`<label>${esc(t('Unsent comment'))} · ${esc(code(id))} · ${esc(statusLabel(draft.status))}<textarea readonly></textarea></label>
     <span data-no-i18n>${draft.files.map(file=>esc(file.name)).join(', ')}</span>
@@ -1070,7 +1076,7 @@ const issueRow=i=>'<tr role="row">'+[
 ].join('')+'</tr>';
 function table(rows){
   lastTableRows=null;
-  if(!rows.length)return `<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(values=>values.length)?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;
+  if(!rows.length)return `<div class="empty">${ic('issues',28)}<h3>No issues found</h3>${q||Object.values(filters).some(value=>Array.isArray(value)?value.length:value)?`<p>Adjust the search or filters.</p>${action('clear-filters','Clear filters','outline')}`:'<p>Reported issues will appear here.</p>'}</div>`;
   const columns=['Issue','Status','Priority','Reporter','Assignee','Due by','Reported'];
   lastTableRows=rows.map(issueRow);
   return `<div class="table-scroll"><table class="issue-table" role="table">
@@ -1120,27 +1126,105 @@ function refreshPeopleChoices(){
   const field=root.querySelector('#query');
   if(field&&document.activeElement===field)showNameSuggestions(field);
 }
-function creationRange(value){
-  const start=new Date(value+'T00:00:00'),end=new Date(start);
-  end.setDate(start.getDate()+1);
-  end.setHours(0,0,0,0);
-  return start.getTime()+','+end.getTime();
+const creationModes={
+  any:'Any time',today:'Today',yesterday:'Yesterday',week:'Last 7 days',month:'Last 30 days',
+  range:'Custom date range',specific:'Specific dates',
+};
+function creationPreset(mode){
+  const today=new Date(Date.now());
+  const offset=days=>localDateValue(new Date(today.getFullYear(),today.getMonth(),today.getDate()+days));
+  const from=offset({today:0,yesterday:-1,week:-6,month:-29}[mode]);
+  const day=offset(0);
+  return {mode,from,to:mode==='yesterday'?from:day,today:day};
 }
-function creationChoices(){
-  return filters.created.map(day=>`<label><input type="checkbox" value="${day}">${esc(date(day+'T12:00:00',{dateStyle:'medium'}))}</label>`).join('');
+// Use the same half-open local intervals for cached rows, the demo and paged searches.
+function creationRanges(filter){
+  if(!filter)return [];
+  const interval=(from,to)=>{
+    const end=new Date(to+'T00:00:00');
+    end.setDate(end.getDate()+1);
+    end.setHours(0,0,0,0);
+    return [new Date(from+'T00:00:00').getTime(),end.getTime()];
+  };
+  return filter.days?filter.days.map(day=>interval(day,day)):[interval(filter.from,filter.to)];
 }
-function addCreationDate(picker){
-  const field=picker.querySelector('input[type=date]');
-  if(!field.reportValidity()||!field.value)return;
-  if(!filters.created.includes(field.value)){
-    filters.created.push(field.value);
-    filters.created.sort();
-    syncPicker(picker);
-    visibleRows=50;
-    startIssueSearch();
+const creationDayLabel=day=>date(day+'T12:00:00',{dateStyle:'medium'});
+function creationLabel(filter){
+  if(!filter)return t('Created date');
+  if(filter.days)return filter.days.length===1?creationDayLabel(filter.days[0]):t('Specific dates')+' · '+filter.days.length;
+  if(filter.mode!=='range')return t(creationModes[filter.mode]);
+  const {from,to}=filter;
+  return new Intl.DateTimeFormat(locale(),{dateStyle:'medium'}).formatRange(
+    new Date(from+'T12:00:00'),new Date(to+'T12:00:00'));
+}
+function creationMenu(picker,view='menu'){
+  const options=picker.querySelector('.filter-options'),filter=filters.created;
+  const active=filter?.mode??'any';
+  const back=`<button type="button" class="date-back" data-date-mode="menu">${ic('chev',14)}<span>Created date</span></button>`;
+  const bounds='type="date" min="0001-01-01" max="9999-12-31" required';
+  if(view==='range'){
+    options.innerHTML=back+`<div class="date-range">
+      <label>From<input ${bounds} id="created-from" value="${filter?.from??''}"></label>
+      <label>To<input ${bounds} id="created-to" value="${filter?.to??''}"></label>
+      <button type="button" class="primary" data-apply-range>Apply</button></div>`;
+    const from=options.querySelector('#created-from'),to=options.querySelector('#created-to');
+    const updateMinimum=()=>{to.min=from.value||from.min;};
+    from.addEventListener('input',updateMinimum);
+    updateMinimum();
+  }else if(view==='specific'){
+    options.innerHTML=back+`<div class="date-entry">
+      <input ${bounds} aria-label="Specific dates">
+      <button type="button" class="text-btn" data-add-date>Add date</button>
+    </div><div data-date-choices>${(filter?.days??[]).map(day=>
+      `<label><input type="checkbox" value="${day}" checked>${esc(creationDayLabel(day))}</label>`).join('')}</div>`;
+  }else{
+    options.innerHTML=Object.entries(creationModes).map(([mode,label])=>{
+      const more=mode==='range'||mode==='specific';
+      return `<button type="button" data-date-mode="${mode}" aria-pressed="${active===mode}">
+        <span>${label}</span>${active===mode?ic('check',15):''}${more?ic('chev',14):''}</button>`;
+    }).join('');
   }
-  field.value='';
-  field.focus();
+  translateTree(options);
+  if(!options.hidden)setPickerOpen(picker,true);
+}
+function syncCreationPicker(picker){
+  const button=picker.querySelector('.filter-toggle');
+  button.textContent=creationLabel(filters.created);
+  button.title=filters.created?.days?.map(creationDayLabel).join(', ')||button.textContent;
+  button.setAttribute('aria-label',filters.created?t('Created date')+' · '+button.title:t('Created date'));
+  const options=picker.querySelector('.filter-options');
+  if(options.hidden)options.replaceChildren();
+}
+function applyCreationFilter(picker,filter,keepOpen=false){
+  filters.created=filter;
+  visibleRows=50;
+  if(!keepOpen)setPickerOpen(picker,false);
+  syncCreationPicker(picker);
+  if(keepOpen){
+    creationMenu(picker,'specific');
+    picker.querySelector('input[type=date]').focus();
+  }else picker.querySelector('.filter-toggle').focus();
+  startIssueSearch();
+}
+function selectCreationMode(picker,mode){
+  if(['menu','specific','range'].includes(mode)){
+    creationMenu(picker,mode);
+    picker.querySelector('.filter-options input[type=date],.filter-options [aria-pressed=true]').focus();
+  }else applyCreationFilter(picker,mode==='any'?null:creationPreset(mode));
+}
+function submitCreationDates(picker){
+  const from=picker.querySelector('#created-from');
+  if(from){
+    const to=picker.querySelector('#created-to');
+    to.min=from.value||from.min;
+    if(!from.reportValidity()||!to.reportValidity())return;
+    applyCreationFilter(picker,{mode:'range',from:from.value,to:to.value});
+  }else{
+    const field=picker.querySelector('input[type=date]');
+    if(!field.reportValidity())return;
+    const days=[...new Set([...(filters.created?.days??[]),field.value])].sort();
+    applyCreationFilter(picker,{mode:'specific',days},true);
+  }
 }
 
 function closeNameSuggestions(field){
@@ -1204,20 +1288,16 @@ const includesResolved=()=>resolvedStatuses.every(status=>filters.status.include
 const onlyResolved=()=>filters.status.length===resolvedStatuses.length&&includesResolved();
 const pickerLabels={
   assignment:['Filter by assignment','All assignments'],
-  reporter:['Filter by reporter','All reporters'],
-  created:['Created on','Created on'],
+  reporter:['Created by','Created by'],
+  created:['Created date','Created date'],
   status:['Filter by status','All statuses'],
   priority:['Filter by priority','All priorities'],
   area:['Filter by work area','All work areas'],
 };
 function filterChoices(key){
   if(key==='area')return `<div data-area-choices>${workAreaFilterOptions()}</div>`;
-  if(key==='created')return `<div class="date-entry">
-      <input type="date" min="0001-01-01" max="9999-12-31" aria-label="Created on" required>
-      <button type="button" class="text-btn" data-add-date>Add date</button>
-    </div><div data-date-choices></div>`;
   if(key==='reporter'||key==='assignment'){
-    const controls=key==='reporter'?`<select id="reporter-mode" aria-label="Filter by reporter">
+    const controls=key==='reporter'?`<select id="reporter-mode" aria-label="Created by">
         <option value="include">Include</option><option value="exclude">Exclude</option></select>`:
       '<label><input type="checkbox" value="mine">Assigned to me</label><label><input type="checkbox" value="none">Unassigned</label>';
     return controls+`<div data-people-choices>${peopleChoices(key)}</div>`;
@@ -1231,20 +1311,19 @@ function filterPicker(key){
   return `<div class="filter-picker" data-filter="${key}">
     <button type="button" class="filter-toggle" id="${id}-filter"${key==='status'?hint('filter'):''} aria-expanded="false" aria-controls="${id}-options"></button>
     <div class="filter-options" id="${id}-options" hidden role="group" aria-label="${label}">
-      <label><input type="checkbox" value="">${key==='created'?'All dates':all}</label>
-      ${filterChoices(key)}
+      ${key==='created'?'':`<label><input type="checkbox" value="">${key==='reporter'?'Anyone':all}</label>${filterChoices(key)}`}
       ${key==='status'?`<label><input type="checkbox" value="Resolved">Resolved (${resolutionLabel(activeWorkflow)} and Closed)</label>`:''}
     </div>
   </div>`;
 }
 function syncPicker(picker){
   const key=picker.dataset.filter, selected=filters[key];
+  if(key==='created')return syncCreationPicker(picker);
   const button=picker.querySelector('.filter-toggle');
   const [label,allLabel]=pickerLabels[key];
   const resolved=key==='status'&&onlyResolved();
   const all=!selected.length||(key==='status'&&states.every(s=>selected.includes(s)))||
     (key==='priority'&&selected.length===priorities.length);
-  if(key==='created')picker.querySelector('[data-date-choices]').innerHTML=creationChoices();
   if(key==='reporter')picker.querySelector('select').value=excludeReporters?'exclude':'include';
   const labels=[];
   for(const box of picker.querySelectorAll('input[type=checkbox]')){
@@ -1258,12 +1337,12 @@ function syncPicker(picker){
   button.value=resolved?'Resolved':selected.join(',');
   button.textContent=all?t(allLabel):resolved?t('Resolved'):labels.join(', ');
   const shortcut=key==='assignment'&&selected.length===1&&['mine','none'].includes(selected[0]);
-  if(!all&&!shortcut&&['reporter','assignment','created'].includes(key)){
-    const prefix=t({reporter:excludeReporters?'Exclude':'Reporter',assignment:'Assignee',created:'Created on'}[key]);
+  if(!all&&!shortcut&&['reporter','assignment'].includes(key)){
+    const prefix=t({reporter:excludeReporters?'Exclude':'Created by',assignment:'Assignee'}[key]);
     button.textContent=prefix+' · '+(labels.length>1?labels.length:labels[0]);
     button.title=labels.join(', ');
   }else button.removeAttribute('title');
-  button.setAttribute('aria-label',t(label)+' · '+button.textContent);
+  button.setAttribute('aria-label',key==='reporter'&&(all||!excludeReporters)?button.textContent:t(label)+' · '+button.textContent);
   if(button.getAttribute('aria-expanded')==='true')setPickerOpen(picker,true);
 }
 function syncPickers(){
@@ -1271,6 +1350,7 @@ function syncPickers(){
 }
 function setPickerOpen(picker,open){
   const button=picker.querySelector('.filter-toggle'),options=picker.querySelector('.filter-options');
+  if(open&&options.hidden&&picker.dataset.filter==='created')creationMenu(picker);
   button.setAttribute('aria-expanded',String(open));
   options.hidden=!open;
   if(open){
@@ -1285,6 +1365,10 @@ root.addEventListener('change',event=>{
   const box=event.target;
   if(!box.matches('.filter-options input[type=checkbox]'))return;
   const picker=box.closest('.filter-picker'),key=picker.dataset.filter;
+  if(key==='created'){
+    const days=filters.created.days.filter(day=>day!==box.value);
+    return applyCreationFilter(picker,days.length?{mode:'specific',days}:null,true);
+  }
   if(!box.value)filters[key]=[];
   else if(key==='status'&&box.value==='Resolved'){
     const active=filters.status.filter(s=>!resolvedStatuses.includes(s));
@@ -1294,7 +1378,6 @@ root.addEventListener('change',event=>{
       .filter(value=>value&&!(key==='status'&&value==='Resolved'));
   }
   syncPicker(picker);
-  if(key==='created'&&!box.isConnected)picker.querySelector('input[type=date]').focus();
   visibleRows=50;
   startIssueSearch();
 });
@@ -1303,7 +1386,9 @@ document.addEventListener('click',event=>{
   const open=root.querySelector('.filter-toggle[aria-expanded="true"]')?.closest('.filter-picker');
   if(open&&open!==picker)setPickerOpen(open,false);
   if(event.target.closest('.filter-toggle'))setPickerOpen(picker,picker.querySelector('.filter-options').hidden);
-  if(event.target.closest('[data-add-date]'))addCreationDate(picker);
+  const mode=event.target.closest('[data-date-mode]');
+  if(mode)selectCreationMode(picker,mode.dataset.dateMode);
+  if(event.target.closest('[data-add-date],[data-apply-range]'))submitCreationDates(picker);
   if(event.target.closest('[data-more-areas]'))void moreIssueAreas();
 });
 root.addEventListener('focusout',event=>{
@@ -1321,7 +1406,7 @@ root.addEventListener('keydown',event=>{
   }else if(event.target.matches('input[type=date],select')){
     if(event.target.type==='date'&&event.key==='Enter'){
       event.preventDefault();
-      addCreationDate(picker);
+      submitCreationDates(picker);
     }
   }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
     event.preventDefault();
@@ -1380,7 +1465,7 @@ function startIssueSearch(delay=0){
   for(const [key,values] of Object.entries(filters)){
     if(key==='status'&&onlyResolved())params.set(key,'Resolved');
     else if(key==='assignment')for(const value of currentAssignment())params.append(key,value);
-    else if(key==='created')for(const value of values)params.append(key,creationRange(value));
+    else if(key==='created')for(const range of creationRanges(values))params.append(key,range.join(','));
     else for(const value of values)params.append(key==='reporter'&&excludeReporters?'excludeReporter':key,value);
   }
   if(q.trim())params.set('q',q.trim());
@@ -1451,6 +1536,11 @@ const textSearchCheckMs=10*60_000;
 async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
   const visible=()=>workspaceLoad===load && !document.hidden && !root.querySelector('dialog[open]');
+  if(filters.created?.today&&visible()&&filters.created.today!==localDateValue(Date.now())){
+    filters.created=creationPreset(filters.created.mode);
+    visibleRows=50;
+    return startIssueSearch();
+  }
   if(page==='overview' && load?.paged){
     // A status change affects the dashboard even when the latest issue number is unchanged.
     const available=()=>visible() && page==='overview';
@@ -1538,13 +1628,14 @@ async function refreshIssueSearch(load,available=()=>true){
 }
 // Whether a row belongs in the current view with its filters and search text.
 function issueViewMatcher(){
+  const ranges=creationRanges(filters.created);
   const query=q.trim().toLowerCase(), assignmentFilter=currentAssignment(), person=participant()?.id;
   return i=>(page!=='mine'||i.reporter_id===person) &&
     (!filters.status.length||filters.status.includes(i.status)) &&
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
     (!filters.due.length||!i.due_date) &&
     (!filters.area.length||filters.area.includes(i.area)) &&
-    (!filters.created.length||filters.created.includes(localDateValue(i.created))) &&
+    (!ranges.length||ranges.some(([start,end])=>i.created>=start&&i.created<end)) &&
     (!filters.reporter.length||filters.reporter.includes(String(i.reporter_id))!==excludeReporters) &&
     (!assignmentFilter.length||assignmentFilter.some(value=>value==='mine'?i.assignee_id===person:
       value==='none'?i.assignee_id==null:String(i.assignee_id)===value)) &&
@@ -2669,15 +2760,19 @@ function createWorkspaceForm() {
 let issueChoices=null;
 function cachedIssueChoices(){return issueChoices?.epoch===accountEpoch?issueChoices.value:null;}
 function forgetIssueChoices(){issueChoices=null;}
+function loadWorkAreas(){
+  if(demo)return loadIssueChoices();
+  return api('work-areas').catch(error=>{
+    if(error.status===404) return {workAreas:moduleChoices};
+    throw error;
+  });
+}
 function loadIssueChoices(){
   if(demo)return Promise.resolve({assignees:members.filter(u=>!u.blocked),workAreas:demo.state.areaSettings.workAreas});
   if(issueChoices?.epoch!==accountEpoch) issueChoices={epoch:accountEpoch,value:null,request:null};
   const cache=issueChoices;
   if(cache.request) return cache.request;
-  const request=Promise.all([api('assignees'),api('work-areas').catch(error=>{
-    if(error.status===404) return {workAreas:moduleChoices};
-    throw error;
-  })]).then(([assignees,{workAreas}])=>{
+  const request=Promise.all([api('assignees'),loadWorkAreas()]).then(([assignees,{workAreas}])=>{
     if(issueChoices===cache) cache.value={assignees,workAreas};
     return {assignees,workAreas};
   }).finally(()=>{if(cache.request===request) cache.request=null;});
@@ -3009,7 +3104,7 @@ const isDeleted=issue=>issue.status==='Closed' && issue.history?.find(e=>e.kind=
 const canDelete=issue=>canEditText(issue)&&!isDeleted(issue);
 // Only the reporter or an administrator may change an issue's title and description. The server enforces this.
 const canEditText=issue=>projectEditor() || (me && me.id===issue.reporter_id);
-async function mentionPeople(options){
+async function loadIssueMembers(options){
   return demo?(await loadIssueChoices()).assignees:api('assignees',options);
 }
 async function highlightHistoryMentions(note,loadNames){
@@ -3077,7 +3172,7 @@ function historyEntry(event,files,change) {
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
     ${note}${comparison}${attachments}</div>`;
 }
-function renderHistory(region,{history,files,description,historyPending,historyFailed}){
+function renderHistory(region,{history,files,description,historyPending,historyFailed},roster){
   commentObserver?.disconnect();
   commentObserver=null;
   // A concurrent update can leave the old posts paired with a newer summary.
@@ -3101,7 +3196,7 @@ function renderHistory(region,{history,files,description,historyPending,historyF
   }
   // Share one directory lookup across immediate and scroll-triggered rendering.
   let names;
-  const loadNames=()=>names??=mentionPeople({isCurrent:()=>region.isConnected})
+  const loadNames=()=>names??=(roster??loadIssueMembers({isCurrent:()=>region.isConnected}))
     .then(people=>people.map(person=>person.name).sort((a,b)=>b.length-a.length));
   const posts=[];
   for(const note of region.querySelectorAll('[data-history-comment]')){
@@ -3188,6 +3283,38 @@ function syncStatusSubmit(form,attachmentCount=Number(form.dataset.attachmentCou
   form.querySelector('button:not([type=button])').disabled=!statusChanged&&!visibleEvidence&&!(form.elements.status.value==='Fixed'&&fixBuildChanged(form));
 }
 const issueDialogTitle=id=>esc(code(id))+' · '+esc(projectLabel());
+function assignmentForm(issue){
+  const current=issue.assignee_id??'';
+  return `<form data-form="assignment" data-current-assignee="${esc(current)}">
+    <label>Assigned to<select name="assignee_id"${hint('assignee_id')} disabled>
+      <option value="${esc(current)}" data-no-i18n>${esc(displayPerson(issue.assignee)||t('Not assigned'))}</option>
+    </select></label>
+    <button class="primary"${hint('submit')} disabled>Save assignment</button>${err}
+  </form>`;
+}
+function assignmentChanged(form){
+  return Boolean(form&&form.elements.assignee_id.value!==form.dataset.currentAssignee);
+}
+async function loadAssignmentOptions(form,issue,roster){
+  const isCurrent=()=>form.isConnected&&form.closest('dialog').open;
+  const select=form.elements.assignee_id, error=form.querySelector('.form-error');
+  error.hidden=true;
+  try{
+    const people=await (roster??loadIssueMembers({isCurrent}));
+    if(!isCurrent())return;
+    // Keep an inactive assignee visible until the user chooses a replacement.
+    const inactive=issue.assignee_id!=null&&!people.some(person=>person.id===issue.assignee_id);
+    select.innerHTML=assigneeOptions(people)+(inactive?
+      `<option value="${esc(issue.assignee_id)}" data-no-i18n>${esc(displayPerson(issue.assignee))}</option>`:'');
+    select.value=form.dataset.currentAssignee;
+    select.disabled=false;
+  }catch(reason){
+    if(!isCurrent())return;
+    error.hidden=false;
+    error.innerHTML=esc(t(reason.message))+' <button type="button" class="text-btn">'+esc(t('Retry'))+'</button>';
+    error.querySelector('button').onclick=()=>loadAssignmentOptions(form,issue);
+  }
+}
 function issueSummary(i){
   return `<h3 data-no-i18n>${esc(issueText(i,'title'))}</h3>
     <div class="detail-tags">${status(i.status)} <span class="pri ${esc(slug(i.priority))}"><i></i>${esc(tf('{priority} priority',{priority:t(i.priority)}))}</span></div>
@@ -3255,7 +3382,8 @@ function refreshIssueNavigation(list){
 }
 // Notes and files can still be staged even after changing the status back.
 function issueDraftChanged(container){
-  return statusDraftChanged(container?.querySelector('form[data-form="update"]'));
+  return assignmentChanged(container?.querySelector('form[data-form="assignment"]'))||
+    statusDraftChanged(container?.querySelector('form[data-form="update"]'));
 }
 function statusDraftChanged(form){
   return Boolean(form&&(form.elements.status.value!==form.dataset.currentStatus||
@@ -3415,6 +3543,12 @@ async function loadIssueDetail(id,isCurrent,draft,reload=false){
   bindIssueDetail(issue,draft);
   prefetchNeighbors(id);
 }
+// Reassigning a ticket should keep unfinished status notes and evidence.
+function pendingStatusDraft(form){
+  if(form.dataset.form!=='assignment')return null;
+  const editor=form.closest('dialog').querySelector('[data-form="update"]');
+  return statusDraftChanged(editor)?statusDraft(editor):null;
+}
 function updateOpenIssue(form,previous,updated,epoch){
   const {id,version}=previous;
   const {historyEntry,addedFiles=[],...fields}=updated??{};
@@ -3430,8 +3564,9 @@ function updateOpenIssue(form,previous,updated,epoch){
       display.files=fields.files??[...previous.files,...addedFiles];
     }
     if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
-    showIssueDetail(display,true);
-    if(!complete)void reconcileIssueDetail(display,epoch,hasSummary);
+    const draft=pendingStatusDraft(form);
+    showIssueDetail(display,true,draft);
+    if(!complete)void reconcileIssueDetail(display,epoch,hasSummary,draft);
   }else if(!hasSummary){
     // An older Worker returned only an acknowledgement. Update the list from
     // the authoritative detail without reopening an issue the user closed.
@@ -3477,17 +3612,28 @@ function issueDetailContents(i){
     <h4 id="activity-history-title">Activity history</h4>
     ${i.historyPending||i.historyFailed?`<p class="help" role="status" ${i.historyFailed?'data-message="error"':''} data-history-pending>`+historyLoadNotice(i)+'</p>':''}
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0"></div>
-    ${participant()&&!i.awaitingVersion?statusForm(i.status,null,i):''}${me?'':'<p class="help sample-workspace-note">This issue is part of the sample workspace.</p>'}`;
+    ${participant()&&!i.awaitingVersion?`<div class="issue-updates">
+      ${assignmentForm(i)}
+      ${statusForm(i.status,null,i)}
+    </div>`:''}
+    ${me?'':'<p class="help sample-workspace-note">This issue is part of the sample workspace.</p>'}`;
 }
 function bindIssueDetail(i,draft){
   renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'));
-  renderHistory(root.querySelector('#modal .history'),i);
+  const picker=root.querySelector('#modal form[data-form="assignment"]');
+  const roster=picker?loadIssueMembers({isCurrent:()=>picker.isConnected&&picker.closest('dialog').open}):null;
+  renderHistory(root.querySelector('#modal .history'),i,roster);
   detail=i;
   const epoch=accountEpoch;
   if(me)watchDevelopment(root.querySelector('#modal .development'),
     isCurrent=>api('issues/'+i.id+'/pull-requests',{isCurrent}),esc,translateTree,
     ()=>epoch===accountEpoch&&detail===i);
   if(participant()&&!i.awaitingVersion){
+    void loadAssignmentOptions(picker,i,roster);
+    picker.onchange=()=>{
+      picker.querySelector('button.primary').disabled=!assignmentChanged(picker);
+      picker.querySelector('.form-error').hidden=true;
+    };
     const form=root.querySelector('#modal form[data-form="update"]');
     const addFiles=enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
     if(draft){
@@ -3500,7 +3646,7 @@ function bindIssueDetail(i,draft){
     }
   }
 }
-async function reconcileIssueDetail(display,epoch,hasSummary){
+async function reconcileIssueDetail(display,epoch,hasSummary,draft=null){
   let fresh;
   try{fresh=normalizeIssue(await api('issues/'+display.id));}
   catch{
@@ -3518,7 +3664,7 @@ async function reconcileIssueDetail(display,epoch,hasSummary){
   if(!hasSummary&&pending&&pending.closest('dialog').open){
     // With an acknowledgement-only Worker, editing stays disabled until the
     // authoritative version arrives. No editable draft is replaced here.
-    showIssueDetail(fresh,true);
+    showIssueDetail(fresh,true,draft);
   }else if(fresh.version===display.version){
     display.history=fresh.history;
     display.files=fresh.files;
@@ -4206,18 +4352,17 @@ if(['comment','edit-comment','delete-comment'].includes(a) && detail && particip
   if(!removing){
     const comment=root.querySelector('[data-form="comment"] textarea');
     enableMarkdown(comment,editing?post.comment:undefined);
-    enableMentions(comment,mentionPeople);
+    enableMentions(comment,loadIssueMembers);
     if(editing||shortcut==='comment')comment.focus();
   }
   return;
 }
 if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   const epoch=accountEpoch, revision=modalRevision, selected=detail;
-  const {assignees,workAreas}=await loadIssueChoices();
+  const {workAreas}=await loadWorkAreas();
   if(epoch!==accountEpoch||revision!==modalRevision||detail!==selected)return;
   if(!mayLeaveIssue(trigger.closest('#modal')))return;
   const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
-  const inactive=selected.assignee_id!=null && !assignees.some(u=>u.id===selected.assignee_id);
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
     ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(issueText(selected,'title'))}"></label>
     ${markdownField('description')}`:''}
@@ -4226,9 +4371,6 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
       <label>Priority<select name="priority">${[...priorities].reverse().map(s=>option(s,selected.priority)).join('')}</select></label>
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
-    <label>Assigned to<select name="assignee_id">${assigneeOptions(assignees)}
-      ${inactive?`<option value="${esc(selected.assignee_id)}" data-no-i18n>${esc(selected.assignee)}</option>`:''}
-    </select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31" value="${esc(selected.due_date??'')}"></label>
       <label>Due by time <small>Optional</small><input type="time" name="due_time" value="${esc(selected.due_time??'')}"></label>
@@ -4237,7 +4379,6 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   const form=root.querySelector('[data-form="triage"]');
   enableMarkdown(form.elements.description,issueText(selected,'description'));
   form.elements.area.value=selected.area;
-  form.elements.assignee_id.value=selected.assignee_id??'';
   form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));
   enableAttachments(form,videoMiB);
   if(shortcut)form.elements[shortcut].focus();
@@ -4252,7 +4393,6 @@ if(a==='clear-filters'){
   const field=root.querySelector('#query');
   field.value='';
   closeNameSuggestions(field);
-  root.querySelector('#created-options input[type=date]').value='';
   startIssueSearch();
   field.focus();
   return;
@@ -4557,7 +4697,7 @@ async function saveDemo(change){
 // Reuse the workspace forms, but complete guest submissions entirely in the private store.
 async function submitDemo(form,data,fields){
   const mode=form.dataset.form;
-  if(['new','triage','comment','delete-issue','update','due-update'].includes(mode)){
+  if(['new','triage','assignment','comment','delete-issue','update','due-update'].includes(mode)){
     const due=mode==='due-update', source=due?form.dataset:detail;
     const edit={mode,id:Number(source?.id),version:Number(source?.version),fields,files:data.getAll('files')};
     if(mode==='triage'&&source.sample&&fields.title===issueText(source,'title')&&
@@ -4586,8 +4726,8 @@ async function submitDemo(form,data,fields){
       updateWorkspacePanels();
       if(page==='health')updateNavigationPanel();
       // Never reopen an issue the visitor closed while the save was running.
-      if(form.closest('dialog')?.open)showIssueDetail(issue,true);
-      toast(mode==='comment'?commentOutcome(fields):mode==='triage'?'Issue updated':'Issue deleted and closed');
+      if(form.closest('dialog')?.open)showIssueDetail(issue,true,pendingStatusDraft(form));
+      toast(mode==='comment'?commentOutcome(fields):mode==='delete-issue'?'Issue deleted and closed':'Issue updated');
     }
     return;
   }
@@ -4659,6 +4799,15 @@ try{
  if(mode==='issue-workflow'){
    syncTypedLabel(form);
    b.resolutionLabel=form.elements.resolutionLabel.value;
+ }
+ if(mode==='assignment'){
+   if(!assignmentChanged(form)||!data.has('assignee_id'))return;
+   form.elements.assignee_id.disabled=true;
+ }
+ if(mode==='update'){
+   const assignment=form.closest('dialog').querySelector('[data-form="assignment"]');
+   if(assignmentChanged(assignment)&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
+   assignment.inert=true;
  }
  if(demo&&!publicForms.has(mode)){
    await submitDemo(form,data,b);
@@ -4742,7 +4891,7 @@ try{
    }finally{
      startLoginReminders(fixes);
    }
- }else if(mode==='comment'||mode==='triage'){
+ }else if(mode==='comment'||mode==='triage'||mode==='assignment'){
    const previous=detail, epoch=accountEpoch, {id,version}=previous;
    let updated;
    if(mode==='comment'){
@@ -4750,8 +4899,10 @@ try{
      updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version},
        b.remove?'DELETE':b.target?'PATCH':'POST');
    }
-   else {
-     const payload={assignee_id:b.assignee_id?Number(b.assignee_id):null,priority:b.priority,
+   else if(mode==='assignment'){
+     updated=await send('issues/'+id+'/triage',{version,assignee_id:b.assignee_id?Number(b.assignee_id):null},'PATCH');
+   }else {
+     const payload={priority:b.priority,
        area:b.custom_area??b.area,due_date:b.due_date,due_time:b.due_time,version};
      for(const name of ['title','description']){
        const field=form.elements.namedItem(name);
@@ -4767,7 +4918,7 @@ try{
    }
    if(epoch!==accountEpoch)return;
    updateOpenIssue(form,previous,updated,epoch);
-   if(mode==='triage')void refreshVisibleHealth();
+   if(mode!=='comment')void refreshVisibleHealth();
    toast(mode==='comment'?commentOutcome(b):'Issue updated');
  }else if(mode==='settings'){
    const preference=b.locale==='auto'?null:b.locale;
@@ -5146,7 +5297,7 @@ try{
     reload.dataset.action='retry-project-settings:'+form.dataset.project;
     el.append(' ',reload);
   }
-  if(error.status===409 && detail && ['update','comment','triage','delete-issue'].includes(mode)){
+  if(error.status===409 && detail && ['update','comment','triage','assignment','delete-issue'].includes(mode)){
     // The saved copy is out of date, so going back to the issue reads it again too.
     workspaceLoad?.details?.delete(detail.id);
     const reload=document.createElement('button');
@@ -5157,7 +5308,12 @@ try{
   }
 }finally{
   submittingForm=false;busy=false;
-  if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);else submit.disabled=false;
+  if(form.isConnected&&mode==='update')form.closest('dialog').querySelector('[data-form="assignment"]').inert=false;
+  if(form.isConnected&&mode==='assignment'&&data.has('assignee_id')){
+    form.elements.assignee_id.disabled=false;
+    submit.disabled=!assignmentChanged(form);
+  }else if(form.isConnected&&['update','due-update'].includes(mode))syncStatusSubmit(form);
+  else if(mode!=='assignment')submit.disabled=false;
   maybeShowLoginAlert();
   // A submission that succeeded after signing in again elsewhere settles the page's account. Its
   // own outcome decides this: an error shown by an earlier attempt may still be on the form.
@@ -5222,3 +5378,6 @@ try{
 }
 }
 boot().catch(e=>toast(e.message,'error'));
+}
+
+if(typeof document!=='undefined')mountTracker();
