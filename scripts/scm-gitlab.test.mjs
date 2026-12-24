@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fixture} from './scm-fixture.mjs';
+import {refreshDue} from '../server/scm/index.mjs';
+
+async function gitlab(t){
+  const f=await fixture(t);
+  const project={id:89,path_with_namespace:'acme/web/mobile'};
+  const mr={project_id:89,target_project_id:89,source_project_id:91,iid:3,id:152,title:'APP-007 Fix',source_branch:'feat/login',
+    draft:true,author:{username:'dev'},state:'opened',web_url:'https://example.invalid',updated_at:new Date().toISOString()};
+  const event={object_kind:'merge_request',project:{id:89},object_attributes:{iid:3,target_project_id:89,source_project_id:91}};
+  const input={provider:'gitlab',path:project.path_with_namespace,token:'project-access-token',approved:true};
+  const state={reads:0,items:[mr],page:0};
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(options.redirect,'error');
+    assert.equal(options.headers['PRIVATE-TOKEN'],input.token);
+    const u=new URL(url);
+    assert.equal(u.origin,'https://gitlab.com');
+    if(u.pathname==='/api/v4/projects/acme%2Fweb%2Fmobile')return Response.json(project);
+    if(u.pathname==='/api/v4/projects/89/merge_requests'){
+      if(u.searchParams.get('per_page')==='1')return Response.json([]);
+      state.page=Number(u.searchParams.get('page'));
+      return Response.json(state.items);
+    }
+    assert.equal(u.pathname,'/api/v4/projects/89/merge_requests/3');
+    state.reads++;
+    if(state.failure)return state.failure;
+    return Response.json(mr);
+  });
+  const setup=await f.call('','POST',input);
+  const deliver=(payload=event,secret=setup.secret,status=202)=>f.hook('gitlab/'+setup.id,{'x-gitlab-token':secret},
+    JSON.stringify(payload),status);
+  return {...f,state,input,project,mr,event,setup,deliver};
+}
+
+test('GitLab setup pins the destination, never echoes credentials and maps fork MRs by iid',async t=>{
+  const {setup,call,deliver,event,db,state,drain,pulls,mr,input}=await gitlab(t);
+  const path='/'+setup.id;
+  assert.equal(setup.hook,'https://worker.test/api/scm/hooks/gitlab'+path);
+  assert.ok(setup.secret.length>=32);
+  const listing=JSON.stringify(await call());
+  const stored=db.prepare('SELECT credentials FROM scm_connections').get().credentials;
+  for(const value of [setup.secret,input.token])assert.ok(!stored.includes(value)&&!listing.includes(value));
+  await call(path,'PATCH',{revision:1,readers:[2],approved:true});
+  await deliver(event,'incorrect',401);
+  await deliver({...event,object_attributes:{...event.object_attributes,target_project_id:91}});
+  await deliver({...event,object_kind:'push'});
+  assert.equal((await call()).connections[0].state,'pending');
+  assert.equal(state.reads,0);
+  await deliver();
+  await drain();
+  assert.equal((await call()).connections[0].state,'active');
+  const [pull]= (await pulls()).pulls;
+  assert.equal(pull.url,'https://gitlab.com/acme/web/mobile/-/merge_requests/3');
+  assert.equal(pull.author,'dev');
+  assert.equal(pull.state,'Draft');
+  assert.ok(!Object.hasOwn(pull,'branch'));
+  await deliver();
+  await drain();
+  assert.equal(state.reads,1);
+  for(const [i,s] of ['closed','opened','merged'].entries()){
+    mr.draft=false;
+    mr.state=s;
+    await deliver({...event,event_id:i});
+    await drain();
+    assert.equal((await pulls()).pulls[0].state,['Closed','Open','Merged'][i]);
+  }
+  mr.title='other-007';
+  await deliver({...event,event_id:'edited'});
+  await drain();
+  assert.equal((await pulls()).pulls.length,0);
+});
+
+test('replacement GitLab tokens invalidate old hooks and stale cache, access loss fails closed',async t=>{
+  const {setup,env,call,deliver,event,db,state,drain,pulls,input}=await gitlab(t);
+  const path='/'+setup.id;
+  await deliver();
+  await drain();
+  await call(path,'PATCH',{revision:2,readers:[2],approved:true});
+  assert.equal((await pulls()).pulls.length,1);
+  input.token='new-access-token';
+  const replacement=await call(path+'/rotate','POST',{...input,revision:3});
+  assert.notEqual(replacement.secret,setup.secret);
+  await deliver(event,setup.secret,401);
+  assert.deepEqual(await pulls(),{enabled:false});
+  await deliver({...event,event_id:2},replacement.secret);
+  await drain();
+  assert.equal((await pulls()).pulls.length,1);
+  state.failure=new Response(null,{status:429,headers:{'retry-after':'120'}});
+  await deliver({...event,event_id:3},replacement.secret);
+  await drain();
+  assert.ok(db.prepare('SELECT due FROM scm_pulls').get().due>Date.now()+100000);
+  assert.equal((await pulls()).pulls.length,1);
+  state.failure=new Response(null,{status:401});
+  db.exec('UPDATE scm_pulls SET due=0');
+  await refreshDue(env);
+  assert.equal((await call()).connections[0].state,'denied');
+  assert.deepEqual(await pulls(),{enabled:false});
+});
+
+test('malformed GitLab paths and inputs stay local and archive cancels queued work',async t=>{
+  const {setup,call,deliver,db,drain,pulls,input}=await gitlab(t);
+  for(const path of ['https://other.invalid','demo/../secret','group/%2Fid','a//b','a/b?x=y'])
+    await call('','POST',{...input,path},1,400);
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[1,2],approved:true});
+  await deliver();
+  await drain();
+  db.exec("UPDATE workspace_lifecycle SET delete_at=9999999999999 WHERE workspace='app'");
+  assert.equal(db.prepare('SELECT state FROM scm_connections').get().state,'paused');
+  assert.equal(db.prepare('SELECT verified FROM scm_pulls').get().verified,null);
+  db.exec("UPDATE workspace_lifecycle SET delete_at=NULL WHERE workspace='app'");
+  await call('issues/7/pull-requests','GET',undefined,2,401);
+  assert.deepEqual(await pulls(7,1),{enabled:false});
+});

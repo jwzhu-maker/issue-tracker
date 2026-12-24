@@ -32,7 +32,7 @@ async function deliver(env,ctx,{repo,external,revoke},receipt){
     db.prepare(`INSERT OR IGNORE INTO scm_receipts(connection,delivery,expires)
       SELECT id,?,? FROM scm_connections WHERE id=? AND epoch=? AND ${activeProject}
       AND (state='active' OR (state='pending' AND expires>?))`)
-      .bind(receipt,now+7*24*hour,repo.id,repo.epoch,now),
+      .bind(repo.epoch+':'+receipt,now+7*24*hour,repo.id,repo.epoch,now),
     db.prepare(`UPDATE scm_connections SET hook_at=?,expires=NULL,state='active',
       verified=CASE WHEN state='pending' THEN ? ELSE verified END,
       due=CASE WHEN state='pending' THEN ? ELSE due END,
@@ -40,7 +40,7 @@ async function deliver(env,ctx,{repo,external,revoke},receipt){
     db.prepare(enqueue+' AND changes()=1'+replace).bind(repo.id,external,now,repo.lifecycle),
   ]);
   if(jobs.results[0])defer(ctx,refresh(env,repo,jobs.results[0].id));
-  if(accepted.meta.changes&&repo.state==='pending')defer(ctx,scan(env,repo,true));
+  if(accepted.meta.changes&&repo.state==='pending')defer(ctx,scan(env,repo,true,external));
 }
 
 export async function webhook(req,env,ctx,provider,id){

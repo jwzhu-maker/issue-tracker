@@ -101,7 +101,7 @@ export async function refresh(env,repo,id){
 // Start with open changes. Then scan the most recently updated pages with an
 // overlap so that missed edits, reopens and merges can be repaired. Never use a
 // page as the authoritative detail of a PR that may since have changed.
-export async function scan(env,repo,immediate=false){
+export async function scan(env,repo,immediate=false,alreadyQueued=null){
   const db=env.DB,lease=crypto.randomUUID(),now=Date.now();
   const row=await db.prepare(`UPDATE scm_connections SET lease=?,due=? WHERE ${live} AND due<=?
     RETURNING cursor,synced,created,attempts`).bind(lease,now+leaseMs,repo.id,repo.epoch,now).first();
@@ -114,9 +114,10 @@ export async function scan(env,repo,immediate=false){
   let entries,next;
   try{
     const result=await repo.adapter.list(env,repo,cursor);
-    entries=result.items.filter(pr=>cursor.mode==='open'||!pr.updated||pr.updated>=cursor.since)
+    const recent=result.items.filter(pr=>cursor.mode==='open'||!pr.updated||pr.updated>=cursor.since);
+    entries=recent.filter(pr=>pr.number!==alreadyQueued)
       .map(pr=>({number:pr.number,keys:matches(pr),updated:pr.updated}));
-    if(result.more&&entries.length===result.items.length&&entries.length)
+    if(result.more&&recent.length===result.items.length&&recent.length)
       next={...cursor,number:cursor.number+1};
     else if(cursor.mode==='open')next={...cursor,mode:'recent',number:1};
   }catch(error){
