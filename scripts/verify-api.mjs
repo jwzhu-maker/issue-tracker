@@ -2484,7 +2484,10 @@ try {
   const personal=await memberRead('issue-search?mine=1&areas=1');
   assert.deepEqual(personal.items.map(i=>i.id),[9]);assert.deepEqual(personal.areas,['Work 09']);
   assert.deepEqual((await memberRead('issue-search?assignment=mine')).items.map(i=>i.id),[7]);
-  const participants=await bulkRead('issue-search?people=1');
+  // The project administrator created the bulk issues. A regular member can filter by that creator.
+  const participants=await memberRead('issue-search?people=1');
+  assert.equal(participants.people.find(p=>p.id===bulk.user.id&&p.role==='reporter').name,'Bulk lead');
+  assert.equal((await memberRead('issue-search?reporter='+bulk.user.id)).total,1204);
   assert.deepEqual(participants.people.map(p=>[p.role,p.id]).sort(),
     [['assignment',memberId],['reporter',memberId],['reporter',bulk.user.id]].sort());
   for(const q of ['william','wilam','willam']){
@@ -2500,7 +2503,13 @@ try {
   const byDate=await bulkRead('issue-search?created='+range(browseStart-3*86400000)+'&created='+range(browseStart+1204));
   assert.deepEqual(byDate.items.map(i=>i.id),[1205,1204]);
   assert.equal((await bulkRead('issue-search?created='+range(browseStart+1204-86400000))).total,1203);
-  for(const invalid of ['reporter=0','excludeReporter=-1','assignment=abc','created=12,15','created=bad'])
+  const end=browseStart+1204;
+  for(const hours of [47,48,49,720]){
+    const matches=await bulkRead('issue-search?created='+(end-hours*3600000)+','+end);
+    assert.equal(matches.total,1203);
+    assert.equal(matches.items[0].id,1203);
+  }
+  for(const invalid of ['created=86400000,0','created=0,0','reporter=0','excludeReporter=-1','assignment=abc','created=12,15','created=bad'])
     await bulkRead('issue-search?'+invalid,400);
   // A restored legacy issue's public number comes from its global row ID. Place
   // it directly after a cursor, between newer numbered issues and the bulk seed.

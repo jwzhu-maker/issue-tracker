@@ -1368,3 +1368,30 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   font: inherit; font-size: 13px; color: inherit; border: 1px solid var(--line); border-radius: 6px;
 }
 .date-entry button { font-size: 13px; }
+
+#created-options { width: min(240px, 85vw); max-height: 55dvh; }
+#created-options [data-date-mode] {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px;
+  border-radius: 5px; padding: 8px 10px; text-align: start; font-size: 13px; color: #51495a;
+}
+#created-options [data-date-mode] span { flex: 1; }
+#created-options [aria-pressed=true], #created-options .date-back {
+  color: var(--purple); font-weight: 600; background: #f7f3fb;
+}
+#created-options [data-date-mode]:is(:hover,:focus-visible) { background: #f2eafa; }
+#created-options [data-date-mode=range] {
+  border-block-start: 1px solid var(--line); margin-block-start: 3px;
+}
+:dir(ltr) .date-back svg,
+:dir(rtl) :is([data-date-mode=range],[data-date-mode=specific]) svg:last-child { transform: scaleX(-1); }
+.date-range { padding: 10px 5px 5px; display: grid; gap: 10px; }
+.date-range label { padding: 0; justify-content: space-between; }
+.date-range input[type=date] {
+  width: 142px; min-width: 0; height: 36px; padding: 5px; font: inherit;
+  color: inherit; border: 1px solid var(--line); border-radius: 6px;
+}
+@media (max-width: 760px) {
+  #created-filter { white-space: normal; height: auto; overflow-wrap: anywhere; }
+  #created-options [data-date-mode] { min-height: 42px; }
+  #created-options { max-height: 45dvh; }
+}
