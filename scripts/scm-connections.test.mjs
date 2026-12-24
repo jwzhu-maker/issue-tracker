@@ -196,3 +196,38 @@ test('the panel pages, retries failures and clears revoked data without touching
   assert.equal(panel.textContent,'');
   assert.equal(dom.window.document.querySelector('textarea').value,'draft');
 });
+
+test('an administrator demoted during repository authorization cannot finish the connection',async t=>{
+  const {start,call,db}=await githubFixture(t);
+  const {github}=await import('../server/scm/github.mjs');
+  const pending=await start();
+  const started=Promise.withResolvers(),finished=Promise.withResolvers();
+  t.mock.method(github,'verify',async()=>{
+    started.resolve();
+    return finished.promise;
+  });
+  const verifying=call('/'+pending.id+'/verify','POST',{revision:1},1,409);
+  await started.promise;
+  db.exec("UPDATE users SET role='reporter' WHERE id=1");
+  finished.resolve({path:'team/mobile',repository:9,installation:102});
+  await verifying;
+  assert.equal(db.prepare('SELECT state FROM scm_connections').get().state,'pending');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_audit').get().n,1);
+});
+
+test('signed installation removals invalidate all managed snapshots for that destination only',async t=>{
+  const {env,call,start,activate,db,pulls,hook}=await githubFixture(t);
+  const {id,revision}=await activate(await start());
+  await call('/'+id,'PATCH',{revision,readers:[2],approved:true});
+  const remove=async repository=>{
+    const body=JSON.stringify({action:'removed',installation:{id:102},repositories_removed:[{id:repository}]});
+    await hook('github',{'x-github-event':'installation_repositories',
+      'x-hub-signature-256':sign(env.GITHUB_WEBHOOK_SECRET,body)},body);
+  };
+  await remove(77);
+  assert.equal((await pulls()).pulls.length,1);
+  await remove(9);
+  assert.deepEqual(await pulls(),{enabled:false});
+  assert.equal((await call()).connections[0].state,'denied');
+  assert.equal(db.prepare('SELECT verified FROM scm_pulls').get().verified,null);
+});

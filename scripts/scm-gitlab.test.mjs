@@ -274,3 +274,23 @@ test('a disconnect during a managed provider read cannot recreate cached metadat
     assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
   }
 });
+
+test('workspace deletion purges bindings and a reused workspace code cannot receive an old hook',async t=>{
+  const {db,deliver,call,setup,drain}=await gitlab(t);
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
+  await deliver();
+  await drain();
+  const lifecycle=()=>db.prepare("SELECT id FROM workspace_lifecycle WHERE workspace='app'").get().id;
+  const old=lifecycle();
+  db.exec(`UPDATE workspace_lifecycle SET delete_at=1 WHERE workspace='app';
+    DELETE FROM issues WHERE workspace='app';
+    DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE workspace='app');
+    DELETE FROM users WHERE workspace='app';
+    DELETE FROM workspaces WHERE code='app';
+    INSERT INTO workspaces(code,name,created) VALUES ('app','New app',2);`);
+  assert.notEqual(lifecycle(),old);
+  await deliver(undefined,undefined,404);
+  for(const table of ['scm_pulls','scm_links','scm_connections','scm_audit','scm_receipts']){
+    assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+  }
+});
