@@ -165,9 +165,10 @@ class RequestError extends Error {
   }
 }
 function fail(status,message,headers) { throw new RequestError(status,message,headers); }
-// Saved previews may be kept by the browser for a week. Every response that ends this browser's
-// session (sign-out, password change, two-factor change, handing over administration) clears them.
-export const thumbnailCacheControl='private, max-age=604800, immutable';
+// Saved previews may be kept by the browser for a week, but not past the session that read them. Every
+// response that ends this browser's own session (sign-out, password change or reset, owner recovery,
+// two-factor change, handing over administration) clears them.
+export const thumbnailCacheControl=seconds=>`private, max-age=${Math.max(0,Math.min(604800,Math.floor(seconds)))}, immutable`;
 const clearCachedFiles={'Clear-Site-Data':'"cache"'};
 const json = (value,status=200,headers={}) => Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 function validCalendarDate(value) {
@@ -217,9 +218,12 @@ const publicUser = (u,code=u.workspace) => ({
   ...(u.digest_zone?{issueMail:{mode:u.issue_mail??'hybrid',hour:u.digest_hour,zone:u.digest_zone}}:{}),
 });
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
+const buildHandoffMessage = 'Only the assignee or an administrator can change the fix build.';
+// History reads each line of a change as its own entry. A line break in a title or work area could
+// otherwise pass for a description change that never happened.
+const oneLine = value => value.replace(/\s*[\r\n\u2028\u2029]+\s*/g,' ');
 // A multipart upload is buffered and then parsed, so one isolate could run out of memory when
 // several large uploads overlap. Admit uploads against a shared budget until each has committed.
-const buildHandoffMessage = 'Only the assignee or an administrator can change the fix build.';
 const UPLOAD_BUDGET = 48*MiB;
 // Daily bytes of feedback attachments, stored in the built-in workspace.
 const feedbackBytes = {user:50*MiB, project:200*MiB, site:1024*MiB};
@@ -323,6 +327,8 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
   // the expansion exceeds the editor limit. Larger bodies cannot fit even after normalization.
   if(typeof b.description==='string' && b.description.length<=2*descriptionLimit && b.description.trim().length>descriptionLimit)
     b.description=b.description.replaceAll('\r\n','\n');
+  // A comment sent without attachments arrives as JSON with plain newlines. Keep both the same.
+  if(typeof b.comment==='string') b.comment=b.comment.replaceAll('\r\n','\n');
   if(typeof b.version==='string' && /^\d+$/.test(b.version)) b.version=Number(b.version);
   if(typeof b.assignee_id==='string' && /^\d+$/.test(b.assignee_id)) b.assignee_id=Number(b.assignee_id);
   const files=data.getAll('files').filter(f=>typeof f!=='string' && (f.size||f.name));
@@ -408,6 +414,8 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     +(needsPassword?',u.password,u.salt':'');
   let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
     key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
+  // An account whose own cookie is gone falls back to the workspace cookie, which can be someone else's login.
+  const otherLogin=Boolean(accountId && user && user.id!==accountId && cookieName===legacy);
   if(accountId && user?.id!==accountId)user=null;
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
@@ -434,6 +442,22 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
         {'Retry-After': String(Math.max(1,Math.ceil((hit.expires-now)/1000)))});
     }
     return {first:hit.total===cost,bucket};
+  }
+  // Byte allowances. One statement checks every bucket and charges all of them or none, so an
+  // upload that does not fit costs nothing and overlapping uploads cannot pass a limit together.
+  async function reserveBytes(limits, duration, bytes, message='Upload allowance reached. Try again later.') {
+    const buckets=JSON.stringify(await Promise.all(limits.map(async([scopeKey,maximum])=>[await digest(scopeKey),maximum])));
+    const args=[bytes,now+duration,buckets,now];
+    const full=`FROM json_each(?3) b LEFT JOIN attempts a ON a.bucket=b.value->>0 AND a.expires>?4
+      WHERE coalesce(a.total,0)+?1>b.value->>1`;
+    const {meta}=await sql(`INSERT INTO attempts(bucket,total,expires)
+      SELECT value->>0,?1,?2 FROM json_each(?3) WHERE NOT EXISTS (SELECT 1 ${full})
+      ON CONFLICT(bucket) DO UPDATE SET
+        total=CASE WHEN attempts.expires<=?4 THEN excluded.total ELSE attempts.total+excluded.total END,
+        expires=CASE WHEN attempts.expires<=?4 THEN excluded.expires ELSE attempts.expires END`,...args).run();
+    if(meta.changes)return;
+    const expires=await sql('SELECT max(a.expires) AS expires '+full,...args).first('expires');
+    fail(429,message,{'Retry-After':String(Math.max(1,Math.ceil((expires-now)/1000)))});
   }
   // OpenAI requests spend the site's key. Besides each person's allowance, every project and the
   // whole site have daily budgets, so creating more accounts cannot multiply the spend.
@@ -502,7 +526,14 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   }
   // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
   const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision,project_type,resolution_label FROM workspace_work_areas WHERE workspace=?',project);
-
+  // Settings can be saved while attachments are stored. A write depends only on its own choice: the status
+  // is still listed (no saved list means the default one), and a change the rule refuses needs the rule off.
+  const statusListed="EXISTS (SELECT 1 FROM json_each(COALESCE((SELECT statuses FROM workspace_work_areas WHERE workspace=?),?)) WHERE value=?)";
+  const ruleOff='NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)';
+  function workflowGuard(project,status,refused){
+    return {sql:(status===null?'':' AND '+statusListed)+(refused?' AND '+ruleOff:''),
+      args:[...(status===null?[]:[project,JSON.stringify(statuses),status]),...(refused?[project]:[])]};
+  }
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
   const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
@@ -570,7 +601,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     // authenticates (expired, or a reporter of an archived workspace), so it cannot come back later.
     if(accountId)await revokePresentedSessions(accountId);
     else if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
-    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
+    return json({ok:true},200,{...(otherLogin?{}:clearCookie),...clearCachedFiles});
   }
   if(p==='/api/logout-browser' && method==='POST') {
     if(!accountId || !user)fail(401,'Use your own signed-in browser session.');
@@ -674,7 +705,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
         sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
       ]);
       if(!result[0].meta.changes) fail(404,'Administrator account not found.');
-      return json({ok:true});
+      return json({ok:true},200,clearCachedFiles);
     }
     if(requestedRecord?.delete_at)fail(403,'This project is archived. Only project administrators can sign in.');
     const setup=p==='/api/admin/setup';
@@ -787,7 +818,7 @@ The project administrator reviews the request after you confirm. If you did not 
       sql('DELETE FROM attempts WHERE bucket=?',bucket)
     ]);
     if(!changed.meta.changes)fail(400,invalid);
-    return json({ok:true,admin:isWorkspaceAdmin(account)});
+    return json({ok:true,admin:isWorkspaceAdmin(account)},200,clearCachedFiles);
   }
   if ((p === '/api/reporter-verification' || p === '/api/reporter-verification/set-password') && method === 'POST') {
     await limit('reporter-verification:'+ip,60,600000);
@@ -1399,7 +1430,9 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!Number.isSafeInteger(offset)||offset<0) fail(400,'Invalid issue list offset.');
     const {results}=await sql(`SELECT ${publicNumber} AS number,i.title,${issueStatus} AS status
       FROM issues i WHERE i.workspace=? ORDER BY number DESC LIMIT ? OFFSET ?`,project,pageSize+1,offset).all();
-    return json({items:results.slice(0,pageSize),hasMore:results.length>pageSize});
+    // The listed project can name its resolved stage differently from the site owner's own project.
+    const {projectType,resolutionLabel=null}=await workAreaSettings(project);
+    return json({items:results.slice(0,pageSize),hasMore:results.length>pageSize,workflow:{projectType,resolutionLabel}});
   }
   if(p==='/api/workspaces/restore' && method==='POST'){
     if(!isSiteOwner(user))fail(403,'Site owner access required.');
@@ -1584,7 +1617,7 @@ The project administrator reviews the request after you confirm. If you did not 
           }
         }
         metrics['AI analysis']=analysis;
-        const response=await statisticsDownload(format,project,new Date(now),counts,priorities,{metrics,records:details});
+        const response=await statisticsDownload(format,project,new Date(now),counts,priorities,{metrics,records:details,statuses:[...configured,...coreStatuses]});
         streaming=format==='csv';
         return response;
       }finally{
@@ -1595,7 +1628,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const [groupsResult,workflow]=await Promise.all([groups.all(),handoffStatement(scope).first()]);
     const rows=groupsResult.results;
     const configured=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
-    const report={total:0,by_status:Object.fromEntries(configured.map(s=>[s,0])),by_priority:priorityCounts()};
+    const report={total:0,by_status:Object.fromEntries([...configured,...coreStatuses].map(s=>[s,0])),by_priority:priorityCounts()};
     for(const row of rows){
       const status=canonicalStatus(row.status);
       if(!priorities.includes(row.priority)) continue;
@@ -1648,7 +1681,12 @@ If you did not ask for this, ignore this email. Your password will stay the same
   // It has its own allowances, so reporters cannot use up the administrators' invitations, and the
   // answer is the same whether or not the address already has an account.
   async function inviteForApproval(b,workspace,code){
-    const {email}=memberIdentity(b);
+    const {name,email}=memberIdentity(b);
+    // Reporters can see who the active members are, so a name one of them uses is refused openly. Asking
+    // before anything else keeps the answer independent of the address. A pending or blocked account
+    // may hold the name too, but saying so would tell whether an earlier invitation's address was free.
+    if(await sql('SELECT 1 AS taken '+activeMembers+' AND name=? COLLATE NOCASE',workspace,name).first())
+      fail(409,'This name is already in use. Choose another name.');
     await limit('reporter-invite-sender:'+user.id,10,DAY,1,'You have sent several invitations today. Try again tomorrow.');
     await limit('reporter-request-mailbox:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
     await limit('reporter-member-invite-project:'+workspace,50,DAY,1,'This project cannot accept more invitations from members today. Try again tomorrow.');
@@ -1943,9 +1981,9 @@ ${link.href}`
     if(ctx?.waitUntil)ctx.waitUntil(delivery);
     else return delivery;
   }
-  async function commitIssueChange(commands,files,ref,version,project=scope) {
+  async function commitIssueChange(commands,files,ref,version,project=scope,conflict='This issue or your access changed. Reopen it to get the latest version.') {
     const ids=files.map(()=>crypto.randomUUID());
-    if(files.length) await limit('upload:'+user.id,128*1024*1024,3600000,files.reduce((sum,f)=>sum+f.size,0));
+    if(files.length) await reserveBytes([['upload:'+user.id,128*MiB]],3600000,files.reduce((sum,f)=>sum+f.size,0));
     try {
       if(ids.length){
         const reserved=await sql(`INSERT INTO pending_uploads(id,workspace,expires)
@@ -1969,7 +2007,7 @@ ${link.href}`
           id,name,type,jpeg?.length??file.size,version,project,ref));
       }
       const result=await db.batch(commands);
-      if(!result[0].meta.changes) fail(409,'This issue or your access changed. Reopen it to get the latest version.');
+      if(!result[0].meta.changes) fail(409,conflict);
     }catch(e){
       if(ids.length){
         try { await cancelPendingUploads(env,ids); }
@@ -2059,27 +2097,26 @@ ${link.href}`
     }
     if(assignee!==null && !await sql(eligibleAssignee,project,assignee).first()) fail(400,'Choose an active workspace member.');
     // Check after replay lookup so a retry still succeeds if the chosen stage was retired.
-    let revision=null;
+    let guard={sql:'',args:[]};
     if(status!==undefined){
       const workflow=await handoffStatement(project).first();
       const choices=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
       if(!initialStatuses(choices).includes(status))fail(400,'Choose an active project status.');
-      if(workflow?.handoff_rule && !initialStatuses(choices,true,assignee===reporterId).includes(status))
-        fail(403,'Only the assignee can start work in this project.');
-      revision=workflow?.revision??0;
+      const refused=!initialStatuses(choices,true,assignee===reporterId).includes(status);
+      if(workflow?.handoff_rule && refused)fail(403,'Only the assignee can start work in this project.');
+      guard=workflowGuard(project,status,refused);
     }
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
     const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assigned_at,assignee_id,due_date,due_time,web_commit,api_commit,build_version,feedback_contact)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
         COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,COALESCE(?,(SELECT json_extract(statuses,'$[0]') FROM workspace_work_areas WHERE workspace=?),'Open'),?,?,?,1,?,?,?,?,?,?,?,?
-      WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
-        AND (? IS NULL OR COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?)
+      WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))${guard.sql}
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
       project,project,project,ref,requestHash,title,description,priority,area,status??null,project,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
-      key,user.id,assignee,project,assignee,revision,project,revision,ref),
+      key,user.id,assignee,project,assignee,...guard.args,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,status,?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
-    try { await commitIssueChange(commands,files,ref,1,project); }
+    try { await commitIssueChange(commands,files,ref,1,project,'The project settings or your access changed. Check the status and assignee, then submit the report again.'); }
     catch(error){
       if(submissionKey){
         const existing=await submissionResult();
@@ -2149,9 +2186,8 @@ ${link.href}`
       const bytes=files.reduce((total,file)=>total+file.size,0);
       if(bytes){
         const full='Today’s feedback attachment allowance has been reached. Send the feedback without files or try again tomorrow.';
-        await limit('feedback-bytes-user:'+user.id,feedbackBytes.user,DAY,bytes,full);
-        await limit('feedback-bytes-project:'+scope,feedbackBytes.project,DAY,bytes,full);
-        await limit('feedback-bytes-site',feedbackBytes.site,DAY,bytes,full);
+        await reserveBytes([['feedback-bytes-user:'+user.id,feedbackBytes.user],
+          ['feedback-bytes-project:'+scope,feedbackBytes.project],['feedback-bytes-site',feedbackBytes.site]],DAY,bytes,full);
       }
       const reporterId=await feedbackReporter();
       return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit,feedbackContact},files);
@@ -2243,7 +2279,10 @@ ${link.href}`
               ORDER BY version DESC LIMIT 1) IS NOT 'deletion'`,now,...args);
         }else{
           const title=Object.hasOwn(b,'title')?field(b.title,'title',160):i.title;
-          const description=Object.hasOwn(b,'description')?field(b.description,'description',descriptionLimit):i.description;
+          const sent=Object.hasOwn(b,'description')?field(b.description,'description',descriptionLimit):i.description;
+          // Multipart turns every newline into CRLF, so the current text can come back with other line endings.
+          const lines=text=>text.replaceAll('\r\n','\n');
+          const description=lines(sent)===lines(i.description)?i.description:sent;
           const priority=Object.hasOwn(b,'priority')?b.priority:i.priority;
           if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
           const area=Object.hasOwn(b,'area')?field(b.area,'work area',60):i.area;
@@ -2261,10 +2300,10 @@ ${link.href}`
           const editsAsAdmin=textEdited && user.id!==i.reporter_id;
           if(editsAsAdmin && !isWorkspaceAdmin(user)) fail(403,'Only an administrator or the person who reported this issue can edit its title or description.');
           const changes=[];
-          if(title!==i.title) changes.push('Title: '+i.title+' → '+title);
+          if(title!==i.title) changes.push('Title: '+oneLine(i.title)+' → '+oneLine(title));
           if(priority!==i.priority) changes.push('Priority: '+i.priority+' → '+priority);
           if(assignmentChanged) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
-          if(area!==i.area) changes.push('Work area: '+i.area+' → '+area);
+          if(area!==i.area) changes.push('Work area: '+oneLine(i.area)+' → '+oneLine(area));
           if(dueDate!==i.due_date || dueTime!==i.due_time){
             const deadline=(date,time)=>[date,time].filter(Boolean).join(' ')||'None';
             changes.push('Due by: '+deadline(i.due_date,i.due_time)+' → '+deadline(dueDate,dueTime));
@@ -2317,20 +2356,21 @@ ${link.href}`
           return json(i);
         }
         // The project's optional handoff rule. The version guard below keeps the assignee and reporter
-        // checked here; a change the rule would refuse also requires the rule to still be off when written.
+        // checked here. When written, the status must still be listed, and a change the rule would refuse
+        // also requires the rule to still be off.
         // Under the rule, the fix build belongs to whoever may mark the issue Fixed: the assignee,
         // or an administrator correcting it.
         const refusal=sameStatus
           ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
           : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
         if(refusal && workflow?.handoff_rule===1) fail(403,workflowText(refusal,{projectType:workflow.project_type,resolutionLabel:workflow.resolution_label}));
-        const ruleGuard=' AND COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?';
+        const guard=workflowGuard(scope,sameStatus?null:status,refusal);
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;
         const kind=!sameStatus?'status':buildChanged?'build':'evidence';
-        const commands=[sql('UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+ruleGuard,
-            status,build,now,id,scope,b.version,key,user.id,scope,workflow?.revision??0),
+        const commands=[sql('UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+guard.sql,
+            status,build,now,id,scope,b.version,key,user.id,...guard.args),
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1',
             id,user.id,status,now,b.version+1,comment,kind,status==='Fixed' && kind!=='evidence'?build:null)];
         await commitIssueChange(commands,files,ref,b.version+1);
@@ -2347,7 +2387,7 @@ ${link.href}`
       if(!body) fail(404,'Thumbnail unavailable.');
       // A preview never changes for its file id, so the browser may keep it. Only this browser keeps it
       // (private), and signing out clears it with the rest of the HTTP cache.
-      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':thumbnailCacheControl,
+      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':thumbnailCacheControl((user.sessionExpires-now)/1000),
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'}});
     }
     // Browsers, and Safari in particular, play and seek video only through byte ranges.

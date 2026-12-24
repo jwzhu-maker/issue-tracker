@@ -239,7 +239,13 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await json('POST',path+'/members',member,owner,201);
   await erase(stale,owner,409);
   await mode('Archive',owner);
+  // A milestone email that is being sent leaves its lease out of the download.
+  const milestone=days=>db.prepare(`INSERT INTO deadline_emails(user_id,deadline,days,retry_at)
+    SELECT id,'2030-02-01',?,? FROM users WHERE workspace=? ORDER BY id LIMIT 1`).bind(days,Date.now()+600000,project).run();
+  await milestone(7);
   const receipt=await getReceipt();
+  await db.prepare('UPDATE deadline_emails SET retry_at=NULL WHERE user_id IN (SELECT id FROM users WHERE workspace=?)').bind(project).run();
+  await milestone(1);
   // A scheduled digest run updating its delivery records doesn't invalidate the download.
   await db.prepare("UPDATE users SET digest_day='2030-01-01',digest_retry=1 WHERE workspace=?").bind(project).run();
   await erase(receipt,owner,200);
