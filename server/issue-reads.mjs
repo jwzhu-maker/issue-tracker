@@ -38,7 +38,8 @@ const columns=fields=>fields.map(([name,expr])=>expr+' AS '+name).join(',');
 const issueColumns=columns(Object.entries(issueFields));
 // Dashboard rows leave out the description. Search rows keep it (projection below), so an issue opened
 // from search results shows its full text at once and the browser can match it before the server answers.
-export const summaryProjection='SELECT '+columns(Object.entries(issueFields).filter(([name])=>name!=='description'))+' '+issueJoins;
+export const summaryColumns=columns(Object.entries(issueFields).filter(([name])=>name!=='description'));
+export const summaryProjection='SELECT '+summaryColumns+' '+issueJoins;
 export const projection = 'SELECT '+issueColumns+' '+issueJoins;
 
 // Use the same credential precedence for issue reads and the rest of the API. A

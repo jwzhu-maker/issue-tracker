@@ -1,7 +1,7 @@
 import {canApproximateName,nameRank} from '../public/issue-people.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
-import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryProjection, workflowPayload} from './issue-reads.mjs';
+import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryColumns, summaryProjection, workflowPayload} from './issue-reads.mjs';
 
 const pageSize=50, day=86400000;
 const positiveId=n=>Number.isSafeInteger(n)&&n>0;
@@ -35,6 +35,41 @@ const dueOrder=i=>[i.due_date,i.due_time||'',i.id];
 export async function dueIssuePage(sql,user,today,after,fail){
   const values=cursor(after,v=>v.length===3&&/^\d{4}-\d\d-\d\d$/.test(v[0])&&/^(?:\d\d:\d\d)?$/.test(v[1])&&positiveId(v[2]),fail);
   return issuePage((await dueQuery(sql,user,today,values).all()).results,dueOrder);
+}
+
+export async function workedIssuePage(sql,user,params,fail){
+  const after=cursor(params.get('after'),v=>v.length===2&&Number.isSafeInteger(v[0])&&positiveId(v[1]),fail);
+  const args=[user.id];
+  let period='';
+  if(params.has('start')||params.has('end')){
+    const bounds=['start','end'].map(key=>params.get(key));
+    const [start,end]=bounds.map(Number);
+    if(!bounds.every(n=>/^-?\d+$/.test(n)&&Number.isSafeInteger(Number(n)))||start>=end)
+      fail(400,'Invalid activity period.');
+    period=' AND created>=? AND created<?';
+    args.push(start,end);
+  }
+  // Filter before grouping so a later edit (by anyone) cannot hide work in an earlier period.
+  const order='work.workedAt DESC,'+publicNumber+' DESC';
+  // A comment also stores the issue's status. Only status events actually changed it.
+  // Group repeated actions before returning the page, without reading comment bodies.
+  const rows=await sql(`WITH actions AS (
+      SELECT issue_id,
+        CASE WHEN kind='status' AND version=1 THEN 'report' ELSE kind END AS actionKind,
+        CASE WHEN kind='status' AND version>1 THEN CASE status WHEN 'New' THEN 'Open' ELSE status END END AS target,
+        count(*) AS n,max(created) AS lastAt
+      FROM events WHERE actor_id=?${period} GROUP BY issue_id,actionKind,target
+    ), work AS (
+      SELECT issue_id,max(lastAt) AS workedAt,
+        json_group_array(json_object('kind',actionKind,'status',target,'count',n,'lastAt',lastAt)) AS workActions
+      FROM actions GROUP BY issue_id
+    )
+    SELECT ${summaryColumns},work.workedAt,work.workActions ${issueJoins} JOIN work ON work.issue_id=i.id
+    WHERE i.workspace=? ${after?'AND (work.workedAt,'+publicNumber+')<(?,?)':''}
+    ORDER BY ${order} LIMIT ?`,...args,user.workspace,...(after??[]),pageSize+1).all();
+  const page=issuePage(rows.results,i=>[i.workedAt,i.id]);
+  for(const issue of page.items)issue.workActions=JSON.parse(issue.workActions);
+  return page;
 }
 
 const missingDueDate="(i.due_date IS NULL OR i.due_date='')";

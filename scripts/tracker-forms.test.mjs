@@ -58,7 +58,7 @@ function browser(t,path='/',{build}={}) {
   async function submit(){find('dialog form:not([data-form=assignment])').requestSubmit();await settle();}
   const change=(el,value)=>{el.value=value;el.dispatchEvent(new window.Event('change',{bubbles:true}));};
   function drag(zone,type,files=[],types=['Files'],relatedTarget=null){
-    const event=Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{dataTransfer:{files,types},relatedTarget});
+    const event=Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{dataTransfer:{files,types,setData(){}},relatedTarget});
     zone.dispatchEvent(event);return event;
   }
   return {window,document,find,action,change,submit,drag,FormData};
@@ -998,6 +998,100 @@ test('assigned searches keep the current assignee across pages and reset on My r
   await action('nav-mine');
   assert.equal(searches.at(-1).has('assignment'),false);
   assert.equal(searches.at(-1).get('mine'),'1');
+});
+
+test('My work loads personal activity independently, ignores stale responses and opens the selected issue',async t=>{
+  const today=deferred(), searches=[];
+  const other={...ticket,id:2,title:'Shared issue',reporter_id:7,workedAt:100,workActions:[
+    {kind:'status',status:'In progress',count:1,lastAt:50},
+    {kind:'status',status:'Fixed',count:1,lastAt:100},
+    {kind:'comment',count:2,lastAt:80},
+  ]};
+  const {action,find,change,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[ticket],total:1,next:null};
+    if(route==='issue-worked'){
+      searches.push(url.searchParams);
+      if(searches.length===1)return today.promise;
+      if(url.searchParams.has('after'))return {items:[{...ticket,workedAt:50}],next:null};
+      return {items:[other],next:'[100,2]'};
+    }
+    if(route==='issues/2/comments'){
+      other.workedAt=200;other.version++;
+      other.workActions[2]={kind:'comment',count:3,lastAt:200};
+      return {...other,historyEntry:{actor:'Dev',kind:'comment',comment:'Checked',version:2,status:'Open',created:200}};
+    }
+    if(route==='issues/2')return {...other,files:[],history:[]};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  await action('nav-mine');
+  assert.equal(find('main h1').textContent,'My work');
+  assert.equal(find('.reports-heading h2').textContent,'My reports');
+  assert.equal(searches.length,0);
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('#work-period').value,'1');
+  assert.ok(searches[0].has('start')&&searches[0].has('end'));
+  change(find('#work-period'),'all');await settle();
+  assert.ok(!searches[1].has('start')&&!searches[1].has('end'));
+  today.resolve({items:[],next:null});await settle();
+  assert.match(find('.work-results').textContent,/Shared issue/);
+  assert.equal(find('.work-results .work-actions').textContent,
+    'Fixed the issue · Added a comment ×2 · Changed status to In progress');
+  assert.equal(find('.work-results .pill').textContent,'Open');
+  assert.doesNotMatch(find('#results').textContent,/Shared issue/);
+  await action('more-work');
+  assert.equal(searches[2].get('after'),'[100,2]');
+  assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
+  await action('issue-2');
+  assert.equal(find('dialog h3').textContent,'Shared issue');
+  assert.match(find('.issue-navigation').textContent,/1 \/ 2/);
+  await action('comment');find('[name=comment]').value='Checked';await submit();await settle();
+  await action('dismiss');
+  assert.equal(find('#work-period').value,'all');
+  assert.equal(find('.work-results time').dateTime,new Date(200).toISOString());
+  assert.match(find('.work-results .work-actions').textContent,/^Added a comment ×3 · Fixed the issue/);
+  assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-results .issue-link'),null);
+  assert.equal(find('#results .issue-link b').textContent,ticket.title);
+});
+
+test('work actions follow resolution terminology and show custom status names as text',async t=>{
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',resolutionLabel:'Completed'}};
+    if(route==='issue-worked')return {items:[{...ticket,workedAt:100,workActions:[
+      {kind:'status',status:'Fixed',count:1,lastAt:100},
+      {kind:'status',status:'<b>Testing</b>',count:1,lastAt:80},
+    ]}],next:null};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-actions').textContent,'Completed the issue · Changed status to <b>Testing</b>');
+  assert.equal(find('.work-actions b'),null);
+});
+
+test('custom work dates reject reversed ranges and recover from a failed read',async t=>{
+  const searches=[];
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route!=='issue-worked')return;
+    searches.push(url.searchParams);
+    return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('[data-action=more-work]').textContent,'Retry');
+  await action('more-work');
+  assert.match(find('.work-results').textContent,/No activity/);
+  change(find('#work-period'),'custom');
+  change(find('#work-from'),'2026-02-12');
+  change(find('#work-to'),'2026-02-14');await settle();
+  assert.equal(Number(searches.at(-1).get('start')),+new Date(2026,1,12));
+  assert.equal(Number(searches.at(-1).get('end')),+new Date(2026,1,15));
+  const count=searches.length;
+  change(find('#work-to'),'2026-02-11');await settle();
+  assert.equal(searches.length,count);
+  assert.match(find('.work-results').textContent,/valid date range/);
 });
 
 test('My reports combines reporter, search, priority, work area and status filters, then resets them when navigating',async t=>{
@@ -5801,7 +5895,7 @@ test('reporter fix summary waits for due issues, acknowledges displayed counts a
   assert.match(ui.find('dialog').textContent,/3 issues fixed on 2026-11-20/);
   assert.deepEqual(JSON.parse(ui.calls.find(c=>c.route==='reporter-fixes/seen').body),{reporterId:tester.id,days:fixes});
   ui.find('dialog [data-action=nav-mine]').click();await settle();
-  assert.equal(ui.find('main h1').textContent,'My reports');
+  assert.equal(ui.find('main h1').textContent,'My work');
 });
 
 test('feedback submits pasted screenshots and dropped files together',async t=>{
@@ -6589,6 +6683,13 @@ test('the demo supports issue shortcuts without copying private links or writing
   assert.equal(ui.find('#modal').open,false);
   await ui.action('issue-56');
   assert.equal(ui.find('select[name=status]').value,'In progress');
+  await ui.action('dismiss');
+  await ui.action('nav-mine');
+  ui.find('.work-panel summary').click();await delay(5);
+  const row=ui.find('.work-results [data-action="issue-56"]').closest('li');
+  assert.match(row.textContent,/Added a comment/);
+  assert.match(row.textContent,/Changed status to In progress/);
+  assert.equal(ui.find('#results [data-action="issue-56"]'),null);
   assert.deepEqual(ui.calls.map(c=>c.route),['session']);
 });
 
@@ -7919,6 +8020,105 @@ test('a racing update never shows the just-deleted post during history reconcili
   refresh.resolve({...ticket,version:4,files:[],history:[{...post,comment:null,deleted:{actor:'Dev',created:Date.now()}}]});
   await settle();
   assert.match(find('.history').textContent,/Deleted by Dev/);
+});
+
+test('All issues board keeps the search, workflow order and loaded pages, then saves a drop once',async t=>{
+  let row={...ticket,status:'Triage',version:7};
+  const statuses=['Open','QA & review','Fixed','Closed'],save=deferred();
+  const {action,find,calls,drag,document}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',statuses,resolutionLabel:'Completed'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{[row.status]:1,Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return url.searchParams.has('after')?{items:[{...ticket,id:2}],next:null}:{items:[row],total:2,next:'second'};
+    if(route==='issues/1'&&method==='PATCH')return save.promise;
+  });
+  await action('nav-issues');
+  assert.ok(find('.issue-table'));
+  await action('view-board');
+  assert.deepEqual([...document.querySelectorAll('.board-column h2 span')].map(el=>el.textContent),['Open','QA & review','Completed','Closed','Triage']);
+  assert.equal(find('.issue-result-count').textContent,'Showing 1 of 2');
+  await action('more-issues');
+  const card=find('[data-card="1"]'), destination=find('[data-column="QA & review"]');
+  assert.ok(find('[data-column="Open"] [data-card="2"]'));
+  drag(destination,'drop');
+  drag(card,'dragstart');drag(card,'drop');
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  drag(card,'dragstart');
+  assert.equal(drag(destination,'dragover').defaultPrevented,true);
+  assert.ok(destination.classList.contains('drag-over'));
+  drag(destination,'drop');
+  drag(card,'dragstart');drag(destination,'drop');
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{version:7,status:'QA & review'}]);
+  row={...row,status:'QA & review',version:8};
+  save.resolve(row);await settle();
+  assert.ok(find('[data-column="QA & review"] [data-card="1"]'));
+  assert.equal(find('[data-column="Triage"]'),null);
+  assert.equal(find('[data-card="1"] select option[value="Fixed"]').textContent,'Completed');
+  await action('view-list');
+  assert.equal(document.querySelectorAll('.issue-table tbody tr').length,2);
+  assert.equal(find('.issue-table .pill').textContent,row.status);
+});
+
+test('board rejects unauthorized transitions and reloads a conflict without repeating the write',async t=>{
+  const {action,find,drag,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',handoffRule:true}};
+    if(route==='issues')return [{...ticket,assignee_id:tester.id}];
+    if(route==='issues/1')return method==='PATCH'?{error:'This issue changed.',httpStatus:409}:{...ticket,version:2,status:'Closed'};
+  });
+  await action('nav-issues');await action('view-board');
+  const card=find('.issue-card');
+  assert.ok(find('.card-move [value="Closed"]').disabled);
+  drag(card,'dragstart');drag(find('[data-column="Closed"]'),'drop');
+  assert.match(find('.toast').textContent,/reporter or an administrator/);
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  change(find('.card-move select'),'In progress');await settle();
+  assert.ok(find('[data-column="Closed"] [data-version="2"]'));
+  assert.match(find('.toast').textContent,/This issue changed/);
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1').map(c=>c.method),['PATCH','GET']);
+});
+
+test('board resolution asks for the required comment, and demo moves stay local',async t=>{
+  const {action,find,change,calls,submit,window,document}=await app(t,'/',null);
+  await action('nav-issues');
+  const query=find('#query');
+  query.value='Checkout';
+  query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await action('view-board');
+  assert.equal(find('#query').value,'Checkout');
+  const move=()=>find('[data-card="61"] select');
+  change(move(),'In progress');await settle();
+  assert.ok(find('[data-column="In progress"] [data-card="61"]'));
+  change(move(),'Fixed');await settle();
+  assert.equal(find('dialog select[name=status]').value,'Fixed');
+  const comment=find('dialog textarea[name=comment]');
+  assert.ok(comment.required);
+  assert.equal(document.activeElement,comment);
+  assert.ok(find('[data-column="In progress"] [data-card="61"]'));
+  comment.value='Handled repeated taps.';
+  await submit();
+  assert.ok(find('[data-column="Fixed"] [data-card="61"]'));
+  await action('issue-61');
+  assert.match(find('dialog .history').textContent,/Handled repeated taps/);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('a failed board save keeps the card in place and a retry respects the active filter',async t=>{
+  let fail=true;
+  const {action,find,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1'&&method==='PATCH')return fail?{error:'Try again.',httpStatus:500}:{...ticket,status:'In progress',version:2};
+  });
+  await action('nav-issues');
+  find('[data-filter="status"] input[value="Open"]').click();
+  await action('view-board');
+  change(find('.card-move select'),'In progress');await settle();
+  assert.equal(find('[data-column="Open"] select').value,'Open');
+  assert.match(find('.toast[data-kind="error"]').textContent,/Try again/);
+  fail=false;
+  change(find('.card-move select'),'In progress');await settle();
+  assert.equal(find('.issue-card'),null);
+  assert.ok(find('[data-action="clear-filters"]'));
+  await action('clear-filters');
+  assert.ok(find('[data-column="In progress"] [data-card="1"]'));
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,2);
 });
 
 test('Repository connections require an explicit reader grant and preserve the project settings draft',async t=>{
