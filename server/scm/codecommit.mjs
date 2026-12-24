@@ -1,6 +1,8 @@
 import {authentic,callbackOrigin,randomSecret} from './security.mjs';
 import {linkStatements,projects} from './links.mjs';
 import {positive} from './http.mjs';
+import {enabledSignals,sourceHash} from './signal-policy.mjs';
+import {checks,count,reviews} from './signal-summary.mjs';
 
 const encode=new TextEncoder();
 const reply=(status,body={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -27,6 +29,50 @@ function snapshot(body){
     url:`https://${region}.console.aws.amazon.com/codesuite/codecommit/repositories/${name}/pull-requests/${pr.number}/details?region=${region}`};
 }
 
+const builds=new Map([['SUCCEEDED','passed'],['IN_PROGRESS','pending'],['STOPPED','cancelled'],
+  ['FAILED','failed'],['TIMED_OUT','failed'],['FAULT','failed']]);
+
+// Reconstruct the public result with a strict allowlist, even for a signed
+// relay. A build link must be local to the bound AWS account and region.
+function relayResult(kind,source,body,url,revision){
+  const item=body.signals?.[kind];
+  if(!source||!item||body.settingsRevision!==revision)return {error:'unsupported'};
+  if(['access','throttled','unavailable','unsupported'].includes(item.error))return {error:item.error};
+  if(sourceHash(item.source)!==source||!positive(item.updated)||item.updated>8640000000000000)
+    return {error:'incomplete'};
+  if(kind==='reviews'){
+    if(!count(item.approvals)||typeof item.satisfied!=='boolean')return {error:'incomplete'};
+    return {summary:reviews({approvals:item.approvals,satisfied:item.satisfied,updated:item.updated},url)};
+  }
+  const parts=typeof item.buildId==='string'?item.buildId.split(':'):[];
+  if(!builds.has(item.status)||parts.length!==2||!/^[a-zA-Z0-9][a-zA-Z0-9_-]{1,149}$/.test(parts[0])||!uuid.test(parts[1]))
+    return {error:'incomplete'};
+  const root=`https://${body.region}.console.aws.amazon.com/codesuite/codebuild/${body.account}/projects/${parts[0]}`;
+  const link=`${root}/build/${encodeURIComponent(item.buildId)}/?region=${body.region}`;
+  return {summary:checks([{state:builds.get(item.status),updated:item.updated}],link)};
+}
+function relayWrites(env,repo,body,data,lease,now){
+  const allowed=enabledSignals(env,repo);
+  if(!repo.reviews&&!repo.checks)return [];
+  const db=env.DB,source=body.version===2?sourceHash(body.pull.source):null;
+  const match='binding=? AND external=? AND lease=?';
+  const args=[repo.id,data.number,lease];
+  return [
+    db.prepare(`DELETE FROM scm_signals WHERE pull IN (SELECT id FROM scm_pulls WHERE ${match})
+      AND (source IS NOT ? OR kind NOT IN (SELECT value FROM json_each(?)))`).bind(...args,source,JSON.stringify(allowed)),
+    ...allowed.map(kind=>{
+      const {summary,error}=relayResult(kind,source,body,data.url,repo.revision);
+      return db.prepare(`INSERT INTO scm_signals(pull,kind,source,summary,verified,error,attempts)
+        SELECT id,?,?,?,?,?,? FROM scm_pulls WHERE ${match}
+          AND EXISTS (SELECT 1 FROM scm_connections WHERE id=? AND ${kind}=1 AND revision=?)
+        ON CONFLICT(pull,kind) DO UPDATE SET source=excluded.source,summary=excluded.summary,
+          verified=excluded.verified,error=excluded.error,
+          attempts=CASE WHEN excluded.error IS NULL THEN 0 ELSE scm_signals.attempts+1 END`)
+        .bind(kind,source,summary?JSON.stringify(summary):null,summary?now:null,error||null,error?1:0,...args,repo.id,repo.revision);
+    }),
+  ];
+}
+
 // One serialized sender per connection reserves a durable counter before each
 // read. The high-water mark survives unmatched snapshots and link removal.
 async function relay(req,bytes,env,repo){
@@ -39,7 +85,7 @@ async function relay(req,bytes,env,repo){
   input.set(prefix);input.set(bytes,prefix.length);
   if(!await authentic(input,req.headers.get('x-scm-signature'),repo.secret))return reply(401);
   const body=JSON.parse(new TextDecoder().decode(bytes));
-  if(body?.version!==1||!['heartbeat','pull','complete','denied'].includes(body.kind))return reply(400);
+  if(![1,2].includes(body?.version)||!['heartbeat','pull','complete','denied'].includes(body.kind))return reply(400);
   const [account,region,repository]=repo.repository.split(':');
   if(body.account!==account||body.region!==region||body.repository!==repository||
     repo.path!==account+'/'+region+'/'+body.name||typeof body.name!=='string')return reply(403);
@@ -57,12 +103,13 @@ async function relay(req,bytes,env,repo){
   if(body.kind==='heartbeat'){
     const accepted=await db.prepare(`UPDATE scm_connections SET sequence=?,verified=?,hook_at=?,error=NULL,
       revision=revision+(state='pending'),state='active',expires=NULL
-      WHERE ${guard} AND (state='active' OR (state='pending' AND expires>?)) RETURNING cursor`)
+      WHERE ${guard} AND (state='active' OR (state='pending' AND expires>?)) RETURNING id,cursor,revision,reviews,checks`)
       .bind(sequence,now,now,...scope,now).first();
     if(!accepted)return reply(202,{accepted:false});
     const {results}=await db.prepare(`SELECT external FROM scm_pulls WHERE lifecycle=? AND binding=?
       AND due<=? ORDER BY due,id LIMIT 20`).bind(repo.lifecycle,repo.id,now).all();
-    return reply(200,{accepted:true,recheck:results.map(r=>r.external),restart:accepted.cursor,since:repo.created});
+    return reply(200,{accepted:true,recheck:results.map(r=>r.external),restart:accepted.cursor,since:repo.created,
+      signals:enabledSignals(env,accepted),settingsRevision:accepted.revision});
   }
   if(body.kind==='complete'){
     await db.prepare(`UPDATE scm_connections SET sequence=?,verified=?,synced=?,hook_at=?,
@@ -92,6 +139,7 @@ async function relay(req,bytes,env,repo){
     ...links,
     db.prepare(`DELETE FROM scm_pulls WHERE ${where} AND NOT EXISTS
       (SELECT 1 FROM scm_links WHERE pull=scm_pulls.id)`).bind(...args),
+    ...relayWrites(env,repo,body,data,lease,now),
     db.prepare(`UPDATE scm_pulls SET snapshot=?,verified=?,lease=NULL WHERE ${where}`)
       .bind(JSON.stringify(data),now,...args),
   ]);

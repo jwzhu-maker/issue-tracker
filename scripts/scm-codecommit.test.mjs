@@ -74,14 +74,44 @@ test('delayed and duplicate CodeCommit messages cannot regress merges or resurre
 
 // Execute the deployed Lambda source with only its AWS clients and HTTPS boundary
 // substituted. A signature or serialization change must agree with the Worker.
+test('the signed v2 relay drops mismatched signals, handles older senders and never stores review text or build logs',async t=>{
+  const {send,pulls,db,call,path}=await setupRelay(t);
+  await send(1,{kind:'heartbeat'},200);
+  await call(path,'PATCH',{revision:3,signals:{reviews:true,checks:true},signalApproval:true});
+  const source='c'.repeat(40),other='d'.repeat(40);
+  const event={version:2,kind:'pull',pull:{...pull,source},settingsRevision:4,signals:{
+    reviews:{source,updated:Date.now(),approvals:2,satisfied:true,body:'private review body'},
+    checks:{source:other,status:'SUCCEEDED',buildId:'test:'+repository,updated:Date.now(),logs:'private log'},
+  }};
+  await send(2,event);
+  const read=async()=>(await pulls()).pulls[0].signals;
+  assert.equal((await read()).reviews.state,'approved');
+  assert.equal((await read()).checks.state,'unavailable');
+  assert.doesNotMatch(db.prepare('SELECT group_concat(summary) AS s FROM scm_signals').get().s,/private/);
+  await send(4,{...event,pull:{...pull,source:other}});
+  await send(3,event);
+  assert.equal((await read()).reviews.state,'unavailable');
+  assert.equal((await read()).checks.state,'passed');
+  await send(5,{kind:'pull',pull});
+  assert.equal((await read()).reviews.state,'unavailable');
+  assert.equal((await read()).checks.state,'unavailable');
+  assert.equal((await pulls()).pulls[0].state,'Open');
+  await call(path,'PATCH',{revision:4,signals:{reviews:false,checks:false}});
+  await send(6,event);
+  assert.equal(await read(),undefined);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_signals').get().n,0);
+});
+
 test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a missed closure',async t=>{
   const {env,setup,ctx,db,call,pulls,path}=await setupRelay(t);
   const template=await readFile('public/codecommit-relay.yaml','utf8');
   const source=template.split('ZipFile: |\n')[1].split('\n  DeliveryPolicy:')[0].replace(/^          /gm,'');
-  let counter=0,cursor,closed=false,denied=false;
+  let counter=0,cursor,closed=false,denied=false,reviewDenied=false,buildCount=0,reviewCount=0;
+  const commit='9'.repeat(40),buildId='app-ci:'+repository;
   const visits=[],closedVisits=[];
   const shim={};
-  for(const command of ['GetRepository','GetPullRequest','ListPullRequests','GetSecretValue','UpdateItem','GetItem']){
+  for(const command of ['GetRepository','GetPullRequest','ListPullRequests','GetSecretValue','UpdateItem','GetItem',
+    'GetPullRequestApprovalStates','EvaluatePullRequestApprovalRules','ListBuildsForProject','BatchGetBuilds']){
     shim[command+'Command']=class{constructor(input){this.input=input;this.name=command;}};
   }
   class Client{
@@ -102,10 +132,31 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
           return closed?{pullRequestIds:[]}:{pullRequestIds:input.nextToken?['43']:['42'],nextToken:input.nextToken?undefined:'page2'};
         case 'GetPullRequest':{
           const finished=closed||Number(input.pullRequestId)>43;
-          return {pullRequest:{pullRequestId:input.pullRequestId,title:input.pullRequestId==='42'?'APP-007':'APP-008',
+          return {pullRequest:{pullRequestId:input.pullRequestId,revisionId:'rev-42',title:input.pullRequestId==='42'?'APP-007':'APP-008',
             pullRequestStatus:finished?'CLOSED':'OPEN',authorArn:'arn:aws:iam::123456789012:user/tester',
             lastActivityDate:new Date(input.pullRequestId==='45'?1:Date.now()),
-            pullRequestTargets:[{repositoryName:name,sourceReference:'refs/heads/feature/a',mergeMetadata:{isMerged:closed}}]}};
+            pullRequestTargets:[{repositoryName:name,sourceCommit:commit,sourceReference:'refs/heads/feature/a',mergeMetadata:{isMerged:closed}}]}};
+        }
+        case 'GetPullRequestApprovalStates':
+          reviewCount++;
+          if(reviewDenied)throw Object.assign(Error('denied'),{name:'AccessDeniedException'});
+          assert.equal(input.revisionId,'rev-42');
+          return {approvals:[{userArn:'arn:aws:iam::123456789012:user/private',approvalState:'APPROVE'},
+            {userArn:'arn:aws:iam::123456789012:user/other',approvalState:'REVOKE'}]};
+        case 'EvaluatePullRequestApprovalRules':
+          assert.equal(input.revisionId,'rev-42');
+          return {evaluation:{approved:true}};
+        case 'ListBuildsForProject':
+          buildCount++;
+          assert.equal(input.projectName,'app-ci');
+          return {ids:[buildId]};
+        case 'BatchGetBuilds':{
+          assert.equal(input.ids[0],buildId);
+          const run={projectName:'app-ci',id:buildId,buildNumber:13,resolvedSourceVersion:commit,
+            source:{type:'CODECOMMIT',location:'https://git-codecommit.us-east-1.amazonaws.com/v1/repos/'+name},
+            buildStatus:'FAILED',startTime:new Date(),environment:{secret:'do not send'}};
+          return {builds:[{...run,buildNumber:15,resolvedSourceVersion:'3'.repeat(40),buildStatus:'SUCCEEDED'},
+            {...run,buildNumber:14,source:{...run.source,location:'other'},buildStatus:'SUCCEEDED'},run]};
         }
         case 'GetItem':return {Item:cursor};
         case 'UpdateItem':
@@ -117,14 +168,15 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
       }
     }
   }
-  Object.assign(shim,{CodeCommitClient:Client,DynamoDBClient:Client,SecretsManagerClient:Client});
+  Object.assign(shim,{CodeCommitClient:Client,DynamoDBClient:Client,SecretsManagerClient:Client,CodeBuildClient:Client});
   const exports={};
   runInNewContext(source,{exports,require:module=>module==='node:crypto'?{createHmac}:shim,
-    process:{env:{TABLE:'state',SIGNING_SECRET:'arn',DESTINATION:setup.hook,ACCOUNT:account,REPOSITORY:name,REPOSITORY_ID:repository,AWS_REGION:region}},
+    process:{env:{TABLE:'state',SIGNING_SECRET:'arn',DESTINATION:setup.hook,ACCOUNT:account,REPOSITORY:name,
+      REPOSITORY_ID:repository,AWS_REGION:region,ENABLE_REVIEWS:'true',BUILD_PROJECT:'app-ci'}},
     AbortSignal,fetch:(url,opts)=>{
       assert.equal(url,setup.hook);
       assert.equal(opts.redirect,'error');
-      assert.doesNotMatch(opts.body,/arn:aws/);
+      assert.doesNotMatch(opts.body,/arn:aws|do not send|userArn|approvalRules/);
       return api(new Request(url,opts),env,ctx);
     }});
   await exports.handler({});
@@ -145,6 +197,21 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
   db.exec('UPDATE scm_pulls SET due=0');
   await exports.handler({});
   assert.equal((await pulls()).pulls[0].state,'Merged');
+  assert.equal(buildCount+reviewCount,0);
+  await call(path,'PATCH',{revision:4,signals:{reviews:true,checks:true},signalApproval:true});
+  await exports.handler({});
+  assert.equal(buildCount,1);
+  const signals=(await pulls()).pulls[0].signals;
+  assert.equal(signals.reviews.approvals,1);
+  assert.equal(signals.reviews.satisfied,true);
+  assert.equal(signals.checks.state,'failed');
+  assert.equal(signals.checks.source,commit);
+  assert.match(signals.checks.url,/codebuild\/123456789012\/projects\/app-ci\/build\/app-ci%3A/);
+  reviewDenied=true;
+  await exports.handler({detail:{pullRequestId:'42'}});
+  assert.equal((await pulls()).pulls[0].signals.reviews.state,'unavailable');
+  assert.equal((await call()).connections[0].health.reviews.error,'access');
+  assert.equal((await pulls()).pulls[0].signals.checks.state,'failed');
   denied=true;
   await assert.rejects(exports.handler({}),/AccessDeniedException/);
   assert.deepEqual(await pulls(),{enabled:false});
