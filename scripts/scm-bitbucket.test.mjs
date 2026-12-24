@@ -88,3 +88,13 @@ test('rotating a repository token cannot redirect grants to a different Bitbucke
   await call('/'+setup.id+'/rotate','POST',{...input,revision:3},1,409);
   assert.equal((await call()).connections[0].revision,3);
 });
+
+test('Bitbucket path reuse suspends the old binding before importing another repository',async t=>{
+  const {send,repo,call,pulls,env}=await bitbucket(t);
+  await send();
+  assert.equal((await pulls()).pulls.length,1);
+  repo.uuid='{deadcafe-1111-1234-a398-aaaaaaaaaaaa}';
+  await refreshDue(env);
+  assert.equal((await call()).connections[0].state,'denied');
+  assert.deepEqual(await pulls(),{enabled:false});
+});

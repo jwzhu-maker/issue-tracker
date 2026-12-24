@@ -35,5 +35,14 @@ export function accessToken(value,fail){
 
 export function page(items,normalize,more=items?.length===pageSize){
   if(!Array.isArray(items)||items.length>pageSize)throw Error('Invalid provider page');
-  return {items:items.map(normalize),more:Boolean(more)};
+  const rows=[];
+  let invalid=0;
+  for(const item of items){
+    try{rows.push(normalize(item));}
+    catch(error){
+      if(denied(error))throw error;
+      invalid++;
+    }
+  }
+  return {items:rows,invalid,more:Boolean(more)};
 }

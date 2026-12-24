@@ -192,3 +192,23 @@ test('deduplicate delivery IDs, keep distinct events and enforce limits before r
   await hook(path,headers,'not-json',429);
   assert.equal(state.reads,3);
 });
+
+test('one invalid MR cannot block the next page or partially replace valid issue links',async t=>{
+  const {db,env,state,deliver,mr,drain,call,setup,pulls,event}=await gitlab(t);
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
+  const excess=Array.from({length:65},(_,i)=>'APP-'+(i+1)).join(' ');
+  state.items=[...Array.from({length:49},()=>({...mr,iid:91,state:'locked'})),{...mr,iid:100,title:excess}];
+  await deliver();
+  await drain();
+  assert.equal((await call()).connections[0].error,'invalid');
+  assert.equal(JSON.parse(db.prepare('SELECT cursor FROM scm_connections').get().cursor).number,2);
+  state.items=[mr];
+  await refreshDue(env);
+  assert.equal(state.page,2);
+  assert.equal((await pulls()).pulls[0].number,'3');
+  mr.title=excess;
+  await deliver({...event,event_id:'too-many-keys'});
+  await drain();
+  assert.equal((await pulls()).pulls[0].title,'APP-007 Fix');
+  assert.equal((await pulls(8)).pulls.length,0);
+});
