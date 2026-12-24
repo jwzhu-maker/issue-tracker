@@ -4731,7 +4731,7 @@ test('members can reassign and unassign from issue details, refreshing history, 
   assert.ok(save().disabled);
   assert.match(find('.history').textContent,/Assignee changed/);
   assert.equal(find('main [data-action=issue-4]').closest('tr').cells[4].textContent,'Dev');
-  assert.deepEqual(statusChoices(find),['Open','In progress','Fixed']);
+  assert.deepEqual(statusChoices(find),['Open','In progress','Need more information or clarification','Fixed']);
   change(picker(),'');
   await keyboard(ui)('Enter',{ctrlKey:true},picker());
   assert.equal(picker().value,'');
