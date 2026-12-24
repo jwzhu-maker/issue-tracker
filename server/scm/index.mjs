@@ -1,4 +1,4 @@
-import {issueTarget} from '../issue-reads.mjs';
+import {issueTarget,reporterMatch} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
 import {digest,readBody} from './security.mjs';
 import {defer,hour,refresh,scan} from './jobs.mjs';
@@ -122,6 +122,7 @@ export async function development(env,user,number,key,cursor,fail){
   // Only the final page needs full snapshots.
   const {results}=await env.DB.prepare(`WITH target AS MATERIALIZED (
       SELECT i.id,i.workspace,l.id AS lifecycle FROM issues i
+      JOIN users reporter ON ${reporterMatch('reporter')}
       JOIN ${projects} l ON l.workspace=i.workspace AND l.delete_at IS NULL
       JOIN users u ON u.workspace=l.workspace AND u.id=? AND u.blocked=0 AND u.pending=0
       JOIN sessions s ON s.user_id=u.id AND s.token=? AND s.kind='browser' AND s.expires>?

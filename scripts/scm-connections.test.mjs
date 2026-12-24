@@ -147,6 +147,10 @@ test('scope, session and feature flags gate every read even after setup',async t
   const {db,start,activate,call,pulls,env}=await githubFixture(t);
   const {id,revision}=await activate(await start());
   await call('/'+id,'PATCH',{revision,readers:[2],approved:true});
+  assert.equal((await pulls()).pulls.length,1);
+  db.exec("UPDATE issues SET reporter_id=3 WHERE workspace='app' AND number=7");
+  await call('issues/7/pull-requests','GET',undefined,2,404);
+  db.exec("UPDATE issues SET reporter_id=1 WHERE workspace='app' AND number=7");
   env.SCM_WORKSPACES='web';
   assert.deepEqual(await pulls(),{enabled:false});
   env.SCM_WORKSPACES='app';
