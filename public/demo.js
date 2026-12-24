@@ -52,7 +52,7 @@ export function demoIssues(state,now=Date.now()){
   const rows=[...changed.values()].sort((a,b)=>b.created-a.created||b.id-a.id);
   // Older local posts and sample discussions only stored the display name.
   for(const issue of rows)for(const post of issue.history){
-    if(post.kind==='comment'&&post.actor===guest.name)post.actor_id=guest.id;
+    if(post.actor===guest.name)post.actor_id=guest.id;
   }
   return {issues:rows,events:rows.flatMap(i=>i.history)};
 }

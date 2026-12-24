@@ -39,7 +39,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     new:['Report issue','R / N'],
     'nav-overview':['Overview','G → O'],
     'nav-issues':['All issues','G → I'],
-    'nav-mine':['My reports','G → M'],
+    'nav-mine':['My work','G → M'],
   };
   const forms={
     submit:['Submit issue or feedback form',`${mod}+Enter`],

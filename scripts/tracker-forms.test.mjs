@@ -991,6 +991,77 @@ test('assigned searches keep the current assignee across pages and reset on My r
   assert.equal(searches.at(-1).get('mine'),'1');
 });
 
+test('My work loads personal activity independently, ignores stale responses and opens the selected issue',async t=>{
+  const today=deferred(), searches=[];
+  const other={...ticket,id:2,title:'Shared issue',reporter_id:7,workedAt:100};
+  const {action,find,change,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[ticket],total:1,next:null};
+    if(route==='issue-worked'){
+      searches.push(url.searchParams);
+      if(searches.length===1)return today.promise;
+      if(url.searchParams.has('after'))return {items:[{...ticket,workedAt:50}],next:null};
+      return {items:[other],next:'[100,2]'};
+    }
+    if(route==='issues/2/comments'){
+      other.workedAt=200;other.version++;
+      return {...other,historyEntry:{actor:'Dev',kind:'comment',comment:'Checked',version:2,status:'Open',created:200}};
+    }
+    if(route==='issues/2')return {...other,files:[],history:[]};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  await action('nav-mine');
+  assert.equal(find('main h1').textContent,'My work');
+  assert.equal(find('.reports-heading h2').textContent,'My reports');
+  assert.equal(searches.length,0);
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('#work-period').value,'1');
+  assert.ok(searches[0].has('start')&&searches[0].has('end'));
+  change(find('#work-period'),'all');await settle();
+  assert.ok(!searches[1].has('start')&&!searches[1].has('end'));
+  today.resolve({items:[],next:null});await settle();
+  assert.match(find('.work-results').textContent,/Shared issue/);
+  assert.doesNotMatch(find('#results').textContent,/Shared issue/);
+  await action('more-work');
+  assert.equal(searches[2].get('after'),'[100,2]');
+  assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
+  await action('issue-2');
+  assert.equal(find('dialog h3').textContent,'Shared issue');
+  assert.match(find('.issue-navigation').textContent,/1 \/ 2/);
+  await action('comment');find('[name=comment]').value='Checked';await submit();await settle();
+  await action('dismiss');
+  assert.equal(find('#work-period').value,'all');
+  assert.equal(find('.work-results time').dateTime,new Date(200).toISOString());
+  assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-results .issue-link'),null);
+  assert.equal(find('#results .issue-link b').textContent,ticket.title);
+});
+
+test('custom work dates reject reversed ranges and recover from a failed read',async t=>{
+  const searches=[];
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route!=='issue-worked')return;
+    searches.push(url.searchParams);
+    return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('[data-action=more-work]').textContent,'Retry');
+  await action('more-work');
+  assert.match(find('.work-results').textContent,/No activity/);
+  change(find('#work-period'),'custom');
+  change(find('#work-from'),'2026-02-12');
+  change(find('#work-to'),'2026-02-14');await settle();
+  assert.equal(Number(searches.at(-1).get('start')),+new Date(2026,1,12));
+  assert.equal(Number(searches.at(-1).get('end')),+new Date(2026,1,15));
+  const count=searches.length;
+  change(find('#work-to'),'2026-02-11');await settle();
+  assert.equal(searches.length,count);
+  assert.match(find('.work-results').textContent,/valid date range/);
+});
+
 test('My reports combines reporter, search, priority, work area and status filters, then resets them when navigating',async t=>{
   const issues=[ticket,{...ticket,id:2,title:'Other reporter',reporter_id:2,area:'Office'},
     {...ticket,id:3,title:'Layout',area:'Billing',priority:'Low',status:'Fixed'}];
@@ -5613,7 +5684,7 @@ test('reporter fix summary waits for due issues, acknowledges displayed counts a
   assert.match(ui.find('dialog').textContent,/3 issues fixed on 2026-11-20/);
   assert.deepEqual(JSON.parse(ui.calls.find(c=>c.route==='reporter-fixes/seen').body),{reporterId:tester.id,days:fixes});
   ui.find('dialog [data-action=nav-mine]').click();await settle();
-  assert.equal(ui.find('main h1').textContent,'My reports');
+  assert.equal(ui.find('main h1').textContent,'My work');
 });
 
 test('feedback submits pasted screenshots and dropped files together',async t=>{
@@ -6393,6 +6464,11 @@ test('the demo supports issue shortcuts without copying private links or writing
   assert.equal(ui.find('#modal').open,false);
   await ui.action('issue-56');
   assert.equal(ui.find('select[name=status]').value,'In progress');
+  await ui.action('dismiss');
+  await ui.action('nav-mine');
+  ui.find('.work-panel summary').click();await delay(5);
+  assert.ok(ui.find('.work-results [data-action="issue-56"]'));
+  assert.equal(ui.find('#results [data-action="issue-56"]'),null);
   assert.deepEqual(ui.calls.map(c=>c.route),['session']);
 });
 
