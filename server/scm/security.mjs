@@ -8,7 +8,7 @@ export const digest=async bytes=>hex(await crypto.subtle.digest('SHA-256',bytes)
 
 export function managedEnabled(env,workspace){
   const allowed=env.SCM_WORKSPACES?.split(',').map(v=>v.trim());
-  return keyPattern.test(env.SCM_CONNECTION_KEY||'')&&(!allowed||allowed.includes(workspace));
+  return keyPattern.test(env.SCM_CONNECTION_KEY||'')&&(workspace===undefined||!allowed||allowed.includes(workspace));
 }
 export function callbackOrigin(env){
   try{
@@ -34,7 +34,7 @@ export async function seal(env,row,credentials){
 }
 
 export async function unseal(env,row){
-  if(!row.credentials)return {};
+  if(!row.credentials)return {value:{},previous:false};
   if(!row.credentials.startsWith('v1.'))throw Error('Unknown repository credential format');
   const bytes=Uint8Array.from(atob(row.credentials.slice(3)),c=>c.charCodeAt(0));
   for(const value of [env.SCM_CONNECTION_KEY,env.SCM_PREVIOUS_CONNECTION_KEY]){
@@ -42,7 +42,7 @@ export async function unseal(env,row){
     try{
       const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:context(row)},
         await key(value,'decrypt'),bytes.slice(12));
-      return JSON.parse(new TextDecoder().decode(data));
+      return {value:JSON.parse(new TextDecoder().decode(data)),previous:value!==env.SCM_CONNECTION_KEY};
     }catch{ /* During a rotation the previous key can still read older rows. */ }
   }
   throw Error('Repository credentials unavailable');

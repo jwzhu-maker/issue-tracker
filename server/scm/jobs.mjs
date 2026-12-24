@@ -39,7 +39,14 @@ export async function refresh(env,repo,id){
     links=linkStatements(db,snapshot,where,args);
   }catch(error){
     const statements=[];
-    if(repo.id){
+    if(repo.id&&[404,410].includes(error.status)){
+      // A missing item is not proof of a revoked installation. Hide data until
+      // the list endpoint confirms repository access, then retry only the lost PR.
+      statements.push(db.prepare(`UPDATE scm_connections SET verified=NULL,error='unavailable',
+        due=CASE WHEN lease IS NULL THEN ? ELSE due END WHERE ${live} AND ${guard}`)
+        .bind(now,repo.id,repo.epoch,...args));
+      statements.push(db.prepare('UPDATE scm_pulls SET verified=NULL WHERE '+where).bind(...args));
+    }else if(repo.id){
       const disable=denied(error)?"state='denied',epoch=epoch+1,revision=revision+1,due=NULL,lease=NULL,verified=NULL,":'';
       statements.push(db.prepare(`UPDATE scm_connections SET ${disable}error=? WHERE ${live} AND ${guard}`)
         .bind(safeError(error),repo.id,repo.epoch,...args));
@@ -50,7 +57,8 @@ export async function refresh(env,repo,id){
     statements.push(db.prepare(`UPDATE scm_pulls SET attempts=attempts+1,due=?,lease=NULL WHERE ${where}`)
       .bind(retryAt(error,job.attempts),...args));
     await db.batch(statements);
-    console.warn('SCM refresh deferred',repo.provider,safeError(error),job.attempts+1);
+    console.warn('SCM refresh deferred',repo.provider,repo.id||'operator',safeError(error),job.attempts+1);
+    if(job.attempts===7)console.error('Repository refresh needs attention',repo.provider,repo.id||'operator');
     return;
   }
   const display={...snapshot};
@@ -61,7 +69,7 @@ export async function refresh(env,repo,id){
     db.prepare(`DELETE FROM scm_pulls WHERE ${where} AND NOT EXISTS
       (SELECT 1 FROM scm_links WHERE pull=scm_pulls.id)`).bind(...args),
     db.prepare('UPDATE scm_pulls SET snapshot=?,verified=?,due=?,lease=NULL,attempts=0 WHERE '+where)
-      .bind(JSON.stringify(display),verified,verified+12*hour,...args),
+      .bind(JSON.stringify(display),verified,verified+(['Open','Draft'].includes(display.state)?hour/4:12*hour),...args),
   ]);
 }
 
@@ -91,7 +99,8 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
     const disable=denied(error)?"state='denied',epoch=epoch+1,revision=revision+1,verified=NULL,":'';
     await db.prepare(`UPDATE scm_connections SET ${disable}error=?,attempts=attempts+1,lease=NULL,due=? WHERE ${owned}`)
       .bind(safeError(error),denied(error)?null:retryAt(error,row.attempts),...args).run();
-    console.warn('SCM repository scan deferred',repo.provider,safeError(error),row.attempts+1);
+    console.warn('SCM repository scan deferred',repo.provider,repo.id,safeError(error),row.attempts+1);
+    if(row.attempts===7)console.error('Repository scan needs attention',repo.id);
     return;
   }
   const verified=Date.now();
@@ -125,31 +134,46 @@ export async function refreshDue(env){
   const db=env.DB,now=Date.now();
   const operators=operatorRepositories(env);
   if(!operators.length&&!env.SCM_CONNECTION_KEY)return;
+  // Filter before LIMIT so disabled tenants and providers cannot starve active ones.
+  const enabled=JSON.stringify(enabledProviders(env));
+  const workspaces=env.SCM_WORKSPACES===undefined?null:JSON.stringify(env.SCM_WORKSPACES.split(',').map(v=>v.trim()));
+  const allowed=`c.provider IN (SELECT value FROM json_each(?)) AND
+    (? IS NULL OR c.workspace IN (SELECT value FROM json_each(?)))`;
+  const filters=[enabled,workspaces,workspaces];
   if(env.SCM_CONNECTION_KEY){
     await db.batch([
       db.prepare('DELETE FROM scm_receipts WHERE rowid IN (SELECT rowid FROM scm_receipts WHERE expires<=? LIMIT 500)').bind(now),
       db.prepare('DELETE FROM scm_connections WHERE expires<=?').bind(now),
     ]);
-    const {results}=await db.prepare(`SELECT * FROM scm_connections WHERE state='active' AND due<=?
-      AND ${activeProject} ORDER BY due LIMIT 2`).bind(now).all();
+    const {results}=await db.prepare(`SELECT c.* FROM scm_connections c JOIN ${projects} l
+      ON l.id=c.lifecycle AND l.workspace=c.workspace WHERE l.delete_at IS NULL AND c.state='active'
+      AND c.due<=? AND ${allowed} ORDER BY c.due,c.id LIMIT 2`).bind(now,...filters).all();
     for(const row of results){
       try{
         const repo=await repository(env,row);
         if(repo?.adapter.list)await scan(env,repo);
-      }catch{console.warn('Repository scan unavailable',row.id);}
+      }catch{
+        console.warn('Repository scan unavailable',row.id);
+        await db.prepare(`UPDATE scm_connections SET due=?,error='unavailable' WHERE ${live} AND due<=?`)
+          .bind(now+leaseMs,row.id,row.epoch,now).run();
+      }
     }
   }
   const {results}=await db.prepare(`SELECT p.id AS job,p.lifecycle AS incarnation,p.binding,c.*
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
-    WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR (c.state='active' AND c.provider<>'codecommit'))
-    ORDER BY p.due,p.id LIMIT 6`).bind(Date.now()).all();
+    WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR
+      (c.state='active' AND c.provider<>'codecommit' AND ${allowed}))
+    ORDER BY p.due,p.id LIMIT 6`).bind(Date.now(),...filters).all();
   for(const row of results){
     try{
-      if(row.id&&!enabledProviders(env,row.workspace).includes(row.provider))continue;
       const repo=row.id?await repository(env,row):operators.find(r=>r.lifecycle===row.incarnation&&r.binding===row.binding);
       if(repo)await refresh(env,repo,row.job);
       else await db.prepare('DELETE FROM scm_pulls WHERE id=?').bind(row.job).run();
-    }catch{console.warn('Repository job unavailable',row.job);}
+    }catch{
+      console.warn('Repository job unavailable',row.job);
+      await db.prepare('UPDATE scm_pulls SET due=? WHERE id=? AND due<=? AND lease IS NULL')
+        .bind(now+leaseMs,row.job,now).run();
+    }
   }
 }

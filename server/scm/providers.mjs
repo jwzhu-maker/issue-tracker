@@ -3,7 +3,7 @@ import {codecommit} from './codecommit.mjs';
 import {github} from './github.mjs';
 import {gitlab} from './gitlab.mjs';
 import {bitbucket} from './bitbucket.mjs';
-import {managedEnabled,unseal} from './security.mjs';
+import {managedEnabled,seal,unseal} from './security.mjs';
 
 // Adapters identify destinations, verify provider credentials, authenticate hooks,
 // and normalize authoritative PR snapshots. No provider controls tracker tenancy.
@@ -33,6 +33,13 @@ export function operatorRepositories(env){
 
 export async function repository(env,row){
   if(!enabledProviders(env,row.workspace).includes(row.provider))return null;
-  return {...row,...await unseal(env,row),adapter:providers.get(row.provider),binding:row.id,
+  const credentials=await unseal(env,row);
+  if(credentials.previous){
+    // A key rollover can race a token replacement. Never write the old token back.
+    const encrypted=await seal(env,row,credentials.value);
+    await env.DB.prepare('UPDATE scm_connections SET credentials=? WHERE id=? AND credentials=? AND epoch=?')
+      .bind(encrypted,row.id,row.credentials,row.epoch).run();
+  }
+  return {...row,...credentials.value,adapter:providers.get(row.provider),binding:row.id,
     repository:row.provider==='github'?Number(row.repository):row.repository};
 }
