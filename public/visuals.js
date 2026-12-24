@@ -1,5 +1,8 @@
 // Line icons and dashboard artwork.
 const paths={
+ rows:'<path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>',
+ columns:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>',
+ move:'<path d="M4 8h16l-4-4M20 16H4l4 4"/>',
  monitor:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/>',
  phone:'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
  play:'<path d="M6 4 20 12 6 20Z" fill="currentColor"/>',

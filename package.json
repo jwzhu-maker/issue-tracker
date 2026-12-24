@@ -7,7 +7,7 @@
     "node": "^22.13.0"
   },
   "scripts": {
-    "test": "node --test scripts/*.test.mjs && node scripts/verify-api.mjs",
+    "test": "node --max-old-space-size=768 --test scripts/*.test.mjs && node scripts/verify-api.mjs",
     "test:coverage": "node scripts/coverage/run.mjs",
     "install:ci": "node scripts/install-ci.mjs",
     "dev": "node scripts/run-framework.mjs dev",
