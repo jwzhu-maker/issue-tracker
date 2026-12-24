@@ -3,7 +3,7 @@ import {t,locale,translateTree} from './i18n.js';
 export const repositorySettings='<details class="assignment-settings scm-settings"><summary>Repository connections</summary><div class="scm-content"></div></details>';
 const names={github:'GitHub',gitlab:'GitLab',bitbucket:'Bitbucket Cloud',codecommit:'AWS CodeCommit'};
 const states={pending:'Awaiting verification',active:'Connected',denied:'Access lost',paused:'Paused',expired:'Setup expired'};
-const changes={connect:'Setup started',verify:'Connected',share:'Readers saved',rotate:'Credentials replaced',
+const changes={connect:'Setup started',verify:'Connected',share:'Readers saved',signals:'Permissions saved',rotate:'Credentials replaced',
   sync:'Sync requested',disconnect:'Disconnected',pause:'Paused',resume:'Resumed'};
 const warnings={access:'Check repository access.',throttled:'Provider rate limit reached. Sync will retry.',
   invalid:'Some requests could not be imported.',unavailable:'Sync delayed. The tracker will retry.'};
@@ -11,6 +11,42 @@ const clock=value=>value?new Date(value).toLocaleString(locale()):'—';
 const button=(cmd,label,style='outline')=>`<button type="button" class="${style}" data-scm="${cmd}">${label}</button>`;
 const consent=`<label class="scm-consent"><input type="checkbox" name="approved" required>
   <span>The repository owner approves sharing this metadata with the selected members.</span></label>`;
+const extraConsent='The repository owner approves sharing PR details, commit IDs and selected results with these readers.';
+const signalLabels={reviews:'Reviews',checks:'Build checks'};
+const signalWarnings={access:'Check read permissions.',unsupported:'Update the provider setup.',
+  incomplete:'Incomplete results',throttled:warnings.throttled,delayed:warnings.unavailable};
+const grants=row=>row.signals?.reviews||row.signals?.checks;
+
+function signalSettings(data,row,available,esc){
+  if(!row.signals||(!grants(row)&&row.state!=='active'))return '';
+  const access={
+    github:{reviews:'pull_requests',checks:'checks · statuses'},
+    gitlab:{reviews:'read_api · approvals',checks:'read_api · pipelines · jobs'},
+    bitbucket:{reviews:'pullrequest',checks:data.bitbucketPipelines?'repository · pipeline':'repository'},
+    codecommit:{reviews:'EnableReviews',checks:'CodeBuildProject'},
+  }[row.provider];
+  const inputs=Object.entries(signalLabels).map(([kind,label])=>{
+    const health=row.health?.[kind],enabled=row.signals[kind];
+    const supported=available&&row.state==='active'&&data.capabilities?.includes(kind);
+    const warning=!supported?'Disabled':enabled&&health?.error?signalWarnings[health.error]:null;
+    return `<label class="scm-consent">
+      <input type="checkbox" name="${kind}" ${enabled?'checked':!supported?'disabled':''}>
+      <span><b>${label}</b> <code dir="ltr">${esc(access?.[kind])}</code>
+        ${warning?'<small class="scm-warning">'+warning+'</small>':''}
+        ${health?.attempts>=8?'<small class="scm-warning">Repeated failures</small>':''}
+        ${enabled&&health?.verified?'<small><span>Last checked</span> <time>'+esc(clock(health.verified))+'</time></small>':''}
+      </span>
+    </label>`;
+  }).join('');
+  return `<details class="scm-capabilities"><summary><span>Reviews and build checks</span>
+      ${Object.values(row.health||{}).some(h=>h.error)?'<span class="scm-warning">Needs attention</span>':''}
+    </summary><form data-scm-form="signals"><fieldset><legend>Read permissions</legend>
+      ${inputs}</fieldset>
+      ${row.provider==='codecommit'?'<a href="/codecommit-relay.yaml" download>Download CloudFormation template</a>':''}
+      <label class="scm-consent" hidden><input type="checkbox" name="signalApproval"><span>${extraConsent}</span></label>
+      <button class="primary" disabled>Save permissions</button>
+    </form></details>`;
+}
 
 function providerInputs(provider,data,esc,row){
   const path=`<label>Repository path<input name="path" required autocomplete="off" autocapitalize="off" maxlength="255"
@@ -62,7 +98,8 @@ export function bindRepositories(details,api,esc,current){
       <p class="help">Readers can see copied PR details even without repository access. Remove them here to revoke access.</p>
       <div class="scm-readers">${data.members.map(member=>`<label><input type="checkbox" name="reader" value="${member.id}"
         ${row.readers.includes(member.id)?'checked':''}><span data-no-i18n>${esc(member.name)}</span></label>`).join('')}</div>
-    </fieldset>${consent}<button class="primary">Save readers</button></form>`;
+    </fieldset>${grants(row)?'<label class="scm-consent"><input type="checkbox" name="approved" required><span>'+extraConsent+'</span></label>':consent}
+      <button class="primary">Save readers</button></form>`;
   function card(row){
     const pending=row.state==='pending',available=data.providers.includes(row.provider);
     const showing=setup?.id===row.id;
@@ -87,6 +124,7 @@ export function bindRepositories(details,api,esc,current){
         ${button('remove','Disconnect','text-btn')}
       </div>
       <div data-scm-edit></div>
+      ${signalSettings(data,row,available,esc)}
       <details><summary><span>Readers</span> (${row.readers.length})</summary>${share(row)}</details>
     </article>`;
   }
@@ -99,6 +137,7 @@ export function bindRepositories(details,api,esc,current){
         ${data.audit.map(entry=>`<li><time>${esc(clock(entry.created))}</time>
           <span data-no-i18n>${esc(entry.actor)} · ${esc(data.connections.find(row=>row.id===entry.connection)?.path??entry.connection.slice(0,8))}</span>
           · <span>${esc(changes[entry.action])}</span>
+          ${entry.signals?Object.entries(signalLabels).map(([kind,label])=>' · <span>'+label+'</span> <span>'+(entry.signals[kind]?'Enabled':'Disabled')+'</span>').join(''):''}
           ${entry.readers?`<span data-no-i18n>${esc(entry.readers.map(id=>data.members.find(member=>member.id===id)?.name||'#'+id).join(', ')||'—')}</span>`:''}</li>`).join('')}</ol></details>`:''}`;
     translateTree(host);
   }
@@ -161,6 +200,17 @@ export function bindRepositories(details,api,esc,current){
     host.replaceChildren();
   },{once:true});
   host.addEventListener('change',event=>{
+    const form=event.target.form;
+    if(form?.dataset.scmForm==='signals'&&Object.hasOwn(signalLabels,event.target.name)){
+      const previous=rowOf(form).signals;
+      const kinds=Object.keys(signalLabels),approval=form.elements.signalApproval;
+      approval.checked=false;
+      approval.required=kinds.some(k=>form.elements[k].checked&&!previous[k]);
+      approval.closest('label').hidden=!approval.required;
+      form.querySelector('button').disabled=kinds.every(k=>form.elements[k].checked===previous[k]);
+      return;
+    }
+    if(form?.dataset.scmForm==='share'&&event.target.name==='reader')form.elements.approved.checked=false;
     if(event.target.name!=='provider')return;
     const inputs=event.target.form.querySelector('[data-scm-inputs]');
     inputs.innerHTML=providerInputs(event.target.value,data,esc);
@@ -174,9 +224,17 @@ export function bindRepositories(details,api,esc,current){
     const form=event.target,mode=form.dataset.scmForm,row=rowOf(form);
     const fields=new FormData(form);
     const body={...Object.fromEntries(fields),approved:fields.has('approved'),revision:row?.revision};
-    if(mode==='share')body.readers=fields.getAll('reader').map(Number);
+    if(mode==='share'){
+      body.readers=fields.getAll('reader').map(Number);
+      if(grants(row))body.signalApproval=body.approved;
+    }
     if(form.elements.token)form.elements.token.value='';
     void run(async()=>{
+      if(mode==='signals'){
+        const signals={reviews:fields.has('reviews'),checks:fields.has('checks')};
+        await request('/'+row.id,'PATCH',{revision:row.revision,signals,signalApproval:fields.has('signalApproval')});
+        return 'Permissions saved';
+      }
       if(mode==='share'){
         await request('/'+row.id,'PATCH',body);
         return 'Readers saved';

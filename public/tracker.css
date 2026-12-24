@@ -1515,6 +1515,34 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .development ul{list-style:none;padding:0;margin:0}
 .development li{padding:.5rem 0;overflow-wrap:anywhere}
 .development small{display:block;margin-top:.2rem}
+.development li + li { border-block-start: 1px solid var(--line); margin-block-start: 4px; }
+.scm-signals {
+  display: grid; gap: 1px; margin-block: 8px 4px; border-radius: 8px;
+  border: 1px solid var(--line); overflow: hidden; background: var(--line);
+}
+.scm-signal, .scm-signal > div, .scm-signal > small {
+  display: flex; align-items: center; gap: 5px 10px; flex-wrap: wrap;
+}
+.scm-signal {
+  padding: 8px 10px; line-height: 1.5; font-size: 12px; background: #faf9fc; justify-content: space-between;
+}
+.scm-signal > div > :first-child { font-weight: 650; }
+.scm-signal a { text-decoration: underline; text-underline-offset: 3px; }
+.scm-signal a:focus-visible { outline: 2px solid var(--purple); outline-offset: 3px; }
+.scm-signal > small { color: var(--muted); margin: 0; font-size: 11px; }
+.scm-signal code, .scm-capabilities code { font-size: 11px; color: #544a63; }
+.scm-result, .scm-votes {
+  padding: 1px 7px; background: #eeeaf3; color: #504260; border-radius: 5px; font-weight: 600;
+}
+.scm-signal[data-result="passed"] .scm-result, .scm-signal[data-result="approved"] .scm-votes {
+  background: #dff3eb; color: #19583f;
+}
+.scm-signal[data-result="failed"] .scm-result, .scm-signal[data-result="changes_requested"] .scm-result {
+  background: #fce7e4; color: #862d2a;
+}
+.scm-signal[data-result="pending"] .scm-result, .scm-signal[data-result="stale"] .scm-result {
+  background: #fff0cc; color: #734c0b;
+}
 
 .scm-content { padding: 0 16px 16px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .scm-content[aria-busy] { cursor: progress; }
@@ -1541,6 +1569,11 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .scm-content .scm-consent, .scm-readers label {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding-block: 5px; font-weight: 500;
 }
+.scm-content .scm-consent[hidden] { display: none; }
+.scm-capabilities { margin-block: 10px; }
+.scm-capabilities small { display: block; font-size: 12px; }
+.scm-capabilities button { margin-block-start: 10px; }
+.scm-capabilities summary .scm-warning { margin-inline-start: 6px; font-size: 12px; }
 .scm-content input[type=checkbox] { flex: none; margin: 2px 0; width: 16px; height: 16px; }
 .scm-consent + button { margin-block-start: 10px; }
 .scm-setup code, .scm-setup input { display: block; padding: 8px; border: 1px solid #d8d1de; border-radius: 6px; background: white; width: 100%; margin-block: 4px 10px; }
@@ -1551,6 +1584,7 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .scm-log ol { padding-inline-start: 18px; font-size: 12px; }
 .scm-log time { color: var(--muted); display: block; }
 @media(max-width: 760px){
+  .scm-signal a { padding-block: 6px; }
   .scm-content { padding-inline: 10px; }
   .scm-content input:not([type=checkbox]), .scm-content select { font-size: 16px; min-height: 44px; }
   .scm-content button { min-height: 40px; white-space: normal; }
