@@ -1805,7 +1805,8 @@ try {
   await json('DELETE',postPath,{version:7,reason:'Repeat'},subAdmin,404);
   const commentForm=new FormData();
   commentForm.set('version','7');
-  commentForm.set('comment','Recent');
+  // Reuse the 4,000-character Markdown comment above. Multipart expands its line breaks.
+  commentForm.set('comment',note);
   for(const name of ['login.png','login.png','trace.log','trace.log']){
     commentForm.append('files',name.endsWith('.png')?new Blob([png],{type:'image/png'}):new Blob(['trace']),name);
   }
@@ -1814,6 +1815,7 @@ try {
   assert.equal(posted.status,200);
   const withFiles=await posted.json();
   assert.equal(withFiles.historyEntry.kind,'comment');
+  assert.equal(withFiles.historyEntry.comment,note);
   assert.deepEqual(withFiles.addedFiles.map(f=>f.name),['login (2).png','login (3).png','trace.log','trace (2).log']);
   assert.ok(withFiles.addedFiles.every(f=>f.event_version===8));
   assert.deepEqual((await json('GET','issues/1',undefined,subAdmin)).files,[...assigned.addedFiles,...withFiles.addedFiles]);

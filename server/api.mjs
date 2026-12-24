@@ -322,8 +322,11 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
   const b=Object.fromEntries(data);
   // Multipart expands textarea newlines to CRLF. Preserve existing line endings unless
   // the expansion exceeds the editor limit. Larger bodies cannot fit even after normalization.
-  if(typeof b.description==='string' && b.description.length<=2*descriptionLimit && b.description.trim().length>descriptionLimit)
-    b.description=b.description.replaceAll('\r\n','\n');
+  for(const [name,limit] of [['description',descriptionLimit],['comment',commentLimit]]){
+    const value=b[name];
+    if(typeof value==='string' && value.length<=2*limit && value.trim().length>limit)
+      b[name]=value.replaceAll('\r\n','\n');
+  }
   if(typeof b.version==='string' && /^\d+$/.test(b.version)) b.version=Number(b.version);
   if(typeof b.assignee_id==='string' && /^\d+$/.test(b.assignee_id)) b.assignee_id=Number(b.assignee_id);
   const files=data.getAll('files').filter(f=>typeof f!=='string' && (f.size||f.name));
