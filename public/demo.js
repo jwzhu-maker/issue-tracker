@@ -107,16 +107,23 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
   }:{...previous};
   let kind='status', comment='', target=null;
-  if(creating||mode==='triage'){
+  if(creating||mode==='assignment'||(mode==='triage'&&Object.hasOwn(fields,'assignee_id'))){
+    const assigned=fields.assignee_id?Number(fields.assignee_id):null;
+    const member=state.members.find(u=>u.id===assigned);
+    if(assigned!=null && (!member || (member.blocked && issue.assignee_id!==assigned)))throw Error('Choose an active workspace member.');
+    issue.assignee_id=assigned;
+    issue.assignee=member?.name??null;
+  }
+  if(mode==='assignment'){
+    kind='triage';
+    comment='Assignee: '+(previous.assignee||'Unassigned')+' → '+(issue.assignee||'Unassigned');
+  }else if(creating||mode==='triage'){
     const title=required(fields.title,'Enter a valid title (up to 160 characters).');
     const description=required(fields.description,'Enter a valid description (up to 12000 characters).');
     const area=required(fields.custom_area??fields.area,'Enter a valid work area (up to 60 characters).');
     if(!priorities.includes(fields.priority))throw Error('Choose a listed priority.');
-    const assigned=fields.assignee_id?Number(fields.assignee_id):null;
-    const member=state.members.find(u=>u.id===assigned);
-    if(assigned!=null && (!member || (member.blocked && issue.assignee_id!==assigned)))throw Error('Choose an active workspace member.');
     if(issue.sample && (title!==issue.title||description!==issue.description||area!==issue.area))issue.sample=false;
-    Object.assign(issue,{title,description,area,priority:fields.priority,assignee_id:assigned,assignee:member?.name??null,
+    Object.assign(issue,{title,description,area,priority:fields.priority,
       due_date:fields.due_date||null,due_time:fields.due_time||null});
     if(!creating){
       kind='triage';

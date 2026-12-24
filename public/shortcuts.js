@@ -49,7 +49,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
   const shortcuts={...list,...issue,...workspace,...forms};
   function hint(action){
     if(action==='share-issue')return ' title="Y" aria-keyshortcuts="y"';
-    if(action==='triage')return ' title="E · A · P" aria-keyshortcuts="e a p"';
+    if(action==='triage')return ' title="E · P" aria-keyshortcuts="e p"';
     const keys=shortcuts[action]?.[1];
     if(!keys)return '';
     // ARIA cannot represent sequential chords.
@@ -180,7 +180,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const dialog=root.querySelector('#modal[open]');
     const modified=event.ctrlKey||event.metaKey;
     if(modified&&key==='enter'){
-      const form=event.target.closest?.('form')||dialog?.querySelector('form');
+      const form=event.target.closest?.('form')||dialog?.querySelector('form[data-form=update]')||dialog?.querySelector('form');
       const button=form?.querySelector('button[data-shortcut-submit]:enabled');
       if(button&&root.contains(form)&&(!dialog||dialog.contains(form))){
         event.preventDefault();
@@ -202,17 +202,17 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
         return;
       }
       if(!dialog.matches('.issue-detail-modal'))return;
-      if(key==='s'){
-        const status=dialog.querySelector('select[name="status"]:enabled');
-        if(status){event.preventDefault();status.focus();}
+      if(key==='s'||key==='a'){
+        const field=dialog.querySelector(key==='s'?'select[name="status"]:enabled':'select[name="assignee_id"]:enabled');
+        if(field){event.preventDefault();field.focus();}
         return;
       }
-      const action={e:'triage',a:'triage',p:'triage',c:'comment',y:'share-issue'}[key];
+      const action={e:'triage',p:'triage',c:'comment',y:'share-issue'}[key];
       if(!action)return;
       const button=dialog.querySelector(`[data-action="${action}"]:enabled`);
       if(button){
         event.preventDefault();
-        void runAction(button,{a:'assignee_id',p:'priority',y:'copy',c:'comment'}[key]);
+        void runAction(button,{p:'priority',y:'copy',c:'comment'}[key]);
       }
       return;
     }

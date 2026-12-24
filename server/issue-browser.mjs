@@ -156,14 +156,17 @@ function peopleAndDateFilters(params,where,bind,user,fail){
       where.push('('+clauses.join(' OR ')+')');
     }
   }
-  // Each pair runs from one local midnight to the next, which can span a DST change.
+  // Each pair covers one or more whole local days, allowing for DST changes.
   const dates=params.getAll('created').map(value=>{
     const [start,end]=value.split(',').map(Number);
+    const days=Math.round((end-start)/day);
     if(!/^-?\d+,-?\d+$/.test(value)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||
-      Math.abs(end-start-day)>2*3600000)fail(400,'Invalid creation date.');
+      days<1||Math.abs(end-start-days*day)>2*3600000)fail(400,'Invalid creation date.');
     return [start,end];
   });
-  if(dates.length)where.push(`EXISTS (SELECT 1 FROM json_each(${bind(JSON.stringify(dates))}) d
+  // A single interval can use the workspace creation index directly.
+  if(dates.length===1)where.push('i.created>='+bind(dates[0][0])+' AND i.created<'+bind(dates[0][1]));
+  else if(dates.length)where.push(`EXISTS (SELECT 1 FROM json_each(${bind(JSON.stringify(dates))}) d
     WHERE i.created>=json_extract(d.value,'$[0]') AND i.created<json_extract(d.value,'$[1]'))`);
 }
 
