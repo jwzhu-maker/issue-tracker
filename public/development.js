@@ -23,12 +23,13 @@ function signalRows(pr,esc){
     const count=review?item.changes:state==='failed'?item.failed:state==='pending'?item.pending:item.total;
     const amount=review||!item.total?count:count===item.total?count:count+'/'+item.total;
     const marker=outcome?`<span class="scm-result"><span>${esc(outcome)}</span>${amount?' <bdi>'+esc(amount)+'</bdi>':''}</span>`:'';
+    const waiting=state==='outdated'?'<span>Awaiting review</span>':'';
     const votes=review&&Number.isInteger(item.approvals)?
       `<span class="scm-votes"><span>Approvals</span> <bdi>${esc(item.approvals)}</bdi></span>`:'';
     const need=item.required>0?`<span><span>Required</span> <bdi>${esc(item.required)}</bdi></span>`:'';
     const stamp=item.verified?`<span><span>Last checked</span> <time data-no-i18n>${esc(when(item.verified))}</time></span>`:'';
     return `<div class="scm-signal" data-result="${esc(state)}">
-      <div>${heading}${votes}${marker}${need}</div>
+      <div>${heading}${votes}${marker}${waiting}${need}</div>
       <small>${item.source?'<code dir="ltr">'+esc(item.source.slice(0,8))+'</code>':''}${stamp}</small>
     </div>`;
   }).join('');
