@@ -12,6 +12,15 @@ const fields={title:'Checkout total omits tax',area:'Checkout',priority:'High',a
 const submit=(state,values={},at=now,files=[])=>editDemoIssue(state,{mode:'new',fields:{...fields,...values},files},at);
 const change=(state,issue,mode,fields,at=now)=>editDemoIssue(state,{mode,id:issue.id,version:issue.version,fields},at);
 
+test('demo reports keep the selected initial status and reject resolved stages',()=>{
+  const state=newDemo(now),status='Need more information or clarification';
+  const issue=submit(state,{status,assignee_id:'4'});
+  assert.equal(issue.status,status);
+  assert.equal(issue.assignee_id,4);
+  assert.equal(issue.history[0].status,status);
+  assert.throws(()=>submit(state,{status:'Fixed'}),/active project status/);
+});
+
 test('fictional team, guest lists, media and histories cover the initial sample',()=>{
   const state=newDemo(now),{issues,events}=demoIssues(state,now);
   assert.equal(issues.length,61);

@@ -555,7 +555,7 @@ test('statistics sum groups by both status and priority and retain empty categor
   const groups=[{status:'New',priority:'High',n:2},{status:'Open',priority:'High',n:3},{status:'Open',priority:'Low',n:4}];
   const {request,calls}=handler({rows:()=>groups});
   const data=await (await request('statistics')).json();
-  assert.deepEqual(data,{total:9,by_status:{Open:9,'In progress':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
+  assert.deepEqual(data,{total:9,by_status:{Open:9,'In progress':0,'Need more information or clarification':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
   assert.deepEqual(calls.find(c=>c.kind==='all').args,['mobile']);
 });
 
@@ -793,7 +793,7 @@ test('statistics include custom statuses and skip unknown priorities',async()=>{
   const rows=[{status:'Archived',priority:'High',n:5},{status:'Open',priority:'Urgent',n:2},{status:'Open',priority:'Low',n:1}];
   const {request}=handler({batch:()=>exportBatch({code:'mobile',name:'Mobile'},rows),rows:()=>rows});
   assert.deepEqual(await (await request('statistics')).json(),
-    {total:6,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0,Archived:5},by_priority:{High:5,Medium:0,Low:1}});
+    {total:6,by_status:{Open:1,'In progress':0,'Need more information or clarification':0,Fixed:0,Closed:0,Archived:5},by_priority:{High:5,Medium:0,Low:1}});
   const csv=await request('statistics?format=csv');
   assert.equal(csv.status,200);assert.ok((await csvZip(csv))['statistics.csv'].includes('"Open",0,0,1,1\r\n'));
 });
