@@ -12,7 +12,7 @@ async function gitlab(t){
   const input={provider:'gitlab',path:project.path_with_namespace,token:'project-access-token',approved:true};
   const state={reads:0,items:[mr],page:0};
   t.mock.method(globalThis,'fetch',async(url,options)=>{
-    assert.equal(options.redirect,'error');
+    assert.equal(options.redirect,'manual');
     assert.equal(options.headers['PRIVATE-TOKEN'],input.token);
     const u=new URL(url);
     assert.equal(u.origin,'https://gitlab.com');
@@ -293,4 +293,17 @@ test('workspace deletion purges bindings and a reused workspace code cannot rece
   for(const table of ['scm_pulls','scm_links','scm_connections','scm_audit','scm_receipts']){
     assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
   }
+});
+
+test('a provider redirect suspends the binding without forwarding credentials',async t=>{
+  const {call,setup,state,deliver,drain,pulls,event}=await gitlab(t);
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
+  await deliver();
+  await drain();
+  assert.equal((await pulls()).pulls.length,1);
+  state.failure=new Response(null,{status:302,headers:{location:'https://untrusted.invalid/'}});
+  await deliver({...event,event_id:'redirect'});
+  await drain();
+  assert.equal((await call()).connections[0].state,'denied');
+  assert.deepEqual(await pulls(),{enabled:false});
 });
