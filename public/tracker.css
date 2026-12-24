@@ -154,6 +154,23 @@ dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bot
 @media (prefers-reduced-motion: reduce) { .upload-progress progress:indeterminate { animation: none; background-position: center; } }
 .dialog-head h2, .space b, .media a, .media small { overflow-wrap: anywhere; }
 
+.issue-updates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  column-gap: 18px;
+  margin-top: 15px;
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.issue-updates > form { min-width: 0; margin: 0; border: 0; padding: 0; }
+.issue-updates > [data-form="assignment"] { margin-bottom: 18px; }
+.issue-updates [data-form="assignment"] > label { margin-bottom: 20px; }
+.issue-updates select { text-overflow: ellipsis; }
+.issue-updates .primary:disabled { cursor: default; }
+/* Expanded status details need the full width for comments and evidence. */
+.issue-updates > [data-form="update"]:has(> [data-evidence]:not([hidden])) { display: contents; }
+.issue-updates [data-form="update"] > :not(.field-with-help) { grid-column: 1 / -1; }
+.issue-updates [data-form="update"] > .primary { justify-self: start; }
 .issue-actions{flex-wrap:wrap;margin:16px 0}
 
 .report-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
