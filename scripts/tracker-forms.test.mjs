@@ -8229,3 +8229,40 @@ test('Repository connections localize setup, reset consent, copy the secret and 
   assert.equal(section.querySelector('.scm-setup'),null);
   assert.equal(section.innerHTML.includes(secret),false);
 });
+
+test('Development copies the public issue key, hides old responses and leaves issue editing available',async t=>{
+  const rows=[ticket,{...ticket,id:2,title:'Another issue'}];
+  const old=deferred();
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return old.promise;
+    if(route==='issues/2/pull-requests')return {enabled:true,pulls:[]};
+  });
+  const {action,window,find}=ui,press=keyboard(ui);
+  let copied;
+  window.navigator.clipboard={writeText:async value=>{copied=value;}};
+  await action('nav-issues');
+  await action('issue-1');
+  assert.equal(ui.calls.some(call=>call.route.endsWith('/pull-requests')),false);
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(find('.development').getAttribute('aria-busy'),'true');
+  await action('copy-key');
+  assert.equal(copied,'MOBILE-001');
+  assert.equal(find('.issue-actions [role=status]').textContent,'Issue key copied');
+  await press('ArrowLeft',{},find('#modal'));
+  await settle();
+  assert.equal(find('.development code').textContent,'feature/MOBILE-002-fix');
+  old.resolve({enabled:true,pulls:[{title:'Late private PR',provider:'GitHub',repository:'demo/repo',number:'1',
+    author:'Dev',state:'Open',url:'https://github.com/demo/repo/pull/1',verified:Date.now()}]});
+  await settle();
+  assert.doesNotMatch(find('#modal').textContent,/Late private PR/);
+  window.navigator.clipboard.writeText=async()=>{throw Error('denied');};
+  await action('copy-key');
+  assert.equal(window.document.activeElement.value,'MOBILE-002');
+  assert.equal(window.document.activeElement.selectionEnd,'MOBILE-002'.length);
+  await action('comment');
+  assert.ok(find('[name=comment]'));
+});
