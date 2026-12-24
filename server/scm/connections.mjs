@@ -147,8 +147,12 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
     defer(ctx,start());
     return result;
   }
-  if(action==='sync'&&row.state==='active'&&adapter.list){
+  if(action==='sync'&&row.state==='active'){
     await limit('scm-sync:'+id,1,60000,1,'Wait one minute before requesting another sync.');
+    if(adapter.relay){
+      return write(sql(`UPDATE scm_connections SET cursor=?,revision=revision+1 WHERE ${where}`,
+        crypto.randomUUID(),...args),'sync');
+    }
     const cursor=JSON.stringify({mode:'open',number:1,start:now,since:row.synced?row.synced-300000:row.created});
     const result=await write(sql(`UPDATE scm_connections SET due=?,lease=NULL,cursor=?,revision=revision+1
       WHERE ${where} AND (error IS NOT 'throttled' OR due<=?)`,now,cursor,...args,now),'sync');

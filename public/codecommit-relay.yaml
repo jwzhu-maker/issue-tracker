@@ -1,0 +1,246 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Forward verified pull request metadata from one CodeCommit repository to Issue tracker.
+Parameters:
+  RepositoryName:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9._-]{1,100}'
+  RepositoryId:
+    Type: String
+    AllowedPattern: '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+  WebhookURL:
+    Type: String
+    AllowedPattern: 'https://[A-Za-z0-9.-]+/api/scm/hooks/codecommit/[a-f0-9-]{36}'
+  WebhookSecret:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[a-f0-9]{64}'
+  AlarmTopicArn:
+    Type: String
+    Description: Optional SNS topic for undelivered messages in the same region.
+    Default: ''
+Conditions:
+  HasTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
+Resources:
+  Secret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      SecretString: !Ref WebhookSecret
+  State:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+  Failures:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  FailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Issue tracker could not receive CodeCommit events. Check the relay stack and replay missed changes.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt Failures.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+  RelayRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ReadOneRepository
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [codecommit:GetRepository, codecommit:ListPullRequests, codecommit:GetPullRequest]
+                Resource: !Sub arn:${AWS::Partition}:codecommit:${AWS::Region}:${AWS::AccountId}:${RepositoryName}
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref Secret
+              - Effect: Allow
+                Action: [dynamodb:UpdateItem, dynamodb:GetItem]
+                Resource: !GetAtt State.Arn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt Failures.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt RelayLogs.Arn
+  RelayLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+  Relay:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Role: !GetAtt RelayRole.Arn
+      ReservedConcurrentExecutions: 1
+      Timeout: 240
+      MemorySize: 256
+      LoggingConfig:
+        LogGroup: !Ref RelayLogs
+      Environment:
+        Variables:
+          TABLE: !Ref State
+          SIGNING_SECRET: !Ref Secret
+          DESTINATION: !Ref WebhookURL
+          ACCOUNT: !Ref AWS::AccountId
+          REPOSITORY: !Ref RepositoryName
+          REPOSITORY_ID: !Ref RepositoryId
+      Code:
+        ZipFile: |
+          const {createHmac}=require('node:crypto');
+          const {CodeCommitClient,GetRepositoryCommand,GetPullRequestCommand,ListPullRequestsCommand}=require('@aws-sdk/client-codecommit');
+          const {SecretsManagerClient,GetSecretValueCommand}=require('@aws-sdk/client-secrets-manager');
+          const {DynamoDBClient,GetItemCommand,UpdateItemCommand}=require('@aws-sdk/client-dynamodb');
+          const cc=new CodeCommitClient(),db=new DynamoDBClient(),sm=new SecretsManagerClient();
+          const {TABLE,SIGNING_SECRET,DESTINATION,ACCOUNT,REPOSITORY,REPOSITORY_ID,AWS_REGION}=process.env;
+          const connection=DESTINATION.split('/').at(-1);
+          const state={TableName:TABLE,Key:{id:{S:connection}}};
+          async function reserve(){
+            const result=await db.send(new UpdateItemCommand({...state,UpdateExpression:'ADD counterValue :one',
+              ExpressionAttributeValues:{':one':{N:'1'}},ReturnValues:'UPDATED_NEW'}));
+            return result.Attributes.counterValue.N;
+          }
+          exports.handler=async event=>{
+            const {SecretString}=await sm.send(new GetSecretValueCommand({SecretId:SIGNING_SECRET}));
+            async function post(sequence,kind,extra={}){
+              const time=String(Math.floor(Date.now()/1000));
+              const body=JSON.stringify({version:1,kind,account:ACCOUNT,region:AWS_REGION,
+                repository:REPOSITORY_ID,name:REPOSITORY,...extra});
+              const mac=createHmac('sha256',SecretString).update([connection,time,sequence,body].join('\n')).digest('hex');
+              const response=await fetch(DESTINATION,{method:'POST',body,redirect:'error',
+                headers:{'content-type':'application/json','x-scm-time':time,'x-scm-sequence':sequence,
+                  'x-scm-signature':'sha256='+mac},signal:AbortSignal.timeout(8000)});
+              if(!response.ok)throw Error('Tracker returned '+response.status);
+              return response.json();
+            }
+            async function refresh(number){
+              if(!/^[1-9]\d*$/.test(number))throw Error('Invalid pull request ID');
+              const seq=await reserve();
+              const {pullRequest:pr}=await cc.send(new GetPullRequestCommand({pullRequestId:number}));
+              const target=pr.pullRequestTargets.find(t=>t.repositoryName===REPOSITORY);
+              if(!target||pr.pullRequestId!==number)throw Error('Unexpected destination repository');
+              const author=pr.authorArn?.split('/').at(-1);
+              await post(seq,'pull',{pull:{number,title:pr.title,status:pr.pullRequestStatus,
+                merged:target.mergeMetadata?.isMerged===true,branch:target.sourceReference.replace(/^refs\/heads\//,''),
+                author:author&&!author.includes(':')?author:'AWS user',updated:pr.lastActivityDate.getTime()}});
+            }
+            try{
+              const seq=await reserve();
+              const {repositoryMetadata:repo}=await cc.send(new GetRepositoryCommand({repositoryName:REPOSITORY}));
+              if(repo.repositoryId!==REPOSITORY_ID||repo.accountId!==ACCOUNT||repo.repositoryName!==REPOSITORY){
+                await post(seq,'denied');
+                throw Error('The configured repository no longer matches');
+              }
+              const heartbeat=await post(seq,'heartbeat');
+              if(!heartbeat.accepted)return;
+              if(event.detail?.pullRequestId){
+                await refresh(event.detail.pullRequestId);
+                return;
+              }
+              const {Item}=await db.send(new GetItemCommand({...state,ConsistentRead:true}));
+              const restart=heartbeat.restart||'';
+              const nextToken=restart===Item?.restartId?.S?Item.scanToken?.S:undefined;
+              const page=await cc.send(new ListPullRequestsCommand({repositoryName:REPOSITORY,
+                pullRequestStatus:'OPEN',maxResults:20,nextToken:nextToken||undefined}));
+              // Re-read known IDs even when they disappear from the open list after a missed close.
+              const ids=new Set([...page.pullRequestIds,...heartbeat.recheck.slice(0,20)]);
+              for(const id of ids)await refresh(id);
+              if(!page.nextToken)await post(await reserve(),'complete',{restart});
+              await db.send(new UpdateItemCommand({...state,UpdateExpression:'SET scanToken=:token, restartId=:restart',
+                ExpressionAttributeValues:{':token':{S:page.nextToken||''},':restart':{S:restart}}}));
+            }catch(error){
+              if(['AccessDenied','AccessDeniedException','RepositoryDoesNotExistException'].includes(error.name))
+                await post(await reserve(),'denied');
+              throw Error('CodeCommit relay failed: '+error.name);
+            }
+          };
+  DeliveryPolicy:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref Relay
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      MaximumEventAgeInSeconds: 3600
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt Failures.Arn
+  Changes:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source: [aws.codecommit]
+        detail-type: [CodeCommit Pull Request State Change]
+        resources:
+          - !Sub arn:${AWS::Partition}:codecommit:${AWS::Region}:${AWS::AccountId}:${RepositoryName}
+      Targets:
+        - Id: RelayChanges
+          Arn: !GetAtt Relay.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt Failures.Arn
+  Sweep:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(5 minutes)
+      Targets:
+        - Id: SweepOpenRequests
+          Arn: !GetAtt Relay.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt Failures.Arn
+  AllowChanges:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Relay
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Changes.Arn
+  AllowSweep:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Relay
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Sweep.Arn
+  AllowDeadLetters:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref Failures]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt Failures.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: [!GetAtt Changes.Arn, !GetAtt Sweep.Arn]
+Outputs:
+  RelayFunction:
+    Value: !Ref Relay
+  FailureQueue:
+    Value: !Ref Failures

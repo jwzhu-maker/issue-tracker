@@ -69,7 +69,7 @@ export function bindRepositories(details,api,esc,current){
           ${row.scanning?'<p class="help">Import in progress</p>':''}`}
       <div class="scm-actions">
         ${available&&pending&&row.provider==='github'&&row.canVerify?button('verify','Check authorization','primary'):''}
-        ${available&&row.state==='active'&&row.provider!=='codecommit'?button('sync','Sync now'):''}
+        ${available&&row.state==='active'?button('sync','Sync now'):''}
         ${row.state==='active'?button('pause','Pause'):!pending&&available?button('resume','Resume'):''}
         ${available?button('rotate',row.provider==='github'?'Restart authorization':'Rotate credentials','text-btn'):''}
         ${button('remove','Disconnect','text-btn')}
