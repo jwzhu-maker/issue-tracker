@@ -55,7 +55,7 @@ function browser(t,path='/',{build}={}) {
   });
   const find=selector=>document.querySelector(selector);
   async function action(key){find('[data-action="'+key+'"]').click();await settle();}
-  async function submit(){find('dialog form').requestSubmit();await settle();}
+  async function submit(){find('dialog form:not([data-form=assignment])').requestSubmit();await settle();}
   const change=(el,value)=>{el.value=value;el.dispatchEvent(new window.Event('change',{bubbles:true}));};
   function drag(zone,type,files=[],types=['Files'],relatedTarget=null){
     const event=Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{dataTransfer:{files,types},relatedTarget});
@@ -875,7 +875,7 @@ test('comment and triage confirmations use the committed event and do not wait f
   assert.equal(find('.fix-note b'),null);
   await action('triage');
   assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
-  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  find('[name=priority]').value='Low';await submit();
   assert.match(find('dialog[open] > .toast.visible').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
@@ -894,7 +894,7 @@ test('a delayed older issue page cannot replace a newer saved version',async t=>
       kind:'triage',actor:'Dev',version:2,created:2,status:'Open',comment:'Priority: High → Low',
     }};
   });
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  await action('triage');find('[name=priority]').value='Low';await submit();
   older.resolve({items:[ticket],nextBefore:null});await settle();
   assert.match(find('[data-action="issue-1"]').closest('tr').querySelector('.pri').textContent,/Low/);
   assert.equal(find('.fix-note').textContent,'Priority: High → Low');
@@ -1530,14 +1530,14 @@ test('history highlights mentions inside Markdown without changing links, code o
   assert.equal(status.querySelector('.history-mention').textContent,'Dev');
 });
 
-test('mentions in Markdown code, links and email addresses alone do not load the directory',async t=>{
+test('mentions in Markdown code, links and email addresses do not need a second directory read',async t=>{
   const comment='dev@example.org `@Dev` [@Dev](https://example.org)\n\n~~~\n@Dev\n~~~';
   const {find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
     if(route==='issues/1')return {...ticket,files:[],history:[{kind:'comment',actor:'Dev',created:1,status:'Open',comment}]};
   });
   assert.equal(find('.history pre code').textContent,'@Dev\n');
   assert.equal(find('.history a').textContent,'@Dev (example.org)');
-  assert.equal(calls.some(c=>c.route==='assignees'),false);
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
 });
 
 test('comments load active members on @, filter while loading and insert at the caret',async t=>{
@@ -1547,6 +1547,7 @@ test('comments load active members on @, filter while loading and insert at the 
     if(route==='assignees')return roster.promise;
   });
   await action('comment');
+  const initialReads=calls.filter(c=>c.route==='assignees').length;
   const field=find('textarea[name=comment]');
   assert.ok(find('dialog.comment-modal'));
   assert.equal(field.rows,8);
@@ -1560,7 +1561,7 @@ test('comments load active members on @, filter while loading and insert at the 
   };
   const key=key=>field.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
   type('dev@example.org');
-  assert.equal(calls.filter(c=>c.route==='assignees').length,0);
+  assert.equal(calls.filter(c=>c.route==='assignees').length,initialReads);
   type('Ask @');
   type('Ask @al, please',7);
   roster.resolve([{name:'Dev'},{name:'Alice'},{name:'Alex <QA>'}]);
@@ -1582,7 +1583,7 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(list.children.length,3);
   assert.equal(key('Escape'),false);
   assert.ok(list.hidden && find('#modal').open);
-  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+  assert.equal(calls.filter(c=>c.route==='assignees').length,initialReads+1);
 });
 
 test('Add comment previews Markdown locally and posts source that renders identically on save and reopen',async t=>{
@@ -4211,7 +4212,7 @@ test('a video upload shows byte progress and saving feedback, and retains the se
   assert.equal(panel.querySelector('[role=status]').textContent,'Saving ticket…');
   assert.equal(bar.hasAttribute('value'),false);
   result.reject(Error('offline'));await settle();
-  assert.ok(panel.hidden);assert.match(find('.form-error').textContent,/Upload interrupted/);
+  assert.ok(panel.hidden);assert.match(find('[data-form=update] .form-error').textContent,/Upload interrupted/);
   assert.equal(find('.attachment-list li span').textContent,'recording.mp4');
   assert.equal(find('.attachment-list button').disabled,false);
   assert.equal(find('form[data-form=update] button.primary').disabled,false);
@@ -4565,7 +4566,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.ok(panel.hidden);change(select,'Fixed');assert.ok(!panel.hidden && note.required);
   assert.equal(save.disabled,false);
   await submit();assert.equal(calls.filter(c=>c.method==='PATCH').length,0);
-  note.value='   ';await submit();assert.match(find('.form-error').textContent,/Explain/);
+  note.value='   ';await submit();assert.match(find('[data-form=update] .form-error').textContent,/Explain/);
   const fixBuild=find('[name=fixed_in_build_version]');
   assert.ok(!fixBuild.disabled&&!fixBuild.required);
   fixBuild.value='2.1 (25)';
@@ -4578,17 +4579,108 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(request.workspace,'mobile');assert.equal(request.body.get('version'),'1');
   assert.equal(request.body.get('fixed_in_build_version'),'2.1 (25)');
   assert.equal(request.body.get('comment'),'Corrected validation');
-  assert.equal(request.body.get('files').name,'trace.log');assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(request.body.get('files').name,'trace.log');assert.match(find('[data-form=update] .form-error').textContent,/Try again/);
   saved=true;await submit();assert.match(find('.toast').textContent,/Status saved/);
   assert.equal(find('dialog').open,false);
 });
 
+test('members can reassign and unassign from issue details, refreshing history, list and handoff rules',async t=>{
+  const ui=await handoffApp(t,tester,true,(route,method,body)=>{
+    if(route==='assignees')return [{...tester,assignment_roles:['Backend developer']}];
+    if(route==='issues/4')return {...handoffIssues[3],assignee_id:8,assignee:'Former <QA>',files:[],history:[]};
+    if(route==='issues/4/triage'){
+      const {assignee_id,version}=JSON.parse(body);
+      return {...handoffIssues[3],assignee_id,assignee:assignee_id?tester.name:null,version:version+1,
+        historyEntry:{kind:'triage',actor:'Dev',version:version+1,status:'Open',created:2,comment:'Assignee changed'}};
+    }
+  });
+  const {find,action,change,calls}=ui;
+  await action('nav-issues');await action('issue-4');
+  const picker=()=>find('dialog [name=assignee_id]'), save=()=>find('[data-form=assignment] .primary');
+  const updates=find('dialog .history + .issue-updates');
+  assert.equal(updates.firstElementChild,picker().form);
+  assert.equal(picker().form.nextElementSibling,find('dialog [name=status]').form);
+  assert.equal(save().textContent,'Save assignment');
+  assert.equal(find('dialog .properties select'),null);
+  assert.match(find('dialog .properties').textContent,/Former <QA>/);
+  assert.equal(picker().value,'8');
+  assert.deepEqual([...picker().options].map(o=>o.text),['Not assigned','Dev · Backend developer','Former <QA>']);
+  assert.ok(save().disabled);
+  assert.deepEqual(statusChoices(find),['Open']);
+  change(picker(),'1');
+  assert.equal(save().disabled,false);
+  save().click();await settle();
+  assert.equal(picker().value,'1');
+  assert.equal(find('dialog .properties > div:nth-child(2) span').textContent,'Dev');
+  assert.ok(save().disabled);
+  assert.match(find('.history').textContent,/Assignee changed/);
+  assert.equal(find('main [data-action=issue-4]').closest('tr').cells[4].textContent,'Dev');
+  assert.deepEqual(statusChoices(find),['Open','In progress','Fixed']);
+  change(picker(),'');
+  await keyboard(ui)('Enter',{ctrlKey:true},picker());
+  assert.equal(picker().value,'');
+  assert.deepEqual(statusChoices(find),['Open']);
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[
+    {version:1,assignee_id:1},{version:2,assignee_id:null},
+  ]);
+});
+
+test('an assignment conflict keeps the selection and a retry preserves a separate status draft',async t=>{
+  let conflict=true;
+  const {find,change,window,drag,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method)=>{
+    if(route==='assignees')return [tester];
+    if(route==='issues/1'&&method==='GET')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      if(conflict)return {error:'Issue changed',httpStatus:409};
+      return {...ticket,assignee_id:1,assignee:'Dev',version:2,historyEntry:{kind:'triage',actor:'Dev',version:2,created:2,status:'Open'}};
+    }
+    if(route==='issues/1'&&method==='PATCH')return {error:'Keep draft'};
+  });
+  change(find('[name=assignee_id]'),'1');
+  const save=find('[data-form=assignment] .primary');
+  save.click();await settle();
+  assert.ok(find('[data-form=assignment] [data-action=issue-1]'));
+  assert.equal(find('[name=assignee_id]').value,'1');
+  assert.equal(save.disabled,false);
+  window.confirm=()=>true;
+  find('[data-form=assignment] [data-action=issue-1]').click();await settle();
+  conflict=false;
+  change(find('[name=status]'),'Fixed');
+  find('[name=comment]').value='Keep this fix';
+  drag(find('.attachment-drop'),'drop',[new window.File(['log'],'log.txt')]);
+  change(find('[name=assignee_id]'),'1');
+  window.confirm=()=>false;
+  await submit();
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+  find('[data-form=assignment] .primary').click();await settle();
+  assert.equal(find('[name=status]').value,'Fixed');
+  assert.equal(find('[name=comment]').value,'Keep this fix');
+  await submit();
+  assert.equal(calls.at(-1).body.get('version'),'2');
+  assert.equal(calls.at(-1).body.get('files').name,'log.txt');
+});
+
+test('a failed roster load leaves the issue usable and can be retried in place',async t=>{
+  let failed=true;
+  const {find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='assignees')return failed?{error:'Try again'}:[tester];
+    if(route==='issues/1')return {...ticket,assignee:'Dev',assignee_id:1,files:[],history:[]};
+  });
+  assert.ok(find('[name=assignee_id]').disabled);
+  assert.equal(find('[name=assignee_id] option').text,'Dev');
+  assert.equal(find('[name=status]').disabled,false);
+  failed=false;
+  find('[data-form=assignment] .form-error button').click();await settle();
+  assert.equal(find('[name=assignee_id]').disabled,false);
+  assert.equal(find('[name=assignee_id]').value,'1');
+});
+
 test('members can edit issues they did not report, reload after conflicts, and post Markdown comments',async t=>{
-  let version=1, note='',assigned=null, conflict=true;
+  let version=1, note='', conflict=true;
   const eligible={id:9,name:'Alex <QA>'};
   const {action,find,submit,calls,window}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
     if(route==='assignees') return [eligible];
-    if(route==='issues/1') return {...ticket,reporter_id:8,version,assignee_id:assigned,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
+    if(route==='issues/1') return {...ticket,reporter_id:8,version,assignee_id:null,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
     if(route==='issues/1/triage'){
       const data=JSON.parse(body);
       if(conflict){conflict=false;version++;return {error:'Issue changed',httpStatus:409};}
@@ -4599,18 +4691,18 @@ test('members can edit issues they did not report, reload after conflicts, and p
       assert.equal(data.area,'Custom mobile area');
       assert.equal(data.due_date,'2028-02-29');
       assert.equal(data.priority,'Low');
-      assigned=data.assignee_id;version++;return {ok:true};
+      assert.equal(Object.hasOwn(data,'assignee_id'),false);version++;return {ok:true};
     }
     if(route==='issues/1/comments'){const data=JSON.parse(body);assert.equal(data.version,version);note=data.comment;version++;return {ok:true};}
   });
-  await action('triage');
   assert.deepEqual([...find('[name=assignee_id]').options].map(o=>o.textContent),['Not assigned',eligible.name]);
+  await action('triage');
+  assert.equal(find('[name=assignee_id]'),null);
   await submit();assert.match(find('.form-error').textContent,/Reload issue/);
   find('.form-error button').click();await settle();
   await action('triage');
   assert.equal(find('[name=title]'),null);
   assert.equal(find('[name=description]'),null);
-  find('[name=assignee_id]').value='9';
   find('[name=priority]').value='Low';
   find('[name=due_date]').value='2028-02-29';
   const area=find('[name=area]');
@@ -4619,7 +4711,7 @@ test('members can edit issues they did not report, reload after conflicts, and p
   area.dispatchEvent(new window.Event('change',{bubbles:true}));
   find('[name=custom_area]').value='Custom mobile area';
   await submit();
-  assert.equal(assigned,9);
+  assert.equal(find('[name=assignee_id]').value,'');
   await action('comment');find('[name=comment]').value='**See** <b>notes</b>';await submit();
   assert.equal(find('.fix-note').textContent,'See <b>notes</b>');
   assert.equal(find('.fix-note strong').textContent,'See');
@@ -4660,6 +4752,7 @@ test('adding media to an open issue preserves its existing attachments and shows
     if(route==='issues/1/triage'){
       assert.equal(method,'PATCH');
       assert.equal(body.get('version'),'1');
+      assert.equal(body.has('assignee_id'),false);
       assert.deepEqual(body.getAll('files').map(file=>file.name),[added.name]);
       return {...ticket,version:2,addedFiles:[added],historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
     }
@@ -5035,7 +5128,7 @@ test('a saved status, triage or comment updates the list row from the response i
   });
   const count=route=>calls.filter(c=>c.route===route && c.method==='GET').length;
   const listReads=count('issues'), sessionReads=count('session'), activityReads=count('activity');
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  await action('triage');find('[name=priority]').value='Low';await submit();
   assert.match(find('.detail-tags').textContent,/Low priority/);
   await action('comment');find('[name=comment]').value='Checked';
   const commentDialog=find('dialog'),nativeClose=commentDialog.close.bind(commentDialog),nativeShow=commentDialog.showModal.bind(commentDialog);
@@ -5901,7 +5994,7 @@ test('saving an issue from a later page keeps the loaded pages and the reader in
   await action('nav-issues');await action('more-issues');
   assert.equal(rows().length,2);
   await action('issue-8');await action('triage');
-  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  find('[name=priority]').value='Low';await submit();
   // The saved row changes at once, and the second page stays while the refresh runs.
   assert.equal(rows().length,2);
   assert.match(rows()[1].querySelector('.pri').textContent,/Low/);
@@ -6257,7 +6350,10 @@ test('issue keys focus permitted fields, protect drafts and submit a valid comme
   const {find,action,document,window}=ui,press=keyboard(ui);
   await action('issue-1');
   const command=key=>press(key,{},find('#modal'));
-  for(const [key,field] of [['a','assignee_id'],['p','priority'],['e',null]]){
+  await command('a');
+  assert.equal(document.activeElement,find('[data-form=assignment] [name=assignee_id]'));
+  assert.equal(find('[data-form=triage]'),null);
+  for(const [key,field] of [['p','priority'],['e',null]]){
     await command(key);
     assert.ok(find('[data-form="triage"]'));
     if(field)assert.equal(document.activeElement.name,field);
@@ -6346,6 +6442,11 @@ test('the signed-out default home reports, assigns, edits and resets issues with
   await submit();
   assert.match(find('.details .demo-note').textContent,/Removed on/);
   assert.match(find('.history').textContent,/updated triage/);
+  assert.equal(find('[name=assignee_id]').value,self.value);
+  change(find('[name=assignee_id]'),'');
+  find('[data-form=assignment] .primary').click();await settle();
+  assert.equal(find('[name=assignee_id]').value,'');
+  assert.match(find('.history').textContent,/Unassigned/);
   await action('dismiss');
   await action('nav-overview');
   assert.equal(find('[data-due-issues]').hidden,false);
@@ -6761,7 +6862,7 @@ test('closing a report or feedback form asks before discarding typed text or cho
   assert.equal(prompts.length,6);assert.equal(find('#modal').open,true);
 });
 
-test('closing Edit issue asks before discarding a changed work area, priority or assignee',async t=>{
+test('closing Edit issue asks before discarding a changed work area or priority',async t=>{
   const {action,find,window,change}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
     if(route==='assignees')return [{id:9,name:'Alex'}];
     if(route==='issues/1')return {...ticket,reporter_id:8,assignee_id:9,files:[],history:[]};
@@ -6770,9 +6871,8 @@ test('closing Edit issue asks before discarding a changed work area, priority or
   window.confirm=message=>{prompts.push(message);return false;};
   const focus=field=>field.dispatchEvent(new window.FocusEvent('focusin',{bubbles:true}));
   await action('triage');
-  // The form preselects the issue's area and assignee; looking at a list without changing it is not a draft.
-  assert.equal(find('[name=assignee_id]').value,'9');
-  focus(find('[name=assignee_id]'));focus(find('[name=priority]'));focus(find('[name=area]'));
+  // Looking at a list without changing it is not a draft.
+  focus(find('[name=priority]'));focus(find('[name=area]'));
   find('#modal').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
   assert.equal(prompts.length,0);
   assert.equal(find('#modal').open,false);
@@ -6898,6 +6998,7 @@ test('a session that lapses while submitting keeps the form and its draft, and o
 });
 
 for(const [scenario,draft] of [
+  ['assignment',({find,change})=>change(find('[name=assignee_id]'),'1')],
   ['status only',({find,change})=>change(find('[name=status]'),'In progress')],
   ['comment after reverting the status',({find,change})=>{
     change(find('[name=status]'),'Fixed');
@@ -6912,6 +7013,7 @@ for(const [scenario,draft] of [
     const rows=[1,2,3].map(id=>({...ticket,id,title:'Issue '+id,status:scenario.startsWith('evidence')?'Fixed':'Open'}));
     const ui=await app(t,'/?workspace=mobile',tester,route=>{
       if(route==='issues')return rows;
+      if(route==='assignees')return [tester];
       const issue=rows.find(row=>route==='issues/'+row.id);
       if(issue)return {...issue,files:[],history:[]};
     });
@@ -7166,7 +7268,7 @@ for(const actionName of ['share-issue','comment','triage','delete-issue','reload
     });
     const prompts=[];
     window.confirm=msg=>{prompts.push(msg);return false;};
-    const form=find('dialog form');
+    const form=find('dialog form[data-form=update]');
     change(form.elements.status,'Fixed');
     form.elements.comment.value='Keep this fix explanation';
     drag(form.querySelector('.attachment-drop'),'drop',[new window.File(['result'],'report.txt',{type:'text/plain'})]);
@@ -7179,7 +7281,7 @@ for(const actionName of ['share-issue','comment','triage','delete-issue','reload
     if(actionName==='reload-after-409')await submit();
     await leave();
     assert.deepEqual(prompts,['Discard unsaved changes and close this issue?']);
-    assert.equal(find('dialog form'),form);
+    assert.equal(find('dialog form[data-form=update]'),form);
     assert.equal(form.elements.comment.value,'Keep this fix explanation');
     assert.equal(form.dataset.attachmentCount,'1');
     window.confirm=()=>true;
@@ -7313,7 +7415,7 @@ test('saving one due issue keeps a displaced draft and restores its note and sta
   assert.equal(find('[data-due-drafts] textarea[readonly]').value,'Fix note to preserve');
   find('[data-due-drafts] button').click();
   await settle();
-  const form=find('dialog form');
+  const form=find('dialog form[data-form=update]');
   assert.equal(form.elements.status.value,'Fixed');
   assert.equal(form.elements.comment.value,'Fix note to preserve');
   assert.equal(new FormData(form).get('files').name,'report.txt');
