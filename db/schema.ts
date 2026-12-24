@@ -186,6 +186,24 @@ export const scmLinks=sqliteTable('scm_links',{
   index('scm_reverse').on(t.pull),
 ]);
 
+// Only the current source revision is kept. Each capability has a separate
+// lease and retry window so a checks outage cannot block links or reviews.
+export const scmSignals=sqliteTable('scm_signals',{
+  pull:integer('pull').notNull().references(()=>scmPulls.id,{onDelete:'cascade'}),
+  kind:text('kind').notNull(),
+  source:text('source'),
+  summary:text('summary'),
+  verified:integer('verified'),
+  error:text('error'),
+  attempts:integer('attempts').notNull().default(0),
+  due:integer('due'),
+  lease:text('lease'),
+},t=>[
+  primaryKey({columns:[t.pull,t.kind]}),
+  index('scm_signal_source').on(t.source,t.kind,t.pull),
+  index('scm_signal_due').on(t.due,t.pull),
+]);
+
 // A managed connection binds exactly one destination repository to one workspace.
 // The original GitHub App operator bindings keep their existing scm_pulls identity.
 export const scmConnections=sqliteTable('scm_connections',{
@@ -198,6 +216,8 @@ export const scmConnections=sqliteTable('scm_connections',{
   installation:integer('installation'),
   credentials:text('credentials'),
   readers:text('readers').notNull().default('[]'),
+  reviews:integer('reviews').notNull().default(0),
+  checks:integer('checks').notNull().default(0),
   state:text('state').notNull(),
   creator:integer('creator').notNull(),
   created:integer('created').notNull(),
@@ -228,4 +248,5 @@ export const scmAudit=sqliteTable('scm_audit',{
   id:id(),workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
   connection:text('connection').notNull(),actor:integer('actor').notNull(),
   action:text('action').notNull(),created:integer('created').notNull(),readers:text('readers'),
+  signals:text('signals'),
 },t=>[index('scm_workspace_audit').on(t.workspace,t.id)]);

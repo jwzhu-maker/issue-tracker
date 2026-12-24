@@ -1,11 +1,13 @@
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
-import {defer,hour,scan} from './jobs.mjs';
+import {defer,hour,refresh,scan} from './jobs.mjs';
 import {callbackOrigin,seal} from './security.mjs';
+import {kinds,siteSignals} from './signal-policy.mjs';
 
 const changed='Repository settings changed. Refresh and try again.';
 const duplicate='This repository is already connected to this workspace.';
 const retry='The provider could not verify this repository. Check its path, access and permissions.';
 const approval='Confirm that the repository owner approves sharing with the selected members.';
+const signalApproval='Confirm owner approval for sharing reviews and build results with these readers.';
 
 function hookUrl(env,provider,id){
   const origin=callbackOrigin(env);
@@ -44,22 +46,34 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
   const actor=[key,user.id,user.role,workspace,lifecycle];
   const available=enabledProviders(env,workspace);
   if(!id&&method==='GET'){
-    const [list,members,audit]=await db.batch([
-      sql(`SELECT id,provider,path,readers,state,revision,expires,hook_at AS hookAt,synced,verified,error,attempts,
+    const [list,members,audit,health]=await db.batch([
+      sql(`SELECT id,provider,path,readers,reviews,checks,state,revision,expires,hook_at AS hookAt,synced,verified,error,attempts,
         cursor IS NOT NULL AS scanning,creator,
         CASE WHEN provider='codecommit' THEN repository END AS relayRepository FROM scm_connections
         WHERE workspace=? AND lifecycle=? AND ${admin} ORDER BY created DESC,id`,workspace,lifecycle,...actor),
       sql(`SELECT id,name FROM users WHERE workspace=? AND blocked=0 AND pending=0 AND ${admin}
         ORDER BY name COLLATE NOCASE,id`,workspace,...actor),
-      sql(`SELECT a.connection,a.created,a.action,u.name AS actor,a.readers FROM scm_audit a
+      sql(`SELECT a.connection,a.created,a.action,u.name AS actor,a.readers,a.signals FROM scm_audit a
         LEFT JOIN users u ON u.id=a.actor AND u.workspace=a.workspace WHERE a.workspace=? AND ${admin}
         ORDER BY a.id DESC LIMIT 20`,workspace,...actor),
+      sql(`SELECT c.id,s.kind,max(s.attempts) AS attempts,max(s.verified) AS verified,
+        max(s.error='access') AS access,max(s.error='unsupported') AS unsupported,
+        max(s.error='incomplete') AS incomplete,max(s.error='throttled') AS throttled,
+        max(s.error IS NOT NULL) AS delayed FROM scm_connections c
+        JOIN scm_pulls p ON p.lifecycle=c.lifecycle AND p.binding=c.id JOIN scm_signals s ON s.pull=p.id
+        WHERE c.workspace=? AND c.lifecycle=? AND c.state='active' AND ${admin} GROUP BY c.id,s.kind`,
+        workspace,lifecycle,...actor),
     ]);
-    return {providers:available,members:members.results,
-      audit:audit.results.map(entry=>({...entry,readers:entry.readers?JSON.parse(entry.readers):null})),
+    return {providers:available,capabilities:siteSignals(env),members:members.results,
+      audit:audit.results.map(entry=>({...entry,readers:entry.readers?JSON.parse(entry.readers):null,
+        signals:entry.signals?JSON.parse(entry.signals):null})),
       githubInstall:available.includes('github')&&/^[\w-]+$/.test(env.GITHUB_APP_SLUG||'')?
         'https://github.com/apps/'+env.GITHUB_APP_SLUG+'/installations/new':null,
-      connections:list.results.map(row=>({...row,readers:JSON.parse(row.readers),
+      connections:list.results.map(({reviews,checks,...row})=>({...row,readers:JSON.parse(row.readers),
+        signals:{reviews:!!reviews,checks:!!checks},
+        health:Object.fromEntries(health.results.filter(h=>h.id===row.id).map(h=>[h.kind,{
+          attempts:h.attempts,verified:h.verified,error:['access','unsupported','incomplete','throttled','delayed'].find(k=>h[k])||null,
+        }])),
         hook:hookUrl(env,row.provider,row.id),canVerify:row.creator===user.id}))};
   }
   if(method==='GET'||(!id&&method!=='POST'))fail(404,'Unknown repository operation.');
@@ -73,10 +87,10 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
   const connection=id||crypto.randomUUID();
   const where=`id=? AND workspace=? AND lifecycle=? AND revision=? AND ${admin}`;
   const args=[id,workspace,lifecycle,row?.revision,...actor];
-  const write=async(statement,operation,grants=null)=>{
+  const write=async(statement,operation,grants=null,signals=null)=>{
     try{
-      const [,entry]=await db.batch([statement,sql(`INSERT INTO scm_audit(workspace,connection,actor,action,created,readers)
-        SELECT ?,?,?,?,?,? WHERE changes()=1`,workspace,connection,user.id,operation,Date.now(),grants)]);
+      const [,entry]=await db.batch([statement,sql(`INSERT INTO scm_audit(workspace,connection,actor,action,created,readers,signals)
+        SELECT ?,?,?,?,?,?,? WHERE changes()=1`,workspace,connection,user.id,operation,Date.now(),grants,signals)]);
       if(!entry.meta.changes)fail(409,changed);
     }catch(error){
       if(String(error.message).includes('UNIQUE constraint failed: scm_connections'))fail(409,duplicate);
@@ -94,9 +108,38 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
       return write(sql(`UPDATE scm_connections SET state='paused',epoch=epoch+1,revision=revision+1,
         due=NULL,lease=NULL,cursor=NULL,verified=NULL WHERE ${where}`,...args),'pause');
     }
+    if(body.signals!==undefined){
+      const flags=body.signals;
+      if(!flags||Object.keys(flags).length!==kinds.length||kinds.some(k=>typeof flags[k]!=='boolean')||body.readers!==undefined)
+        fail(400,'Choose the review and build permissions separately.');
+      const enabling=kinds.filter(k=>flags[k]&&!row[k]);
+      if(enabling.length){
+        if(body.signalApproval!==true)fail(400,signalApproval);
+        if(row.state!=='active'||!available.includes(provider)||enabling.some(k=>!siteSignals(env).includes(k)))
+          fail(400,'This repository capability is not enabled.');
+      }
+      const result=await write(sql(`UPDATE scm_connections SET reviews=?,checks=?,revision=revision+1 WHERE ${where}`,
+        Number(flags.reviews),Number(flags.checks),...args),'signals',null,JSON.stringify(flags));
+      if(enabling.length&&adapter.list){
+        // Start with one linked request. The trigger queued the rest for the
+        // scheduled worker, including the next customer-side AWS sweep.
+        defer(ctx,(async()=>{
+          const current=await sql(`SELECT * FROM scm_connections WHERE id=? AND revision=? AND state='active'
+            AND ${activeProject}`,id,result.revision).first();
+          if(!current)return;
+          const job=await sql(`SELECT id FROM scm_pulls WHERE lifecycle=? AND binding=? AND due=0
+            ORDER BY id DESC LIMIT 1`,lifecycle,id).first();
+          if(job)await refresh(env,await repository(env,current),job.id,true);
+        })());
+      }
+      return result;
+    }
     if(Array.isArray(body.readers)){
       if(body.approved!==true)fail(400,approval);
       const grants=readers(body.readers,fail);
+      const previous=new Set(JSON.parse(row.readers));
+      if((row.reviews||row.checks)&&body.signalApproval!==true&&body.readers.some(id=>!previous.has(id)))
+        fail(400,signalApproval);
       return write(sql(`UPDATE scm_connections SET readers=?,revision=revision+1 WHERE ${where}
         AND NOT EXISTS (SELECT 1 FROM json_each(?) r WHERE NOT EXISTS (SELECT 1 FROM users u
           WHERE u.id=r.value AND u.workspace=? AND u.blocked=0 AND u.pending=0))`,grants,...args,grants,workspace),'share',grants);

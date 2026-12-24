@@ -1,5 +1,7 @@
 import {authentic} from './security.mjs';
 import {page,pageSize,positive,request} from './http.mjs';
+import {githubChecks,githubReviews} from './github-signals.mjs';
+import {sourceHash} from './signal-policy.mjs';
 
 export {authentic};
 const encoder=new TextEncoder();
@@ -19,9 +21,9 @@ async function appToken(env){
   return input+'.'+base64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,encoder.encode(input)));
 }
 
-async function installationToken(env,repo){
+async function installationToken(env,repo,permissions={pull_requests:'read'}){
   const {token}=await api('/app/installations/'+repo.installation+'/access_tokens',await appToken(env),
-    {repository_ids:[repo.repository],permissions:{pull_requests:'read'}});
+    {repository_ids:[repo.repository],permissions});
   if(!token)throw Error('Missing installation token');
   return token;
 }
@@ -34,7 +36,7 @@ export function normalize(pr,repo,external){
     throw Error('Unexpected pull request');
   const state=pr.merged_at?'Merged':pr.state==='closed'?'Closed':pr.draft?'Draft':'Open';
   return {provider:'GitHub',repository:base.full_name,number:external,title:pr.title,
-    author:pr.user?.login||'Deleted user',branch:pr.head.ref,state,updated:Date.parse(pr.updated_at)||0,
+    author:pr.user?.login||'Deleted user',branch:pr.head.ref,source:sourceHash(pr.head.sha),state,updated:Date.parse(pr.updated_at)||0,
     url:'https://github.com/'+repo.path+'/pull/'+external};
 }
 
@@ -71,7 +73,7 @@ export const github={
   async receive(req,bytes,env,repos){
     if(!await authentic(bytes,req.headers.get('x-hub-signature-256'),env.GITHUB_WEBHOOK_SECRET))return null;
     const type=req.headers.get('x-github-event');
-    if(type&&!['pull_request','installation','installation_repositories'].includes(type))return [];
+    if(type&&!['pull_request','pull_request_review','check_run','check_suite','status','installation','installation_repositories'].includes(type))return [];
     const body=JSON.parse(new TextDecoder().decode(bytes));
     const id=body?.installation?.id;
     if(!positive(id))return [];
@@ -87,9 +89,22 @@ export const github={
       return installation.map(repo=>({repo,revoke:true}));
     if(body.action==='removed'&&Array.isArray(body.repositories_removed))
       return installation.filter(r=>body.repositories_removed.some(x=>x.id===r.repository)).map(repo=>({repo,revoke:true}));
+    const destinations=installation.filter(r=>r.repository===body.repository?.id);
+    if(['check_run','check_suite','status'].includes(type)){
+      const source=sourceHash(type==='status'?body.sha:body[type]?.head_sha);
+      return source?destinations.map(repo=>({repo,kind:'checks',source})):[];
+    }
     const pr=body.pull_request;
     if(!positive(pr?.number)||!positive(body.repository?.id)||pr.base?.repo?.id!==body.repository.id)return [];
-    return installation.filter(r=>r.repository===body.repository.id).map(repo=>({repo,external:String(pr.number)}));
+    if(type==='pull_request_review')
+      return destinations.map(repo=>({repo,kind:'reviews',external:String(pr.number)}));
+    return destinations.map(repo=>({repo,external:String(pr.number)}));
+  },
+  async signal(env,repo,kind,external,source){
+    const token=await installationToken(env,repo,kind==='checks'?{checks:'read',statuses:'read'}:undefined);
+    const read=suffix=>api('/repos/'+repo.path+suffix,token);
+    const url=`https://github.com/${repo.path}/pull/${external}`;
+    return kind==='reviews'?githubReviews(read,external,source,url):githubChecks(read,source,url);
   },
   async load(env,repo,external){
     const pr=await api('/repos/'+repo.path+'/pulls/'+external,await installationToken(env,repo));

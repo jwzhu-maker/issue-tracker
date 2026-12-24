@@ -1,0 +1,85 @@
+import {enabledSignals,sourceHash} from './signal-policy.mjs';
+import {denied} from './http.mjs';
+import {activeProject} from './providers.mjs';
+
+// Called in the same transaction as the PR snapshot and its links, before
+// releasing the PR lease. Keep only summaries for the current revision.
+export function queueSignals(db,env,repo,id,lease,revision,now){
+  if(!repo.id)return [];
+  const kinds=enabledSignals(env,repo),source=sourceHash(revision);
+  const guard='EXISTS (SELECT 1 FROM scm_pulls WHERE id=? AND lease=?)';
+  const statements=[];
+  if(!kinds.length&&!repo.reviews&&!repo.checks)return statements;
+  statements.push(db.prepare(`DELETE FROM scm_signals WHERE pull=? AND ${guard}
+    AND (source IS NOT ? OR kind NOT IN (SELECT value FROM json_each(?)))`)
+    .bind(id,id,lease,source,JSON.stringify(kinds)));
+  for(const kind of kinds){
+    statements.push(db.prepare(`INSERT INTO scm_signals(pull,kind,source,due,error)
+      SELECT ?,?,?,?,? FROM scm_connections WHERE id=? AND epoch=? AND ${kind}=1 AND ${guard}
+      ON CONFLICT(pull,kind) DO UPDATE SET lease=NULL,
+        due=CASE WHEN scm_signals.attempts>0 AND scm_signals.lease IS NULL THEN scm_signals.due ELSE excluded.due END`)
+      .bind(id,kind,source,source?now:null,source?null:'unsupported',repo.id,repo.epoch,id,lease));
+  }
+  return statements;
+}
+
+// Match status events to already linked PRs of this exact binding. Delivery
+// bodies only schedule work. They never supply an approval or a passing result.
+export async function signalDelivery(env,ctx,{repo,kind,source,external},receipt,defer){
+  if(repo.state!=='active'||!enabledSignals(env,repo).includes(kind)||(!source&&!external))return;
+  const now=Date.now(),db=env.DB;
+  const match=`kind=? AND source IS NOT NULL AND ${source?'source=? AND ':''}
+    pull IN (SELECT id FROM scm_pulls WHERE lifecycle=? AND binding=? ${external?'AND external=?':''})`;
+  const params=[kind,...(source?[source]:[]),repo.lifecycle,repo.id,...(external?[external]:[])];
+  const [,jobs]=await db.batch([
+    db.prepare(`INSERT INTO scm_receipts(connection,delivery,expires)
+      SELECT id,?,? FROM scm_connections WHERE id=? AND epoch=? AND state='active' AND ${kind}=1
+        AND ${activeProject} AND EXISTS (SELECT 1 FROM scm_signals WHERE ${match})
+      ON CONFLICT(connection,delivery) DO UPDATE SET expires=excluded.expires WHERE scm_receipts.expires<=?`)
+      .bind(repo.epoch+':'+receipt.key,now+receipt.ttl,repo.id,repo.epoch,...params,now),
+    db.prepare(`UPDATE scm_signals SET due=CASE WHEN attempts>0 AND lease IS NULL THEN due ELSE ? END,
+      lease=NULL,error=coalesce(error,'refreshing') WHERE changes()=1 AND ${match} RETURNING pull`)
+      .bind(now,...params),
+  ]);
+  // A single source commit can be shared by many PRs. Bound the synchronous
+  // work for each webhook and leave the rest in the durable queue.
+  if(jobs.results.length)defer(ctx,refreshSignal(env,repo,jobs.results[0].pull,kind));
+}
+
+export async function refreshSignal(env,repo,pull,kind){
+  if(!enabledSignals(env,repo).includes(kind)||!repo.adapter.signal)return;
+  const now=Date.now(),db=env.DB,lease=crypto.randomUUID();
+  const job=await db.prepare(`UPDATE scm_signals SET lease=?,due=?
+    WHERE pull=? AND kind=? AND due<=? AND source IS NOT NULL
+    AND EXISTS (SELECT 1 FROM scm_connections WHERE id=? AND epoch=? AND state='active' AND ${kind}=1
+      AND ${activeProject} AND EXISTS (SELECT 1 FROM scm_pulls p WHERE p.id=? AND p.verified IS NOT NULL
+        AND p.binding=scm_connections.id AND p.lifecycle=scm_connections.lifecycle))
+    RETURNING source,attempts,(SELECT external FROM scm_pulls WHERE id=?) AS external`)
+    .bind(lease,now+300000,pull,kind,now,repo.id,repo.epoch,pull,pull).first();
+  if(!job)return;
+  const owns='pull=? AND kind=? AND source=? AND lease=?',args=[pull,kind,job.source,lease];
+  let summary;
+  try{
+    summary=await repo.adapter.signal(env,repo,kind,job.external,job.source);
+  }catch(error){
+    const reason=error.reason|| (error.status===429?'throttled':denied(error)?'access':'unavailable');
+    const statements=[];
+    if(reason==='revision'){
+      // The provider moved to a new head between the PR and signal reads.
+      // Re-read the PR before attempting to report any results for it.
+      statements.push(db.prepare(`UPDATE scm_pulls SET due=? WHERE id=? AND lease IS NULL AND attempts=0
+        AND EXISTS (SELECT 1 FROM scm_signals WHERE ${owns})`).bind(now,pull,...args));
+    }
+    const erase=['access','incomplete','unsupported','revision'].includes(reason);
+    const retry=Date.now()+Math.max(error.retry||0,Math.min(3600000,30000*2**Math.min(job.attempts,7))*(1+Math.random()*0.2));
+    statements.push(db.prepare(`UPDATE scm_signals SET error=?,attempts=attempts+1,due=?,lease=NULL,
+      summary=CASE WHEN ? THEN NULL ELSE summary END WHERE ${owns}`)
+      .bind(reason,Math.ceil(retry),Number(erase),...args));
+    await db.batch(statements);
+    console.warn('SCM signal deferred',repo.provider,kind,repo.id,reason,job.attempts+1);
+    if(job.attempts===7)console.error('SCM signal needs attention',repo.provider,kind,repo.id);
+    return;
+  }
+  await db.prepare(`UPDATE scm_signals SET summary=?,verified=?,error=NULL,attempts=0,due=NULL,lease=NULL
+    WHERE ${owns}`).bind(JSON.stringify(summary),Date.now(),...args).run();
+}
