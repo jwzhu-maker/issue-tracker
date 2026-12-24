@@ -3010,9 +3010,9 @@ function openAttachmentPreview(trigger){
   viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
     <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const media=document.createElement(thumbnail.localName);
-  media.src=thumbnail.dataset.original || thumbnail.src;
   if(demo && trigger.closest('[data-issue-files]'))media.setAttribute('aria-describedby','demo-description');
   if(media.localName==='video'){
+    media.src=thumbnail.src;
     media.controls=true;
     media.playsInline=true;
     viewer.append(media);
@@ -3023,13 +3023,35 @@ function openAttachmentPreview(trigger){
   const imageButtons=()=>[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
   let refreshImages;
   if(thumbnail.localName==='img'){
-    media.alt=name;
     const viewport=document.createElement('div');
     viewport.className='attachment-scroll';
-    viewport.append(media);
     viewer.append(viewport);
     let images=imageButtons(),index=images.indexOf(current);
     const title=viewer.querySelector('h2');
+    function showImage(){
+      // Each request owns its status so a late load or error cannot affect a newer selection.
+      const source=current.querySelector('img');
+      const image=media.cloneNode();
+      image.alt=filename(current);
+      title.textContent=image.alt;
+      image.hidden=true;
+      const status=document.createElement('div');
+      status.className='attachment-status loading';
+      status.setAttribute('role','status');
+      status.textContent=t('Loading…');
+      image.addEventListener('load',()=>{
+        status.remove();
+        image.hidden=false;
+      });
+      image.addEventListener('error',()=>{
+        status.classList.remove('loading');
+        status.textContent=t('File unavailable.');
+      });
+      viewport.replaceChildren(status,image);
+      viewport.scrollTop=0;
+      image.src=source.dataset.original || source.src;
+    }
+    showImage();
     const controls=document.createElement('div');
     controls.className='attachment-navigation';
     controls.innerHTML=`<button type="button" class="outline" title="H / ←" aria-keyshortcuts="h ArrowLeft">← ${esc(t('Previous'))}</button>
@@ -3056,11 +3078,7 @@ function openAttachmentPreview(trigger){
       if(target<0||target>=images.length)return;
       index=target;
       current=images[index];
-      const image=current.querySelector('img');
-      media.src=image.dataset.original || image.src;
-      media.alt=filename(current);
-      title.textContent=media.alt;
-      viewport.scrollTop=0;
+      showImage();
       sync();
     }
     previous.addEventListener('click',()=>move(-1));

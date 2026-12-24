@@ -860,7 +860,29 @@ dialog.attachment-viewer[open] {
   overscroll-behavior: contain;
   background: #201d23;
 }
-.attachment-scroll img {
+.attachment-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  color: white;
+  font-size: 14px;
+}
+.attachment-status.loading::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  border: 3px solid #ffffff45;
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: attachment-spin .8s linear infinite;
+}
+@keyframes attachment-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .attachment-status.loading::before { animation: none; }
+}
+.attachment-scroll img:not([hidden]) {
   display: block;
   width: 100%;
   height: auto;
