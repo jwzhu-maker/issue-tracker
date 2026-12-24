@@ -49,7 +49,8 @@ test('the panel renders untrusted titles as text and ignores results after navig
   assert.ok(panel.querySelector('a'));
 });
 
-test('a newer refresh wins and identical public numbers stay in their bound workspace',async t=>{
+for(const stale of ['success','403']){
+test(`a stale ${stale} cannot override a newer refresh or cross workspace boundaries`,async t=>{
   const {DatabaseSync}=await import('node:sqlite');
   const {readFile,readdir}=await import('node:fs/promises');
   const {webhook}=await import('../server/scm/index.mjs');
@@ -81,6 +82,7 @@ test('a newer refresh wins and identical public numbers stay in their bound work
   let loads=0;
   t.mock.method(github,'load',async()=>{
     if(++loads===1){started.resolve();return pending.promise;}
+    if(loads===3)throw Object.assign(new Error('Forbidden'),{status:403});
     return merged;
   });
   const jobs=[];
@@ -89,15 +91,22 @@ test('a newer refresh wins and identical public numbers stay in their bound work
   await started.promise;
   await deliver();
   await jobs[1];
-  pending.resolve({...merged,title:'Unrelated',state:'Open'});
+  if(stale==='403')pending.reject(Object.assign(new Error('Forbidden'),{status:403}));
+  else pending.resolve({...merged,title:'Unrelated',state:'Open'});
   await jobs[0];
-  const links=raw.prepare(`SELECT i.workspace,i.version,p.snapshot FROM scm_links x JOIN scm_pulls p ON x.pull=p.id
+  const links=raw.prepare(`SELECT i.workspace,i.version,p.snapshot,p.verified FROM scm_links x JOIN scm_pulls p ON x.pull=p.id
     JOIN issues i ON x.issue=i.id`).all();
   assert.equal(links.length,1);
   assert.equal(links[0].workspace,'mobile-app');
   assert.equal(links[0].version,1);
+  assert.ok(links[0].verified>0);
   assert.equal(JSON.parse(links[0].snapshot).state,'Merged');
+  // A failure that still owns its lease must hide the binding.
+  await deliver();
+  await jobs[2];
+  assert.equal(raw.prepare('SELECT verified FROM scm_pulls').get().verified,null);
   raw.exec("UPDATE workspace_lifecycle SET delete_at=123 WHERE workspace='mobile-app'");
   await deliver();
-  assert.equal(jobs.length,2);
+  assert.equal(jobs.length,3);
 });
+}
