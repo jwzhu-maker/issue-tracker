@@ -152,7 +152,7 @@ export async function development(env,user,number,key,cursor,fail){
         ORDER BY active DESC,updated DESC,p.id DESC LIMIT 51 OFFSET ?
     )
     SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed,
-      cfg.reviews,cfg.checks,
+      page.active,cfg.reviews,cfg.checks,
       CASE WHEN cfg.reviews=1 THEN (SELECT json_object('source',source,'verified',verified,'summary',summary,'error',error)
         FROM scm_signals WHERE pull=p.id AND kind='reviews') END AS reviewsData,
       CASE WHEN cfg.checks=1 THEN (SELECT json_object('source',source,'verified',verified,'summary',summary,'error',error)

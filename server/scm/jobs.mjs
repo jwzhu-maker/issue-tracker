@@ -186,7 +186,8 @@ export async function refreshDue(env){
   const pending=env.SCM_CONNECTION_KEY&&capabilities.length?(await db.prepare(`SELECT s.pull,s.kind,s.due AS waiting,c.*
     FROM scm_signals s JOIN scm_pulls p ON p.id=s.pull
     JOIN scm_connections c ON c.lifecycle=p.lifecycle AND c.id=p.binding
-    WHERE s.due<=? AND p.verified IS NOT NULL AND c.state='active' AND c.provider<>'codecommit'
+    WHERE s.due<=?1 AND p.verified IS NOT NULL AND p.lease IS NULL AND p.due>?1 AND p.attempts=0
+      AND c.state='active' AND c.provider<>'codecommit'
       AND s.kind IN (SELECT value FROM json_each(?)) AND ${allowed}
     ORDER BY s.due,s.pull,s.kind LIMIT 2`).bind(Date.now(),JSON.stringify(capabilities),...filters).all()).results:[];
   const {results}=await db.prepare(`SELECT p.id AS job,p.due AS pending_since,p.lifecycle AS incarnation,p.binding,c.*
@@ -210,7 +211,7 @@ export async function refreshDue(env){
     }
   }
   for(const row of pending){
-    if(now-row.waiting>600000)console.warn('SCM signal backlog exceeds ten minutes',row.provider,row.kind,now-row.waiting);
+    if(row.waiting&&now-row.waiting>600000)console.warn('SCM signal backlog exceeds ten minutes',row.provider,row.kind,now-row.waiting);
     try{
       const repo=await repository(env,row);
       if(repo)await refreshSignal(env,repo,row.pull,row.kind);

@@ -233,3 +233,34 @@ test('a missing commit, empty checks or incomplete data never produces an approv
   assert.equal(pr.signals.checks.state,'unavailable');
   assert.equal(pr.state,'Open');
 });
+
+test('a throttled read loses its old decision on push but preserves the retry deadline for the new head',async t=>{
+  const {data,settings,read,state,deliver,drain,db}=await enabled(t);
+  await settings();
+  data.error=429;
+  await deliver('pull_request_review',{pull_request:state.pr});
+  await drain();
+  const before=db.prepare("SELECT due FROM scm_signals WHERE kind='reviews'").get().due;
+  assert.equal((await read()).signals.reviews.state,'stale');
+  state.pr.head.sha=second;
+  delete data.error;
+  await deliver('pull_request',{action:'synchronize',pull_request:state.pr});
+  await drain();
+  const after=db.prepare("SELECT * FROM scm_signals WHERE kind='reviews'").get();
+  assert.equal(after.source,second);
+  assert.equal(after.summary,null);
+  assert.equal(after.due,before);
+  assert.equal((await read()).signals.reviews.state,'unavailable');
+  assert.equal((await read()).signals.checks.source,second);
+});
+
+test('an old status cannot start a new optional read while a newer PR detail is still pending',async t=>{
+  const {data,settings,read,deliver,drain,db}=await enabled(t);
+  await settings();
+  db.exec("UPDATE scm_pulls SET lease='new-head-read'; UPDATE scm_signals SET error='refreshing'");
+  const before=data.requests.length;
+  await deliver('status',{sha:first});
+  await drain();
+  assert.equal(data.requests.length,before);
+  assert.equal((await read()).signals.checks.state,'stale');
+});

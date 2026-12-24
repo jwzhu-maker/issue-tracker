@@ -11,13 +11,23 @@ export function queueSignals(db,env,repo,id,lease,revision,now){
   const statements=[];
   if(!kinds.length&&!repo.reviews&&!repo.checks)return statements;
   statements.push(db.prepare(`DELETE FROM scm_signals WHERE pull=? AND ${guard}
-    AND (source IS NOT ? OR kind NOT IN (SELECT value FROM json_each(?)))`)
-    .bind(id,id,lease,source,JSON.stringify(kinds)));
+    AND kind NOT IN (SELECT value FROM json_each(?))`).bind(id,id,lease,JSON.stringify(kinds)));
+  // Keep a provider's Retry-After even across a push, but never its old
+  // verdict. Do not move an existing due job to the back of the queue.
+  const backoff=`scm_signals.attempts>0 AND scm_signals.lease IS NULL AND excluded.source IS NOT NULL
+    AND (scm_signals.source=excluded.source OR scm_signals.error='throttled')`;
   for(const kind of kinds){
     statements.push(db.prepare(`INSERT INTO scm_signals(pull,kind,source,due,error)
       SELECT ?,?,?,?,? FROM scm_connections WHERE id=? AND epoch=? AND ${kind}=1 AND ${guard}
-      ON CONFLICT(pull,kind) DO UPDATE SET lease=NULL,
-        due=CASE WHEN scm_signals.attempts>0 AND scm_signals.lease IS NULL THEN scm_signals.due ELSE excluded.due END`)
+      ON CONFLICT(pull,kind) DO UPDATE SET lease=NULL,source=excluded.source,
+        summary=CASE WHEN scm_signals.source=excluded.source THEN scm_signals.summary END,
+        verified=CASE WHEN scm_signals.source=excluded.source THEN scm_signals.verified END,
+        error=CASE WHEN ${backoff} THEN scm_signals.error
+          WHEN scm_signals.source=excluded.source THEN scm_signals.error ELSE excluded.error END,
+        attempts=CASE WHEN ${backoff} THEN scm_signals.attempts ELSE 0 END,
+        due=CASE WHEN ${backoff} THEN scm_signals.due
+          WHEN scm_signals.source=excluded.source AND scm_signals.due<excluded.due THEN scm_signals.due
+          ELSE excluded.due END`)
       .bind(id,kind,source,source?now:null,source?null:'unsupported',repo.id,repo.epoch,id,lease));
   }
   return statements;
@@ -53,9 +63,10 @@ export async function refreshSignal(env,repo,pull,kind){
     WHERE pull=? AND kind=? AND due<=? AND source IS NOT NULL
     AND EXISTS (SELECT 1 FROM scm_connections WHERE id=? AND epoch=? AND state='active' AND ${kind}=1
       AND ${activeProject} AND EXISTS (SELECT 1 FROM scm_pulls p WHERE p.id=? AND p.verified IS NOT NULL
+        AND p.lease IS NULL AND p.due>? AND p.attempts=0
         AND p.binding=scm_connections.id AND p.lifecycle=scm_connections.lifecycle))
     RETURNING source,attempts,(SELECT external FROM scm_pulls WHERE id=?) AS external`)
-    .bind(lease,now+300000,pull,kind,now,repo.id,repo.epoch,pull,pull).first();
+    .bind(lease,now+300000,pull,kind,now,repo.id,repo.epoch,pull,now,pull).first();
   if(!job)return;
   const owns='pull=? AND kind=? AND source=? AND lease=?',args=[pull,kind,job.source,lease];
   let summary;

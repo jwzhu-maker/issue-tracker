@@ -16,6 +16,9 @@ export function sourceHash(value){
 // not present the last successful run as the outcome of a retry or a new push.
 export function publicSignals(env,row,now){
   const visible={};
+  // Open PRs refresh every 15 minutes, closed PRs every 12 hours. Age
+  // closed summaries with their base snapshots unless a refresh fails first.
+  const maximumAge=row.active?3600000:86400000;
   for(const kind of siteSignals(env)){
     if(!row[kind])continue;
     const slot=row[kind+'Data']?JSON.parse(row[kind+'Data']):null;
@@ -29,7 +32,7 @@ export function publicSignals(env,row,now){
       visible[kind]={...result,state:'unavailable'};
     }else if(!summary){
       visible[kind]={...result,state:error?'unavailable':'pending'};
-    }else if(error||!verified||now-verified>3600000){
+    }else if(error||!verified||now-verified>maximumAge){
       visible[kind]={...result,state:'stale'};
     }else visible[kind]={...result,...JSON.parse(summary)};
   }
