@@ -64,7 +64,7 @@ export async function verifyIssueWorkflow({db,call,json,api}){
 
   // Clarification is assigned in the first event, without claiming someone else started work.
   const question={title:'Is this expected?',description:'Discount remains after checkout.',
-    status:'Need more information or clarification',assignee_id:other.id,idempotency_key:'clarify'};
+    status:'Needs clarification',assignee_id:other.id,idempotency_key:'clarify'};
   const create=(body,expected=201)=>json('POST','issues',body,reporter.token,expected);
   for(const status of ['Fixed','Completed','Closed','Missing','',null,42])await create({...question,status},400);
   await create({...question,status:'In progress'},403);

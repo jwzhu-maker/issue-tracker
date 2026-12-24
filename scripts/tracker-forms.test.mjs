@@ -2279,7 +2279,7 @@ test('a tester can request clarification from a BA or PM when reporting under th
   await action('new');
   const fields=find('dialog form').elements;
   assert.equal(fields.status.value,'Open');
-  assert.deepEqual(statusChoices(find),['Open','Need more information or clarification']);
+  assert.deepEqual(statusChoices(find),['Open','Needs clarification']);
   change(fields.assignee_id,'1');
   assert.deepEqual(statusChoices(find),['Open','In progress',clarificationStatus]);
   change(fields.status,clarificationStatus);
@@ -4130,7 +4130,7 @@ test('handoff rule reasons are translated with the status names',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['de']}));
   const {action,find}=await handoffApp(t,tester,true);
   await action('issue-1');
-  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Weitere Informationen oder Klärung erforderlich','Behoben','Geschlossen']);
+  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Klärung nötig','Behoben','Geschlossen']);
   assert.deepEqual(statusReasons(find),[
     'In diesem Projekt kann nur die zuständige Person dieses Issue beginnen, pausieren oder beheben.',
     'Sobald die zuständige Person dieses Issue auf „Behoben“ setzt, kann die meldende Person oder ein Administrator es schließen.',
@@ -4732,7 +4732,7 @@ test('members can reassign and unassign from issue details, refreshing history, 
   assert.ok(save().disabled);
   assert.match(find('.history').textContent,/Assignee changed/);
   assert.equal(find('main [data-action=issue-4]').closest('tr').cells[4].textContent,'Dev');
-  assert.deepEqual(statusChoices(find),['Open','In progress','Need more information or clarification','Fixed']);
+  assert.deepEqual(statusChoices(find),['Open','In progress','Needs clarification','Fixed']);
   change(picker(),'');
   await keyboard(ui)('Enter',{ctrlKey:true},picker());
   assert.equal(picker().value,'');

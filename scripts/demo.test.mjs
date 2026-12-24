@@ -13,7 +13,7 @@ const submit=(state,values={},at=now,files=[])=>editDemoIssue(state,{mode:'new',
 const change=(state,issue,mode,fields,at=now)=>editDemoIssue(state,{mode,id:issue.id,version:issue.version,fields},at);
 
 test('demo reports keep the selected initial status and reject resolved stages',()=>{
-  const state=newDemo(now),status='Need more information or clarification';
+  const state=newDemo(now),status='Needs clarification';
   const issue=submit(state,{status,assignee_id:'4'});
   assert.equal(issue.status,status);
   assert.equal(issue.assignee_id,4);

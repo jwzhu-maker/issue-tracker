@@ -39,7 +39,7 @@ export const handoffMessages = {
 };
 
 export const coreStatuses=['Open','In progress','Fixed','Closed'];
-export const clarificationStatus='Need more information or clarification';
+export const clarificationStatus='Needs clarification';
 export const defaultStatuses=['Open','In progress',clarificationStatus,'Fixed','Closed'];
 
 // A report may request clarification from someone else without starting work on their behalf.

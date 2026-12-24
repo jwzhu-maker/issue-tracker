@@ -4514,13 +4514,11 @@ for(const [code,values] of Object.entries(workTranslations)){
 }
 requiredTranslationKeys.push(...workKeys);
 
-const clarificationKey='Need more information or clarification';
+const clarificationKey='Needs clarification';
 for(const [code,label] of Object.entries({
-  'zh-CN':'需要更多信息或澄清','zh-TW':'需要更多資訊或澄清',de:'Weitere Informationen oder Klärung erforderlich',
-  fr:'Informations ou précisions nécessaires',es:'Se necesita más información o una aclaración',
-  ms:'Perlu maklumat lanjut atau penjelasan',ja:'追加情報または確認が必要',ko:'추가 정보 또는 설명 필요',
-  pt:'São necessárias mais informações ou esclarecimentos',ar:'بحاجة إلى مزيد من المعلومات أو التوضيح',
-  hi:'अधिक जानकारी या स्पष्टीकरण की आवश्यकता है',
+  'zh-CN':'待澄清','zh-TW':'待釐清',de:'Klärung nötig',fr:'À préciser',es:'Necesita aclaración',
+  ms:'Perlu penjelasan',ja:'要確認',ko:'확인 필요',pt:'Precisa de esclarecimento',
+  ar:'بحاجة إلى توضيح',hi:'स्पष्टीकरण चाहिए',
 }))dictionaries[code][clarificationKey]=label;
 requiredTranslationKeys.push(clarificationKey);
 
