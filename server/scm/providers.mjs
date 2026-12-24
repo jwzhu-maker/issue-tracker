@@ -1,9 +1,10 @@
 import {github} from './github.mjs';
+import {gitlab} from './gitlab.mjs';
 import {managedEnabled,unseal} from './security.mjs';
 
 // Adapters identify destinations, verify provider credentials, authenticate hooks,
 // and normalize authoritative PR snapshots. No provider controls tracker tenancy.
-export const providers=new Map([['github',github]]);
+export const providers=new Map([['github',github],['gitlab',gitlab]]);
 export const projects="(SELECT id,workspace,delete_at FROM workspace_lifecycle UNION ALL SELECT 0,'uat',NULL)";
 export const activeProject=`EXISTS (SELECT 1 FROM ${projects} project WHERE project.id=scm_connections.lifecycle
   AND project.workspace=scm_connections.workspace AND project.delete_at IS NULL)`;
