@@ -52,9 +52,9 @@ async function enabled(t){
     assert.equal(sha,state.pr.head.sha);
     const run={status:'completed',conclusion:data.conclusion,head_sha:sha,check_suite:{id:12},details_url:'https://other.invalid'};
     if(endpoint==='check-runs')return Response.json({total_count:1,check_runs:[run]});
-    if(endpoint==='check-suites')return Response.json({total_count:1,check_suites:[{...run,id:12}]});
+    if(endpoint==='check-suites')return Response.json({total_count:1,check_suites:[{...run,id:12,...data.suite}]});
     assert.equal(endpoint,'status');
-    return Response.json({sha,total_count:1,statuses:[{state:data.context,context:'ci',target_url:'javascript:bad'}]});
+    return Response.json({sha,state:data.combined,total_count:1,statuses:[{state:data.context,context:'ci',target_url:'javascript:bad'}]});
   };
   const deliver=async(type,event,delivery=crypto.randomUUID())=>{
     const body=JSON.stringify({installation:{id:102},repository:state.repo,...event});
@@ -133,6 +133,32 @@ test('GitHub counts the latest vote per person and rechecks reruns only on the s
   await deliver('status',{sha:first});
   await drain();
   assert.equal((await read()).signals.checks.state,'pending');
+});
+
+test('a rerun cannot appear green while its suite or combined status has moved ahead of successful jobs',async t=>{
+  const {settings,read,data,deliver,drain}=await enabled(t);
+  data.suite={status:'queued',conclusion:null};
+  await settings();
+  const result=async()=>(await read()).signals.checks;
+  assert.equal((await result()).state,'pending');
+  assert.equal((await result()).total,2);
+  data.suite={status:'completed',conclusion:'failure'};
+  await deliver('check_suite',{check_suite:{head_sha:first}});
+  await drain();
+  assert.equal((await result()).state,'failed');
+  assert.equal((await result()).total,2);
+  data.suite=undefined;
+  data.combined='pending';
+  await deliver('status',{sha:first});
+  await drain();
+  assert.equal((await result()).state,'pending');
+  data.combined='success';
+  data.conclusion='skipped';
+  await deliver('check_run',{check_run:{head_sha:first}});
+  await drain();
+  assert.equal((await result()).state,'passed');
+  assert.equal((await result()).passed,1);
+  assert.equal((await result()).skipped,1);
 });
 
 test('a push replaces both summaries and fences a review response from the previous head',async t=>{
