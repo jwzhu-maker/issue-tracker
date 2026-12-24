@@ -132,7 +132,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
         if(!event.repeat)controls.querySelector(`button[aria-keyshortcuts~="${arrow}"]:enabled`)?.click();
         return;
       }
-      const table=inside.closest?.('.table-scroll');
+      const table=inside.closest?.('.table-scroll,.issue-board');
       if(table&&table.scrollWidth>table.clientWidth){
         event.preventDefault();
         table.scrollLeft+=step*40;
@@ -242,7 +242,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const current=links.indexOf(document.activeElement);
     if(key==='enter'&&current<0)return;
     event.preventDefault();
-    (links[current]||links.find(link=>link.closest('tr:hover,.due-row:hover'))||links[0]).click();
+    (links[current]||links.find(link=>link.closest('tr:hover,.due-row:hover,.issue-card:hover'))||links[0]).click();
   });
   return {hint,help};
 }

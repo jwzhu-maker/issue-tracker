@@ -62,7 +62,8 @@ export function demoIssues(state,now=Date.now()){
 const placeholder=/^(?:test(?:ing)?|demo|example|sample|hello|hi|asdf|qwerty|foo|bar|blah|lorem|ipsum|xxx|abc|bug|issue|title|description|测试|測試|テスト|테스트|prueba|essai|teste|ujian|اختبار|परीक्षण|[0-9])+$/i;
 // Match whole insults, so ordinary words such as "shiitake" or a "Buy now" button and
 // phrases such as 进去死机 ("enters and freezes") are not mistaken for abuse.
-const abuse=/\b(?:f+u+c+k+\w*|shit(?:s|ty|head|hole)?|bullshit|assholes?|bitches|bitch|idiot[as]?|morons?|dumbass|porn|kill yourself|go die|viagra|free money|arschloch|connard|imbécil|bodoh)\b|傻[逼比]|(?<![进進出过過回])去死(?![机機循])|操你|他妈的|他媽的|死ね|씨발|اخرس|कमीने/iu;
+// No lookbehind: Safari before 16.4 rejects the whole module, so the page would stay empty.
+const abuse=/\b(?:f+u+c+k+\w*|shit(?:s|ty|head|hole)?|bullshit|assholes?|bitches|bitch|idiot[as]?|morons?|dumbass|porn|kill yourself|go die|viagra|free money|arschloch|connard|imbécil|bodoh)\b|傻[逼比]|(?:^|[^进進出过過回])去死(?![机機循])|操你|他妈的|他媽的|死ね|씨발|اخرس|कमीने/iu;
 function meaningful(text,minimum){
   const words=text.replace(/https?:\/\/\S+/gi,'').match(/[\p{L}\p{N}]+/gu)??[];
   // Repeating the same word or pasting the same fragment many times doesn't add detail.
@@ -141,9 +142,10 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     const post=target===null?null:issue.history.find(event=>event.version===target);
     if(target!==null){
       const access=commentAccess(post,guest,now);
-      if(!(fields.remove?access.remove:access.edit))throw Error('Comment unavailable.');
+      if(!(fields.remove?access.remove:access.edit))
+        throw Error(fields.remove?'Authors can delete their comments for 15 minutes. Ask an administrator for help.':'Issue unavailable.');
       kind=fields.remove?'comment-delete':'comment-edit';
-      if(fields.remove)comment=access.reason?required(fields.reason,'Enter a deletion reason.'):null;
+      if(fields.remove)comment=access.reason?required(fields.reason,'Enter a valid deletion reason (up to 500 characters).'):null;
     }else kind='comment';
     if(kind!=='comment-delete'){
       comment=required(fields.comment,'Enter a valid comment (up to 4000 characters).');
