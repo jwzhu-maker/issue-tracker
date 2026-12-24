@@ -185,6 +185,8 @@ dialog.export-modal { width: min(540px, 94vw); }
 #export-status:empty, [data-action="export-sign-in"][hidden] { display: none; }
 
 .admin-seat-count { margin: 0; padding: 14px 20px; font-size: 14px; }
+.member-list .first-admin { display: block; color: var(--muted); font-size: 12px; }
+.handover-notice { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; margin-bottom: 20px; }
 
 .metric-count { display: block; padding: 0; margin: -1px 0 7px; line-height: 1.1; }
 .metric-count strong { font-size: 32px; letter-spacing: -1.3px; font-weight: 620; }
@@ -387,6 +389,7 @@ dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:non
     color: var(--muted);
   }
   .member-list .member-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .member-list .first-admin { grid-column: 2; }
   .member-list .member-actions:has(button) { margin-top: 12px; }
   .member-actions button {
     min-height: 44px;
