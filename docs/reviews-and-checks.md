@@ -41,6 +41,10 @@ Use CodeCommit as the CodeBuild project’s primary source with its standard reg
 
 Hosted updates use bounded pages, separate leases and retry windows for reviews and CI. The scheduler reserves capacity for pending PR reads. A trigger for a new commit replaces older results, and an obsolete response cannot overwrite a newer lease. On a temporary error, wait for the scheduled retry. On a permission error, verify the app installation, token scopes or stack settings before retrying. Repeated failures appear in repository settings. Monitor `SCM signal deferred`, `SCM signal needs attention` and `SCM signal backlog exceeds ten minutes` in Worker logs.
 
+The hosted scheduler rechecks open requests every 15 minutes and closed ones every 12 hours, subject to queue capacity. Results become stale after an hour on open requests or 24 hours on closed requests. Refresh errors can hide them sooner. A PR itself disappears when its last verification is more than 24 hours old.
+
+Set `SCM_SIGNAL_METRICS=true` to measure the pilot. The Worker logs `SCM signal metrics` for hosted reads with provider, capability, outcome, outbound request count (including token requests), duration and milliseconds past the scheduled retry or refresh time. Immediate reads report zero queue delay. `SCM development read` records the duration of the issue panel’s database query. These measurements omit repository names, commit IDs, reader identities and credentials. Use CloudWatch for the AWS relay. Time a test event from delivery to display separately to include the browser’s refresh interval.
+
 Use `npm test`, `npm run lint`, `npm run build` and `node scripts/verify-scm-build.mjs` on Node 22. Check the AWS stack with `cfn-lint public/codecommit-relay.yaml`. The automated checks use simulated providers. Before enabling more workspaces, perform the following checks with private staging repositories.
 
 | Exercise | Expected result |

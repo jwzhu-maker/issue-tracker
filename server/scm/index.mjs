@@ -161,6 +161,7 @@ export async function development(env,user,number,key,cursor,fail){
       LEFT JOIN scm_connections cfg ON cfg.id=p.binding AND cfg.lifecycle=target.lifecycle
       ORDER BY page.active DESC,page.updated DESC,page.id DESC`)
     .bind(user.id,key,now,lifecycle,number,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
+  if(env.SCM_SIGNAL_METRICS==='true')console.info('SCM development read',{durationMs:Date.now()-now});
   if(!results.length)fail(404,'Issue not found.');
   if(!results[0].enabled)return {enabled:false};
   return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,

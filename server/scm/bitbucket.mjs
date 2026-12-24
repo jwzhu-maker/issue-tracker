@@ -1,4 +1,4 @@
-import {accessToken,page,pageSize,positive,request} from './http.mjs';
+import {accessToken,measured,page,pageSize,positive,request} from './http.mjs';
 import {authentic,callbackOrigin,randomSecret} from './security.mjs';
 import {sourceHash} from './signal-policy.mjs';
 import {checks,collect,incomplete,reviews,sameHead,timestamp} from './signal-summary.mjs';
@@ -23,8 +23,8 @@ function normalize(pr,repo,external){
     url:`https://bitbucket.org/${repo.path}/pull-requests/${external}`};
 }
 
-async function participants(repo,external,source){
-  const pr=await api(repo.path+'/pullrequests/'+external,repo.token);
+async function participants(repo,external,source,read){
+  const pr=await read(repo.path+'/pullrequests/'+external,repo.token);
   const current=normalize(pr,repo,external);
   sameHead(current.source,source);
   if(!Array.isArray(pr.participants))incomplete();
@@ -52,9 +52,9 @@ function buildState(state){
     default:return 'unknown';
   }
 }
-async function builds(env,repo,source){
+async function builds(env,repo,source,read){
   const list=path=>collect(async n=>{
-    const data=await api(repo.path+path+'pagelen=100&page='+n,repo.token);
+    const data=await read(repo.path+path+'pagelen=100&page='+n,repo.token);
     return {items:data.values,more:Boolean(data.next)};
   });
   const statuses=await list('/commit/'+source+'/statuses?');
@@ -96,11 +96,11 @@ export const bitbucket={
     if(!await authentic(bytes,req.headers.get('x-hub-signature'),repo.secret))return null;
     const type=req.headers.get('x-event-key');
     const votes=['pullrequest:approved','pullrequest:unapproved','pullrequest:changes_request_created','pullrequest:changes_request_removed'];
-    const builds=['repo:commit_status_created','repo:commit_status_updated'];
-    if(type&&!['pullrequest:created','pullrequest:updated','pullrequest:fulfilled','pullrequest:rejected',...votes,...builds].includes(type))return [];
+    const statusEvents=['repo:commit_status_created','repo:commit_status_updated'];
+    if(type&&!['pullrequest:created','pullrequest:updated','pullrequest:fulfilled','pullrequest:rejected',...votes,...statusEvents].includes(type))return [];
     const body=JSON.parse(new TextDecoder().decode(bytes));
     if(body?.repository?.uuid!==repo.repository)return [];
-    if(builds.includes(type)){
+    if(statusEvents.includes(type)){
       const status=body.commit_status;
       // Some events give only a commit link. Extract the hash and discard
       // the entire URL. The authenticated REST origin is fixed by the adapter.
@@ -112,8 +112,9 @@ export const bitbucket={
     if(votes.includes(type))return [{repo,kind:'reviews',external:String(pr.id)}];
     return [{repo,external:String(pr.id)}];
   },
-  async signal(env,repo,kind,external,source){
-    return kind==='reviews'?participants(repo,external,source):builds(env,repo,source);
+  async signal(env,repo,kind,external,source,metrics){
+    const read=measured(api,metrics);
+    return kind==='reviews'?participants(repo,external,source,read):builds(env,repo,source,read);
   },
   async load(env,repo,external){
     return normalize(await api(repo.path+'/pullrequests/'+external,repo.token),repo,external);

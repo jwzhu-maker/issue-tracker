@@ -31,6 +31,7 @@ Set the allowlists first. The connection key enables self-service when the provi
 | --- | --- |
 | `SCM_WORKSPACES` | Comma-separated **original** workspace codes, e.g. `mobile-app,uat`. An omitted setting allows all workspaces. An empty string allows none. |
 | `SCM_SIGNALS` | Optional site limit for `reviews,checks`. Both are available for administrator opt-in when omitted. An empty string disables both. |
+| `SCM_SIGNAL_METRICS` | Set to `true` during a pilot to log request counts, queue delay and read times. Off by default. See the [measurement guide](reviews-and-checks.md#recovery-and-release-checks). |
 | `SCM_BITBUCKET_PIPELINES` | Set to `true` only if Bitbucket CI connections can read Pipelines in addition to commit statuses. |
 | `SCM_PROVIDERS` | Comma-separated subset of `github,gitlab,bitbucket,codecommit`. An omitted setting allows all configured providers. An empty string disables them all. |
 | `SCM_CONNECTION_KEY` | Worker secret containing 32 random bytes as 64 hex characters. Generate locally with `openssl rand -hex 32` and keep it out of source control. Without a valid key, managed connections are off. |

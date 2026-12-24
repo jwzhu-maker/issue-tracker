@@ -56,7 +56,7 @@ export async function signalDelivery(env,ctx,{repo,kind,source,external},receipt
   if(jobs.results.length)defer(ctx,refreshSignal(env,repo,jobs.results[0].pull,kind));
 }
 
-export async function refreshSignal(env,repo,pull,kind){
+export async function refreshSignal(env,repo,pull,kind,waiting){
   if(!enabledSignals(env,repo).includes(kind)||!repo.adapter.signal)return;
   const now=Date.now(),db=env.DB,lease=crypto.randomUUID();
   const job=await db.prepare(`UPDATE scm_signals SET lease=?,due=?
@@ -69,11 +69,16 @@ export async function refreshSignal(env,repo,pull,kind){
     .bind(lease,now+300000,pull,kind,now,repo.id,repo.epoch,pull,now,pull).first();
   if(!job)return;
   const owns='pull=? AND kind=? AND source=? AND lease=?',args=[pull,kind,job.source,lease];
+  const metrics=env.SCM_SIGNAL_METRICS==='true'?{provider:repo.provider,kind,requests:0,lagMs:waiting?Math.max(now-waiting,0):0}:null;
+  const record=outcome=>{
+    if(metrics)console.info('SCM signal metrics',{...metrics,outcome,durationMs:Date.now()-now});
+  };
   let summary;
   try{
-    summary=await repo.adapter.signal(env,repo,kind,job.external,job.source);
+    summary=await repo.adapter.signal(env,repo,kind,job.external,job.source,metrics);
   }catch(error){
-    const reason=error.reason|| (error.status===429?'throttled':denied(error)?'access':'unavailable');
+    const reason=['revision','incomplete','unsupported'].includes(error.reason)?error.reason:
+      error.status===429?'throttled':denied(error)?'access':'unavailable';
     const statements=[];
     if(reason==='revision'){
       // The provider moved to a new head between the PR and signal reads.
@@ -86,11 +91,14 @@ export async function refreshSignal(env,repo,pull,kind){
     statements.push(db.prepare(`UPDATE scm_signals SET error=?,attempts=attempts+1,due=?,lease=NULL,
       summary=CASE WHEN ? THEN NULL ELSE summary END WHERE ${owns}`)
       .bind(reason,Math.ceil(retry),Number(erase),...args));
-    await db.batch(statements);
+    const results=await db.batch(statements);
+    if(!results.at(-1).meta.changes)return record('superseded');
+    record(reason);
     console.warn('SCM signal deferred',repo.provider,kind,repo.id,reason,job.attempts+1);
     if(job.attempts===7)console.error('SCM signal needs attention',repo.provider,kind,repo.id);
     return;
   }
-  await db.prepare(`UPDATE scm_signals SET summary=?,verified=?,error=NULL,attempts=0,due=NULL,lease=NULL
+  const result=await db.prepare(`UPDATE scm_signals SET summary=?,verified=?,error=NULL,attempts=0,due=NULL,lease=NULL
     WHERE ${owns}`).bind(JSON.stringify(summary),Date.now(),...args).run();
+  record(result.meta.changes?'verified':'superseded');
 }
