@@ -24,8 +24,6 @@ export async function load(url, context, nextLoad) {
   const result = await nextLoad(url, context);
   if (!url.startsWith('file:')) return result;
   const filename = fileURLToPath(url);
-  // The form tests import a fresh tracker module for each case. All instances
-  // should increment counters for the same physical source file.
   if (!sourceFiles.includes(filename)) return result;
   return {...result, source: instrument(Buffer.from(result.source).toString('utf8'), filename).code};
 }
