@@ -86,7 +86,7 @@ test('a signed-in project page loads settings and unread fixes in one batch with
   const {raw,calls}=handler({
     read:q=>q.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile-qa',name:'Mobile QA'}:null,
     batch:()=>[{results:[{videoMiB:12,requireReporterVerification:1}]},{results:[{handoff_rule:1}]},
-      {results:[{video_mib:24}]},{results:summary}],
+      {results:[{video_mib:24}]},{results:[{firstAdmin:user.id,request:null}]},{results:summary}],
   });
   const response=await raw('session?workspace=mobile-qa&includeFixSummary=1',{headers:{cookie:'it_session_mobile='+token}});
   const session=await response.json();
@@ -94,10 +94,12 @@ test('a signed-in project page loads settings and unread fixes in one batch with
   assert.equal(session.user.email,user.email);
   assert.deepEqual(session.workspace,{code:'mobile-qa',name:'Mobile QA',videoMiB:12,feedbackVideoMiB:24,handoffRule:true});
   assert.deepEqual(session.fixSummary,summary);
+  assert.equal(session.firstAdmin,true);
+  assert.equal(Object.hasOwn(session,'adminHandover'),false);
   assert.deepEqual(calls.map(c=>c.kind),['first','first','batch']);
   assert.doesNotMatch(calls[1].query,/u\.(?:\*|password|salt|verification_hash)/);
   assert.doesNotMatch(calls[1].query,/api_tokens/);
-  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],['uat'],[user.id]]);
+  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],['uat'],['mobile','mobile',user.id,'mobile'],[user.id]]);
 });
 
 test('one bearer lookup checks both stores without reading email or credential secrets',async()=>{
@@ -309,7 +311,7 @@ test('project administrators reset member passwords with a fresh hash and revoke
   assert.match(update.query,/UPDATE users SET password=\?,salt=\? WHERE id=\? AND workspace=\? AND role IN \('reporter','admin'\).*EXISTS \(SELECT 1 FROM sessions/s);
   assert.match(update.query,/actor\.role='admin'/);
   // A peer administrator can never set the first administrator's password.
-  assert.match(update.query,/AND id != \(SELECT MIN\(id\) FROM users WHERE workspace=\? AND role='admin'\) AND EXISTS/);
+  assert.match(update.query,/AND id != \(SELECT id FROM users WHERE workspace=\? AND role='admin' ORDER BY first_admin DESC,id LIMIT 1\) AND EXISTS/);
   const [hash,salt,id,workspace,firstAdminWorkspace,sessionKey,actorId,,actorWorkspace]=update.args;
   assert.equal(salt.startsWith('v3:'),true);
   assert.equal(hash,v3Hash(replacement,salt));
@@ -358,7 +360,7 @@ test('a password reset stops when the caller session is revoked before the guard
 test('an additional project administrator is told the first administrator manages their own password',async()=>{
   const {request}=handler({
     read:query=>query.startsWith('SELECT 1 FROM sessions s JOIN users actor')?{present:1}
-      :query.startsWith('SELECT (SELECT MIN(id) FROM users')?{id:8}:undefined,
+      :query.startsWith('SELECT (SELECT id FROM users')?{id:8}:undefined,
     batch:commands=>commands.map(()=>({meta:{changes:0}}))});
   const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
   assert.equal(response.status,403);

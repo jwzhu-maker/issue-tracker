@@ -4501,8 +4501,9 @@ test('the first project admin can confirm promotions for four active reporters',
   await action('promote-7');await submit();assert.match(find('.admin-seat-count').textContent,/5 of 5/);
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
-  // The first administrator keeps their role.
+  // The first administrator hands over instead, which the other person must accept.
   assert.equal(find('[data-action^="transfer-"]'),null);
+  assert.ok(find('[data-action="handover-8"]'));assert.equal(find('[data-action="handover-1"]'),null);
 });
 
 test('UAT /admin shows the slots and role actions for existing reporters',async t=>{
@@ -4600,13 +4601,84 @@ test('an additional project admin can transfer their role to an active reporter'
   assert.ok(find('form[data-form="login"]'));
 });
 
-test('a reporter who joined before the first administrator is not offered a transfer',async t=>{
-  const second={...tester,id:20,role:'admin'};
-  const {action,find}=await app(t,'/?workspace=mobile',second,route=>route==='users'
-    ?[second,{id:10,role:'admin',name:'First'},{id:3,role:'reporter',name:'Early reporter'},{id:30,role:'reporter',name:'Later reporter'}]:undefined);
+test('the first administrator asks an active member to take over and can cancel the request',async t=>{
+  const lead={...tester,id:20,role:'admin'};
+  // After an earlier handover the first administrator need not have the lowest ID.
+  const people=[{...lead,firstAdmin:true},{id:3,role:'admin',name:'Original'},{id:6,role:'reporter',name:'Taylor <QA>'},
+    {id:7,role:'reporter',name:'Pending tester',pending:1},{id:8,role:'reporter',name:'Blocked tester',blocked:1}];
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',lead,(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/6/handover'){
+      if(method==='POST')people[2].handoverExpires=Date.now()+604800000;else delete people[2].handoverExpires;
+      return {ok:true};
+    }
+  });
   await action('nav-users');
-  assert.equal(find('[data-action="transfer-3"]'),null);
-  assert.ok(find('[data-action="transfer-30"]'));
+  assert.match(find('tbody tr td:nth-child(3)').textContent,/First project administrator/);
+  for(const id of [20,7,8])assert.equal(find('[data-action="handover-'+id+'"]'),null);
+  assert.ok(find('[data-action="handover-3"]'));assert.ok(find('[data-action="promote-6"]'));
+  await action('handover-6');
+  assert.match(find('dialog').textContent,/Ask Taylor <QA> to become the first project administrator of Mobile <QA>/);
+  assert.match(find('dialog').textContent,/Nothing changes until they accept/);
+  await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/handover')));
+  await action('handover-6');await submit();
+  assert.ok(calls.some(c=>c.route==='users/6/handover'&&c.method==='POST'&&c.workspace==='mobile'));
+  assert.match(find('.member-list').textContent,/Awaiting handover acceptance/);
+  assert.equal(find('[data-action^="handover-"]'),null);
+  await action('cancel-handover-6');
+  assert.ok(calls.some(c=>c.route==='users/6/handover'&&c.method==='DELETE'));
+  assert.ok(find('[data-action="handover-6"]'));
+});
+
+for(const signInRequired of [true,false])test('a member asked to take over can review and accept the role'+(signInRequired?', then signs in again':' without signing in again'),async t=>{
+  const member={...tester,id:6,role:signInRequired?'reporter':'admin'};
+  let accepted=false;
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',member,(route,method)=>{
+    if(route==='session')return {user:member,workspace:{name:'Mobile',code:'mobile'},...(accepted?{firstAdmin:true}:{adminHandover:{name:'Lead <QA>',expires:Date.now()+60000}})};
+    if(route==='users')return [{...member,firstAdmin:accepted}];
+    if(route==='admin-handover/accept'&&method==='POST'){accepted=true;return {ok:true,signInRequired};}
+  });
+  assert.match(find('.handover-notice').textContent,/take over from Lead <QA>/);
+  await action('review-handover');
+  assert.match(find('dialog').textContent,/Lead <QA> becomes a reporter and you take their place/);
+  assert.equal(/You will need to sign in again/.test(find('dialog').textContent),signInRequired);
+  await submit();
+  assert.equal(calls.filter(c=>c.route==='admin-handover/accept').length,1);
+  assert.equal(find('.handover-notice'),null);
+  assert.match(find('.toast').textContent,/You are now the first project administrator/);
+  assert.equal(Boolean(find('form[data-form="admin"]')),signInRequired);
+  assert.equal(Boolean(find('.member-list')),!signInRequired);
+});
+
+test('a member can decline a handover, and an expired request is not shown',async t=>{
+  const session=expires=>route=>route==='session'?{user:tester,workspace:{name:'Mobile',code:'mobile'},adminHandover:{name:'Lead',expires}}
+    :route==='admin-handover/decline'?{ok:true}:undefined;
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,session(Date.now()+60000));
+  await action('review-handover');await action('decline-handover');
+  assert.ok(calls.some(c=>c.route==='admin-handover/decline'&&c.method==='POST'));
+  assert.equal(find('.handover-notice'),null);assert.equal(find('dialog').open,false);
+  const expired=await app(t,'/?workspace=mobile',tester,session(Date.now()-1));
+  assert.equal(expired.find('.handover-notice'),null);
+});
+
+test('a member leaves a project with their password, and the first administrator must hand over first',async t=>{
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>
+    route==='account/leave'&&method==='POST'?{ok:true}:undefined);
+  await action('account-security');await action('leave-project');
+  assert.match(find('dialog').textContent,/Leave Mobile <QA>\?.*cannot rejoin with this email address/s);
+  assert.ok(!calls.some(c=>c.route==='account/leave'));
+  find('[name=currentPassword]').value='member-password';await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.route==='account/leave').body),{currentPassword:'member-password'});
+  assert.ok(find('form[data-form="login"]'));
+  assert.equal(find('.toast').textContent,'You have left the project.');
+  const lead={...tester,role:'admin'};
+  const first=await app(t,'/?workspace=mobile',lead,route=>route==='session'?{user:lead,workspace:{name:'Mobile',code:'mobile'},firstAdmin:true}:undefined);
+  await first.action('account-security');await first.action('leave-project');
+  assert.match(first.find('dialog').textContent,/first hand over the first admin role/);
+  assert.equal(first.find('dialog form'),null);
+  const owner=await app(t,'/',{...tester,role:'admin',workspace:'uat'});
+  await owner.action('account-security');
+  assert.equal(owner.find('[data-action="leave-project"]'),null);
 });
 
 test('the owner can return an additional admin to reporter to free a full slot',async t=>{

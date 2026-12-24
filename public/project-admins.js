@@ -12,10 +12,10 @@ export function isSiteOwner(user) {
   return user?.role === 'admin' && (user.workspace === 'uat' || user.isDefaultWorkspace === true);
 }
 
-// The workspace and its first administrator are created in the same transaction.
-// Every later member has a higher ID, regardless of when their role changes.
+// The server marks the first administrator, whose role moves only by an accepted handover.
+// Without the mark, it is the administrator created with the workspace, who has the lowest ID.
 export function firstAdminId(admins) {
-  return admins.reduce((first, account) => Math.min(first, account.id), Infinity);
+  return admins.find(account => account.firstAdmin)?.id ?? admins.reduce((first, account) => Math.min(first, account.id), Infinity);
 }
 
 export function adminSeatSummary(count) {
