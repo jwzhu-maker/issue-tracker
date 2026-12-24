@@ -81,20 +81,20 @@ async function refresh(env,repo,id){
     AND lifecycle IN (SELECT id FROM ${projects} WHERE delete_at IS NULL) RETURNING external`)
     .bind(lease,now+300000,id,now).first();
   if(!job)return;
+  const guard='SELECT id FROM scm_pulls WHERE id=? AND lease=?';
   let snapshot;
   try{snapshot=await repo.adapter.load(env,repo,job.external);}
   catch(error){
     // Fail closed on lost access. Transient outages retain only recently verified data.
     if([401,403,404,422].includes(error.status)){
-      await db.prepare('UPDATE scm_pulls SET verified=NULL WHERE lifecycle=? AND binding=?')
-        .bind(repo.lifecycle,repo.binding).run();
+      await db.prepare(`UPDATE scm_pulls SET verified=NULL WHERE lifecycle=? AND binding=?
+        AND EXISTS (${guard})`).bind(repo.lifecycle,repo.binding,id,lease).run();
     }
     console.warn('SCM refresh deferred',repo.provider,error.status||'unavailable');
     return;
   }
   const {branch,...display}=snapshot;
   const keys=references(display.title,branch);
-  const guard='SELECT id FROM scm_pulls WHERE id=? AND lease=?';
   const verified=Date.now();
   await db.batch([
     db.prepare('DELETE FROM scm_links WHERE pull IN ('+guard+')').bind(id,lease),
