@@ -160,7 +160,8 @@ export const scmPulls=sqliteTable('scm_pulls',{
   snapshot:text('snapshot'),
   verified:integer('verified'),
   due:integer('due').notNull(),
-  lease:text('lease'),
+  lease:text('lease'), attempts:integer('attempts').notNull().default(0),
+  sequence:integer('sequence').notNull().default(0),
 },t=>[
   uniqueIndex('scm_identity').on(t.lifecycle,t.binding,t.external),
   index('scm_due').on(t.due),
@@ -173,3 +174,47 @@ export const scmLinks=sqliteTable('scm_links',{
   primaryKey({columns:[t.issue,t.pull,t.code]}),
   index('scm_reverse').on(t.pull),
 ]);
+
+// A managed connection binds exactly one destination repository to one workspace.
+// The original GitHub App operator bindings keep their existing scm_pulls identity.
+export const scmConnections=sqliteTable('scm_connections',{
+  id:text('id').primaryKey().notNull(),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  lifecycle:integer('lifecycle').notNull(),
+  provider:text('provider').notNull(),
+  path:text('path').notNull(),
+  repository:text('repository'),
+  installation:integer('installation'),
+  credentials:text('credentials'),
+  readers:text('readers').notNull().default('[]'),
+  state:text('state').notNull(),
+  creator:integer('creator').notNull(),
+  created:integer('created').notNull(),
+  expires:integer('expires'),
+  revision:integer('revision').notNull().default(1),
+  epoch:integer('epoch').notNull().default(1),
+  hookAt:integer('hook_at'),
+  verified:integer('verified'),
+  synced:integer('synced'),
+  cursor:text('cursor'),
+  due:integer('due'),
+  lease:text('lease'),
+  attempts:integer('attempts').notNull().default(0),
+  error:text('error'),
+  sequence:integer('sequence').notNull().default(0),
+},t=>[
+  uniqueIndex('scm_repository').on(t.workspace,t.provider,t.repository),
+  index('scm_destination').on(t.provider,t.installation,t.repository),
+  index('scm_scan').on(t.due),
+  index('scm_pending').on(t.expires),
+]);
+export const scmReceipts=sqliteTable('scm_receipts',{
+  connection:text('connection').notNull().references(()=>scmConnections.id,{onDelete:'cascade'}),
+  delivery:text('delivery').notNull(),
+  expires:integer('expires').notNull(),
+},t=>[primaryKey({columns:[t.connection,t.delivery]}),index('scm_receipt_expiry').on(t.expires)]);
+export const scmAudit=sqliteTable('scm_audit',{
+  id:id(),workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  connection:text('connection').notNull(),actor:integer('actor').notNull(),
+  action:text('action').notNull(),created:integer('created').notNull(),readers:text('readers'),
+},t=>[index('scm_workspace_audit').on(t.workspace,t.id)]);

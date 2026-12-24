@@ -1,6 +1,7 @@
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
+import {bindRepositories,repositorySettings} from './repositories.js';
 import {watchDevelopment} from './development.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
@@ -2544,7 +2545,7 @@ function showWorkspaceSettings(project,settings){
     </p>
     <p data-limit-result role="status" hidden></p>
   </section>`;
-  modal('Project settings',`${archiveControls}${usageSection}${limitSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
+  modal('Project settings',`${archiveControls}${usageSection}${limitSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}${project===workspaceCode?repositorySettings:''}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
@@ -2576,6 +2577,7 @@ function showWorkspaceSettings(project,settings){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'project-settings-modal',true);
   const form=root.querySelector('[data-form="work-areas"]');
   if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
+  bindRepositories(root.querySelector('#modal .scm-settings'),api,esc,currentDialog());
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
 }
