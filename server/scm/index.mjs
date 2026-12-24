@@ -2,7 +2,8 @@ import {activeProject,enabledProviders,operatorRepositories,projects,providers,r
 import {digest,readBody} from './security.mjs';
 import {defer,hour,refresh,scan} from './jobs.mjs';
 
-export {references,refreshDue} from './jobs.mjs';
+export {references} from './links.mjs';
+export {refreshDue} from './jobs.mjs';
 export {connections} from './connections.mjs';
 
 const reply=status=>new Response(null,{status});
@@ -54,7 +55,7 @@ export async function webhook(req,env,ctx,provider,id){
       const row=await env.DB.prepare('SELECT * FROM scm_connections WHERE id=? AND provider=?').bind(id,provider).first();
       if(!row||!enabledProviders(env,row.workspace).includes(provider))return reply(404);
       const repo=await repository(env,row);
-      if(adapter.relay)return adapter.relay(req,bytes,env,repo);
+      if(adapter.relay)return await adapter.relay(req,bytes,env,repo);
       repos=[repo];
     }else{
       repos=operatorRepositories(env).filter(r=>r.adapter===adapter);
