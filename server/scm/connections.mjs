@@ -46,7 +46,8 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
   if(!id&&method==='GET'){
     const [list,members,audit]=await db.batch([
       sql(`SELECT id,provider,path,readers,state,revision,expires,hook_at AS hookAt,synced,verified,error,attempts,
-        cursor IS NOT NULL AS scanning,creator FROM scm_connections
+        cursor IS NOT NULL AS scanning,creator,
+        CASE WHEN provider='codecommit' THEN repository END AS relayRepository FROM scm_connections
         WHERE workspace=? AND lifecycle=? AND ${admin} ORDER BY created DESC,id`,workspace,lifecycle,...actor),
       sql(`SELECT id,name FROM users WHERE workspace=? AND blocked=0 AND pending=0 AND ${admin}
         ORDER BY name COLLATE NOCASE,id`,workspace,...actor),
@@ -54,7 +55,8 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
         LEFT JOIN users u ON u.id=a.actor AND u.workspace=a.workspace WHERE a.workspace=? AND ${admin}
         ORDER BY a.id DESC LIMIT 20`,workspace,...actor),
     ]);
-    return {providers:available,members:members.results,audit:audit.results,
+    return {providers:available,members:members.results,
+      audit:audit.results.map(entry=>({...entry,readers:entry.readers?JSON.parse(entry.readers):null})),
       githubInstall:available.includes('github')&&/^[\w-]+$/.test(env.GITHUB_APP_SLUG||'')?
         'https://github.com/apps/'+env.GITHUB_APP_SLUG+'/installations/new':null,
       connections:list.results.map(row=>({...row,readers:JSON.parse(row.readers),

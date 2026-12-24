@@ -1445,6 +1445,10 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .scm-content input[type=checkbox] { flex: none; margin: 2px 0; width: 16px; height: 16px; }
 .scm-consent + button { margin-block-start: 10px; }
 .scm-setup code, .scm-setup input { display: block; padding: 8px; border: 1px solid #d8d1de; border-radius: 6px; background: white; width: 100%; margin-block: 4px 10px; }
+.scm-copy { display: flex; gap: 8px; align-items: center; }
+.scm-copy label { min-width: 0; flex: 1; }
+.scm-copy button { flex: none; max-width: 42%; white-space: normal; }
+.scm-setup:focus-visible { outline: 2px solid var(--purple); }
 .scm-log ol { padding-inline-start: 18px; font-size: 12px; }
 .scm-log time { color: var(--muted); display: block; }
 @media(max-width: 760px){

@@ -7972,3 +7972,60 @@ test('Repository connections require an explicit reader grant and preserve the p
   assert.equal(find('[name=minLength]').value,'15');
   assert.equal(find('.scm-message').textContent,'Readers saved');
 });
+
+test('Repository connections localize setup, reset consent, copy the secret and clear it on dialog close',async t=>{
+  const rows=[],secret='one-time-signing-value',hook='https://worker.test/api/scm/hooks/gitlab/example';
+  const {action,find,window,change,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin',locale:'zh-CN'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route==='scm/connections'&&method==='GET')return {providers:['bitbucket','codecommit','gitlab'],members:[],audit:[],connections:rows};
+    if(route==='scm/connections'&&method==='POST'){
+      const input=JSON.parse(body);
+      assert.deepEqual(input,{path:'group/site',provider:'gitlab',approved:true,token:'private-token'});
+      rows.push({id:'example',path:input.path,provider:'gitlab',state:'pending',readers:[],revision:1});
+      return {id:'example',hook,secret,expires:Date.now()+60000};
+    }
+  });
+  await action('workspace-settings');
+  const section=find('.scm-settings');
+  assert.equal(section.querySelector('summary').textContent,'代码仓库连接');
+  section.open=true;
+  section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  find('[data-scm=new]').click();
+  const form=find('[data-scm-form=connect]');
+  assert.equal(form.elements.token.type,'password');
+  form.elements.token.value='discarded-token';
+  form.elements.approved.checked=true;
+  change(form.elements.provider,'codecommit');
+  assert.ok(form.elements.account&&form.elements.region&&form.elements.repository);
+  assert.equal(form.elements.approved.checked,false);
+  assert.equal(form.elements.token,undefined);
+  change(form.elements.provider,'gitlab');
+  assert.equal(form.elements.token.value,'');
+  form.elements.path.value='group/site';
+  form.elements.token.value='private-token';
+  form.elements.approved.checked=true;
+  form.requestSubmit();
+  await settle();
+  assert.equal(form.elements.token.value,'');
+  assert.match(section.textContent,/保存密钥/);
+  assert.doesNotMatch(section.innerHTML,/private-token/);
+  assert.equal(calls.filter(c=>c.method==='POST').length,1);
+  const [urlButton,secretButton]=section.querySelectorAll('[data-scm=copy]');
+  let copied;
+  window.navigator.clipboard={writeText:async value=>{copied=value;}};
+  secretButton.click();
+  await settle();
+  assert.equal(copied,secret);
+  assert.equal(secretButton.textContent,'已复制');
+  window.navigator.clipboard.writeText=async()=>{throw Error('denied');};
+  urlButton.click();
+  await settle();
+  assert.equal(window.document.activeElement.value,hook);
+  assert.equal(window.document.activeElement.selectionEnd,hook.length);
+  const dialog=section.closest('dialog');
+  dialog.close();
+  dialog.dispatchEvent(new window.Event('close'));
+  assert.equal(section.querySelector('.scm-setup'),null);
+  assert.equal(section.innerHTML.includes(secret),false);
+});
