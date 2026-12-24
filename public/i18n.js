@@ -4463,6 +4463,25 @@ for(const [code,values] of Object.entries(commentHistoryTranslations)){
 }
 requiredTranslationKeys.push(...commentHistoryKeys);
 
+const boardKeys=['List','Board','Retired status','Showing {shown} of {total}','Drag a card to another column to update its status.'];
+const boardTranslations={
+  'zh-CN':['列表','看板','已停用的状态','已显示 {shown} 条，共 {total} 条','将卡片拖到其他列即可更新状态。'],
+  'zh-TW':['清單','看板','已停用的狀態','已顯示 {shown} 筆，共 {total} 筆','將卡片拖曳至其他欄即可更新狀態。'],
+  de:['Liste','Board','Inaktiver Status','{shown} von {total} angezeigt','Ziehe eine Karte in eine andere Spalte, um den Status zu ändern.'],
+  fr:['Liste','Tableau','Statut retiré','{shown} sur {total} affichés','Faites glisser une carte dans une autre colonne pour changer son statut.'],
+  es:['Lista','Tablero','Estado retirado','Se muestran {shown} de {total}','Arrastra una tarjeta a otra columna para cambiar su estado.'],
+  ms:['Senarai','Papan','Status dinyahaktifkan','Memaparkan {shown} daripada {total}','Seret kad ke lajur lain untuk mengemas kini statusnya.'],
+  ja:['リスト','ボード','廃止されたステータス','{total} 件中 {shown} 件を表示','カードを別の列にドラッグするとステータスが変わります。'],
+  ko:['목록','보드','사용 중지된 상태','{total}개 중 {shown}개 표시','카드를 다른 열로 드래그하여 상태를 변경하세요.'],
+  pt:['Lista','Quadro','Estado desativado','A mostrar {shown} de {total}','Arraste um cartão para outra coluna para alterar o estado.'],
+  ar:['قائمة','لوحة','حالة متوقفة','عرض {shown} من {total}','اسحب بطاقة إلى عمود آخر لتحديث حالتها.'],
+  hi:['सूची','बोर्ड','निष्क्रिय स्थिति','{total} में से {shown} दिखाए जा रहे हैं','स्थिति बदलने के लिए कार्ड को दूसरे कॉलम में खींचें।'],
+};
+for(const [code,values] of Object.entries(boardTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(boardKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...boardKeys);
+
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
 

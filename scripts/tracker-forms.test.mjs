@@ -49,7 +49,7 @@ function browser(t,path='/',{build}={}) {
   async function submit(){find('dialog form').requestSubmit();await settle();}
   const change=(el,value)=>{el.value=value;el.dispatchEvent(new window.Event('change',{bubbles:true}));};
   function drag(zone,type,files=[],types=['Files'],relatedTarget=null){
-    const event=Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{dataTransfer:{files,types},relatedTarget});
+    const event=Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{dataTransfer:{files,types,setData(){}},relatedTarget});
     zone.dispatchEvent(event);return event;
   }
   return {window,document,find,action,change,submit,drag,FormData};
@@ -7722,4 +7722,103 @@ test('a racing update never shows the just-deleted post during history reconcili
   refresh.resolve({...ticket,version:4,files:[],history:[{...post,comment:null,deleted:{actor:'Dev',created:Date.now()}}]});
   await settle();
   assert.match(find('.history').textContent,/Deleted by Dev/);
+});
+
+test('All issues board keeps the search, workflow order and loaded pages, then saves a drop once',async t=>{
+  let row={...ticket,status:'Triage',version:7};
+  const statuses=['Open','QA & review','Fixed','Closed'],save=deferred();
+  const {action,find,calls,drag,document}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',statuses,resolutionLabel:'Completed'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{[row.status]:1,Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return url.searchParams.has('after')?{items:[{...ticket,id:2}],next:null}:{items:[row],total:2,next:'second'};
+    if(route==='issues/1'&&method==='PATCH')return save.promise;
+  });
+  await action('nav-issues');
+  assert.ok(find('.issue-table'));
+  await action('view-board');
+  assert.deepEqual([...document.querySelectorAll('.board-column h2 span')].map(el=>el.textContent),['Open','QA & review','Completed','Closed','Triage']);
+  assert.equal(find('.issue-result-count').textContent,'Showing 1 of 2');
+  await action('more-issues');
+  const card=find('[data-card="1"]'), destination=find('[data-column="QA & review"]');
+  assert.ok(find('[data-column="Open"] [data-card="2"]'));
+  drag(destination,'drop');
+  drag(card,'dragstart');drag(card,'drop');
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  drag(card,'dragstart');
+  assert.equal(drag(destination,'dragover').defaultPrevented,true);
+  assert.ok(destination.classList.contains('drag-over'));
+  drag(destination,'drop');
+  drag(card,'dragstart');drag(destination,'drop');
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{version:7,status:'QA & review'}]);
+  row={...row,status:'QA & review',version:8};
+  save.resolve(row);await settle();
+  assert.ok(find('[data-column="QA & review"] [data-card="1"]'));
+  assert.equal(find('[data-column="Triage"]'),null);
+  assert.equal(find('[data-card="1"] select option[value="Fixed"]').textContent,'Completed');
+  await action('view-list');
+  assert.equal(document.querySelectorAll('.issue-table tbody tr').length,2);
+  assert.equal(find('.issue-table .pill').textContent,row.status);
+});
+
+test('board rejects unauthorized transitions and reloads a conflict without repeating the write',async t=>{
+  const {action,find,drag,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',handoffRule:true}};
+    if(route==='issues')return [{...ticket,assignee_id:tester.id}];
+    if(route==='issues/1')return method==='PATCH'?{error:'This issue changed.',httpStatus:409}:{...ticket,version:2,status:'Closed'};
+  });
+  await action('nav-issues');await action('view-board');
+  const card=find('.issue-card');
+  assert.ok(find('.card-move [value="Closed"]').disabled);
+  drag(card,'dragstart');drag(find('[data-column="Closed"]'),'drop');
+  assert.match(find('.toast').textContent,/reporter or an administrator/);
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  change(find('.card-move select'),'In progress');await settle();
+  assert.ok(find('[data-column="Closed"] [data-version="2"]'));
+  assert.match(find('.toast').textContent,/This issue changed/);
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1').map(c=>c.method),['PATCH','GET']);
+});
+
+test('board resolution asks for the required comment, and demo moves stay local',async t=>{
+  const {action,find,change,calls,submit,window,document}=await app(t,'/',null);
+  await action('nav-issues');
+  const query=find('#query');
+  query.value='Checkout';
+  query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await action('view-board');
+  assert.equal(find('#query').value,'Checkout');
+  const move=()=>find('[data-card="61"] select');
+  change(move(),'In progress');await settle();
+  assert.ok(find('[data-column="In progress"] [data-card="61"]'));
+  change(move(),'Fixed');await settle();
+  assert.equal(find('dialog select[name=status]').value,'Fixed');
+  const comment=find('dialog textarea[name=comment]');
+  assert.ok(comment.required);
+  assert.equal(document.activeElement,comment);
+  assert.ok(find('[data-column="In progress"] [data-card="61"]'));
+  comment.value='Handled repeated taps.';
+  await submit();
+  assert.ok(find('[data-column="Fixed"] [data-card="61"]'));
+  await action('issue-61');
+  assert.match(find('dialog .history').textContent,/Handled repeated taps/);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('a failed board save keeps the card in place and a retry respects the active filter',async t=>{
+  let fail=true;
+  const {action,find,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1'&&method==='PATCH')return fail?{error:'Try again.',httpStatus:500}:{...ticket,status:'In progress',version:2};
+  });
+  await action('nav-issues');
+  find('[data-filter="status"] input[value="Open"]').click();
+  await action('view-board');
+  change(find('.card-move select'),'In progress');await settle();
+  assert.equal(find('[data-column="Open"] select').value,'Open');
+  assert.match(find('.toast[data-kind="error"]').textContent,/Try again/);
+  fail=false;
+  change(find('.card-move select'),'In progress');await settle();
+  assert.equal(find('.issue-card'),null);
+  assert.ok(find('[data-action="clear-filters"]'));
+  await action('clear-filters');
+  assert.ok(find('[data-column="In progress"] [data-card="1"]'));
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,2);
 });
