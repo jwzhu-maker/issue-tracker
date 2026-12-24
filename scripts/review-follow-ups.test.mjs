@@ -159,7 +159,7 @@ test('a project review counts new work as open and waiting issues apart from wor
   t.after(()=>raw.close());
   raw.exec(`INSERT INTO workspaces(code,name,created) VALUES('review','Review',0);
     INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(1,'review','Lead','lead@example.invalid','','','project-admin',0)`);
-  const statuses=['Backlog','Doing','Need more information or clarification','Fixed','Closed'];
+  const statuses=['Backlog','Doing','Needs clarification','Fixed','Closed'];
   raw.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,statuses,revision) VALUES('review','Other','[]',?,1)").run(JSON.stringify(statuses));
   ['Backlog','Backlog','Open','Doing',statuses[2],'Fixed','Closed'].forEach((status,n)=>
     raw.prepare(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
