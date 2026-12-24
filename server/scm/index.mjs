@@ -2,6 +2,8 @@ import {issueTarget,reporterMatch} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
 import {digest,readBody} from './security.mjs';
 import {defer,hour,refresh,scan} from './jobs.mjs';
+import {publicSignals} from './signal-policy.mjs';
+import {signalDelivery} from './signals.mjs';
 
 export {references} from './links.mjs';
 export {refreshDue} from './jobs.mjs';
@@ -29,9 +31,11 @@ const replace=` ON CONFLICT(lifecycle,binding,external) DO UPDATE SET
   due=CASE WHEN scm_pulls.lease IS NULL AND scm_pulls.attempts>0 THEN scm_pulls.due ELSE excluded.due END,
   lease=NULL RETURNING id`;
 
-async function deliver(env,ctx,{repo,external,revoke},receipt){
+async function deliver(env,ctx,event,receipt){
+  const {repo,external,revoke}=event;
   const db=env.DB,now=Date.now();
   if(repo.id&&!enabledProviders(env,repo.workspace).includes(repo.provider))return;
+  if(event.kind)return signalDelivery(env,ctx,event,receipt,defer);
   if(revoke){
     if(repo.id){
       await db.prepare(`UPDATE scm_connections SET state='denied',error='access',verified=NULL,
@@ -58,9 +62,14 @@ async function deliver(env,ctx,{repo,external,revoke},receipt){
       due=CASE WHEN state='pending' THEN ? ELSE due END,
       revision=revision+(state='pending') WHERE changes()=1 AND id=?`).bind(now,now,now,repo.id),
     db.prepare(enqueue+' AND changes()=1'+replace).bind(repo.id,external,now,repo.lifecycle),
+    // Invalidate earlier optional reads at receipt time, even if the new
+    // detail fetch is delayed or fails. Duplicates cannot invalidate a job.
+    ...((repo.reviews||repo.checks)?[db.prepare(`UPDATE scm_signals SET lease=NULL,error=coalesce(error,'refreshing')
+      WHERE changes()=1 AND pull=(SELECT id FROM scm_pulls WHERE lifecycle=? AND binding=? AND external=?)`)
+      .bind(repo.lifecycle,repo.id,external)]:[]),
   ]);
   console.info('SCM delivery',repo.provider,accepted.meta.changes?'accepted':'duplicate or inactive');
-  if(jobs.results[0])defer(ctx,refresh(env,repo,jobs.results[0].id));
+  if(jobs.results[0])defer(ctx,refresh(env,repo,jobs.results[0].id,true));
   if(accepted.meta.changes&&repo.state==='pending')defer(ctx,scan(env,repo,true,external));
 }
 
@@ -142,12 +151,19 @@ export async function development(env,user,number,key,cursor,fail){
         WHERE p.binding IN (SELECT binding FROM visible) AND p.verified>?
         ORDER BY active DESC,updated DESC,p.id DESC LIMIT 51 OFFSET ?
     )
-    SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed
+    SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed,
+      cfg.reviews,cfg.checks,
+      CASE WHEN cfg.reviews=1 THEN (SELECT json_object('source',source,'verified',verified,'summary',summary,'error',error)
+        FROM scm_signals WHERE pull=p.id AND kind='reviews') END AS reviewsData,
+      CASE WHEN cfg.checks=1 THEN (SELECT json_object('source',source,'verified',verified,'summary',summary,'error',error)
+        FROM scm_signals WHERE pull=p.id AND kind='checks') END AS checksData
       FROM target LEFT JOIN page ON 1=1 LEFT JOIN scm_pulls p ON p.id=page.id
+      LEFT JOIN scm_connections cfg ON cfg.id=p.binding AND cfg.lifecycle=target.lifecycle
       ORDER BY page.active DESC,page.updated DESC,page.id DESC`)
     .bind(user.id,key,now,lifecycle,number,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
   if(!results.length)fail(404,'Issue not found.');
   if(!results[0].enabled)return {enabled:false};
   return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,
-    pulls:results.slice(0,50).filter(row=>row.snapshot).map(row=>({...JSON.parse(row.snapshot),verified:row.verified}))};
+    pulls:results.slice(0,50).filter(row=>row.snapshot)
+      .map(row=>({...JSON.parse(row.snapshot),verified:row.verified,...publicSignals(env,row,now)}))};
 }
