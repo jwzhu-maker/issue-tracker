@@ -1,6 +1,7 @@
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
+import {watchDevelopment} from './development.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
 import {sha256} from './vendor/sha256.js';
@@ -3469,9 +3470,10 @@ function issueDetailContents(i){
     <div data-issue-files>${issueFiles(i.files)}</div>
     ${demo&&i.expiresAt?'<p class="demo-note">'+esc(tf('Temporary demo report. Removed on {date}.',{date:new Date(i.expiresAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})}))+'</p>':''}
     ${participant()&&!i.awaitingVersion?`<div class="actions issue-actions">
-      ${me?action('share-issue','Share issue','outline')+'<small role="status"></small>':''}${action('comment','Add comment','outline')}
+      ${me?action('share-issue','Share issue','outline')+action('copy-key','Copy issue key','outline')+'<small role="status"></small>':''}${action('comment','Add comment','outline')}
       ${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
     </div>`:''}
+    ${me?'<section class="development"></section>':''}
     <h4 id="activity-history-title">Activity history</h4>
     ${i.historyPending||i.historyFailed?`<p class="help" role="status" ${i.historyFailed?'data-message="error"':''} data-history-pending>`+historyLoadNotice(i)+'</p>':''}
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0"></div>
@@ -3481,6 +3483,10 @@ function bindIssueDetail(i,draft){
   renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'));
   renderHistory(root.querySelector('#modal .history'),i);
   detail=i;
+  const epoch=accountEpoch;
+  if(me)watchDevelopment(root.querySelector('#modal .development'),
+    isCurrent=>api('issues/'+i.id+'/pull-requests',{isCurrent}),esc,translateTree,
+    ()=>epoch===accountEpoch&&detail===i);
   if(participant()&&!i.awaitingVersion){
     const form=root.querySelector('#modal form[data-form="update"]');
     const addFiles=enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
@@ -4144,6 +4150,12 @@ if(a==='account-mfa' && isWorkspaceAdmin(me)){
 if(a==='confirm-logout-all'&&me){
   modal('Sign out everywhere',`<form data-form="logout-all"><p data-message="warning">Revoke all browser sessions and API tokens for ${esc(me.email)} in ${esc(displayWorkspaceName())}?</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Sign out everywhere</button></div></form>`);return;
+}
+if(a==='copy-key'&&detail&&me){
+  const key=code(detail.id);
+  try{await navigator.clipboard.writeText(key);toast('Issue key copied');}
+  catch{toast(key);}
+  return;
 }
 if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;

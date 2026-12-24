@@ -1,6 +1,7 @@
 import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
+import {development,webhook} from './scm/index.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
@@ -349,6 +350,8 @@ export function workspaceCode(value) {
 async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const url=new URL(req.url), method=req.method;
   let p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,'');
+  const hook=url.pathname.match(/^\/api\/scm\/hooks\/([a-z]+)$/);
+  if(hook&&method==='POST')return webhook(req,env,ctx,hook[1]);
   const origin = req.headers.get('origin');
   const authorization = req.headers.get('authorization');
   if (!['GET','HEAD'].includes(method)) {
@@ -409,6 +412,12 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
     key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
   if(accountId && user?.id!==accountId)user=null;
+  const pulls=p.match(/^\/api\/issues\/(\d+)\/pull-requests$/);
+  if(pulls&&method==='GET'){
+    if(!user)fail(401,'Sign in to continue.');
+    if(authorization||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    return json(await development(env,user,Number(pulls[1]),key));
+  }
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');

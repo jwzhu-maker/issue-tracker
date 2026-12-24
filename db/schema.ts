@@ -150,3 +150,26 @@ export const digestSchedule = sqliteTable('digest_schedule', {
   job:text('job').primaryKey(), slot:integer('slot').notNull(), source:text('source').notNull(),
   finishedAt:integer('finished_at'),
 });
+// Provider snapshots double as durable refresh jobs. Only matched PRs retain metadata.
+export const scmPulls=sqliteTable('scm_pulls',{
+  id:id(),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  lifecycle:integer('lifecycle').notNull(),
+  binding:text('binding').notNull(),
+  external:text('external').notNull(),
+  snapshot:text('snapshot'),
+  verified:integer('verified'),
+  due:integer('due').notNull(),
+  lease:text('lease'),
+},t=>[
+  uniqueIndex('scm_identity').on(t.lifecycle,t.binding,t.external),
+  index('scm_due').on(t.due),
+]);
+export const scmLinks=sqliteTable('scm_links',{
+  issue:integer('issue').notNull().references(()=>issues.id,{onDelete:'cascade'}),
+  pull:integer('pull').notNull().references(()=>scmPulls.id,{onDelete:'cascade'}),
+  code:text('code').notNull(),
+},t=>[
+  primaryKey({columns:[t.issue,t.pull,t.code]}),
+  index('scm_reverse').on(t.pull),
+]);

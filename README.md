@@ -254,3 +254,7 @@ Copyright (C) 2026 JW Zhu. Issue tracker is free software under the [GNU Affero 
 You may use, modify and share it at no charge. If you share a modified version, or run one as a service for other people, you must make its complete source code available under the same license, keep the attribution "Based on Issue tracker by JW Zhu — https://github.com/jwzhu-maker/issue-tracker", and mark your changes. Using it under any other terms, such as in a closed-source product or service, requires the copyright holder's written permission. See [NOTICE.md](NOTICE.md).
 
 If you improve it, please send the change back as a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## GitHub pull requests
+
+The optional [GitHub App pilot](docs/github-pull-requests.md) links pull requests to issues using keys in titles and source branches. The setup guide covers repository permissions, explicit reader access, Worker secrets and verification.
