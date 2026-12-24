@@ -264,3 +264,26 @@ test('an old status cannot start a new optional read while a newer PR detail is 
   assert.equal(data.requests.length,before);
   assert.equal((await read()).signals.checks.state,'stale');
 });
+
+test('pilot measurements are optional and exclude request paths, reviewer identities, secrets and commits',async t=>{
+  const {env,settings,read,db}=await enabled(t);
+  const records=[];
+  t.mock.method(console,'info',(label,data)=>{
+    if(['SCM signal metrics','SCM development read'].includes(label))records.push({label,...data});
+  });
+  await read();
+  assert.deepEqual(records,[]);
+  env.SCM_SIGNAL_METRICS='true';
+  await settings();
+  await read();
+  const jobs=records.filter(r=>r.label==='SCM signal metrics');
+  assert.equal(jobs.length,2);
+  assert.equal(jobs.find(r=>r.kind==='reviews').requests,2);
+  assert.equal(jobs.find(r=>r.kind==='checks').requests,4);
+  assert.ok(jobs.every(r=>r.provider==='github'&&r.outcome==='verified'&&r.durationMs>=0));
+  assert.ok(records.some(r=>r.label==='SCM development read'&&r.durationMs>=0));
+  db.prepare("UPDATE scm_signals SET due=? WHERE kind='checks'").run(Date.now()-60000);
+  await refreshDue(env);
+  assert.ok(records.some(r=>r.lagMs>=60000));
+  assert.doesNotMatch(JSON.stringify(records),/mobile|private|APP-007|token|review content|aaaaaa/i);
+});

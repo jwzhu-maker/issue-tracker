@@ -214,7 +214,7 @@ export async function refreshDue(env){
     if(row.waiting&&now-row.waiting>600000)console.warn('SCM signal backlog exceeds ten minutes',row.provider,row.kind,now-row.waiting);
     try{
       const repo=await repository(env,row);
-      if(repo)await refreshSignal(env,repo,row.pull,row.kind);
+      if(repo)await refreshSignal(env,repo,row.pull,row.kind,row.waiting);
     }catch{
       console.warn('SCM signal job unavailable',row.id,row.kind);
       await db.prepare('UPDATE scm_signals SET due=? WHERE pull=? AND kind=? AND due<=? AND lease IS NULL')

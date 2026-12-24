@@ -1,4 +1,4 @@
-import {accessToken,page,pageSize,positive,request} from './http.mjs';
+import {accessToken,measured,page,pageSize,positive,request} from './http.mjs';
 import {callbackOrigin,randomSecret,tokenMatches} from './security.mjs';
 import {sourceHash} from './signal-policy.mjs';
 import {checks,collect,count,incomplete,reviews,sameHead,timestamp} from './signal-summary.mjs';
@@ -23,15 +23,15 @@ function normalize(mr,repo,external){
     url:`https://gitlab.com/${repo.path}/-/merge_requests/${external}`};
 }
 
-async function approvals(repo,external,source){
+async function approvals(repo,external,source,read){
   const path=repo.repository+'/merge_requests/'+external;
-  const votes=await api(path+'/approvals',repo.token);
+  const votes=await read(path+'/approvals',repo.token);
   if(String(votes.iid)!==external||String(votes.project_id)!==repo.repository||!Array.isArray(votes.approved_by))incomplete();
   if(votes.sha)sameHead(votes.sha,source);
   let required=count(votes.approvals_required)?votes.approvals_required:undefined;
   let satisfied=typeof votes.approved==='boolean'?votes.approved:undefined;
   try{
-    const policy=await api(path+'/approval_state',repo.token);
+    const policy=await read(path+'/approval_state',repo.token);
     if(!Array.isArray(policy.rules))incomplete();
     const rules=policy.rules.filter(rule=>rule.approvals_required>0);
     if(rules.length){
@@ -46,7 +46,7 @@ async function approvals(repo,external,source){
     if(![403,404].includes(error.status))throw error;
   }
   // Approvals are scoped to an MR, not a SHA. Verify its head after both reads.
-  const current=normalize(await api(path,repo.token),repo,external);
+  const current=normalize(await read(path,repo.token),repo,external);
   sameHead(current.source,source);
   const people=new Set(votes.approved_by.map(v=>v.user?.id).filter(positive));
   return reviews({approvals:people.size,required,satisfied,updated:timestamp(votes.updated_at)},current.url);
@@ -63,8 +63,8 @@ const pipelineState=state=>{
     default:return 'unknown';
   }
 };
-async function pipeline(repo,external,source){
-  const read=path=>collect(async n=>({items:await api(repo.repository+path+'?per_page=100&page='+n,repo.token)}));
+async function pipeline(repo,external,source,get){
+  const read=path=>collect(async n=>({items:await get(repo.repository+path+'?per_page=100&page='+n,repo.token)}));
   const runs=await read('/merge_requests/'+external+'/pipelines');
   const latest=runs.filter(p=>positive(p.id)&&sourceHash(p.sha)===source&&
     (p.project_id==null||String(p.project_id)===repo.repository)).sort((a,b)=>b.id-a.id)[0];
@@ -114,8 +114,8 @@ export const gitlab={
       String(mr.target_project_id)!==repo.repository||String(body.project?.id)!==repo.repository)return [];
     return [{repo,external:String(mr.iid)}];
   },
-  async signal(env,repo,kind,external,source){
-    return (kind==='reviews'?approvals:pipeline)(repo,external,source);
+  async signal(env,repo,kind,external,source,metrics){
+    return (kind==='reviews'?approvals:pipeline)(repo,external,source,measured(api,metrics));
   },
   async load(env,repo,external){
     return normalize(await api(repo.repository+'/merge_requests/'+external,repo.token),repo,external);

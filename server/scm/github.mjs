@@ -1,5 +1,5 @@
 import {authentic} from './security.mjs';
-import {page,pageSize,positive,request} from './http.mjs';
+import {measured,page,pageSize,positive,request} from './http.mjs';
 import {githubChecks,githubReviews} from './github-signals.mjs';
 import {sourceHash} from './signal-policy.mjs';
 
@@ -21,8 +21,8 @@ async function appToken(env){
   return input+'.'+base64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,encoder.encode(input)));
 }
 
-async function installationToken(env,repo,permissions={pull_requests:'read'}){
-  const {token}=await api('/app/installations/'+repo.installation+'/access_tokens',await appToken(env),
+async function installationToken(env,repo,permissions={pull_requests:'read'},send=api){
+  const {token}=await send('/app/installations/'+repo.installation+'/access_tokens',await appToken(env),
     {repository_ids:[repo.repository],permissions});
   if(!token)throw Error('Missing installation token');
   return token;
@@ -100,9 +100,10 @@ export const github={
       return destinations.map(repo=>({repo,kind:'reviews',external:String(pr.number)}));
     return destinations.map(repo=>({repo,external:String(pr.number)}));
   },
-  async signal(env,repo,kind,external,source){
-    const token=await installationToken(env,repo,kind==='checks'?{checks:'read',statuses:'read'}:undefined);
-    const read=suffix=>api('/repos/'+repo.path+suffix,token);
+  async signal(env,repo,kind,external,source,metrics){
+    const send=measured(api,metrics);
+    const token=await installationToken(env,repo,kind==='checks'?{checks:'read',statuses:'read'}:undefined,send);
+    const read=suffix=>send('/repos/'+repo.path+suffix,token);
     const url=`https://github.com/${repo.path}/pull/${external}`;
     return kind==='reviews'?githubReviews(read,external,source,url):githubChecks(read,source,url);
   },
