@@ -45,7 +45,8 @@ export function checks(items,url,overall,required){
   // A skipped run alone, no results, or a missing state never means success.
   let state=checkStates.find(k=>counts[k])||'unknown';
   if(overall&&checkStates.includes(overall)&&checkStates.indexOf(overall)<checkStates.indexOf(state))state=overall;
-  if(overall==='passed'&&counts.passed&&state==='skipped')state='passed';
+  if(counts.passed&&state==='skipped'&&(!overall||overall==='passed'))state='passed';
   return {state,total:items.length,failed:counts.failed||0,pending:counts.pending||0,
+    cancelled:counts.cancelled||0,skipped:counts.skipped||0,passed:counts.passed||0,
     ...(count(required)?{required}:{}),updated,url};
 }

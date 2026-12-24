@@ -19,9 +19,9 @@ function signalRows(pr,esc){
     const heading=link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer"
       aria-label="${esc(t(label)+' · '+pr.repository+' #'+pr.number)}" data-scm-link="${esc(pr.url+'#'+kind)}">${label}</a>`:
       `<span>${label}</span>`;
-    const outcome=state==='pending'?(review?'Awaiting review':'In progress'):results[state];
-    const count=review?item.changes:state==='failed'?item.failed:state==='pending'?item.pending:item.total;
-    const amount=review||!item.total?count:count===item.total?count:count+'/'+item.total;
+    const outcome=state==='pending'?(!item.verified?'Waiting for sync':review?'Awaiting review':'In progress'):results[state];
+    const count=review?item.changes:item[state];
+    const amount=Number.isInteger(count)&&count>0?(!review&&count<item.total?count+'/'+item.total:count):'';
     const marker=outcome?`<span class="scm-result"><span>${esc(outcome)}</span>${amount?' <bdi>'+esc(amount)+'</bdi>':''}</span>`:'';
     const waiting=state==='outdated'?'<span>Awaiting review</span>':'';
     const votes=review&&Number.isInteger(item.approvals)?

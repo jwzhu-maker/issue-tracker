@@ -8453,6 +8453,13 @@ test('Development localizes review counts and builds, keeps focus on refresh and
   window.dispatchEvent(new window.Event('focus'));
   await settle();
   assert.equal(window.document.activeElement,find('.scm-signal[data-result=passed] a'));
+  Object.assign(pr.signals.checks,{state:'cancelled',cancelled:1});
+  pr.signals.reviews={state:'pending'};
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.match(find('.scm-signals').textContent,/已取消 1\/3/);
+  assert.match(find('.scm-signals').textContent,/等待同步/);
+  assert.doesNotMatch(find('.scm-signals').textContent,/等待评审/);
   pr.signals.reviews.url='https://unexpected.invalid/secret';
   pr.signals.checks.url='javascript:alert(1)';
   window.dispatchEvent(new window.Event('focus'));
