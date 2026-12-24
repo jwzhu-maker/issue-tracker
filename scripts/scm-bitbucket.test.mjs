@@ -15,7 +15,7 @@ async function bitbucket(t){
   const input={path:'team/site',provider:'bitbucket',token:'repository-read',approved:true};
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     assert.equal(opts.headers.Authorization,'Bearer '+input.token);
-    assert.equal(opts.redirect,'error');
+    assert.equal(opts.redirect,'manual');
     const u=new URL(url);
     assert.equal(u.origin,'https://api.bitbucket.org');
     const path='/2.0/repositories/team/site';

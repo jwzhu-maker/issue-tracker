@@ -1,4 +1,4 @@
-import {verifyScm,verifyManagedScm} from './verify-scm.mjs';
+import {verifyScm,verifyManagedScm,gitlabResponse} from './verify-scm.mjs';
 import {verifyBrowserAccounts} from './verify-browser-accounts.mjs';
 import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
@@ -98,6 +98,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   outboundService: async request=>{
+    if(request.url.startsWith('https://gitlab.com/'))return gitlabResponse(request);
     if(request.url==='https://api.openai.com/v1/chat/completions') {
       const {model,reasoning_effort,store,max_completion_tokens,response_format,messages}=await request.json();
       const name=response_format?.json_schema?.name??'export';
@@ -161,7 +162,8 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     outbox.push(mail);
     return Response.json({id:'fixture'});
   },
-  bindings: {TRUSTED_PROXY_SECRET:proxyKey,ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
+  bindings: {SCM_CONNECTION_KEY:randomBytes(32).toString('hex'),SCM_WEBHOOK_ORIGIN:'https://tracker.test',SCM_PROVIDERS:'gitlab',
+    TRUSTED_PROXY_SECRET:proxyKey,ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
 // Miniflare's dispatchFetch() wraps the stream of a Response it then drops, and undici cancels that
 // stream once the dropped Response is garbage-collected. A body left unread across another request
@@ -789,7 +791,7 @@ try {
     assert.equal((body.items?.[0]??body).title,'Existing UAT ticket');
   }
   await verifyScm(db);
-  await verifyManagedScm(db);
+  await verifyManagedScm(db,dispatch);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
   assert.equal(legacy.web_commit,null);assert.equal(legacy.api_commit,null);

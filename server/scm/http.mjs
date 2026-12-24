@@ -7,12 +7,14 @@ const origins={
 };
 
 export const positive=n=>Number.isSafeInteger(n)&&n>0;
-export const denied=error=>[401,403,404,410,422].includes(error.status);
+export const denied=error=>[301,302,303,307,308,401,403,404,410,422].includes(error.status);
 export const pageSize=50;
 
 export async function request(provider,path,headers,body){
+  // Workers support manual and follow. Keep credentials on the original host
+  // and reject a redirect through the non-2xx path below.
   const response=await fetch(origins[provider]+path,{
-    method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(10000),
+    method:body?'POST':'GET',redirect:'manual',signal:AbortSignal.timeout(10000),
     headers:{'User-Agent':'issue-tracker-scm',Accept:'application/json','Content-Type':'application/json',...headers},
     body:body?JSON.stringify(body):undefined,
   });

@@ -14,7 +14,7 @@ async function githubFixture(t){
     updated_at:new Date().toISOString()};
   const state={repo,pr,reads:0};
   t.mock.method(globalThis,'fetch',async(url,options)=>{
-    assert.equal(options.redirect,'error');
+    assert.equal(options.redirect,'manual');
     const u=new URL(url);
     if(u.hostname==='github.com'){
       if(u.pathname==='/login/device/code')return Response.json({device_code:'private_code',user_code:'AAAA-BBBB',expires_in:900});

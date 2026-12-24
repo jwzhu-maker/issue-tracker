@@ -77,17 +77,27 @@ export async function verifyScm(db){
   }
 }
 
-// Exercise D1 transaction semantics for reader grants, receipt deduplication,
-// configuration changes and the deletion triggers on an upgraded database.
-export async function verifyManagedScm(db){
+const project={id:52,path_with_namespace:'group/project'};
+const mr={iid:8,target_project_id:52,state:'opened',source_branch:'uat-017',title:'Login',author:{username:'Sam'}};
+
+export function gitlabResponse(request){
+  assert.equal(request.headers.get('PRIVATE-TOKEN'),'scoped-test-token');
+  const path=new URL(request.url).pathname;
+  if(path==='/api/v4/projects/group%2Fproject')return Response.json(project);
+  if(path==='/api/v4/projects/52/merge_requests/8')return Response.json(mr);
+  assert.equal(path,'/api/v4/projects/52/merge_requests');
+  return Response.json([mr]);
+}
+
+// Exercise outbound fetch in workerd as well as the D1 transaction and triggers.
+// The Node and Worker runtimes do not support the same fetch redirect modes.
+export async function verifyManagedScm(db,dispatch){
   const secret=randomBytes(32).toString('hex');
   const key=createHash('sha256').update(secret).digest('hex');
-  const env={DB:db,SCM_CONNECTION_KEY:randomBytes(32).toString('hex'),SCM_WEBHOOK_ORIGIN:'https://tracker.test'};
-  const jobs=[],ctx={waitUntil:promise=>jobs.push(promise)};
   const run=async(path,method='GET',body)=>{
-    const response=await api(new Request('https://tracker.test/api/v2/'+path+'?workspace=uat',{
+    const response=await dispatch('https://tracker.test/api/v2/'+path+'?workspace=uat',{
       headers:{cookie:'it_session='+secret,origin:'https://tracker.test'},method,body:JSON.stringify(body),
-    }),env,ctx);
+    });
     const result=await response.json();
     assert.equal(response.status,200,JSON.stringify(result));
     return result;
@@ -97,15 +107,7 @@ export async function verifyManagedScm(db){
     db.prepare("INSERT INTO users(id,workspace,role,name,email,password,salt,created) VALUES (?,'uat','admin','Sync Tester','sync@example.invalid','x','x',1)").bind(admin),
     db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'browser')").bind(key,admin,Date.now()+60000),
   ]);
-  const project={id:52,path_with_namespace:'group/project'};
-  const mr={iid:8,target_project_id:52,state:'opened',source_branch:'uat-017',title:'Login',author:{username:'Sam'}};
-  const original=globalThis.fetch;
   try{
-    globalThis.fetch=async url=>{
-      if(url.endsWith('/group%2Fproject'))return Response.json(project);
-      if(url.endsWith('/merge_requests/8'))return Response.json(mr);
-      return Response.json([mr]);
-    };
     const base='scm/connections';
     const c=await run(base,'POST',{provider:'gitlab',path:'group/project',token:'scoped-test-token',approved:true});
     const path=base+'/'+c.id;
@@ -114,12 +116,18 @@ export async function verifyManagedScm(db){
     assert.ok(!JSON.stringify(settings).includes(c.secret));
     await run(path,'PATCH',{revision:1,readers:[admin],approved:true});
     for(let i=0;i<2;i++){
-      const res=await api(new Request(c.hook,{method:'POST',headers:{'x-gitlab-token':c.secret},
-        body:JSON.stringify({object_kind:'merge_request',object_attributes:mr,project})}),env,ctx);
+      const res=await dispatch(c.hook,{method:'POST',headers:{'x-gitlab-token':c.secret},
+        body:JSON.stringify({object_kind:'merge_request',object_attributes:mr,project})});
       assert.equal(res.status,202);
-      await Promise.all(jobs);
     }
-    assert.equal((await run('issues/17/pull-requests')).pulls[0].number,'8');
+    // The webhook returns as soon as D1 queues the read. Wait for waitUntil.
+    let visible;
+    for(let poll=0;poll<100;poll++){
+      visible=await run('issues/17/pull-requests');
+      if(visible.pulls?.length)break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(visible.pulls?.[0]?.number,'8');
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_receipts WHERE connection=?').bind(c.id).first('n'),1);
     await run(path,'PATCH',{revision:3,readers:[],approved:true});
     assert.deepEqual(await run('issues/17/pull-requests'),{enabled:false});
@@ -127,7 +135,6 @@ export async function verifyManagedScm(db){
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_pulls WHERE binding=?').bind(c.id).first('n'),0);
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_audit WHERE connection=?').bind(c.id).first('n'),4);
   }finally{
-    globalThis.fetch=original;
     await db.batch([
       db.prepare('DELETE FROM scm_audit WHERE actor=?').bind(admin),
       db.prepare('DELETE FROM scm_connections WHERE creator=?').bind(admin),
