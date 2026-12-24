@@ -31,7 +31,7 @@ export function sampleReviewLog(issues, attempts, now, language='en') {
     const atReview=issues.filter(i=>i.created<=created).map(i=>({
       ...i,status:i.history.find(event=>event.created<=created)?.status||'Open',
     }));
-    const active=atReview.filter(i=>i.status==='Open'||i.status==='In progress');
+    const active=atReview.filter(i=>!['Fixed','Closed'].includes(i.status));
     const focus=active.filter(i=>i.area===scenario.area);
     const resolved=atReview.length-active.length;
     return {id:position+1,created,author:t(position<2?'Sample team':'Sample visitor',language),

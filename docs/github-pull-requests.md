@@ -4,7 +4,7 @@ This pilot is opt-in. A site operator binds an installed GitHub App to a workspa
 
 ## Connect a test repository
 
-1. Apply the Drizzle migrations through 0051 and deploy the Worker and client together. Verify that the schedule includes `1-59/5 * * * *`. Use separate apps and keys for staging and production.
+1. Apply the Drizzle migrations through 0052 and deploy the Worker and client together. Verify that the schedule includes `1-59/5 * * * *`. Use separate apps and keys for staging and production.
 2. Create a GitHub App with **Pull requests** read-only and the required **Metadata** read access. Subscribe to pull request events. Enable webhooks with JSON payloads, TLS verification and a randomly generated secret. Use the direct Worker URL ending in `/api/scm/hooks/github`. Install it on selected repositories. Record the app ID, installation ID and the numeric destination repository ID from GitHub. The initial ping may receive 404 until configuration is enabled.
 3. Generate the app key. GitHub supplies PKCS#1 PEM. Convert it locally with `openssl pkcs8 -topk8 -nocrypt -in github-app.pem -out app-pkcs8.pem`. Protect both files and keep them out of version control. Store the actual multiline PKCS#8 PEM as the Worker secret `GITHUB_APP_PRIVATE_KEY`, the webhook secret as `GITHUB_WEBHOOK_SECRET`, and the app ID as `GITHUB_APP_ID`.
 4. Obtain approval from the repository owner for each person receiving a copy of PR titles, author logins, repository names, numbers, links and states. The tracker does not check individual GitHub membership. Removing GitHub access alone does not revoke these copies. Keep a repository disconnected if this sharing model is unsuitable.
