@@ -7,6 +7,19 @@ export {refreshDue} from './jobs.mjs';
 export {connections} from './connections.mjs';
 
 const reply=status=>new Response(null,{status});
+const deliveryHeaders={
+  github:['x-github-delivery'],
+  gitlab:['idempotency-key','x-gitlab-webhook-uuid'],
+  bitbucket:['x-request-uuid'],
+};
+
+// Delivery IDs distinguish separate events with identical payloads. Hash the
+// identifier to bound storage, and give a payload-only fallback a shorter life.
+async function receiptFor(req,provider,bytes){
+  const id=deliveryHeaders[provider].map(name=>req.headers.get(name)).find(value=>value&&value.length<=256);
+  if(id)return {key:'id:'+await digest(new TextEncoder().encode(id)),ttl:7*24*hour};
+  return {key:'body:'+await digest(bytes),ttl:300000};
+}
 const enqueue=`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
   SELECT workspace,id,?,?,? FROM ${projects} WHERE id=? AND delete_at IS NULL`;
 const replace=` ON CONFLICT(lifecycle,binding,external) DO UPDATE SET due=excluded.due,lease=NULL,attempts=0 RETURNING id`;
@@ -30,16 +43,18 @@ async function deliver(env,ctx,{repo,external,revoke},receipt){
   // Only the first authenticated delivery can enqueue the job or complete setup.
   // All three statements run in one D1 transaction, including the receipt.
   const [accepted,,jobs]=await db.batch([
-    db.prepare(`INSERT OR IGNORE INTO scm_receipts(connection,delivery,expires)
+    db.prepare(`INSERT INTO scm_receipts(connection,delivery,expires)
       SELECT id,?,? FROM scm_connections WHERE id=? AND epoch=? AND ${activeProject}
-      AND (state='active' OR (state='pending' AND expires>?))`)
-      .bind(repo.epoch+':'+receipt,now+7*24*hour,repo.id,repo.epoch,now),
+      AND (state='active' OR (state='pending' AND expires>?))
+      ON CONFLICT(connection,delivery) DO UPDATE SET expires=excluded.expires WHERE scm_receipts.expires<=?`)
+      .bind(repo.epoch+':'+receipt.key,now+receipt.ttl,repo.id,repo.epoch,now,now),
     db.prepare(`UPDATE scm_connections SET hook_at=?,expires=NULL,state='active',
       verified=CASE WHEN state='pending' THEN ? ELSE verified END,
       due=CASE WHEN state='pending' THEN ? ELSE due END,
       revision=revision+(state='pending') WHERE changes()=1 AND id=?`).bind(now,now,now,repo.id),
     db.prepare(enqueue+' AND changes()=1'+replace).bind(repo.id,external,now,repo.lifecycle),
   ]);
+  console.info('SCM delivery',repo.provider,accepted.meta.changes?'accepted':'duplicate or inactive');
   if(jobs.results[0])defer(ctx,refresh(env,repo,jobs.results[0].id));
   if(accepted.meta.changes&&repo.state==='pending')defer(ctx,scan(env,repo,true,external));
 }
@@ -47,9 +62,15 @@ async function deliver(env,ctx,{repo,external,revoke},receipt){
 export async function webhook(req,env,ctx,provider,id){
   const adapter=providers.get(provider);
   if(!adapter||Boolean(id)!==(provider!=='github'))return reply(404);
-  const bytes=await readBody(req);
-  if(!bytes)return reply(413);
   try{
+    if(env.SCM_HOOK_LIMITER){
+      const key=provider+':'+(req.headers.get('cf-connecting-ip')||'unknown');
+      const {success}=await env.SCM_HOOK_LIMITER.limit({key});
+      if(!success)return new Response(null,{status:429,headers:{'Retry-After':'60'}});
+    }
+    if(Number(req.headers.get('content-length'))>1024*1024)return reply(413);
+    const bytes=await readBody(req);
+    if(!bytes)return reply(413);
     let repos;
     if(id){
       const row=await env.DB.prepare('SELECT * FROM scm_connections WHERE id=? AND provider=?').bind(id,provider).first();
@@ -62,9 +83,12 @@ export async function webhook(req,env,ctx,provider,id){
       if(!repos.length&&!env.SCM_CONNECTION_KEY)return reply(404);
     }
     const events=await adapter.receive(req,bytes,env,repos);
-    if(!events)return reply(401);
+    if(!events){
+      console.warn('SCM delivery rejected',provider);
+      return reply(401);
+    }
     if(events.length){
-      const receipt=await digest(bytes);
+      const receipt=await receiptFor(req,provider,bytes);
       for(const event of events)await deliver(env,ctx,event,receipt);
     }
     return reply(202);

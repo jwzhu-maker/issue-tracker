@@ -168,3 +168,27 @@ test('unavailable providers do not block scheduled work for enabled repositories
   assert.equal(state.reads,1);
   assert.ok(db.prepare('SELECT synced FROM scm_connections WHERE id=?').get(setup.id).synced);
 });
+
+test('deduplicate delivery IDs, keep distinct events and enforce limits before reading the body',async t=>{
+  const {env,state,event,drain,setup,hook,db}=await gitlab(t);
+  const path='gitlab/'+setup.id;
+  const headers={'x-gitlab-token':setup.secret,'x-gitlab-event':'Merge Request Hook','idempotency-key':'original'};
+  const raw=JSON.stringify(event);
+  await hook(path,{...headers,'x-gitlab-event':'Push Hook'},raw);
+  await hook(path,headers,'x'.repeat(1024*1024+1),413);
+  assert.equal((db.prepare('SELECT state FROM scm_connections').get()).state,'pending');
+  for(let i=0;i<10;i++)await hook(path,headers,JSON.stringify({...event,retry:i}));
+  await drain();
+  assert.equal(state.reads,1);
+  await hook(path,{...headers,'idempotency-key':'different'},raw);
+  await drain();
+  assert.equal(state.reads,2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_receipts').get().n,2);
+  db.exec('UPDATE scm_receipts SET expires=0');
+  await hook(path,headers,raw);
+  await drain();
+  assert.equal(state.reads,3);
+  env.SCM_HOOK_LIMITER={limit:async({key})=>({success:key!=='gitlab:unknown'})};
+  await hook(path,headers,'not-json',429);
+  assert.equal(state.reads,3);
+});

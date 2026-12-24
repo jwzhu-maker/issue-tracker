@@ -31,6 +31,8 @@ export const bitbucket={
   },
   async receive(req,bytes,env,[repo]){
     if(!await authentic(bytes,req.headers.get('x-hub-signature'),repo.secret))return null;
+    const type=req.headers.get('x-event-key');
+    if(type&&!['pullrequest:created','pullrequest:updated','pullrequest:fulfilled','pullrequest:rejected'].includes(type))return [];
     const body=JSON.parse(new TextDecoder().decode(bytes));
     const pr=body?.pullrequest;
     if(!positive(pr?.id)||body.repository?.uuid!==repo.repository||
