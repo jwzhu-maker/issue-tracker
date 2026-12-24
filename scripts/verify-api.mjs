@@ -1110,7 +1110,7 @@ try {
   assert.match(await csvText(localizedCsv),/示例访客/);
   assert.equal(reviewInputs.length,3);
   const totals=await json('GET','statistics',undefined,admin);
-  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
+  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,'Need more information or clarification':0,Fixed:0,Closed:0});
   for (const format of ['csv', 'xlsx']) {
     const endpoint = 'v2/statistics?format=' + format;
     await json('GET', endpoint, undefined, undefined, 401);
