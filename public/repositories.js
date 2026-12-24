@@ -2,7 +2,7 @@ import {t,locale,translateTree} from './i18n.js';
 
 export const repositorySettings='<details class="assignment-settings scm-settings"><summary>Repository connections</summary><div class="scm-content"></div></details>';
 const names={github:'GitHub',gitlab:'GitLab',bitbucket:'Bitbucket Cloud',codecommit:'AWS CodeCommit'};
-const states={pending:'Awaiting verification',active:'Connected',denied:'Access lost',paused:'Paused'};
+const states={pending:'Awaiting verification',active:'Connected',denied:'Access lost',paused:'Paused',expired:'Setup expired'};
 const changes={connect:'Setup started',verify:'Connected',share:'Readers saved',rotate:'Credentials replaced',
   sync:'Sync requested',disconnect:'Disconnected',pause:'Paused',resume:'Resumed'};
 const warnings={access:'Check repository access.',throttled:'Provider rate limit reached. Sync will retry.',
@@ -82,7 +82,7 @@ export function bindRepositories(details,api,esc,current){
       <div class="scm-actions">
         ${available&&pending&&row.provider==='github'&&row.canVerify?button('verify','Check authorization','primary'):''}
         ${available&&row.state==='active'?button('sync','Sync now'):''}
-        ${row.state==='active'?button('pause','Pause'):!pending&&available?button('resume','Resume'):''}
+        ${row.state==='active'?button('pause','Pause'):['paused','denied'].includes(row.state)&&available?button('resume','Resume'):''}
         ${available?button('rotate',row.provider==='github'?'Restart authorization':'Rotate credentials','text-btn'):''}
         ${button('remove','Disconnect','text-btn')}
       </div>

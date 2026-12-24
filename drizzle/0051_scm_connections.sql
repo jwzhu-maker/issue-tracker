@@ -69,7 +69,9 @@ END;
 -- A reactivated project must explicitly resume its managed repositories.
 CREATE TRIGGER archive_scm_connections AFTER UPDATE OF delete_at ON workspace_lifecycle
 WHEN OLD.delete_at IS NULL AND NEW.delete_at IS NOT NULL BEGIN
-  DELETE FROM scm_connections WHERE lifecycle=NEW.id AND state='pending';
+  DELETE FROM scm_connections WHERE lifecycle=NEW.id AND state='pending' AND epoch=1;
+  UPDATE scm_connections SET state='expired',credentials=NULL,expires=NULL,epoch=epoch+1,revision=revision+1
+    WHERE lifecycle=NEW.id AND state='pending';
   UPDATE scm_connections SET state='paused',epoch=epoch+1,revision=revision+1,
     verified=NULL,lease=NULL,due=NULL,cursor=NULL WHERE lifecycle=NEW.id AND state='active';
   UPDATE scm_pulls SET lease=NULL,verified=NULL,due=0 WHERE lifecycle=NEW.id;
