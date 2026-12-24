@@ -135,7 +135,9 @@ const priorityRank="CASE i.priority WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 ELSE
 export function latestIssueQuery(sql,user){
   return sql(`SELECT
     (SELECT COALESCE(MAX(number),0) FROM issues WHERE workspace=?1) AS latestNumber,
-    issue_revision AS issueRevision FROM workspaces WHERE code=?1`,user.workspace);
+    issue_revision AS issueRevision,
+    COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?1),0) AS workflowRevision
+    FROM workspaces WHERE code=?1`,user.workspace);
 }
 
 // Include past participants, even if they can no longer be assigned new work.
@@ -202,7 +204,8 @@ export async function searchIssuePage(db,sql,user,params,fail){
       selected.add(status);
     }
   }
-  await checkStatusFilters(db,user.workspace,[...selected],fail);
+  // The tracker keeps a selected status after it is retired. It then matches nothing, like an unused work area.
+  if(params.get('retired')!=='1')await checkStatusFilters(db,user.workspace,[...selected],fail);
   if(selected.size)where.push(issueStatus+' IN (SELECT value FROM json_each('+bind(JSON.stringify([...selected]))+'))');
   if(selectedPriorities.length){
     if(selectedPriorities.some(value=>!priorities.includes(value)))fail(400,'Unknown priority.');
@@ -222,18 +225,19 @@ export async function searchIssuePage(db,sql,user,params,fail){
   if(query){
     const issueCode="printf('%s-%03d',(SELECT UPPER(COALESCE(current_code,code)) FROM workspaces WHERE code="+scope+"),"+publicNumber+")";
     const matches=[substringMatch(['i.title','i.description',issueCode,'i.area','u.name','a.name'],query,bind,fail)];
-    if(approximate){
-      const needle=query.toLowerCase();
-      const ids=[...new Set(people.filter(person=>nameRank(person.name,needle)===3).map(person=>person.id))];
-      if(ids.length){
-        const list='(SELECT value FROM json_each('+bind(JSON.stringify(ids))+'))';
-        matches.push('u.id IN '+list,'a.id IN '+list);
-      }
-    }
     const aliases=params.getAll('areaAlias');
     if(aliases.length>100)fail(400,'Too many work areas.');
     if(aliases.length)matches.push('i.area IN (SELECT value FROM json_each('+bind(JSON.stringify(aliases))+'))');
-    where.push('('+matches.join(' OR ')+')');
+    let match='('+matches.join(' OR ')+')';
+    const needle=query.toLowerCase();
+    const ids=approximate?[...new Set(people.filter(person=>nameRank(person.name,needle)===3).map(person=>person.id))]:[];
+    // Text that any issue in the workspace contains is not a misspelled name. Leave the filters and the
+    // cursor out of this check, so the total and every page follow the same rule.
+    if(ids.length&&!await sql('SELECT 1 AS found '+issueJoins+' WHERE i.workspace='+scope+' AND '+match+' LIMIT 1',...args).first()){
+      const list='(SELECT value FROM json_each('+bind(JSON.stringify(ids))+'))';
+      match='(u.id IN '+list+' OR a.id IN '+list+')';
+    }
+    where.push(match);
   }
   const order=params.get('order')||'newest';
   if(!['newest','updated','priority'].includes(order))fail(400,'Unknown issue order.');
