@@ -38,7 +38,16 @@ export const handoffMessages = {
   reporterOnly:'In this project only the reporter or an administrator can close or reopen this issue.',
 };
 
-export const defaultStatuses=['Open','In progress','Fixed','Closed'];
+export const coreStatuses=['Open','In progress','Fixed','Closed'];
+export const clarificationStatus='Need more information or clarification';
+export const defaultStatuses=['Open','In progress',clarificationStatus,'Fixed','Closed'];
+
+// A report may request clarification from someone else without starting work on their behalf.
+// Subsequent changes to this stage use the normal custom-status handoff rules.
+export function initialStatuses(choices, handoffRule=false, selfAssigned=false){
+  return choices.filter(status=>status!=='Fixed' && status!=='Closed' &&
+    (!handoffRule || selfAssigned || status==='Open' || status===clarificationStatus));
+}
 
 export function statusListError(list,handoff){
   if(!Array.isArray(list)||!list.length||list.length>50)return 'Enter 1 to 50 statuses.';
@@ -47,7 +56,7 @@ export function statusListError(list,handoff){
     if(typeof name!=='string'||!name||name!==name.trim()||name.length>60||/[\x00-\x1f]/.test(name)||Object.hasOwn(Object.prototype,name))
       return 'Enter a valid status name (up to 60 characters).';
     const key=name.normalize().toLowerCase();
-    if(names.has(key)||defaultStatuses.some(s=>s.toLowerCase()===key&&s!==name))
+    if(names.has(key)||coreStatuses.some(s=>s.toLowerCase()===key&&s!==name))
       return 'Use unique statuses and keep the original capitalization of built-in names. New and Resolved are reserved.';
     names.add(key);
   }
@@ -57,7 +66,7 @@ export function statusListError(list,handoff){
 }
 
 // Custom and retired active stages follow the same permissions as In progress.
-const canonical = status => status==='New' ? 'Open' : defaultStatuses.includes(status)?status:'In progress';
+const canonical = status => status==='New' ? 'Open' : coreStatuses.includes(status)?status:'In progress';
 
 // Returns null when the rule allows `actor` to move `issue` to `target`, otherwise the reason.
 // `issue` needs status, assignee_id and reporter_id; `actor` is {id, admin}.
