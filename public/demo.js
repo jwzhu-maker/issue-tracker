@@ -1,3 +1,4 @@
+import {commentEditTimes} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
@@ -52,7 +53,7 @@ export function demoIssues(state,now=Date.now()){
   const rows=[...changed.values()].sort((a,b)=>b.created-a.created||b.id-a.id);
   // Older local posts and sample discussions only stored the display name.
   for(const issue of rows)for(const post of issue.history){
-    if(post.kind==='comment'&&post.actor===guest.name)post.actor_id=guest.id;
+    if(post.actor===guest.name)post.actor_id=guest.id;
   }
   return {issues:rows,events:rows.flatMap(i=>i.history)};
 }
@@ -175,6 +176,10 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   issue.history=commentHistory([{issue_id:issue.id,version:issue.version,actor:guest.name,actor_id:guest.id,status:issue.status,
     ...(target?{comment_version:target}:{}),
     created:now,kind,comment,fixed_in_build_version:fields.status==='Fixed'&&kind!=='evidence'?issue.fixed_in_build_version:null},...issue.history]);
+  if(kind==='comment-delete'){
+    const post=previous.history.find(event=>event.version===target);
+    issue.history.find(event=>event.version===target).editTimes=commentEditTimes(post);
+  }
   // Reassess edited text, but don't extend the deadline for another low-quality edit or status change.
   issue.expiresAt=temporaryReport(issue)?issue.expiresAt??now+3*day:null;
   if(creating)state.lastNumber=issue.id;
