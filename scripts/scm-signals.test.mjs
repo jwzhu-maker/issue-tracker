@@ -1,10 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {githubFixture,sign} from './scm-fixture.mjs';
+import {readFile} from 'node:fs/promises';
+import {fixture,githubFixture,sign} from './scm-fixture.mjs';
 import {refreshDue} from '../server/scm/index.mjs';
 
 const first='a'.repeat(40),second='b'.repeat(40);
 const both={reviews:true,checks:true},neither={reviews:false,checks:false};
+test('upgrading an active Phase 1 repository preserves grants, snapshots and backoff without opting in',async t=>{
+  const {db,call,pulls}=await fixture(t,52);
+  const lifecycle=db.prepare("SELECT id FROM workspace_lifecycle WHERE workspace='app'").get().id;
+  const id=crypto.randomUUID(),now=Date.now();
+  db.prepare(`INSERT INTO scm_connections(id,workspace,lifecycle,provider,path,repository,readers,state,creator,created,verified)
+    VALUES (?,'app',?,'gitlab','group/team','91','[2]','active',1,?,?)`).run(id,lifecycle,now,now);
+  db.prepare(`INSERT INTO scm_audit(workspace,connection,actor,action,created,readers)
+    VALUES('app',?,1,'share',?,'[2]')`).run(id,now);
+  const old={title:'APP-007',provider:'GitLab',number:'7',state:'Open',url:'https://gitlab.com/group/team/-/merge_requests/7'};
+  const link=db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,snapshot,verified,due,attempts)
+    VALUES ('app',?,?,'7',?,?,?,2) RETURNING id`).get(lifecycle,id,JSON.stringify(old),now,now+1800000);
+  db.prepare(`INSERT INTO scm_links(issue,pull,code) SELECT id,?,'app' FROM issues WHERE workspace='app' AND number=7`).run(link.id);
+  db.exec(await readFile('drizzle/0053_scm_signals.sql','utf8'));
+  const list=await call();
+  assert.deepEqual(list.connections[0].signals,neither);
+  assert.equal(list.audit[0].signals,null);
+  assert.deepEqual(list.connections[0].readers,[2]);
+  assert.deepEqual((await pulls()).pulls,[{...old,verified:now}]);
+  assert.deepEqual(await pulls(7,1),{enabled:false});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_signals').get().n,0);
+  assert.equal(db.prepare('SELECT due FROM scm_pulls').get().due,now+1800000);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
 async function enabled(t){
   const f=await githubFixture(t);
   const {drain,hook,env,state,call,start,activate,pulls}=f;
@@ -162,4 +186,50 @@ test('permission failures and retry delays belong to one capability, recovery wo
   assert.equal((await read()).signals.checks.state,'stale');
   await call(path,'PATCH',{paused:true,revision:4});
   assert.equal(db.prepare('SELECT count(*) AS n FROM scm_signals').get().n,0);
+});
+
+test('disabling a capability during an in-flight review erases only the optional result, even after reauthorization',async t=>{
+  const {settings,read,deliver,drain,data,state,call,db,path}=await enabled(t);
+  await settings();
+  const started=Promise.withResolvers(),finish=Promise.withResolvers();
+  data.delay=()=>{started.resolve();return finish.promise;};
+  await deliver('pull_request_review',{pull_request:state.pr});
+  await started.promise;
+  await call(path,'PATCH',{revision:4,signals:{reviews:false,checks:true}});
+  assert.equal((await read()).signals.reviews,undefined);
+  assert.equal((await read()).signals.checks.state,'passed');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM scm_signals WHERE kind='reviews'").get().n,0);
+  delete data.delay;
+  data.votes=[];
+  await call(path,'PATCH',{revision:5,signals:both,signalApproval:true});
+  finish.resolve(Response.json([{commit_id:first,state:'APPROVED',user:{id:91}}]));
+  await drain();
+  assert.equal((await read()).signals.reviews.approvals,0);
+  await call(path,'PATCH',{revision:6,readers:[],approved:true});
+  assert.equal((await call()).connections[0].signals.reviews,true);
+  await call(path,'DELETE',{revision:7});
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_signals').get().n,0);
+});
+
+test('a missing commit, empty checks or incomplete data never produces an approval or passing check',async t=>{
+  const {settings,read,state,deliver,drain}=await enabled(t);
+  state.signal=url=>{
+    if(url.pathname.endsWith('/reviews'))return Response.json([]);
+    if(url.pathname.endsWith('/status'))return Response.json({sha:first,total_count:0,statuses:[]});
+    return Response.json({total_count:0,check_runs:[],check_suites:[]});
+  };
+  await settings();
+  assert.equal((await read()).signals.checks.state,'unknown');
+  assert.equal((await read()).signals.reviews.state,'pending');
+  state.signal=()=>Response.json({total_count:4,check_runs:[{head_sha:first,status:'completed',conclusion:'success'}]});
+  await deliver('status',{sha:first});
+  await drain();
+  assert.equal((await read()).signals.checks.state,'unavailable');
+  state.pr.head.sha='bad/source';
+  await deliver('pull_request',{pull_request:state.pr});
+  await drain();
+  const pr=await read();
+  assert.equal(pr.signals.reviews.state,'unavailable');
+  assert.equal(pr.signals.checks.state,'unavailable');
+  assert.equal(pr.state,'Open');
 });

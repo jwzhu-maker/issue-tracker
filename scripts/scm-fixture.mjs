@@ -7,10 +7,10 @@ import {api} from '../server/api.mjs';
 export const sign=(secret,data)=>'sha256='+createHmac('sha256',secret).update(data).digest('hex');
 export const sha=data=>createHash('sha256').update(data).digest('hex');
 
-export async function fixture(t){
+export async function fixture(t,through=Infinity){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  for(const name of (await readdir('drizzle')).filter(n=>n.endsWith('.sql')).sort())
+  for(const name of (await readdir('drizzle')).filter(n=>n.endsWith('.sql')&&parseInt(n,10)<=through).sort())
     db.exec((await readFile('drizzle/'+name,'utf8')).replaceAll('--> statement-breakpoint',''));
   const prepare=(query,params=[])=>{
     const stmt=db.prepare(query);
