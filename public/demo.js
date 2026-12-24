@@ -1,8 +1,9 @@
 import {attachmentNames} from './attachment-names.js';
+import {commentEditTimes} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
-import {handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
+import {initialStatuses,handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
 import {projectAdminLimit} from './project-admins.js';
 import {selectionError} from './attachments.js';
 import {sampleAttempts} from './sample-reviews.js';
@@ -53,7 +54,7 @@ export function demoIssues(state,now=Date.now()){
   const rows=[...changed.values()].sort((a,b)=>b.created-a.created||b.id-a.id);
   // Older local posts and sample discussions only stored the display name.
   for(const issue of rows)for(const post of issue.history){
-    if(post.kind==='comment'&&post.actor===guest.name)post.actor_id=guest.id;
+    if(post.actor===guest.name)post.actor_id=guest.id;
   }
   return {issues:rows,events:rows.flatMap(i=>i.history)};
 }
@@ -63,7 +64,8 @@ export function demoIssues(state,now=Date.now()){
 const placeholder=/^(?:test(?:ing)?|demo|example|sample|hello|hi|asdf|qwerty|foo|bar|blah|lorem|ipsum|xxx|abc|bug|issue|title|description|测试|測試|テスト|테스트|prueba|essai|teste|ujian|اختبار|परीक्षण|[0-9])+$/i;
 // Match whole insults, so ordinary words such as "shiitake" or a "Buy now" button and
 // phrases such as 进去死机 ("enters and freezes") are not mistaken for abuse.
-const abuse=/\b(?:f+u+c+k+\w*|shit(?:s|ty|head|hole)?|bullshit|assholes?|bitches|bitch|idiot[as]?|morons?|dumbass|porn|kill yourself|go die|viagra|free money|arschloch|connard|imbécil|bodoh)\b|傻[逼比]|(?<![进進出过過回])去死(?![机機循])|操你|他妈的|他媽的|死ね|씨발|اخرس|कमीने/iu;
+// No lookbehind: Safari before 16.4 rejects the whole module, so the page would stay empty.
+const abuse=/\b(?:f+u+c+k+\w*|shit(?:s|ty|head|hole)?|bullshit|assholes?|bitches|bitch|idiot[as]?|morons?|dumbass|porn|kill yourself|go die|viagra|free money|arschloch|connard|imbécil|bodoh)\b|傻[逼比]|(?:^|[^进進出过過回])去死(?![机機循])|操你|他妈的|他媽的|死ね|씨발|اخرس|कमीने/iu;
 function meaningful(text,minimum){
   const words=text.replace(/https?:\/\/\S+/gi,'').match(/[\p{L}\p{N}]+/gu)??[];
   // Repeating the same word or pasting the same fragment many times doesn't add detail.
@@ -103,8 +105,12 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   if(!creating&&!previous)throw Object.assign(Error('Issue unavailable.'),{status:404});
   if(previous&&previous.version!==version)
     throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
+  const choices=state.areaSettings.statuses??states;
+  const status=fields.status===undefined?choices[0]:fields.status;
+  if(creating&&!initialStatuses(choices,state.areaSettings.handoffRule,Number(fields.assignee_id)===guest.id).includes(status))
+    throw Error('Choose an active project status.');
   const issue=creating?{
-    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status:state.areaSettings.statuses?.[0]??'Open',created:now,
+    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status,created:now,
     build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
   }:{...previous};
   let kind='status', comment='', target=null;
@@ -138,9 +144,10 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     const post=target===null?null:issue.history.find(event=>event.version===target);
     if(target!==null){
       const access=commentAccess(post,guest,now);
-      if(!(fields.remove?access.remove:access.edit))throw Error('Comment unavailable.');
+      if(!(fields.remove?access.remove:access.edit))
+        throw Error(fields.remove?'Authors can delete their comments for 15 minutes. Ask an administrator for help.':'Issue unavailable.');
       kind=fields.remove?'comment-delete':'comment-edit';
-      if(fields.remove)comment=access.reason?required(fields.reason,'Enter a deletion reason.'):null;
+      if(fields.remove)comment=access.reason?required(fields.reason,'Enter a valid deletion reason (up to 500 characters).'):null;
     }else kind='comment';
     if(kind!=='comment-delete'){
       comment=required(fields.comment,'Enter a valid comment (up to 4000 characters).');
@@ -150,7 +157,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     kind='deletion';issue.status='Closed';
     comment='This issue does not need a fix because it was deleted by '+guest.name+'.';
   }else if(mode==='update'||mode==='due-update'){
-    if(fields.status!==issue.status&&!(state.areaSettings.statuses??states).includes(fields.status))throw Error('Unknown status.');
+    if(fields.status!==issue.status&&!choices.includes(fields.status))throw Error('Unknown status.');
     if(state.areaSettings.handoffRule){
       const refusal=handoffRefusal(issue,fields.status,{id:guest.id,admin:true});
       if(refusal)throw Error(refusal);
@@ -177,6 +184,10 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   issue.history=commentHistory([{issue_id:issue.id,version:issue.version,actor:guest.name,actor_id:guest.id,status:issue.status,
     ...(target?{comment_version:target}:{}),
     created:now,kind,comment,fixed_in_build_version:fields.status==='Fixed'&&kind!=='evidence'?issue.fixed_in_build_version:null},...issue.history]);
+  if(kind==='comment-delete'){
+    const post=previous.history.find(event=>event.version===target);
+    issue.history.find(event=>event.version===target).editTimes=commentEditTimes(post);
+  }
   // Reassess edited text, but don't extend the deadline for another low-quality edit or status change.
   issue.expiresAt=temporaryReport(issue)?issue.expiresAt??now+3*day:null;
   if(creating)state.lastNumber=issue.id;

@@ -5,6 +5,7 @@ import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
 import {verifyIssueBuilds} from './verify-issue-builds.mjs';
 import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
+import {verifyAdminHandover} from './verify-admin-handover.mjs';
 import {verifyIssueWorkflow} from './verify-issue-workflow.mjs';
 import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
@@ -390,8 +391,21 @@ async function verifyTrackerFeedback(db,owner){
   assert.equal(response.status,201,external.error);
   assert.deepEqual(external,{ok:true});
   // Attachment bytes have their own daily allowance, since they are stored in the built-in workspace.
-  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
-    .bind(createHash('sha256').update('feedback-bytes-user:'+sourceAccount.id).digest('hex'),50*1024*1024,Date.now()+86400000).run();
+  const byteBucket=name=>createHash('sha256').update('feedback-bytes-'+name).digest('hex');
+  const usedBytes=name=>db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(byteBucket(name)).first('total');
+  const seedBytes=(name,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+    .bind(byteBucket(name),total,Date.now()+86400000).run();
+  // A refused upload uses up none of the three allowances, so a smaller one still fits.
+  const ownBytes=await usedBytes('user:'+sourceAccount.id), siteBytes=await usedBytes('site');
+  assert.equal(ownBytes,png.length);
+  const nearlyFull=200*1024*1024-1;
+  await seedBytes('project:'+project,nearlyFull);
+  const tooLarge=new Request('http://localhost/api/'+endpoint,{method:'POST',body:form});
+  const refusedUpload=await call(endpoint,{method:'POST',headers:{Authorization:'Bearer '+member,'Content-Type':tooLarge.headers.get('Content-Type')},body:await tooLarge.arrayBuffer()});
+  assert.equal(refusedUpload.status,429);
+  assert.ok(Number(refusedUpload.headers.get('Retry-After'))>86000);
+  assert.deepEqual([await usedBytes('user:'+sourceAccount.id),await usedBytes('project:'+project),await usedBytes('site')],[ownBytes,nearlyFull,siteBytes]);
+  await seedBytes('user:'+sourceAccount.id,50*1024*1024);
   const extra=new Request('http://localhost/api/'+endpoint,{method:'POST',body:form});
   const overBudget=await call(endpoint,{method:'POST',headers:{Authorization:'Bearer '+member,'Content-Type':extra.headers.get('Content-Type')},body:await extra.arrayBuffer()});
   assert.equal(overBudget.status,429);
@@ -604,7 +618,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label','0050_first_admin_handover'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -690,6 +704,11 @@ try {
       // A project that saved its work areas before 0030 keeps them and starts with the rule off.
       await db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision) VALUES('handoff-upgrade','Construction','[\"General\",\"Boring\"]',4)").run();
     }
+    if(name==='0050_first_admin_handover.sql'){
+      // Until 0050 the first administrator was the lowest-numbered administrator, not the oldest member.
+      await db.batch([[-53,'reporter'],[-52,'admin'],[-51,'admin']].map(([id,role])=>db.prepare(`INSERT INTO users(id,workspace,name,email,password,salt,role,created)
+        VALUES(?1,'first-admin-upgrade','Member '||?1,'member'||?1,'','',?2,1)`).bind(id,role)));
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
@@ -698,6 +717,8 @@ try {
     {project_type:'Construction',work_areas:'["General","Boring"]',revision:4,handoff_rule:0});
   await db.prepare("DELETE FROM workspace_work_areas WHERE workspace='handoff-upgrade'").run();
   await db.prepare('DELETE FROM users WHERE id=-29').run();
+  assert.deepEqual((await db.prepare("SELECT id FROM users WHERE workspace='first-admin-upgrade' AND first_admin=1").all()).results,[{id:-52}]);
+  await db.prepare("DELETE FROM users WHERE workspace='first-admin-upgrade'").run();
   assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
     {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
   assert.equal(await db.prepare("SELECT reporter_digest_hour FROM workspace_limits WHERE workspace='migration-check'").first('reporter_digest_hour'),-1);
@@ -1110,7 +1131,7 @@ try {
   assert.match(await csvText(localizedCsv),/示例访客/);
   assert.equal(reviewInputs.length,3);
   const totals=await json('GET','statistics',undefined,admin);
-  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,Fixed:0,Closed:0});
+  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,'Needs clarification':0,Fixed:0,Closed:0});
   for (const format of ['csv', 'xlsx']) {
     const endpoint = 'v2/statistics?format=' + format;
     await json('GET', endpoint, undefined, undefined, 401);
@@ -1161,7 +1182,8 @@ try {
   const preview=await call(previewPath,{headers:{Authorization:'Bearer '+token}});
   assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
   // A preview never changes for its file, so only this browser keeps it, and it is never shared.
-  assert.equal(preview.headers.get('Cache-Control'),'private, max-age=604800, immutable');
+  const [,previewAge]=preview.headers.get('Cache-Control').match(/^private, max-age=(\d+), immutable$/);
+  assert.ok(previewAge>86000&&previewAge<=86400,'a kept preview does not outlive the one-day login that read it');
   assert.equal((await call(previewPath)).headers.get('Cache-Control'),'no-store');
   const bytes=Buffer.from(await preview.arrayBuffer());
   assert.equal(bytes.readUInt16BE(0),0xffd8);
@@ -1713,6 +1735,9 @@ try {
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
   const unchanged=await json('PATCH',triagePath,{...triage,...editedText,version:2},subAdmin);
   assert.equal(unchanged.version,2);assert.equal(unchanged.historyEntry,null);
+  // Line endings alone are not an edit: a form sends CRLF, a JSON client usually LF.
+  const resent=await json('PATCH',triagePath,{version:2,description:editedText.description.replaceAll('\r\n','\n')},subAdmin);
+  assert.equal(resent.historyEntry,null);assert.equal(resent.description,editedText.description);
   // Search current Markdown source, excluding the replaced description kept in history.
   for(const [q,expected] of [['**Sign in**',[2]],['**two windows**',[1]],['<strong>two windows',[]]]){
     const result=await json('GET','v2/issue-search?'+new URLSearchParams({q}),undefined,activeMobile);
@@ -1873,6 +1898,11 @@ try {
   }});
   assert.equal(revoked.status,409);
   assert.equal((await bucket.list()).objects.length,beforeRevocation);
+  // An upload over what is left of the hour is refused without using it up.
+  const almostFull=128*1024*1024-1;
+  await seedLimit('upload:'+reporter.id,almostFull);
+  assert.equal((await uploadEvidence('Closed',11,null,quotaLogin.access_token)).status,429);
+  assert.equal((await db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(bucketKey('upload:'+reporter.id)).first()).total,almostFull);
   await seedLimit('upload:'+reporter.id,128*1024*1024);
   const limited=await uploadEvidence('Closed',11,null,quotaLogin.access_token);
   assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('Retry-After'))>0);
@@ -1984,13 +2014,8 @@ try {
   await json('POST',transferPath(waiting.id),{},recipientToken,403);
   await json('POST',transferPath(reporter.id),{},outgoingToken,409);
   await json('POST',transferPath(reporter.id),{},admin,403);
-  // The first administrator keeps their role.
+  // The first administrator's role moves only by an accepted handover.
   await json('POST',transferPath(waiting.id),{},webAdmin,403);
-  // A reporter account older than the first administrator would become the first administrator.
-  await db.prepare(`INSERT INTO users(id,workspace,name,email,password,salt,role,created)
-    VALUES(0,'web','Early reporter','early-reporter@example.invalid','','','reporter',?)`).bind(Date.now()).run();
-  await json('POST',transferPath(0),{},outgoingToken,409);
-  await db.prepare('DELETE FROM users WHERE id=0').run();
   assert.equal(transferAttempts.length,0);
   const beforeTransfer=outbox.length;
   await json('POST',transferPath(waiting.id),{},outgoingToken);
@@ -2240,6 +2265,14 @@ try {
     // The answer is the same for an address that already has an account, and nothing is sent to it.
     assert.deepEqual(await json('POST','users',{name:'Probe peer',email:immediate.email},peer,202),{pending:true,verifyEmail:true});
     assert.equal(await db.prepare("SELECT 1 FROM users WHERE name='Probe peer'").first(),null);
+    // A name an active member already uses is refused, whatever the address, and costs no allowance.
+    const inviteCount=()=>db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(createHash('sha256').update('reporter-invite-sender:'+restoredReporter.user.id).digest('hex')).first('total');
+    const invitesBefore=await inviteCount();
+    for(const email of ['name-clash@example.invalid',immediate.email])
+      assert.equal((await json('POST','users',{name:immediate.name.toUpperCase(),email},peer,409)).error,'This name is already in use. Choose another name.');
+    assert.equal(await inviteCount(),invitesBefore);
+    // The name of a pending request is not disclosed.
+    assert.deepEqual(await json('POST','users',{name:invite.name,email:'other-peer@example.invalid'},peer,202),{pending:true,verifyEmail:true});
     assert.ok(!(await json('GET','users',undefined,peer)).some(u=>u.id===invite.id));
     await json('POST','users/'+invite.id+'/approve-invitation',{password},peer,403);
     await json('POST','users/'+invite.id+'/password-reset',{},peer,404);
@@ -2283,6 +2316,7 @@ try {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
     })));
     assert.deepEqual(resets.map(r=>r.status).sort(),[200,400]);
+    assert.equal(resets.find(r=>r.status===200).headers.get('Clear-Site-Data'),'"cache"');
     await json('GET','users',undefined,signedIn.access_token,401);
     await json('POST','password-reset'+webParam,{...reset,token:otherLink},null,400);
     await invitedReporterLogin({identity:invite.email,password:reset.password},'web',200);
@@ -2478,13 +2512,13 @@ try {
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
   const latestIssue=await bulkRead('issue-latest');
-  assert.deepEqual(latestIssue,{latestNumber:1205,issueRevision:0});
+  assert.deepEqual(latestIssue,{latestNumber:1205,issueRevision:0,workflowRevision:0});
   await db.prepare("UPDATE issues SET version=version+1, updated=1235 WHERE workspace='bulk' AND number=1").run();
-  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:1});
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:1,workflowRevision:0});
   await bulkRead('issue-latest?workspace=uat',403);
   // A slower edit started earlier but commits after the browser saw the first edit.
   await db.prepare("UPDATE issues SET version=version+1, updated=1234 WHERE workspace='bulk' AND number=3").run();
-  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:2});
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:2,workflowRevision:0});
   const closedPage=await bulkRead('issue-search?status=Closed');
   assert.equal(closedPage.latestNumber,latestIssue.latestNumber);
   assert.equal(closedPage.issueRevision,2);
@@ -2515,6 +2549,50 @@ try {
   const personal=await memberRead('issue-search?mine=1&areas=1');
   assert.deepEqual(personal.items.map(i=>i.id),[9]);assert.deepEqual(personal.areas,['Work 09']);
   assert.deepEqual((await memberRead('issue-search?assignment=mine')).items.map(i=>i.id),[7]);
+  // A user can work on someone else's reports. Neither assignment nor a teammate's later
+  // changes count. The same issue can also match several different time periods.
+  await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+    SELECT id,?,status,'comment',1000,2 FROM issues WHERE workspace='bulk' AND number BETWEEN 10 AND 62`).bind(memberId).run();
+  for(const [actor,created,version] of [[memberId,1999,3],[memberId,2000,4],[bulk.user.id,2100,5]]){
+    await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+      SELECT id,?,status,'triage',?,? FROM issues WHERE workspace='bulk' AND number=10`).bind(actor,created,version).run();
+  }
+  const workQuery='issue-worked?start=1000&end=2000';
+  const firstWork=await memberRead(workQuery);
+  assert.equal(firstWork.items.length,50);
+  assert.equal(firstWork.items[0].workedAt,1999);
+  assert.deepEqual(firstWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'triage',status:null,count:1,lastAt:1999},
+    {kind:'comment',status:null,count:1,lastAt:1000},
+  ]);
+  const remainingWork=await memberRead(workQuery+'&after='+encodeURIComponent(firstWork.next));
+  assert.deepEqual([...firstWork.items,...remainingWork.items].map(i=>i.id),[10,...Array.from({length:52},(_,i)=>62-i)]);
+  assert.equal(remainingWork.next,null);
+  assert.equal((await memberRead('issue-worked')).items[0].workedAt,2000);
+  assert.deepEqual((await bulkRead('issue-worked')).items.map(i=>i.id),[10]);
+  // A later change by another actor and an out-of-range comment must not change this summary.
+  for(const [version,actor,kind,status] of [
+    [1,memberId,'status','Open'],[3,memberId,'status','In progress'],[4,memberId,'comment','In progress'],
+    [5,memberId,'comment','In progress'],[6,memberId,'status','Fixed'],[7,bulk.user.id,'status','Open'],
+    [8,memberId,'comment','Open'],
+  ]){
+    await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+      SELECT id,?,?,?,1000+?,? FROM issues WHERE workspace='bulk' AND number=11`).bind(actor,status,kind,version,version).run();
+  }
+  const [workedIssue]=(await memberRead('issue-worked?start=1001&end=1008')).items;
+  assert.equal(workedIssue.status,'Open');
+  assert.equal(workedIssue.workedAt,1006);
+  assert.deepEqual(workedIssue.workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'status',status:'Fixed',count:1,lastAt:1006},
+    {kind:'comment',status:null,count:2,lastAt:1005},
+    {kind:'status',status:'In progress',count:1,lastAt:1003},
+    {kind:'report',status:null,count:1,lastAt:1001},
+  ]);
+  assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
+  await bulkRead('issue-worked?workspace=uat',403);
+  await json('GET','issue-worked',undefined,undefined,401);
+  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]'])
+    await bulkRead('issue-worked?'+invalid,400);
   // The project administrator created the bulk issues. A regular member can filter by that creator.
   const participants=await memberRead('issue-search?people=1');
   assert.equal(participants.people.find(p=>p.id===bulk.user.id&&p.role==='reporter').name,'Bulk lead');
@@ -2526,6 +2604,13 @@ try {
     assert.deepEqual(matches.items.map(i=>i.id),[9,7]);
     assert.equal(matches.total,2);
   }
+  // A word that an issue contains is not a misspelled name. The filters do not change that.
+  await db.prepare("UPDATE issues SET description='Reviewed by the willam team' WHERE workspace='bulk' AND number=40").run();
+  const literal=await bulkRead('issue-search?q=willam');
+  assert.deepEqual(literal.items.map(i=>i.id),[40]);
+  assert.equal(literal.total,1);
+  assert.deepEqual((await bulkRead('issue-search?q=willam&status=Open')).items,[]);
+  assert.deepEqual((await bulkRead('issue-search?q=wilam')).items.map(i=>i.id),[9,7]);
   assert.equal((await bulkRead('issue-search?reporter='+bulk.user.id+'&reporter='+memberId)).total,1205);
   assert.equal((await bulkRead('issue-search?assignment=none&assignment='+memberId)).total,1205);
   const narrowed=await bulkRead('issue-search?excludeReporter='+memberId+'&assignment='+memberId+'&q=wilam');
@@ -2687,7 +2772,10 @@ try {
   await json('POST','admin/recover',{identity:created.email,password:recovered,setupKey},null,404);
   await json('POST','admin/recover',{identity:owner.name,password:'short',setupKey},null,400);
   await json('GET','users',undefined,admin);
-  await json('POST','admin/recover',{identity:owner.email,password:recovered,setupKey});
+  const recovery=await call('v2/admin/recover',{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':scenarioAddress},
+    body:JSON.stringify({identity:owner.email,password:recovered,setupKey})});
+  assert.equal(recovery.status,200);
+  assert.equal(recovery.headers.get('Clear-Site-Data'),'"cache"');
   await json('GET','users',undefined,admin,401);
   await json('POST','login',{identity:owner.name,password,admin:true},null,401);
   const ownerAgain=await json('POST','login',{identity:owner.name,password:recovered,admin:true,api:true});
@@ -2708,6 +2796,7 @@ try {
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
   await verifyIssueWorkflow({db,call,json,api});
+  await verifyAdminHandover({db,call,json,owner:ownerAgain.access_token,password,outbox});
   console.log('Passed: issue workflow rule off by default, revisioned saves, each role\'s status changes, Closed only through Fixed, mid-flow issues and the setting racing a status change.');
   await verifyAttachmentRecovery({db,bucket,call});
   await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});

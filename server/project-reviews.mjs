@@ -1,4 +1,5 @@
 import {trackerAiOptions} from './ai-model.mjs';
+import {clarificationStatus} from '../public/issue-workflow.js';
 const reviewColumns = 'id,created,author,context,snapshot,report';
 const saved = 'FROM project_reviews WHERE workspace=? AND report IS NOT NULL';
 const fields = ['health', 'progress', 'recommendations'];
@@ -63,14 +64,16 @@ export async function generateReview({sql, db, workspace, user, key, context, la
   if (cached.pending) return cached;
   const [counts, risks, project] = await db.batch([
     sql(`SELECT COUNT(*) AS total,
-      COUNT(CASE WHEN status IN ('New','Open') THEN 1 END) AS open,
-      COUNT(CASE WHEN status NOT IN ('New','Open','Fixed','Closed') THEN 1 END) AS inProgress,
+      COUNT(CASE WHEN status IN ('New','Open') OR status=first THEN 1 END) AS open,
+      COUNT(CASE WHEN status NOT IN ('New','Open','Fixed','Closed','${clarificationStatus}') AND status IS NOT first THEN 1 END) AS inProgress,
+      COUNT(CASE WHEN status='${clarificationStatus}' AND status IS NOT first THEN 1 END) AS awaitingClarification,
       COUNT(CASE WHEN status='Fixed' THEN 1 END) AS fixed,
       COUNT(CASE WHEN status='Closed' THEN 1 END) AS closed,
       COUNT(CASE WHEN status NOT IN ('Fixed','Closed') AND priority='High' THEN 1 END) AS highPriority,
       COUNT(CASE WHEN status NOT IN ('Fixed','Closed') AND due_date<? THEN 1 END) AS overdue,
       COUNT(CASE WHEN status NOT IN ('Fixed','Closed') AND assignee_id IS NULL THEN 1 END) AS unassigned
-      FROM issues WHERE workspace=?`, day, workspace),
+      FROM issues LEFT JOIN (SELECT json_extract(statuses,'$[0]') AS first FROM workspace_work_areas WHERE workspace=?) ON true
+      WHERE workspace=?`, day, workspace, workspace),
     sql(`SELECT COALESCE(number,id) AS number,title,area,priority,
       CASE status WHEN 'New' THEN 'Open' ELSE status END AS status,due_date
       FROM issues WHERE workspace=? AND status NOT IN ('Fixed','Closed')

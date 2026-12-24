@@ -1,3 +1,4 @@
+import {flagFirstAdmin} from './admin-handover.mjs';
 import {readArchive,tables} from './project-archive.mjs';
 import {projectArchiveFields} from './project-export.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
@@ -113,7 +114,8 @@ function publish(db,project,rows,currentCredential,actorArgs){
     const fields=[...projectArchiveFields[section]];
     // Fix counts are kept for sign-in summaries, but delivery is not resumed: a count that was
     // pending when the project was archived would otherwise be mailed long after the fact.
-    const values=fields.map(field=>section==='fixDays' && field==='retry_at'?'NULL':"json_extract(value,'$."+field+"')");
+    // A deadline reminder likewise drops the lease it held during the export.
+    const values=fields.map(field=>field==='retry_at'?'NULL':"json_extract(value,'$."+field+"')");
     if(section==='members'){
       fields.push('password','salt');
       values.push("'!unusable'","'v2:'||hex(randomblob(16))");
@@ -131,6 +133,7 @@ function publish(db,project,rows,currentCredential,actorArgs){
     }
     if(page.length)commands.push(sql(query,'['+page.join(',')+']'));
   }
+  commands.push(sql(flagFirstAdmin,workspace));
   return db.batch(commands);
 }
 

@@ -1,6 +1,7 @@
 import {resolutionLabel} from '../public/issue-workflow.js';
 import {issueMessage} from './issue-email-template.mjs';
 import {deliverTrackerEmail} from './email.mjs';
+import {reporterMatch} from './issue-reads.mjs';
 
 const day=86400000;
 const active=`FROM users u JOIN workspaces w ON w.code=u.workspace
@@ -10,7 +11,7 @@ const active=`FROM users u JOIN workspaces w ON w.code=u.workspace
 const recipient=`SELECT u.id,u.email,u.workspace,w.name AS project,coalesce(w.current_code,w.code) AS code ${active}`;
 const daily="coalesce(u.issue_mail,'hybrid') IN ('hybrid','daily')";
 const fields='(SELECT project_type FROM workspace_work_areas WHERE workspace=i.workspace) AS projectType,(SELECT resolution_label FROM workspace_work_areas WHERE workspace=i.workspace) AS resolutionLabel,coalesce(i.number,i.id) AS number,i.title,i.priority,i.due_date,i.due_time,i.status,r.name AS reporter';
-const reporterJoin='LEFT JOIN users r ON r.id=i.reporter_id AND r.workspace=i.workspace';
+const reporterJoin='LEFT JOIN users r ON '+reporterMatch('r');
 
 export const mailModes=['hybrid','daily','instant','off'];
 export const validDigestHour=hour=>Number.isInteger(hour)&&hour>=0&&hour<=23;
@@ -113,6 +114,7 @@ export async function sendIssueDigests(env,now=Date.now()){
   if(!clocks.size)return;
   // Lease each account before sending, including across repeated local hours at DST changes.
   // Accounts that have waited longest go first, so a busy hour cannot starve the same accounts every day.
+  // Retries go last, so accounts the provider keeps refusing cannot hold up the others.
   const {results}=await db.prepare(`UPDATE users SET digest_retry=?1 WHERE id IN (
     SELECT u.id ${active} AND ${daily} AND u.digest_retry<=?2
       AND (EXISTS (SELECT 1 FROM issues WHERE assignee_id=u.id AND (status NOT IN ('Fixed','Closed') OR assigned_at>=?4))
@@ -121,7 +123,7 @@ export async function sendIssueDigests(env,now=Date.now()){
       AND EXISTS (
       SELECT 1 FROM json_each(?3) c WHERE c.value->>'zone'=u.digest_zone
       AND u.digest_hour<=c.value->>'hour' AND coalesce(u.digest_day,'')<c.value->>'today')
-    ORDER BY coalesce(u.digest_day,''),u.digest_retry,u.id LIMIT 8) RETURNING id,digest_zone,digest_hour`)
+    ORDER BY u.digest_retry>0,coalesce(u.digest_day,''),u.digest_retry,u.id LIMIT 8) RETURNING id,digest_zone,digest_hour`)
     .bind(lease,now,JSON.stringify([...clocks.values()]),now-3*day).all();
   console.info('Issue digest batch',{claimed:results.length});
   // HTTP waitUntil has 30s. Overlap slow deliveries (two 5s attempts each)
@@ -135,12 +137,14 @@ export async function sendIssueDigests(env,now=Date.now()){
     const body=await summary(env,u,c,now);
     const context={workspace:u.code,day:c.today};
     if(body){
+      let status;
       const result=await deliverTrackerEmail(env,{to:[u.email],subject:`Daily issue summary · ${u.project} · ${c.today}`,
-        ...body},`issue-digest/${id}/${c.today}`);
+        ...body},`issue-digest/${id}/${c.today}`,{refused:code=>{status=code;}});
       if(result==='sent')console.info('Issue digest accepted',context);
-      else console.error('Issue digest delivery problem',{...context,result});
-      // Only uncertain deliveries should be retried.
-      if(result==='unknown')return;
+      else console.error('Issue digest delivery problem',{...context,result,status});
+      // Retry an uncertain delivery, and a refusal that a repaired key or sender address can clear.
+      // A rejected message, or a body that changed under the same idempotency key (409), stays refused all day.
+      if(result==='unknown'||(result==='failed'&&status!==409))return;
     } else console.info('Issue digest empty',context);
     await db.prepare('UPDATE users SET digest_day=?,digest_retry=0 WHERE id=? AND digest_retry=?').bind(c.today,id,lease).run();
   }));

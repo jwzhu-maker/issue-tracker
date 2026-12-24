@@ -1,7 +1,7 @@
 import {canApproximateName,nameRank} from '../public/issue-people.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
-import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryProjection, workflowPayload} from './issue-reads.mjs';
+import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryColumns, summaryProjection, workflowPayload} from './issue-reads.mjs';
 
 const pageSize=50, day=86400000;
 const positiveId=n=>Number.isSafeInteger(n)&&n>0;
@@ -35,6 +35,41 @@ const dueOrder=i=>[i.due_date,i.due_time||'',i.id];
 export async function dueIssuePage(sql,user,today,after,fail){
   const values=cursor(after,v=>v.length===3&&/^\d{4}-\d\d-\d\d$/.test(v[0])&&/^(?:\d\d:\d\d)?$/.test(v[1])&&positiveId(v[2]),fail);
   return issuePage((await dueQuery(sql,user,today,values).all()).results,dueOrder);
+}
+
+export async function workedIssuePage(sql,user,params,fail){
+  const after=cursor(params.get('after'),v=>v.length===2&&Number.isSafeInteger(v[0])&&positiveId(v[1]),fail);
+  const args=[user.id];
+  let period='';
+  if(params.has('start')||params.has('end')){
+    const bounds=['start','end'].map(key=>params.get(key));
+    const [start,end]=bounds.map(Number);
+    if(!bounds.every(n=>/^-?\d+$/.test(n)&&Number.isSafeInteger(Number(n)))||start>=end)
+      fail(400,'Invalid activity period.');
+    period=' AND created>=? AND created<?';
+    args.push(start,end);
+  }
+  // Filter before grouping so a later edit (by anyone) cannot hide work in an earlier period.
+  const order='work.workedAt DESC,'+publicNumber+' DESC';
+  // A comment also stores the issue's status. Only status events actually changed it.
+  // Group repeated actions before returning the page, without reading comment bodies.
+  const rows=await sql(`WITH actions AS (
+      SELECT issue_id,
+        CASE WHEN kind='status' AND version=1 THEN 'report' ELSE kind END AS actionKind,
+        CASE WHEN kind='status' AND version>1 THEN CASE status WHEN 'New' THEN 'Open' ELSE status END END AS target,
+        count(*) AS n,max(created) AS lastAt
+      FROM events WHERE actor_id=?${period} GROUP BY issue_id,actionKind,target
+    ), work AS (
+      SELECT issue_id,max(lastAt) AS workedAt,
+        json_group_array(json_object('kind',actionKind,'status',target,'count',n,'lastAt',lastAt)) AS workActions
+      FROM actions GROUP BY issue_id
+    )
+    SELECT ${summaryColumns},work.workedAt,work.workActions ${issueJoins} JOIN work ON work.issue_id=i.id
+    WHERE i.workspace=? ${after?'AND (work.workedAt,'+publicNumber+')<(?,?)':''}
+    ORDER BY ${order} LIMIT ?`,...args,user.workspace,...(after??[]),pageSize+1).all();
+  const page=issuePage(rows.results,i=>[i.workedAt,i.id]);
+  for(const issue of page.items)issue.workActions=JSON.parse(issue.workActions);
+  return page;
 }
 
 const missingDueDate="(i.due_date IS NULL OR i.due_date='')";
@@ -100,7 +135,9 @@ const priorityRank="CASE i.priority WHEN 'High' THEN 3 WHEN 'Medium' THEN 2 ELSE
 export function latestIssueQuery(sql,user){
   return sql(`SELECT
     (SELECT COALESCE(MAX(number),0) FROM issues WHERE workspace=?1) AS latestNumber,
-    issue_revision AS issueRevision FROM workspaces WHERE code=?1`,user.workspace);
+    issue_revision AS issueRevision,
+    COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?1),0) AS workflowRevision
+    FROM workspaces WHERE code=?1`,user.workspace);
 }
 
 // Include past participants, even if they can no longer be assigned new work.
@@ -167,7 +204,8 @@ export async function searchIssuePage(db,sql,user,params,fail){
       selected.add(status);
     }
   }
-  await checkStatusFilters(db,user.workspace,[...selected],fail);
+  // The tracker keeps a selected status after it is retired. It then matches nothing, like an unused work area.
+  if(params.get('retired')!=='1')await checkStatusFilters(db,user.workspace,[...selected],fail);
   if(selected.size)where.push(issueStatus+' IN (SELECT value FROM json_each('+bind(JSON.stringify([...selected]))+'))');
   if(selectedPriorities.length){
     if(selectedPriorities.some(value=>!priorities.includes(value)))fail(400,'Unknown priority.');
@@ -187,18 +225,19 @@ export async function searchIssuePage(db,sql,user,params,fail){
   if(query){
     const issueCode="printf('%s-%03d',(SELECT UPPER(COALESCE(current_code,code)) FROM workspaces WHERE code="+scope+"),"+publicNumber+")";
     const matches=[substringMatch(['i.title','i.description',issueCode,'i.area','u.name','a.name'],query,bind,fail)];
-    if(approximate){
-      const needle=query.toLowerCase();
-      const ids=[...new Set(people.filter(person=>nameRank(person.name,needle)===3).map(person=>person.id))];
-      if(ids.length){
-        const list='(SELECT value FROM json_each('+bind(JSON.stringify(ids))+'))';
-        matches.push('u.id IN '+list,'a.id IN '+list);
-      }
-    }
     const aliases=params.getAll('areaAlias');
     if(aliases.length>100)fail(400,'Too many work areas.');
     if(aliases.length)matches.push('i.area IN (SELECT value FROM json_each('+bind(JSON.stringify(aliases))+'))');
-    where.push('('+matches.join(' OR ')+')');
+    let match='('+matches.join(' OR ')+')';
+    const needle=query.toLowerCase();
+    const ids=approximate?[...new Set(people.filter(person=>nameRank(person.name,needle)===3).map(person=>person.id))]:[];
+    // Text that any issue in the workspace contains is not a misspelled name. Leave the filters and the
+    // cursor out of this check, so the total and every page follow the same rule.
+    if(ids.length&&!await sql('SELECT 1 AS found '+issueJoins+' WHERE i.workspace='+scope+' AND '+match+' LIMIT 1',...args).first()){
+      const list='(SELECT value FROM json_each('+bind(JSON.stringify(ids))+'))';
+      match='(u.id IN '+list+' OR a.id IN '+list+')';
+    }
+    where.push(match);
   }
   const order=params.get('order')||'newest';
   if(!['newest','updated','priority'].includes(order))fail(400,'Unknown issue order.');
