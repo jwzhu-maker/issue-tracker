@@ -11,6 +11,8 @@ The tracker can show pull requests (PRs) and GitLab merge requests (MRs) in the 
 
 Matching is case-insensitive and accepts current and reserved project codes, leading zeros and longer numbers. Put the full key first after a slash or inside brackets. A bare `#7`, a description, a comment or a commit message cannot create a link. The tracker limits a request to 64 distinct references. It discards unmatched titles and does not store source branch names.
 
+To see approval counts, review decisions and CI results, follow [Reviews and build checks](reviews-and-checks.md). Each connection starts with both options off.
+
 ## Decide who may read the metadata
 
 **Sharing grants a copy of private metadata.** A selected member can read the repository name, request number, title, author label, state, link and timestamps even without provider access. The tracker checks the browser session and active project membership on each read. Tracker API tokens and sample users cannot read this data. The panel is hidden from everyone without a grant, including project administrators.
@@ -19,7 +21,7 @@ Obtain the repository owner's approval for every reader. Removing someone at the
 
 ## Enable a small pilot
 
-Use separate Worker secrets, provider applications and repositories for staging and production. Apply Drizzle migrations **0051** and **0052** in order after **0050_first_admin_handover** and before deploying this Worker. Deploy the frontend, including `/codecommit-relay.yaml`. Confirm the Worker has the `1-59/5 * * * *` maintenance schedule and the `SCM_HOOK_LIMITER` rate limit binding from `vite.config.ts`.
+Use separate Worker secrets, provider applications and repositories for staging and production. Apply Drizzle migrations **0051**, **0052** and **0053** in order after **0050_first_admin_handover** and before deploying this Worker. Deploy the frontend, including `/codecommit-relay.yaml`. Confirm the Worker has the `1-59/5 * * * *` maintenance schedule and the `SCM_HOOK_LIMITER` rate limit binding from `vite.config.ts`.
 
 If a disposable staging database already ran the earlier, unmerged pilot migrations named `0050_scm_pulls` or `0051_scm_connections`, use a clean test database or reconcile its migration history before applying the renumbered files. Avoid rerunning table creation on an existing cache.
 
@@ -28,6 +30,8 @@ Set the allowlists first. The connection key enables self-service when the provi
 | Worker setting | Value |
 | --- | --- |
 | `SCM_WORKSPACES` | Comma-separated **original** workspace codes, e.g. `mobile-app,uat`. An omitted setting allows all workspaces. An empty string allows none. |
+| `SCM_SIGNALS` | Optional site limit for `reviews,checks`. Both are available for administrator opt-in when omitted. An empty string disables both. |
+| `SCM_BITBUCKET_PIPELINES` | Set to `true` only if Bitbucket CI connections can read Pipelines in addition to commit statuses. |
 | `SCM_PROVIDERS` | Comma-separated subset of `github,gitlab,bitbucket,codecommit`. An omitted setting allows all configured providers. An empty string disables them all. |
 | `SCM_CONNECTION_KEY` | Worker secret containing 32 random bytes as 64 hex characters. Generate locally with `openssl rand -hex 32` and keep it out of source control. Without a valid key, managed connections are off. |
 | `SCM_PREVIOUS_CONNECTION_KEY` | Temporary Worker secret for key rollover. Leave unset during normal operation. |
@@ -105,7 +109,7 @@ Use the direct POST routes `/api/scm/hooks/github` and `/api/scm/hooks/{gitlab|b
 
 Managed hosted providers commit a receipt and a durable refresh together. Provider delivery IDs are retained as hashes for seven days. Payload-only hashes expire after five minutes. A background read fetches the latest request state from the provider. The Worker retries transient errors with increasing delays and honors provider retry hints. A missing item is hidden while the list endpoint confirms repository access. A confirmed denial hides the connection. Both access checks and cached PRs age out of reads after 24 hours.
 
-The separate five-minute Worker schedule handles up to two repository pages and six PR reads per run. Hosted imports start with open requests and continue through recently updated pages with five minutes of overlap. A completed scan becomes due again after 15 minutes. Linked active requests are due for individual checks every 15 minutes and finished requests every 12 hours. Large repositories can take multiple cycles. Size the pilot against these shared limits and watch queue age before expanding it.
+The separate five-minute Worker schedule handles up to two repository pages and six PR reads per run. It can exchange two of the six PR reads for one optional review or build refresh, up to two exchanges per run. Hosted imports start with open requests and continue through recently updated pages with five minutes of overlap. A completed scan becomes due again after 15 minutes. Linked active requests are due for individual checks every 15 minutes and finished requests every 12 hours. Large repositories can take multiple cycles. Size the pilot against these shared limits and watch queue age before expanding it.
 
 Monitor Worker logs for `SCM delivery`, `SCM reconciliation queued`, `SCM refresh deferred`, `SCM repository scan deferred` and `SCM backlog exceeds ten minutes`. Alert on persistent backlog, repeated access failures and `needs attention` after eight failed attempts. Logs use provider names and opaque IDs. Keep secrets, webhook payloads and private PR content out of support tickets.
 
