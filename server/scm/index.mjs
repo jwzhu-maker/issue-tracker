@@ -94,8 +94,8 @@ export async function development(env,user,number,key,cursor,fail){
       JOIN sessions s ON s.user_id=u.id AND s.token=? AND s.kind='browser' AND s.expires>?
       WHERE l.id=? AND coalesce(i.number,i.id)=?
     ), visible AS (
-      SELECT value AS binding FROM json_each(?)
-      UNION ALL SELECT c.id FROM scm_connections c JOIN target t ON c.lifecycle=t.lifecycle AND c.workspace=t.workspace
+      SELECT value AS binding,0 AS delayed FROM json_each(?)
+      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?) FROM scm_connections c JOIN target t ON c.lifecycle=t.lifecycle AND c.workspace=t.workspace
       WHERE c.state='active' AND c.verified>? AND c.provider IN (SELECT value FROM json_each(?))
         AND ? IN (SELECT value FROM json_each(c.readers))
     ), matches AS (
@@ -107,13 +107,13 @@ export async function development(env,user,number,key,cursor,fail){
       SELECT * FROM matches ORDER BY json_extract(snapshot,'$.state') IN ('Open','Draft') DESC,
         coalesce(nullif(json_extract(snapshot,'$.updated'),0),verified) DESC,id DESC LIMIT 51 OFFSET ?
     )
-    SELECT page.snapshot,page.verified,EXISTS (SELECT 1 FROM visible) AS enabled
+    SELECT page.snapshot,page.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed
       FROM target LEFT JOIN page ON 1=1
       ORDER BY json_extract(snapshot,'$.state') IN ('Open','Draft') DESC,
         coalesce(nullif(json_extract(snapshot,'$.updated'),0),verified) DESC,page.id DESC`)
-    .bind(user.id,key,now,lifecycle,number,JSON.stringify(bindings),cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
+    .bind(user.id,key,now,lifecycle,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
   if(!results.length)fail(404,'Issue not found.');
   if(!results[0].enabled)return {enabled:false};
-  return {enabled:true,more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,
+  return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,
     pulls:results.slice(0,50).filter(row=>row.snapshot).map(row=>({...JSON.parse(row.snapshot),verified:row.verified}))};
 }

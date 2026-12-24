@@ -117,3 +117,82 @@ test('GitHub self-service imports open changes, grants readers, deduplicates, pa
   db.prepare('DELETE FROM sessions WHERE token=?').run(sha(tokens[1]));
   await call('','GET',undefined,1,401);
 });
+
+test('pagination orders active PRs first and hides rows immediately when grants change',async t=>{
+  const {db,start,activate,call,pulls}=await githubFixture(t);
+  const {id,revision}=await activate(await start());
+  const shared=await call('/'+id,'PATCH',{revision,readers:[2],approved:true});
+  const original=db.prepare('SELECT * FROM scm_pulls').get();
+  db.exec("UPDATE workspaces SET current_code='mobile-app' WHERE code='app'");
+  const issue=db.prepare("SELECT id FROM issues WHERE workspace='app' AND number=7").get().id;
+  const now=Date.now();
+  for(let n=101;n<155;n++){
+    const snapshot=JSON.stringify({...JSON.parse(original.snapshot),number:String(n),state:n===102?'Draft':'Merged',updated:now+n});
+    const p=db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,snapshot,verified,due)
+      VALUES('app',?,?,?,?,?,?) RETURNING id`).get(original.lifecycle,id,String(n),snapshot,now,now+10000);
+    db.prepare("INSERT INTO scm_links(issue,pull,code) VALUES(?,?,'app'),(?,?,'mobile-app')").run(issue,p.id,issue,p.id);
+  }
+  const first=await pulls();
+  assert.equal(first.pulls.length,50);
+  assert.deepEqual(first.pulls.slice(0,2).map(item=>item.state).sort(),['Draft','Open']);
+  const next='issues/7/pull-requests?cursor='+encodeURIComponent(first.nextCursor);
+  const second=await call(next,'GET',undefined,2);
+  assert.equal(second.nextCursor,null);
+  assert.equal(new Set([...first.pulls,...second.pulls].map(row=>row.number)).size,55);
+  await call('/'+id,'PATCH',{revision:shared.revision,readers:[],approved:true});
+  assert.deepEqual(await call(next,'GET',undefined,2),{enabled:false});
+});
+
+test('scope, session and feature flags gate every read even after setup',async t=>{
+  const {db,start,activate,call,pulls,env}=await githubFixture(t);
+  const {id,revision}=await activate(await start());
+  await call('/'+id,'PATCH',{revision,readers:[2],approved:true});
+  env.SCM_WORKSPACES='web';
+  assert.deepEqual(await pulls(),{enabled:false});
+  env.SCM_WORKSPACES='app';
+  env.SCM_PROVIDERS='gitlab';
+  assert.deepEqual(await pulls(),{enabled:false});
+  env.SCM_PROVIDERS='github';
+  db.exec('UPDATE scm_connections SET verified=1');
+  assert.deepEqual(await pulls(),{enabled:false});
+  db.prepare('UPDATE scm_connections SET verified=?').run(Date.now());
+  db.exec('UPDATE scm_pulls SET verified=1');
+  assert.deepEqual((await pulls()).pulls,[]);
+  db.exec('UPDATE users SET blocked=1 WHERE id=2');
+  await call('issues/7/pull-requests','GET',undefined,2,401);
+});
+
+test('the panel pages, retries failures and clears revoked data without touching adjacent fields',async t=>{
+  const {JSDOM}=await import('jsdom');
+  const {watchDevelopment}=await import('../public/development.js');
+  const dom=new JSDOM('<dialog open><section></section><textarea>draft</textarea></dialog>',{pretendToBeVisual:true});
+  t.after(()=>dom.window.close());
+  const panel=dom.window.document.querySelector('section');
+  const row={provider:'GitLab',repository:'acme/login',state:'Open',number:'9',title:'Login',author:'Alice',
+    url:'https://gitlab.com/acme/login/-/merge_requests/9',verified:Date.now()};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  let count=0;
+  const load=async(active,cursor)=>{
+    assert.ok(active());
+    if(++count===1)return {enabled:true,pulls:[row],nextCursor:'next'};
+    if(count===2)throw Error('outage');
+    if(count===3){
+      assert.equal(cursor,'next');
+      return {enabled:true,pulls:[{...row,number:'11'}]};
+    }
+    throw Object.assign(Error('Session expired'),{status:403});
+  };
+  watchDevelopment(panel,load,String,()=>{},()=>true,'APP-007');
+  await tick();
+  assert.match(panel.textContent,/!9/);
+  panel.querySelector('[data-pr-page=next]').click();
+  await tick();
+  assert.doesNotMatch(panel.textContent,/Alice/);
+  panel.querySelector('[data-pr-page=retry]').click();
+  await tick();
+  assert.match(panel.textContent,/!11/);
+  panel.querySelector('[data-pr-page=prev]').click();
+  await tick();
+  assert.equal(panel.textContent,'');
+  assert.equal(dom.window.document.querySelector('textarea').value,'draft');
+});

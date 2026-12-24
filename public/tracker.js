@@ -2977,8 +2977,10 @@ function newIssue(previous=null){
 }
 // These belong to the open issue, including when its dialog is reused.
 const demoFileUrls=[];
-let commentObserver;
+let commentObserver,stopDevelopment;
 function releaseIssueResources(){
+  stopDevelopment?.();
+  stopDevelopment=null;
   commentObserver?.disconnect();
   commentObserver=null;
   for(const url of demoFileUrls)URL.revokeObjectURL(url);
@@ -3627,9 +3629,10 @@ function bindIssueDetail(i,draft){
   renderHistory(root.querySelector('#modal .history'),i,roster);
   detail=i;
   const epoch=accountEpoch;
-  if(me)watchDevelopment(root.querySelector('#modal .development'),
-    isCurrent=>api('issues/'+i.id+'/pull-requests',{isCurrent}),esc,translateTree,
-    ()=>epoch===accountEpoch&&detail===i);
+  stopDevelopment?.();
+  if(me)stopDevelopment=watchDevelopment(root.querySelector('#modal .development'),
+    (_active,cursor,signal)=>api('issues/'+i.id+'/pull-requests'+(cursor?'?cursor='+encodeURIComponent(cursor):''),
+      {isCurrent:()=>false,signal}),esc,translateTree,()=>epoch===accountEpoch&&detail===i,code(i.id));
   if(participant()&&!i.awaitingVersion){
     void loadAssignmentOptions(picker,i,roster);
     picker.onchange=()=>{
