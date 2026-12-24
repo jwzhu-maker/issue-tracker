@@ -176,7 +176,7 @@ export async function refreshDue(env){
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
     WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR (c.state='active' AND c.provider<>'codecommit'))
-    ORDER BY p.due,p.id LIMIT 6`).bind(now).all();
+    ORDER BY p.due,p.id LIMIT 6`).bind(Date.now()).all();
   for(const row of results){
     try{
       if(row.id&&!enabledProviders(env,row.workspace).includes(row.provider))continue;
