@@ -44,7 +44,7 @@ const issueScope='i.workspace='+projectScope;
 const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}='uat' AND ${user}.workspace=':feedback' AND ${user}.email='' AND ${user}.blocked=3
   AND EXISTS (SELECT 1 FROM issues i WHERE ${issueScope} AND i.reporter_id=${user}.id)))`;
 const sources=[
-  ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail digest_zone digest_hour digest_day digest_retry created',memberScope('r')],
+  ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail digest_zone digest_hour digest_day digest_retry created first_admin',memberScope('r')],
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
   ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule statuses resolution_label','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
@@ -128,7 +128,8 @@ export const attachmentFallback=(id,path)=>{
 // Version 10 preserves project issue status choices.
 // Version 11 preserves comment revisions.
 // Version 12 preserves the optional resolution label override.
-const projectArchiveVersion=12;
+// Version 13 records which administrator is the first administrator.
+const projectArchiveVersion=13;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

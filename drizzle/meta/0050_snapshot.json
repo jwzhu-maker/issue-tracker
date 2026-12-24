@@ -1,9 +1,102 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "da3350a4-af77-4e1b-af1c-24418bb16765",
+  "id": "c1697ce2-de0e-4cb7-b14f-b6c72b11e466",
   "prevId": "c9fd8de9-db0e-4b7b-9351-cc750e4d54c0",
   "tables": {
+    "admin_handovers": {
+      "name": "admin_handovers",
+      "columns": {
+        "workspace": {
+          "name": "workspace",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from_user": {
+          "name": "from_user",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "to_user": {
+          "name": "to_user",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created": {
+          "name": "created",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "admin_handovers_from": {
+          "name": "admin_handovers_from",
+          "columns": [
+            "from_user"
+          ],
+          "isUnique": false
+        },
+        "admin_handovers_to": {
+          "name": "admin_handovers_to",
+          "columns": [
+            "to_user"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "admin_handovers_workspace_workspaces_code_fk": {
+          "name": "admin_handovers_workspace_workspaces_code_fk",
+          "tableFrom": "admin_handovers",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace"
+          ],
+          "columnsTo": [
+            "code"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "admin_handovers_from_user_users_id_fk": {
+          "name": "admin_handovers_from_user_users_id_fk",
+          "tableFrom": "admin_handovers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "from_user"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "admin_handovers_to_user_users_id_fk": {
+          "name": "admin_handovers_to_user_users_id_fk",
+          "tableFrom": "admin_handovers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "to_user"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "admin_mfa": {
       "name": "admin_mfa",
       "columns": {
@@ -1328,185 +1421,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "scm_links": {
-      "name": "scm_links",
-      "columns": {
-        "issue": {
-          "name": "issue",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "pull": {
-          "name": "pull",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "code": {
-          "name": "code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "scm_reverse": {
-          "name": "scm_reverse",
-          "columns": [
-            "pull"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "scm_links_issue_issues_id_fk": {
-          "name": "scm_links_issue_issues_id_fk",
-          "tableFrom": "scm_links",
-          "tableTo": "issues",
-          "columnsFrom": [
-            "issue"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "scm_links_pull_scm_pulls_id_fk": {
-          "name": "scm_links_pull_scm_pulls_id_fk",
-          "tableFrom": "scm_links",
-          "tableTo": "scm_pulls",
-          "columnsFrom": [
-            "pull"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "scm_links_issue_pull_code_pk": {
-          "columns": [
-            "issue",
-            "pull",
-            "code"
-          ],
-          "name": "scm_links_issue_pull_code_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "scm_pulls": {
-      "name": "scm_pulls",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "workspace": {
-          "name": "workspace",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "lifecycle": {
-          "name": "lifecycle",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "binding": {
-          "name": "binding",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "external": {
-          "name": "external",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "snapshot": {
-          "name": "snapshot",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "verified": {
-          "name": "verified",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "due": {
-          "name": "due",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "lease": {
-          "name": "lease",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "scm_identity": {
-          "name": "scm_identity",
-          "columns": [
-            "lifecycle",
-            "binding",
-            "external"
-          ],
-          "isUnique": true
-        },
-        "scm_due": {
-          "name": "scm_due",
-          "columns": [
-            "due"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "scm_pulls_workspace_workspaces_code_fk": {
-          "name": "scm_pulls_workspace_workspaces_code_fk",
-          "tableFrom": "scm_pulls",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace"
-          ],
-          "columnsTo": [
-            "code"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "sessions": {
       "name": "sessions",
       "columns": {
@@ -1709,6 +1623,14 @@
           "notNull": true,
           "autoincrement": false
         },
+        "first_admin": {
+          "name": "first_admin",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
         "assignment_roles": {
           "name": "assignment_roles",
           "type": "text",
@@ -1773,6 +1695,14 @@
           ],
           "isUnique": false,
           "where": "pending=1 OR pending=3"
+        },
+        "workspace_first_admin": {
+          "name": "workspace_first_admin",
+          "columns": [
+            "workspace"
+          ],
+          "isUnique": true,
+          "where": "first_admin=1"
         }
       },
       "foreignKeys": {},
