@@ -1368,3 +1368,8 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   font: inherit; font-size: 13px; color: inherit; border: 1px solid var(--line); border-radius: 6px;
 }
 .date-entry button { font-size: 13px; }
+
+.development:empty{display:none}
+.development ul{list-style:none;padding:0;margin:0}
+.development li{padding:.5rem 0;overflow-wrap:anywhere}
+.development small{display:block;margin-top:.2rem}
