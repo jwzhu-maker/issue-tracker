@@ -7920,3 +7920,55 @@ test('a racing update never shows the just-deleted post during history reconcili
   await settle();
   assert.match(find('.history').textContent,/Deleted by Dev/);
 });
+
+test('Repository connections require an explicit reader grant and preserve the project settings draft',async t=>{
+  const rows=[];
+  const {action,find,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route==='scm/connections'&&method==='GET')return {providers:['github'],connections:rows,
+      members:[{id:1,name:'Dev <img>'}],audit:[]};
+    if(route==='scm/connections'&&method==='POST'){
+      assert.deepEqual(JSON.parse(body),{path:'team/project',provider:'github',approved:true});
+      rows.push({id:'example',path:'team/project',provider:'github',state:'pending',readers:[],revision:1,canVerify:true});
+      return {id:'example',userCode:'AAAA-BBBB',expires:Date.now()+60000};
+    }
+    if(route==='scm/connections/example/verify'){
+      Object.assign(rows[0],{state:'active',revision:2});
+      return {id:'example',revision:2};
+    }
+    if(route==='scm/connections/example'&&method==='PATCH'){
+      const input=JSON.parse(body);
+      assert.equal(input.revision,2);
+      assert.deepEqual(input.readers,[1]);
+      rows[0].readers=input.readers;
+      return {revision:3};
+    }
+  });
+  await action('workspace-settings');
+  find('[name=minLength]').value='15';
+  const section=find('.scm-settings');
+  section.open=true;
+  section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  find('[data-scm=new]').click();
+  const form=find('[data-scm-form=connect]');
+  form.elements.path.value='team/project';
+  assert.equal(form.checkValidity(),false);
+  form.elements.approved.checked=true;
+  form.requestSubmit();
+  await settle();
+  assert.equal(find('.scm-setup code').textContent,'AAAA-BBBB');
+  find('[data-scm=verify]').click();
+  await settle();
+  assert.equal(find('.scm-setup'),null);
+  const share=find('[data-scm-form=share]');
+  assert.equal(share.querySelector('img'),null);
+  assert.equal(share.elements.reader.checked,false);
+  share.elements.reader.checked=true;
+  share.elements.approved.checked=true;
+  share.requestSubmit();
+  await settle();
+  assert.equal(find('[name=reader]').checked,true);
+  assert.equal(find('[name=minLength]').value,'15');
+  assert.equal(find('.scm-message').textContent,'Readers saved');
+});

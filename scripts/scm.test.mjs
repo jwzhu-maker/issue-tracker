@@ -78,7 +78,7 @@ test(`a stale ${stale} cannot override a newer refresh or cross workspace bounda
   t.mock.method(github,'receive',async(_req,_bytes,_env,[repo])=>[{repo,external:'99'}]);
   const pending=Promise.withResolvers();
   const started=Promise.withResolvers();
-  const merged={title:'MOBILE-APP-007 OTHER-007',branch:'unrelated',state:'Merged'};
+  const merged={number:'99',author:'Member',title:'MOBILE-APP-007 OTHER-007',branch:'unrelated',state:'Merged'};
   let loads=0;
   t.mock.method(github,'load',async()=>{
     if(++loads===1){started.resolve();return pending.promise;}
