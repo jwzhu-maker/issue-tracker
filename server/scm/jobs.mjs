@@ -1,3 +1,4 @@
+import {issueTarget} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,repository} from './providers.mjs';
 import {denied} from './http.mjs';
 import {linkStatements,matches} from './links.mjs';
@@ -121,7 +122,7 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
         OR (p.id IS NULL AND EXISTS (
           SELECT 1 FROM json_each(pr.value,'$.keys') k
           JOIN workspace_codes w ON w.code=json_extract(k.value,'$.code') AND w.workspace=c.workspace
-          JOIN issues i ON i.workspace=w.workspace AND coalesce(i.number,i.id)=json_extract(k.value,'$.number')))
+          JOIN issues i ON i.workspace=w.workspace AND i.id=(${issueTarget('w.workspace',"json_extract(k.value,'$.number')")})))
       ON CONFLICT(lifecycle,binding,external) DO UPDATE SET due=min(scm_pulls.due,excluded.due)
       WHERE scm_pulls.lease IS NULL AND scm_pulls.attempts=0`)
       .bind(verified,...args,JSON.stringify(entries)),

@@ -1,3 +1,4 @@
+import {issueTarget} from '../issue-reads.mjs';
 import {positive} from './http.mjs';
 
 export const projects="(SELECT id,workspace,delete_at FROM workspace_lifecycle UNION ALL SELECT 0,'uat',NULL)";
@@ -31,7 +32,7 @@ export function linkStatements(db,snapshot,where,args){
       SELECT i.id,p.id,c.code FROM (SELECT * FROM scm_pulls WHERE ${where}) p
       JOIN ${projects} l ON p.lifecycle=l.id AND p.workspace=l.workspace
       JOIN workspace_codes c ON c.workspace=l.workspace JOIN json_each(?) k ON c.code=json_extract(k.value,'$.code')
-      JOIN issues i ON i.workspace=l.workspace AND coalesce(i.number,i.id)=json_extract(k.value,'$.number')
+      JOIN issues i ON i.workspace=l.workspace AND i.id=(${issueTarget('c.workspace',"json_extract(k.value,'$.number')")})
       WHERE l.delete_at IS NULL`).bind(...args,JSON.stringify(keys)),
   ];
 }
