@@ -1,0 +1,191 @@
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {readFile,readdir} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {createHmac,generateKeyPairSync,randomBytes,createHash} from 'node:crypto';
+import {readBuildInfo} from './build-info.mjs';
+import assert from 'node:assert/strict';
+
+// Run after npm run build. Use the production modules, migrations, schedule and
+// limiter with disposable bindings. Outbound requests never leave Miniflare.
+const dir=resolve('dist/server');
+const config=JSON.parse(await readFile(dir+'/wrangler.json'));
+const files=(await readdir(dir,{recursive:true})).filter(f=>/\.(?:m?js|wasm)$/.test(f)&&f!==config.main);
+const modules=await Promise.all([config.main,...files].map(async file=>({
+  type:file.endsWith('.wasm')?'CompiledWasm':'ESModule',path:resolve(dir,file),contents:await readFile(resolve(dir,file)),
+})));
+const auth={1:randomBytes(32).toString('hex'),2:randomBytes(32).toString('hex')};
+const origin='https://worker.test';
+const repo={id:543,path_with_namespace:'sample/test'};
+const token=randomBytes(16).toString('hex');
+const mr={title:'SMOKE-7 Improve page',iid:5,target_project_id:543,project_id:543,author:{username:'dev'},source_branch:'feat/a',
+  state:'opened',updated_at:new Date().toISOString()};
+let calls=0;
+const limiter=config.ratelimits.find(v=>v.name==='SCM_HOOK_LIMITER');
+assert.ok(limiter,'Worker build must include the webhook rate limiter');
+assert.ok(config.triggers.crons.includes('1-59/5 * * * *'));
+const githubRepo={id:351,full_name:'test/site',permissions:{admin:true}};
+const gp={number:92,title:'SMOKE-7',state:'open',base:{repo:githubRepo},head:{ref:'feature/branch'},user:{login:'dev'},updated_at:new Date().toISOString()};
+const ghSecret=randomBytes(32).toString('hex');
+const githubKey=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
+const bucketRepo={uuid:'{'+crypto.randomUUID()+'}',full_name:'sample/store'};
+const bp={id:70,title:'SMOKE-7',state:'OPEN',destination:{repository:bucketRepo},source:{branch:{name:'topic'}},author:{display_name:'Dev'}};
+const options={
+  modules,modulesRoot:dir,compatibilityDate:config.compatibility_date,compatibilityFlags:config.compatibility_flags,
+  d1Databases:['DB'],r2Buckets:['BUCKET'],ratelimits:{[limiter.name]:{namespace_id:limiter.namespace_id,simple:limiter.simple}},
+  bindings:{SCM_CONNECTION_KEY:randomBytes(32).toString('hex'),SCM_WEBHOOK_ORIGIN:origin,SCM_PROVIDERS:'github,gitlab,bitbucket,codecommit',
+    GITHUB_APP_ID:'5001',GITHUB_APP_CLIENT_ID:'testABC',GITHUB_APP_PRIVATE_KEY:githubKey,
+    GITHUB_WEBHOOK_SECRET:ghSecret,SCM_WORKSPACES:'smoke'},
+  outboundService:async req=>{
+    const u=new URL(req.url);
+    if(u.hostname==='github.com'){
+      if(u.pathname==='/login/device/code')return Response.json({device_code:'device-secret',user_code:'GHTEST',expires_in:600});
+      if(u.pathname==='/login/oauth/access_token')return Response.json({access_token:'gh-test'});
+    }
+    if(u.hostname==='api.github.com'){
+      const path=u.pathname;
+      if(path==='/repos/test/site')return Response.json(githubRepo);
+      if(path==='/repos/test/site/installation')return Response.json({id:7001});
+      if(path==='/app/installations/7001/access_tokens'){
+        const grant=await req.json();
+        assert.deepEqual(grant.repository_ids,[351]);
+        return Response.json({token:'gh-pr-only'});
+      }
+      assert.equal(req.headers.get('Authorization'),'Bearer gh-pr-only');
+      if(path==='/repos/test/site/pulls')return Response.json([gp]);
+      if(path==='/repos/test/site/pulls/92')return Response.json(gp);
+    }
+    if(u.hostname==='api.bitbucket.org'){
+      assert.equal(req.headers.get('Authorization'),'Bearer '+token);
+      if(u.pathname==='/2.0/repositories/sample/store')return Response.json(bucketRepo);
+      if(u.pathname.endsWith('/pullrequests'))return Response.json({values:[bp]});
+      if(u.pathname.endsWith('/pullrequests/70'))return Response.json(bp);
+    }
+    assert.equal(u.hostname,'gitlab.com');
+    assert.equal(req.headers.get('PRIVATE-TOKEN'),token);
+    if(u.pathname==='/api/v4/projects/sample%2Ftest')return Response.json(repo);
+    if(u.pathname==='/api/v4/projects/543/merge_requests')return Response.json([mr]);
+    if(u.pathname==='/api/v4/projects/543/merge_requests/5'){calls++;return Response.json(mr);}
+    return new Response(null,{status:404});
+  },
+};
+const mf=new Miniflare(convertV4MiniflareOptions(options));
+try{
+  const db=await mf.getD1Database('DB');
+  const read=async(path,method='GET',body,as=1)=>{
+    const url=origin+'/api/v2/as/'+as+'/'+path+'?workspace=smoke';
+    const res=await mf.dispatchFetch(url,{method,headers:{origin,cookie:'it_account_'+as+'='+auth[as],
+      'content-type':'application/json'},body:body?JSON.stringify(body):undefined});
+    const data=await res.json();
+    assert.equal(res.status,200,method+' '+path+' '+res.status+' '+data.error);
+    assert.match(res.headers.get('cache-control')||'',/no-store/);
+    return data;
+  };
+  const root=resolve('dist/.openai/drizzle');
+  const journal=JSON.parse(await readFile(root+'/meta/_journal.json','utf8')).entries;
+  assert.ok(journal.some(entry=>entry.tag==='0052_scm_connections'));
+  for(const entry of journal){
+    const sql=await readFile(root+'/'+entry.tag+'.sql','utf8');
+    await db.batch(sql.split('--> statement-breakpoint').filter(s=>s.trim()).map(s=>db.prepare(s)));
+  }
+  await db.prepare("INSERT INTO workspaces(code,name,created) VALUES ('smoke','Test',1)").run();
+  for(const i of [1,2]){
+    await db.prepare("INSERT INTO users(id,workspace,name,email,password,salt,role,created,first_admin) VALUES (?,'smoke',?,?,'','',?,1,?)")
+      .bind(i,'User'+i,'test'+i+'@test.invalid',i===1?'admin':'reporter',i===1?1:0).run();
+    await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES (?,?,?,'browser')")
+      .bind(createHash('sha256').update(auth[i]).digest('hex'),i,Date.now()+1800000).run();
+  }
+  await db.prepare("INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES ('smoke',7,'smoke7','Test','','High','General','Open',1,1,1,1)").run();
+  const build=await (await mf.dispatchFetch(origin+'/api/version')).json();
+  const {commit}=readBuildInfo();
+  assert.equal(build.commit,commit,'Rebuild the Worker before checking repository connections');
+  const route='scm/connections',pulls='issues/7/pull-requests';
+  const visible=()=>read(pulls,'GET',undefined,2);
+  const expectState=async expected=>{
+    for(let n=0;n<30;n++)if((await visible()).pulls?.[0]?.state===expected)return;
+    assert.fail('PR never updated to '+expected);
+  };
+  const sign=(secret,value)=>'sha256='+createHmac('sha256',secret).update(value).digest('hex');
+  const postHook=async(hook,body,headers,status=202)=>{
+    const res=await mf.dispatchFetch(hook,{method:'POST',headers:{'content-type':'application/json',...headers},body});
+    const data=await res.text();
+    assert.equal(res.status,status,data);
+  };
+  const allow=async(c,revision)=>read(route+'/'+c.id,'PATCH',{revision,readers:[2],approved:true});
+  const finish=async(c,provider)=>{
+    const result=await visible();
+    assert.equal(result.pulls.length,1);
+    assert.equal(result.pulls[0].provider,provider);
+    assert.deepEqual(await read(pulls),{enabled:false});
+    await read(route+'/'+c.id,'DELETE',{revision:3});
+    assert.deepEqual(await visible(),{enabled:false});
+    assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_pulls').first('n'),0);
+    console.log('Verified',provider,'and removed connection');
+  };
+
+  const setup=await read(route,'POST',{provider:'gitlab',token,path:repo.path_with_namespace,approved:true});
+  const current=await read(route);
+  assert.deepEqual(current.providers,['github','gitlab','bitbucket','codecommit']);
+  assert.equal(current.connections[0].state,'pending');
+  for(const secret of [token,setup.secret])assert.ok(!JSON.stringify(current).includes(secret));
+  await allow(setup,1);
+  const deliver=(secret,delivery,status)=>postHook(setup.hook,
+    JSON.stringify({object_kind:'merge_request',project:repo,object_attributes:mr}),
+    {'x-gitlab-token':secret,'idempotency-key':delivery,'x-gitlab-event':'Merge Request Hook'},status);
+  await deliver('wrong','bad',401);
+  await deliver(setup.secret,'one',202);
+  await expectState('Open');
+  assert.deepEqual(await read(pulls),{enabled:false});
+  await deliver(setup.secret,'one',202);
+  assert.equal(calls,1);
+  mr.state='merged';
+  await deliver(setup.secret,'two',202);
+  await expectState('Merged');
+  await finish(setup,'GitLab');
+
+  const gh=await read(route,'POST',{provider:'github',path:'test/site',approved:true});
+  assert.equal(gh.userCode,'GHTEST');
+  await read(route+'/'+gh.id+'/verify','POST',{revision:1});
+  await allow(gh,2);
+  await expectState('Open');
+  gp.state='closed';
+  gp.merged_at=new Date().toISOString();
+  const event=JSON.stringify({action:'closed',repository:githubRepo,installation:{id:7001},pull_request:gp});
+  await postHook(origin+'/api/scm/hooks/github',event,{'x-github-event':'pull_request','x-hub-signature-256':sign(ghSecret,event),'x-github-delivery':'github-test'});
+  await expectState('Merged');
+  await finish(gh,'GitHub');
+
+  const bb=await read(route,'POST',{provider:'bitbucket',path:'sample/store',approved:true,token});
+  await allow(bb,1);
+  const bbEvent=async key=>{
+    const raw=JSON.stringify({repository:bucketRepo,pullrequest:bp});
+    await postHook(bb.hook,raw,{'x-event-key':key,'x-hub-signature':sign(bb.secret,raw),'x-request-uuid':key});
+  };
+  await bbEvent('pullrequest:created');
+  await expectState('Open');
+  bp.state='DECLINED';
+  await bbEvent('pullrequest:rejected');
+  await expectState('Closed');
+  await finish(bb,'Bitbucket');
+
+  const aws={account:'123456789012',region:'us-east-1',repository:crypto.randomUUID(),name:'site'};
+  const cc=await read(route,'POST',{provider:'codecommit',...aws,path:aws.name,approved:true});
+  await allow(cc,1);
+  const deliverAws=async(seq,extra,status=202)=>{
+    const time=Math.floor(Date.now()/1000);
+    const raw=JSON.stringify({version:1,...aws,...extra});
+    await postHook(cc.hook,raw,{'x-scm-time':String(time),'x-scm-sequence':String(seq),
+      'x-scm-signature':sign(cc.secret,[cc.id,time,seq,raw].join('\n'))},status);
+  };
+  const initial={kind:'pull',pull:{number:'3',title:'SMOKE-7',branch:'feat/test',author:'developer',status:'OPEN',merged:false,updated:Date.now()}};
+  await deliverAws(1,{kind:'heartbeat'},200);
+  await deliverAws(2,initial);
+  await expectState('Open');
+  await deliverAws(4,{kind:'pull',pull:{...initial.pull,status:'CLOSED',merged:true}});
+  await deliverAws(3,initial);
+  await expectState('Merged');
+  await finish(cc,'AWS CodeCommit');
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_connections').first('n'),0);
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_receipts').first('n'),0);
+  assert.equal(await db.prepare("SELECT version FROM issues WHERE workspace='smoke' AND number=7").first('version'),1);
+  console.log('Verified packaged Worker',commit,'with',journal.length,'migrations and four simulated providers.');
+}finally{await mf.dispose();}

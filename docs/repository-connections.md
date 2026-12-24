@@ -111,7 +111,7 @@ Monitor Worker logs for `SCM delivery`, `SCM reconciliation queued`, `SCM refres
 
 ## Verify before rollout
 
-1. Run `npm test`, `npm run lint` and `npm run build` on Node 22. Validate the AWS template with `cfn-lint public/codecommit-relay.yaml`. The local tests use disposable databases, simulated provider responses and the embedded Lambda code.
+1. Run `npm test`, `npm run lint` and `npm run build` on Node 22. Run `node scripts/verify-scm-build.mjs` from the same checkout to exercise all four providers in the packaged Worker with disposable D1 data and simulated provider responses. Validate the AWS template with `cfn-lint public/codecommit-relay.yaml`. The local tests also exercise the embedded Lambda code.
 2. Use real, private **staging** repositories. Confirm authorization, signed delivery, initial import, titles and source branches, fork destinations, edits, close, reopen where supported, and merge. Check one granted member, one ungranted administrator and a different project with the same issue number.
 3. Drop a delivery and confirm recovery. Exercise token rotation, access loss, disconnect during a refresh, archive, reactivation and AWS stack removal. Verify alert delivery, role scope and console URLs in each selected region.
 4. Pilot one provider and one workspace at a time. Measure actual delivery-to-visibility latency and queue age for at least 48 hours before expanding. Disable the relevant allowlist entry and stop the provider hook or AWS rules if verification fails. Keep the additive database migrations in place.
