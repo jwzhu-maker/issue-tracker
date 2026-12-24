@@ -112,3 +112,59 @@ test('malformed GitLab paths and inputs stay local and archive cancels queued wo
   await call('issues/7/pull-requests','GET',undefined,2,401);
   assert.deepEqual(await pulls(7,1),{enabled:false});
 });
+
+test('an item 404 quarantines the cached PR and verifies repository access before retrying',async t=>{
+  const {db,call,drain,env,deliver,setup,state,event,pulls}=await gitlab(t);
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
+  await deliver();
+  await drain();
+  state.failure=new Response(null,{status:404});
+  await deliver({...event,event_id:'not-found'});
+  await drain();
+  assert.deepEqual(await pulls(),{enabled:false});
+  await refreshDue(env);
+  assert.equal((await call()).connections[0].state,'active');
+  assert.equal((await pulls()).pulls.length,0);
+  state.failure=null;
+  db.exec('UPDATE scm_pulls SET due=0');
+  await refreshDue(env);
+  assert.equal((await pulls()).pulls.length,1);
+});
+
+test('key rollover rewraps a scoped project token and rejects credential substitution',async t=>{
+  const {env,deliver,event,drain,db,call,setup}=await gitlab(t);
+  const read=()=>db.prepare('SELECT credentials FROM scm_connections').get().credentials;
+  const before=read();
+  env.SCM_PREVIOUS_CONNECTION_KEY=env.SCM_CONNECTION_KEY;
+  env.SCM_CONNECTION_KEY='e'.repeat(64);
+  await deliver();
+  await drain();
+  assert.notEqual(read(),before);
+  delete env.SCM_PREVIOUS_CONNECTION_KEY;
+  await deliver({...event,event_id:'new-key'});
+  await drain();
+  assert.equal((await call()).connections[0].state,'active');
+  const {unseal}=await import('../server/scm/security.mjs');
+  const row=db.prepare('SELECT * FROM scm_connections').get();
+  await assert.rejects(unseal(env,{...row,workspace:'web'}));
+  await assert.rejects(unseal(env,{...row,id:setup.id+'other'}));
+});
+
+test('unavailable providers do not block scheduled work for enabled repositories',async t=>{
+  const {env,db,setup,state,deliver,drain}=await gitlab(t);
+  await deliver();
+  await drain();
+  for(let i=0;i<10;i++){
+    db.prepare(`INSERT INTO scm_connections(id,workspace,lifecycle,provider,path,state,creator,created,due)
+      SELECT ?,workspace,lifecycle,'bitbucket','disabled','active',creator,created,0 FROM scm_connections WHERE id=?`)
+      .run('disabled'+i,setup.id);
+    db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
+      SELECT workspace,lifecycle,?,'999',0 FROM scm_connections WHERE id=?`).run('disabled'+i,setup.id);
+  }
+  env.SCM_PROVIDERS='gitlab';
+  db.prepare('UPDATE scm_pulls SET due=1 WHERE binding=?').run(setup.id);
+  state.reads=0;
+  await refreshDue(env);
+  assert.equal(state.reads,1);
+  assert.ok(db.prepare('SELECT synced FROM scm_connections WHERE id=?').get(setup.id).synced);
+});
