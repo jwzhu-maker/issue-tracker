@@ -4463,6 +4463,26 @@ for(const [code,values] of Object.entries(commentHistoryTranslations)){
 }
 requiredTranslationKeys.push(...commentHistoryKeys);
 
+const workKeys=['My work','Issues you reported, commented on, or updated.','Issues I worked on','Today','Yesterday','All time',
+  'Custom range','Start date','End date','My last activity','Choose a valid date range.','No activity in this period.'];
+const workTranslations={
+  'zh-CN':['我的工作','您报告、评论或更新过的问题。','我处理过的问题','今天','昨天','全部时间','自定义日期范围','开始日期','结束日期','我的最近活动','请选择有效的日期范围。','此时间段内没有活动。'],
+  'zh-TW':['我的工作','您回報、留言或更新過的問題。','我處理過的問題','今天','昨天','所有時間','自訂日期範圍','開始日期','結束日期','我的最近活動','請選擇有效的日期範圍。','此期間沒有活動。'],
+  de:['Meine Arbeit','Issues, die Sie gemeldet, kommentiert oder aktualisiert haben.','Von mir bearbeitete Issues','Heute','Gestern','Gesamter Zeitraum','Eigener Zeitraum','Startdatum','Enddatum','Meine letzte Aktivität','Wählen Sie einen gültigen Zeitraum.','Keine Aktivität in diesem Zeitraum.'],
+  fr:['Mon travail','Problèmes que vous avez signalés, commentés ou mis à jour.','Problèmes sur lesquels j’ai travaillé','Aujourd’hui','Hier','Depuis le début','Période personnalisée','Date de début','Date de fin','Ma dernière activité','Choisissez une période valide.','Aucune activité pendant cette période.'],
+  es:['Mi trabajo','Incidencias que has comunicado, comentado o actualizado.','Incidencias en las que he trabajado','Hoy','Ayer','Todo el historial','Intervalo personalizado','Fecha de inicio','Fecha de fin','Mi última actividad','Elige un intervalo de fechas válido.','No hay actividad en este periodo.'],
+  ms:['Kerja saya','Isu yang anda laporkan, ulas atau kemas kini.','Isu yang saya usahakan','Hari ini','Semalam','Sepanjang masa','Julat tersuai','Tarikh mula','Tarikh tamat','Aktiviti terakhir saya','Pilih julat tarikh yang sah.','Tiada aktiviti dalam tempoh ini.'],
+  ja:['自分の作業','自分が報告、コメント、更新した課題。','自分が作業した課題','今日','昨日','全期間','期間指定','開始日','終了日','自分の最終操作','有効な期間を選択してください。','この期間の活動はありません。'],
+  ko:['내 작업','내가 보고하거나 댓글을 달거나 업데이트한 이슈입니다.','내가 작업한 이슈','오늘','어제','전체 기간','기간 지정','시작일','종료일','내 마지막 활동','올바른 기간을 선택하세요.','이 기간에 활동이 없습니다.'],
+  pt:['Meu trabalho','Problemas que você relatou, comentou ou atualizou.','Problemas em que trabalhei','Hoje','Ontem','Todo o período','Período personalizado','Data inicial','Data final','Minha última atividade','Escolha um intervalo de datas válido.','Nenhuma atividade neste período.'],
+  ar:['عملي','المشكلات التي أبلغت عنها أو علّقت عليها أو حدّثتها.','المشكلات التي عملت عليها','اليوم','أمس','كل الوقت','نطاق مخصص','تاريخ البدء','تاريخ الانتهاء','آخر نشاط لي','اختر نطاق تواريخ صالحًا.','لا يوجد نشاط في هذه الفترة.'],
+  hi:['मेरा काम','वे समस्याएँ जिनकी आपने रिपोर्ट की, जिन पर टिप्पणी की या जिन्हें अपडेट किया।','जिन समस्याओं पर मैंने काम किया','आज','कल','अब तक','कस्टम अवधि','आरंभ तिथि','समाप्ति तिथि','मेरी पिछली गतिविधि','मान्य तिथि सीमा चुनें।','इस अवधि में कोई गतिविधि नहीं है।'],
+};
+for(const [code,values] of Object.entries(workTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(workKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...workKeys);
+
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
 

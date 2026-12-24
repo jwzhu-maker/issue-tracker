@@ -2484,6 +2484,28 @@ try {
   const personal=await memberRead('issue-search?mine=1&areas=1');
   assert.deepEqual(personal.items.map(i=>i.id),[9]);assert.deepEqual(personal.areas,['Work 09']);
   assert.deepEqual((await memberRead('issue-search?assignment=mine')).items.map(i=>i.id),[7]);
+  // A user can work on someone else's reports. Neither assignment nor a teammate's later
+  // changes count. The same issue can also match several different time periods.
+  await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+    SELECT id,?,status,'comment',1000,2 FROM issues WHERE workspace='bulk' AND number BETWEEN 10 AND 62`).bind(memberId).run();
+  for(const [actor,created,version] of [[memberId,1999,3],[memberId,2000,4],[bulk.user.id,2100,5]]){
+    await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+      SELECT id,?,status,'triage',?,? FROM issues WHERE workspace='bulk' AND number=10`).bind(actor,created,version).run();
+  }
+  const workQuery='issue-worked?start=1000&end=2000';
+  const firstWork=await memberRead(workQuery);
+  assert.equal(firstWork.items.length,50);
+  assert.equal(firstWork.items[0].workedAt,1999);
+  const remainingWork=await memberRead(workQuery+'&after='+encodeURIComponent(firstWork.next));
+  assert.deepEqual([...firstWork.items,...remainingWork.items].map(i=>i.id),[10,...Array.from({length:52},(_,i)=>62-i)]);
+  assert.equal(remainingWork.next,null);
+  assert.equal((await memberRead('issue-worked')).items[0].workedAt,2000);
+  assert.deepEqual((await bulkRead('issue-worked')).items.map(i=>i.id),[10]);
+  assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
+  await bulkRead('issue-worked?workspace=uat',403);
+  await json('GET','issue-worked',undefined,undefined,401);
+  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]'])
+    await bulkRead('issue-worked?'+invalid,400);
   const participants=await bulkRead('issue-search?people=1');
   assert.deepEqual(participants.people.map(p=>[p.role,p.id]).sort(),
     [['assignment',memberId],['reporter',memberId],['reporter',bulk.user.id]].sort());
