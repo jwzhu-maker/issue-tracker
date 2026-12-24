@@ -1,3 +1,4 @@
+import {attachmentNames} from '../public/attachment-names.js';
 import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
@@ -1952,13 +1953,18 @@ ${link.href}`
           project,Date.now()+uploadLeaseMs,JSON.stringify(ids),key,user.id).run();
         if(reserved.meta.changes!==ids.length) fail(409,'Your account or project changed. Reopen the issue.');
       }
+      // The issue version guard prevents a concurrent upload from committing
+      // against the same set of saved names.
+      const existing=files.length && version>1 ? (await sql(`SELECT name FROM files
+        WHERE issue_id=(SELECT id FROM issues WHERE workspace=? AND ref=?)`,project,ref).all()).results : [];
+      const reserveName=attachmentNames(existing);
       for(const [index,file] of files.entries()){
         const id=ids[index];
         // The hosted bucket binding can serialize bytes across Workers, but not a multipart File.
         const bytes=new Uint8Array(await file.arrayBuffer());
         const jpeg=bmpSignature(bytes)?convertBmp(bytes):null;
         await env.BUCKET.put(id,(jpeg??bytes).buffer,{customMetadata:uploadMetadata});
-        const name=jpeg?jpegName(file.name):file.name.slice(0,180);
+        const name=reserveName(jpeg?jpegName(file.name):file.name);
         const type=jpeg?'image/jpeg':previewTypes.has(file.type)?file.type:'application/octet-stream';
         // NULL violates files.id and rolls back the entire batch if a slow
         // request lost its upload lease. A successful insert consumes the lease.
@@ -2181,7 +2187,8 @@ ${link.href}`
       if(target!==null ? !['PATCH','DELETE'].includes(method) : method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
       await limit('issue-write:'+user.id,120,600000);
       return withUploadBudget(req,async()=>{
-        const {b,files}=operation==='triage'?await readIssueBody():{b:await readJSON(req),files:[]};
+        const acceptsFiles=operation==='triage'||(operation==='comments' && target===null);
+        const {b,files}=acceptsFiles?await readIssueBody():{b:await readJSON(req),files:[]};
         if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
         let update, note, newAssignee;

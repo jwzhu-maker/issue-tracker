@@ -60,6 +60,19 @@
 .history-entry small { color: var(--muted); }
 .history-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .history-entry .fix-note, .history-attachments { grid-column: 2 / -1; }
+.history-attachments {
+  justify-self: start;
+  padding: 3px 0;
+  color: var(--purple);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.media a[download] { align-self: start; scroll-margin-block-start: 5rem; }
+.media:has(.history-match:focus) .history-match {
+  background: var(--lav);
+  box-shadow: 0 0 0 3px var(--lav), 0 0 0 4px var(--purple);
+  border-radius: 4px;
+}
 .history-entry .fix-note { margin: 0; white-space: pre-wrap; }
 .history-mention { color: #1d4ed8; font-weight: 600; }
 .comment-actions, .comment-edited, .comment-removed, .revisions, .description-changes {
