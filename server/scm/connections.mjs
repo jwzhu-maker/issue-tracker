@@ -64,7 +64,7 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
         WHERE c.workspace=? AND c.lifecycle=? AND c.state='active' AND ${admin} GROUP BY c.id,s.kind`,
         workspace,lifecycle,...actor),
     ]);
-    return {providers:available,capabilities:siteSignals(env),members:members.results,
+    return {providers:available,capabilities:siteSignals(env),bitbucketPipelines:env.SCM_BITBUCKET_PIPELINES==='true',members:members.results,
       audit:audit.results.map(entry=>({...entry,readers:entry.readers?JSON.parse(entry.readers):null,
         signals:entry.signals?JSON.parse(entry.signals):null})),
       githubInstall:available.includes('github')&&/^[\w-]+$/.test(env.GITHUB_APP_SLUG||'')?
