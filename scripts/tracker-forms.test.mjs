@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle, setTimeout as delay} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
@@ -9,6 +9,7 @@ import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 import {clarificationStatus, handoffMessages} from '../public/issue-workflow.js';
 import {buildMarkdown} from './build-markdown.mjs';
+import {buildDemoExport} from './build-demo-export.mjs';
 
 await buildMarkdown('public');
 const {renderMarkdown}=await import('../public/issue-markdown.js');
@@ -2301,7 +2302,7 @@ test('a tester can request clarification from a BA or PM when reporting under th
   await action('new');
   const fields=find('dialog form').elements;
   assert.equal(fields.status.value,'Open');
-  assert.deepEqual(statusChoices(find),['Open','Need more information or clarification']);
+  assert.deepEqual(statusChoices(find),['Open','Needs clarification']);
   change(fields.assignee_id,'1');
   assert.deepEqual(statusChoices(find),['Open','In progress',clarificationStatus]);
   change(fields.status,clarificationStatus);
@@ -4152,7 +4153,7 @@ test('handoff rule reasons are translated with the status names',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['de']}));
   const {action,find}=await handoffApp(t,tester,true);
   await action('issue-1');
-  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Weitere Informationen oder Klärung erforderlich','Behoben','Geschlossen']);
+  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Klärung nötig','Behoben','Geschlossen']);
   assert.deepEqual(statusReasons(find),[
     'In diesem Projekt kann nur die zuständige Person dieses Issue beginnen, pausieren oder beheben.',
     'Sobald die zuständige Person dieses Issue auf „Behoben“ setzt, kann die meldende Person oder ein Administrator es schließen.',
@@ -5112,6 +5113,25 @@ test('name suggestions are live, keyboard accessible and tolerate missing letter
   assert.equal(find('.issue-result-count').textContent,'Total issues 2');
   find('#name-suggestions [role=option]').click();
   assert.equal(find('.issue-result-count').textContent,'Total issues 1');
+});
+
+test('a word that an issue contains is not treated as a misspelled name',async t=>{
+  const logan={reporter:'Logan Reyes',reporter_id:4}, rows=[{...ticket,title:'Login button does nothing'},
+    {...ticket,...logan,id:2,title:'Receipt totals'},{...ticket,...logan,id:3,title:'Slow report',status:'Closed'}];
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const search=value=>{
+    const field=find('#query');field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    return find('.issue-result-count').textContent;
+  };
+  assert.equal(search('login'),'Total issues 1');
+  assert.match(find('#results').textContent,/Login button/);
+  // The person is still suggested, and a misspelling no issue contains still finds their issues.
+  assert.equal(find('#name-suggestions [role=option]').textContent,'Logan Reyes');
+  assert.equal(search('lofan'),'Total issues 2');
+  // A filter that hides the only literal match does not turn the word into a name.
+  find('#status-options input[value="Closed"]').click();
+  assert.equal(search('login'),'Total issues 0');
 });
 
 test('paged searches preserve person IDs, excluded reporters and local midnight boundaries',async t=>{
@@ -8384,4 +8404,467 @@ test('Development copies the public issue key, hides old responses and leaves is
   assert.equal(window.document.activeElement.selectionEnd,'MOBILE-002'.length);
   await action('comment');
   assert.ok(find('[name=comment]'));
+});
+
+// A paged workspace backed by one mutable issue, with its version checked as the API does.
+async function editedIssue(t,issue,user=tester,extra=()=>undefined){
+  const server={issue:{...ticket,...issue},workflow:undefined,read:null,refuse:'This issue changed. Reopen it to get the latest version.'};
+  const row=()=>({...server.issue});
+  const full=()=>({...row(),files:[],history:[],...(server.workflow?{workflow:server.workflow}:{})});
+  const ui=await app(t,'/?workspace=mobile',user,async(route,method,body,url)=>{
+    const special=await extra(route,method,body,url,server);
+    if(special!==undefined)return special;
+    if(route==='session')return {...pagedSession,user};
+    if(route==='dashboard')return {counts:{[server.issue.status]:1},recent:[row()],reported:[],due:{items:row().due_date?[row()]:[],next:null}};
+    if(route==='issue-search')return {items:[row()],total:1,next:null};
+    if(!route.startsWith('issues/1'))return;
+    if(method==='GET'){const answer=full();await server.read?.promise;return answer;}
+    const change=JSON.parse(body);
+    if(change.version!==server.issue.version)return {error:server.refuse,httpStatus:409};
+    server.issue={...server.issue,version:change.version+1,...(route==='issues/1'?{status:change.status}:{})};
+    return {...full(),historyEntry:{actor:user.name,actor_id:user.id,created:Date.now(),version:server.issue.version,kind:'comment',status:'Open',comment:change.comment??null}};
+  });
+  return {...ui,server};
+}
+
+test('a comment follows a newer version the page already read, and a draft never starts from an old copy',async t=>{
+  const {action,find,change,submit,calls,server}=await editedIssue(t,{});
+  await action('issue-1');await action('dismiss');
+  server.issue.version=2;server.read=deferred();
+  await action('issue-1');await action('comment');
+  find('dialog textarea[name=comment]').value='Seen on Android too.';
+  server.read.resolve();server.read=null;await settle();await settle();
+  await submit();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>JSON.parse(c.body).version),[2]);
+  assert.equal(find('.form-error')?.textContent.trim()??'','');
+  await action('dismiss');
+  // Marking the card Fixed opens the editor on the version just read, not on the saved copy.
+  server.issue.version=5;
+  await action('nav-issues');await action('view-board');
+  change(find('.card-move select'),'Fixed');
+  await settle();await settle();
+  assert.equal(find('dialog select[name=status]').value,'Fixed');
+  find('dialog textarea[name=comment]').value='Handled the retry.';
+  await submit();await settle();
+  assert.equal(JSON.parse(calls.filter(c=>c.method==='PATCH').at(-1).body).version,5);
+  assert.equal(server.issue.status,'Fixed');
+});
+
+for(const button of ['Edit issue','Copy link'])test(button+' still works when a newer copy replaces the dialog meanwhile',async t=>{
+  const areas=deferred(), copied=deferred();
+  const {action,find,document,window,server}=await editedIssue(t,{},tester,route=>route==='work-areas'?areas.promise:undefined);
+  Object.defineProperty(window.navigator,'clipboard',{value:{writeText:()=>copied.promise},configurable:true});
+  await action('issue-1');await action('dismiss');
+  server.issue={...server.issue,version:2,title:'Renamed meanwhile'};server.read=deferred();
+  await action('issue-1');
+  if(button==='Edit issue')await action('triage');
+  else document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'y',bubbles:true,cancelable:true}));
+  server.read.resolve();server.read=null;await settle();await settle();
+  assert.match(find('dialog').textContent,/Renamed meanwhile/);
+  if(button==='Edit issue'){
+    areas.resolve({workAreas:templateAreas(defaultProjectType)});await settle();await settle();
+    assert.equal(find('dialog form[data-form=triage] input[name=title]').value,'Renamed meanwhile');
+  }else{
+    copied.resolve();await settle();
+    assert.match(find('.issue-actions [role=status]').textContent,/Issue link copied/);
+  }
+});
+
+test('saving a status from Recent issues leaves the due row on the saved version',async t=>{
+  const due_date=new Date().toISOString().slice(0,10);
+  const {action,find,change,submit,calls,document}=await editedIssue(t,{due_date});
+  if(find('dialog[open]'))await action('dismiss');
+  find('[data-recent-issues] [data-action="issue-1"]').click();await settle();await settle();
+  change(find('dialog [data-form=update] select[name=status]'),'In progress');
+  await submit();await settle();await settle();
+  if(find('dialog[open]'))await action('dismiss');
+  const editor=find('[data-due-id="1"] [data-due-editor]');
+  editor.open=true;await delay(5);
+  assert.equal(document.querySelector('[data-due-id="1"] form').dataset.version,'2');
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+});
+
+test('a conflict on a status added elsewhere shows the new status and the real message',async t=>{
+  const {action,find,change,calls,server}=await editedIssue(t,{});
+  await action('nav-issues');await action('view-board');
+  server.issue={...server.issue,status:'In review',version:2};
+  server.workflow={statuses:['Open','In progress','In review','Fixed','Closed'],handoffRule:false,revision:3};
+  change(find('.card-move select'),'In progress');await settle();await settle();
+  assert.match(find('.toast').textContent,/This issue changed/);
+  assert.ok(find('[data-column="In review"] [data-card="1"]'));
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+});
+
+test('a selected custom status that is retired stays in the filter and no longer fails the search',async t=>{
+  let statuses=['Open','In review','Fixed','Closed'],revision=1;const searches=[];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Mobile',statuses},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null},workflow:{statuses,handoffRule:false,revision}};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      const unknown=url.searchParams.getAll('status').some(s=>!statuses.includes(s));
+      return unknown&&url.searchParams.get('retired')!=='1'?{error:'Unknown status.',httpStatus:400}:{items:[],total:0,next:null};
+    }
+  });
+  await action('nav-issues');
+  find('[data-filter=status] input[value="In review"]').click();await settle();
+  assert.equal(searches.at(-1).get('retired'),'1');
+  statuses=['Open','Fixed','Closed'];revision++;
+  await action('nav-overview');await settle();await settle();
+  find('[data-action="filter-0"]');
+  await action('nav-issues');await settle();
+  assert.doesNotMatch(find('#results').textContent,/Could not load|Unknown status/);
+});
+
+test('counts and cards follow a list that does not start with Open, and describe other active work truthfully',async t=>{
+  const statuses=['Backlog','Doing','Fixed','Closed'], searches=[];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Mobile',statuses},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Backlog:2,Doing:1,Open:4},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){searches.push(url.searchParams.getAll('status'));return {items:[],total:0,next:null};}
+  });
+  const card=label=>[...find('.metrics').children].find(el=>el.querySelector('.metric-top span').textContent===label);
+  assert.equal(card('Open issues').querySelector('strong').textContent,'6');
+  assert.equal(card('Active work').querySelector('strong').textContent,'1');
+  assert.equal(card('Active work').querySelector('small').textContent,'Between open and resolved');
+  card('Open issues').querySelector('button').click();await settle();
+  assert.deepEqual(searches.at(-1),['Backlog','Open']);
+  assert.equal(find('#status-filter').textContent,'Backlog, Open');
+  await action('nav-overview');
+  card('Active work').querySelector('button').click();await settle();
+  assert.deepEqual(searches.at(-1),['Doing']);
+});
+
+test('the Active work card says how many issues need clarification',async t=>{
+  for(const [counts,active,note] of [
+    [{Open:3,'In progress':2,[clarificationStatus]:2},'4','2 need clarification'],
+    [{Open:3,'In progress':2,[clarificationStatus]:1},'3','1 needs clarification'],
+    [{Open:3,'In progress':2},'2','Between open and resolved'],
+  ]){
+    const {find}=await app(t,'/?workspace=mobile',tester,route=>{
+      if(route==='session')return {...pagedSession,user:tester};
+      if(route==='dashboard')return {counts,recent:[],reported:[],due:{items:[],next:null}};
+    });
+    const card=[...find('.metrics').children].find(el=>el.querySelector('.metric-top span').textContent==='Active work');
+    assert.equal(card.querySelector('strong').textContent,active);
+    assert.equal(card.querySelector('small').textContent,note);
+  }
+});
+
+test('a refresh that arrives while a card is held waits for the drop',async t=>{
+  const reads=[];let row={...ticket,version:1};
+  const {action,find,change,drag,window,calls}=await app(t,'/?workspace=mobile',tester,async(route,method)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      const read=reads[0];
+      const answer={items:[{...ticket,id:2,version:reads.length?2:1,status:reads.length?'In progress':'Open'},row],total:2,next:null};
+      await read?.promise;return answer;
+    }
+    if(route==='issues/2'&&method==='PATCH')return {...ticket,id:2,version:2,status:'In progress'};
+    if(route==='issues/1'&&method==='PATCH')return row={...row,version:2,status:'Closed'};
+  });
+  await action('nav-issues');await action('view-board');
+  reads.push(deferred());
+  change(find('[data-card="2"] select'),'In progress');await settle();
+  const card=find('[data-card="1"]');
+  drag(card,'dragstart');
+  reads[0].resolve();await settle();await settle();
+  assert.ok(card.isConnected,'the card in hand stays');
+  assert.equal(drag(find('[data-column="Closed"]'),'dragover').defaultPrevented,true);
+  drag(find('[data-column="Closed"]'),'drop');drag(card,'dragend');await settle();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH'&&c.route==='issues/1').map(c=>JSON.parse(c.body)),[{status:'Closed',version:1}]);
+  assert.ok(find('[data-column="Closed"] [data-card="1"]'));
+  // Dragging selected text starts on a text node and moves no card.
+  const text=find('.issue-card .issue-link').firstChild, errors=[];
+  window.addEventListener('error',event=>errors.push(event.message));
+  drag(text.nodeType===3?text:text.ownerDocument.createTextNode('x'),'dragstart');
+  assert.deepEqual(errors,[]);
+});
+
+test('arrow keys and letters on a card menu open it instead of saving each status passed',async t=>{
+  let opened=0;
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,()=>undefined,
+    {prepare:w=>{w.HTMLSelectElement.prototype.showPicker=()=>{opened++;};}});
+  await action('nav-issues');await action('view-board');
+  const select=find('.card-move select');
+  const press=(key,extra={})=>{const event=new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra});select.dispatchEvent(event);return event.defaultPrevented;};
+  assert.deepEqual(['ArrowDown','ArrowUp','End','c'].map(key=>press(key)),[true,true,true,true]);
+  assert.equal(opened,4);
+  assert.deepEqual(['Tab',' ','Enter'].map(key=>press(key)),[false,false,false]);
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  delete window.HTMLSelectElement.prototype.showPicker;
+  assert.equal(press('ArrowDown'),false,'without showPicker the browser opens the menu itself');
+});
+
+test('My work moves to the new day at midnight and keeps chosen dates',async t=>{
+  const now=new Date(2026,2,10,15), worked=[];
+  t.mock.method(Date,'now',()=>now.getTime());
+  const {action,find,change,window,document}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[],total:0,next:null};
+    if(route==='issue-worked'){worked.push(new Date(Number(url.searchParams.get('start'))).getDate());return {items:[],next:null};}
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const focus=async()=>{window.dispatchEvent(new window.Event('focus'));await settle();await settle();};
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'1');await settle();
+  assert.equal(worked.at(-1),10);
+  const reads=worked.length;
+  await focus();assert.equal(worked.length,reads);
+  now.setDate(11);await focus();
+  assert.deepEqual(worked.slice(reads),[11]);
+  change(find('#work-period'),'custom');await settle();
+  const chosen=worked.length;
+  now.setDate(12);await focus();
+  assert.equal(worked.length,chosen);
+});
+
+test('Show more issues on the board moves focus to the first new card',async t=>{
+  const {action,find,document}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2,Closed:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return url.searchParams.has('after')
+      ?{items:[{...ticket,id:3},{...ticket,id:2,status:'Closed'}],next:null}:{items:[ticket],total:3,next:'more'};
+  });
+  await action('nav-issues');await action('view-board');
+  find('[data-action="more-issues"]').focus();
+  await action('more-issues');await settle();
+  assert.equal(document.activeElement.dataset.action,'issue-3');
+});
+
+test('the site owner sees another project’s own name for the resolved stage',async t=>{
+  const owner={...tester,role:'admin',workspace:'uat'};
+  let workflow={projectType:defaultProjectType,resolutionLabel:'Completed'};
+  const {action,find}=await app(t,'/?workspace=uat',owner,route=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile',created:1,issueCount:1}];
+    if(route==='workspaces/mobile/issues')return {items:[{number:1,title:'One',status:'Fixed'}],hasMore:false,...(workflow?{workflow}:{})};
+  });
+  await action('nav-workspaces');
+  for(const [value,label] of [[workflow,'Completed'],[{projectType:defaultProjectType,resolutionLabel:null},'Fixed'],[null,'Fixed']]){
+    workflow=value;
+    await action('workspace-issues:mobile:0');await settle();
+    assert.equal(find('dialog .workspace-issue .pill').textContent,label);
+    await action('dismiss');
+  }
+});
+
+test('a tab that signed in again under the current code ignores what an old code remembers',async t=>{
+  const lee={...tester,id:42,name:'Lee',email:'lee@example.invalid'};
+  for(const [store,live,expected] of [
+    [{'old-mobile':'signed-out',mobile:'1'},[tester],['new','as/1/session']],
+    [{'old-mobile':'1',mobile:'42'},[tester,lee],['as/1/session','as/42/session']],
+    [{mobile:'signed-out'},[lee],['auto','new']],
+    [{'old-mobile':'signed-out',mobile:'signed-out'},[lee],['new']],
+  ]){
+    const seen=[];
+    await app(t,'/?workspace=old-mobile',null,(route,_m,_b,_u,headers)=>{
+      if(!/session$/.test(route))return route.endsWith('/issues')||route.endsWith('/activity')||route.endsWith('/assignees')?[]:undefined;
+      const mode=headers?.['X-Tracker-Accounts'];seen.push(mode??route);
+      if(mode)return {workspace:{code:'mobile',name:'Mobile'},user:mode==='auto'&&live.length===1?live[0]:null,browserAccounts:live};
+      return {workspace:{code:'mobile',name:'Mobile'},user:live.find(u=>route==='as/'+u.id+'/session')??null};
+    },{prepare:w=>{for(const [code,value] of Object.entries(store))w.sessionStorage.setItem('tracker:account:'+code,value);}});
+    await settle();await settle();
+    assert.deepEqual(seen,expected,JSON.stringify(store));
+  }
+});
+
+test('demo workflow changes reach an open due editor and the local export',async t=>{
+  const {unzipSync,strFromU8}=await import('fflate');
+  await buildDemoExport('public');
+  const {action,find,change,submit,window,calls}=await app(t,'/',null);
+  await action('issue-61');await action('triage');
+  find('dialog input[name=due_date]').value=new Date().toISOString().slice(0,10);
+  await submit();await settle();
+  if(find('dialog[open]'))await action('dismiss');
+  await action('nav-overview');
+  find('[data-due-id="61"] [data-due-editor]').open=true;await delay(5);
+  const choices=()=>[...find('[data-due-id="61"] form').elements.status.options].map(o=>o.value);
+  assert.ok(choices().includes('In progress'));
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]');
+  form.elements.statuses.value='Open\nIn review\nCompleted\nClosed';
+  change(form.elements.resolutionLabel,'Completed');
+  form.requestSubmit();await settle();await settle();
+  await action('dismiss');
+  assert.ok(choices().includes('In review'));
+  assert.equal(find('[data-due-id="61"] form option[value=Fixed]').textContent,'Completed');
+  let blob;
+  t.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:test';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');await action('download-csv');
+  for(let i=0;i<100&&!blob;i++)await delay(10);
+  assert.ok(!calls.some(c=>c.route==='sample/statistics'));
+  const files=unzipSync(new Uint8Array(await blob.arrayBuffer()));
+  assert.match(strFromU8(files['statistics.csv']),/"In review"/);
+  assert.match(strFromU8(files['issues.csv']),/"Completed"/);
+});
+
+test('browser modules avoid syntax that Safari 15.4 to 16.3 refuses to load',()=>{
+  // The page is served untranspiled, and V8 accepts lookbehind, so only the source shows it.
+  for(const name of readdirSync(new URL('../public/',import.meta.url)).filter(name=>name.endsWith('.js'))){
+    const source=readFileSync(new URL('../public/'+name,import.meta.url),'utf8');
+    assert.doesNotMatch(source,/\(\?<[!=]/,name);
+    assert.doesNotMatch(source,/^\s*static\s*\{/m,name);
+  }
+});
+
+test('issue links and project home addresses open their project from the workspace form',async t=>{
+  const {find,action,submit,window}=await app(t,'/projects/mobile/login',null,route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'}}:undefined);
+  let target;
+  globalThis.location={origin:window.location.origin,assign:url=>{target=url;}};
+  await action('switch-workspace');
+  const enter=async value=>{target=undefined;find('dialog [name=code]').value=value;await submit();return target;};
+  for(const link of ['https://tracker.test/?workspace=web','/?issue=3&workspace=web','/projects/web/login?workspace=mobile'])
+    assert.equal(await enter(link),'/projects/web/login',link);
+  for(const link of ['https://other.test/?workspace=web','//other.test/?workspace=web','/?issue=3','/']){
+    assert.equal(await enter(link),undefined,link);
+    assert.match(find('.form-error').textContent,/valid workspace code/);
+  }
+});
+
+test('saving from an open issue keeps keyboard focus in the dialog',async t=>{
+  const {action,find,submit,document}=await editedIssue(t,{});
+  await action('issue-1');await action('comment');
+  find('dialog textarea[name=comment]').value='Looking into it.';
+  find('dialog form .primary').focus();
+  await submit();await settle();await settle();
+  assert.equal(document.activeElement.id,'activity-history-title');
+  assert.ok(find('dialog[open]').contains(document.activeElement));
+});
+
+test('a closed name list stays closed on a background refresh, and names that arrive late still open it',async t=>{
+  let people=[{role:'assignment',id:2,name:'William Lee'}], issueRevision=1, now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null},issueRevision,latestNumber:1};
+    if(route==='issue-search')return {items:[ticket],total:1,next:null,people,issueRevision,latestNumber:1};
+    if(route==='issue-latest')return {issueRevision,latestNumber:1};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  const field=find('#query'), list=()=>find('#name-suggestions');
+  const type=async value=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));await delay(400);};
+  const refresh=async next=>{people=next;issueRevision++;now+=11*60_000;window.dispatchEvent(new window.Event('focus'));await delay(5);await settle();};
+  field.focus();await type('will');
+  assert.equal(list().hidden,false);
+  field.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  await refresh([...people,{role:'assignment',id:4,name:'Willa Moss'}]);
+  assert.match(find('[data-people-choices]').textContent+find('[data-filter=assignment]').textContent,/Willa Moss/);
+  assert.equal(document.activeElement,field);
+  assert.ok(list().hidden);
+  await type('zoe');assert.ok(list().hidden);
+  await refresh([{role:'assignment',id:3,name:'Zoe Park'}]);
+  assert.equal(list().hidden,false);
+  assert.equal(list().textContent,'Zoe Park');
+});
+
+test('the mention list keeps its space until a press on Post comment ends',async t=>{
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='assignees')return [{id:2,name:'Dana'}];
+  });
+  await action('issue-1');await action('comment');
+  const field=find('dialog textarea[name=comment]'), list=find('#mention-options'), post=find('dialog form .primary');
+  const type=text=>{field.focus();field.value=text;field.setSelectionRange(text.length,text.length);field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  type('Ask @D');await settle();
+  assert.equal(list.hidden,false);
+  post.dispatchEvent(new window.MouseEvent('mousedown',{bubbles:true,cancelable:true}));post.focus();
+  assert.equal(list.hidden,false,'nothing moves while the button is held');
+  assert.equal(list.style.visibility,'hidden');
+  post.dispatchEvent(new window.MouseEvent('mouseup',{bubbles:true}));await delay(5);
+  assert.equal(list.hidden,true);
+  assert.equal(list.style.visibility,'');
+  // Leaving with the keyboard closes the list at once.
+  type('Ask @D');await settle();
+  assert.equal(list.hidden,false);
+  post.focus();
+  assert.equal(list.hidden,true);
+});
+
+test('My work rows keep the description a search already read',async t=>{
+  const row={...ticket,title:'Payment',description:'The kiosk freezes'}, summary=JSON.parse(JSON.stringify({...row,description:undefined}));
+  const held=deferred();
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,async(route,_m,_b,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-worked')return {items:[{...summary,workedAt:Date.now()}],next:null};
+    if(route==='issue-search'){if(url.searchParams.get('q'))await held.promise;return {items:[row],total:1,next:null};}
+  });
+  await action('nav-issues');await action('nav-mine');
+  find('.work-panel').open=true;await delay(5);await settle();
+  const field=find('#query');field.value='kiosk';field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await delay(5);
+  assert.match(find('#results').textContent,/Payment/);
+  await delay(400);held.resolve();await delay(5);
+});
+
+test('I opens the card under the pointer, and the arrows scroll a wide board',async t=>{
+  const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[{...ticket,id:2},ticket],total:2,next:null};
+    if(/^issues\/\d$/.test(route))return {...ticket,id:Number(route.slice(7)),files:[],history:[]};
+  });
+  await action('nav-issues');await action('view-board');
+  const board=find('.issue-board'), link=find('[data-card="1"] .issue-link');
+  Object.defineProperties(board,{scrollWidth:{value:900},clientWidth:{value:300}});
+  const press=(target,key)=>target.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  press(link,'ArrowRight');
+  assert.equal(board.scrollLeft,40);
+  // jsdom has no pointer, so only the hovered card answers :hover.
+  const closest=window.Element.prototype.closest;
+  window.Element.prototype.closest=function(selector){
+    return selector.includes(':hover')?(selector.includes('.issue-card:hover')&&this===link?this:null):closest.call(this,selector);
+  };
+  press(document.body,'i');await settle();
+  window.Element.prototype.closest=closest;
+  assert.match(find('dialog').textContent,/MOBILE-001/);
+});
+
+test('an open board picks up statuses and the rule saved in another tab',async t=>{
+  let workflow={statuses:['Open','In progress','Fixed','Closed'],handoffRule:true,revision:1};
+  const {action,find,window,document,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Mobile',statuses:workflow.statuses,handoffRule:true},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null},workflow,latestNumber:1,issueRevision:0};
+    if(route==='issue-search')return {items:[ticket],total:1,next:null,latestNumber:1,issueRevision:0};
+    if(route==='issue-latest')return {latestNumber:1,issueRevision:0,workflowRevision:workflow.revision};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const focus=async()=>{window.dispatchEvent(new window.Event('focus'));await settle();await settle();await settle();};
+  const reads=()=>calls.filter(c=>c.route==='dashboard').length;
+  await action('nav-issues');await action('view-board');
+  const before=reads();
+  await focus();
+  assert.equal(reads(),before,'nothing changed');
+  workflow={statuses:['Open','In review','Fixed','Closed'],handoffRule:false,revision:2};
+  await focus();
+  assert.ok(find('[data-column="In review"]'));
+  assert.deepEqual([...find('.card-move select').options].map(o=>o.value).filter(Boolean),workflow.statuses);
+  const after=reads();
+  await focus();
+  assert.equal(reads(),after);
+});
+
+test('a refused report keeps its draft and offers the statuses the project uses now',async t=>{
+  let statuses=['Open','Fixed','Closed'];
+  const {action,find,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='work-areas')return {workAreas:templateAreas(defaultProjectType),statuses,revision:statuses.length};
+    if(route==='issues'&&method==='POST'){
+      const status=body.get('status');
+      return statuses.includes(status)?{...ticket,id:9,status}:{error:'Choose an active project status.',httpStatus:400};
+    }
+  });
+  await action('new');await settle();
+  find('dialog [name=title]').value='Totals are wrong';find('dialog [name=description]').value='The sum is off by one.';
+  statuses=['To do','Doing','Fixed','Closed'];
+  await submit();await settle();await settle();
+  assert.equal(find('.form-error').textContent,'Choose an active project status.');
+  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.value),['To do','Doing']);
+  await submit();await settle();
+  const sent=calls.filter(c=>c.route==='issues'&&c.method==='POST').at(-1).body;
+  assert.deepEqual(['status','title'].map(name=>sent.get(name)),['To do','Totals are wrong']);
 });

@@ -394,8 +394,21 @@ async function verifyTrackerFeedback(db,owner){
   assert.equal(response.status,201,external.error);
   assert.deepEqual(external,{ok:true});
   // Attachment bytes have their own daily allowance, since they are stored in the built-in workspace.
-  await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
-    .bind(createHash('sha256').update('feedback-bytes-user:'+sourceAccount.id).digest('hex'),50*1024*1024,Date.now()+86400000).run();
+  const byteBucket=name=>createHash('sha256').update('feedback-bytes-'+name).digest('hex');
+  const usedBytes=name=>db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(byteBucket(name)).first('total');
+  const seedBytes=(name,total)=>db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,?,?)')
+    .bind(byteBucket(name),total,Date.now()+86400000).run();
+  // A refused upload uses up none of the three allowances, so a smaller one still fits.
+  const ownBytes=await usedBytes('user:'+sourceAccount.id), siteBytes=await usedBytes('site');
+  assert.equal(ownBytes,png.length);
+  const nearlyFull=200*1024*1024-1;
+  await seedBytes('project:'+project,nearlyFull);
+  const tooLarge=new Request('http://localhost/api/'+endpoint,{method:'POST',body:form});
+  const refusedUpload=await call(endpoint,{method:'POST',headers:{Authorization:'Bearer '+member,'Content-Type':tooLarge.headers.get('Content-Type')},body:await tooLarge.arrayBuffer()});
+  assert.equal(refusedUpload.status,429);
+  assert.ok(Number(refusedUpload.headers.get('Retry-After'))>86000);
+  assert.deepEqual([await usedBytes('user:'+sourceAccount.id),await usedBytes('project:'+project),await usedBytes('site')],[ownBytes,nearlyFull,siteBytes]);
+  await seedBytes('user:'+sourceAccount.id,50*1024*1024);
   const extra=new Request('http://localhost/api/'+endpoint,{method:'POST',body:form});
   const overBudget=await call(endpoint,{method:'POST',headers:{Authorization:'Bearer '+member,'Content-Type':extra.headers.get('Content-Type')},body:await extra.arrayBuffer()});
   assert.equal(overBudget.status,429);
@@ -1123,7 +1136,7 @@ try {
   assert.match(await csvText(localizedCsv),/示例访客/);
   assert.equal(reviewInputs.length,3);
   const totals=await json('GET','statistics',undefined,admin);
-  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,'Need more information or clarification':0,Fixed:0,Closed:0});
+  assert.deepEqual(totals.by_status,{Open:2,'In progress':0,'Needs clarification':0,Fixed:0,Closed:0});
   for (const format of ['csv', 'xlsx']) {
     const endpoint = 'v2/statistics?format=' + format;
     await json('GET', endpoint, undefined, undefined, 401);
@@ -1174,7 +1187,8 @@ try {
   const preview=await call(previewPath,{headers:{Authorization:'Bearer '+token}});
   assert.equal(preview.headers.get('Content-Type'),'image/jpeg');
   // A preview never changes for its file, so only this browser keeps it, and it is never shared.
-  assert.equal(preview.headers.get('Cache-Control'),'private, max-age=604800, immutable');
+  const [,previewAge]=preview.headers.get('Cache-Control').match(/^private, max-age=(\d+), immutable$/);
+  assert.ok(previewAge>86000&&previewAge<=86400,'a kept preview does not outlive the one-day login that read it');
   assert.equal((await call(previewPath)).headers.get('Cache-Control'),'no-store');
   const bytes=Buffer.from(await preview.arrayBuffer());
   assert.equal(bytes.readUInt16BE(0),0xffd8);
@@ -1725,6 +1739,9 @@ try {
   assert.equal(assigned.priority,'High');assert.equal(assigned.version,2);
   const unchanged=await json('PATCH',triagePath,{...triage,...editedText,version:2},subAdmin);
   assert.equal(unchanged.version,2);assert.equal(unchanged.historyEntry,null);
+  // Line endings alone are not an edit: a form sends CRLF, a JSON client usually LF.
+  const resent=await json('PATCH',triagePath,{version:2,description:editedText.description.replaceAll('\r\n','\n')},subAdmin);
+  assert.equal(resent.historyEntry,null);assert.equal(resent.description,editedText.description);
   // Search current Markdown source, excluding the replaced description kept in history.
   for(const [q,expected] of [['**Sign in**',[2]],['**two windows**',[1]],['<strong>two windows',[]]]){
     const result=await json('GET','v2/issue-search?'+new URLSearchParams({q}),undefined,activeMobile);
@@ -1870,6 +1887,11 @@ try {
   }});
   assert.equal(revoked.status,409);
   assert.equal((await bucket.list()).objects.length,beforeRevocation);
+  // An upload over what is left of the hour is refused without using it up.
+  const almostFull=128*1024*1024-1;
+  await seedLimit('upload:'+reporter.id,almostFull);
+  assert.equal((await uploadEvidence('Closed',11,null,quotaLogin.access_token)).status,429);
+  assert.equal((await db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(bucketKey('upload:'+reporter.id)).first()).total,almostFull);
   await seedLimit('upload:'+reporter.id,128*1024*1024);
   const limited=await uploadEvidence('Closed',11,null,quotaLogin.access_token);
   assert.equal(limited.status,429);assert.ok(Number(limited.headers.get('Retry-After'))>0);
@@ -2232,6 +2254,14 @@ try {
     // The answer is the same for an address that already has an account, and nothing is sent to it.
     assert.deepEqual(await json('POST','users',{name:'Probe peer',email:immediate.email},peer,202),{pending:true,verifyEmail:true});
     assert.equal(await db.prepare("SELECT 1 FROM users WHERE name='Probe peer'").first(),null);
+    // A name an active member already uses is refused, whatever the address, and costs no allowance.
+    const inviteCount=()=>db.prepare('SELECT total FROM attempts WHERE bucket=?').bind(createHash('sha256').update('reporter-invite-sender:'+restoredReporter.user.id).digest('hex')).first('total');
+    const invitesBefore=await inviteCount();
+    for(const email of ['name-clash@example.invalid',immediate.email])
+      assert.equal((await json('POST','users',{name:immediate.name.toUpperCase(),email},peer,409)).error,'This name is already in use. Choose another name.');
+    assert.equal(await inviteCount(),invitesBefore);
+    // The name of a pending request is not disclosed.
+    assert.deepEqual(await json('POST','users',{name:invite.name,email:'other-peer@example.invalid'},peer,202),{pending:true,verifyEmail:true});
     assert.ok(!(await json('GET','users',undefined,peer)).some(u=>u.id===invite.id));
     await json('POST','users/'+invite.id+'/approve-invitation',{password},peer,403);
     await json('POST','users/'+invite.id+'/password-reset',{},peer,404);
@@ -2275,6 +2305,7 @@ try {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
     })));
     assert.deepEqual(resets.map(r=>r.status).sort(),[200,400]);
+    assert.equal(resets.find(r=>r.status===200).headers.get('Clear-Site-Data'),'"cache"');
     await json('GET','users',undefined,signedIn.access_token,401);
     await json('POST','password-reset'+webParam,{...reset,token:otherLink},null,400);
     await invitedReporterLogin({identity:invite.email,password:reset.password},'web',200);
@@ -2470,13 +2501,13 @@ try {
   await db.prepare('INSERT OR REPLACE INTO attempts(bucket,total,expires) VALUES(?,300,?)').bind(searchBucket,Date.now()+600000).run();
   await bulkRead('issue-search?q=seeded',429);
   const latestIssue=await bulkRead('issue-latest');
-  assert.deepEqual(latestIssue,{latestNumber:1205,issueRevision:0});
+  assert.deepEqual(latestIssue,{latestNumber:1205,issueRevision:0,workflowRevision:0});
   await db.prepare("UPDATE issues SET version=version+1, updated=1235 WHERE workspace='bulk' AND number=1").run();
-  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:1});
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:1,workflowRevision:0});
   await bulkRead('issue-latest?workspace=uat',403);
   // A slower edit started earlier but commits after the browser saw the first edit.
   await db.prepare("UPDATE issues SET version=version+1, updated=1234 WHERE workspace='bulk' AND number=3").run();
-  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:2});
+  assert.deepEqual(await bulkRead('issue-latest'),{latestNumber:1205,issueRevision:2,workflowRevision:0});
   const closedPage=await bulkRead('issue-search?status=Closed');
   assert.equal(closedPage.latestNumber,latestIssue.latestNumber);
   assert.equal(closedPage.issueRevision,2);
@@ -2562,6 +2593,13 @@ try {
     assert.deepEqual(matches.items.map(i=>i.id),[9,7]);
     assert.equal(matches.total,2);
   }
+  // A word that an issue contains is not a misspelled name. The filters do not change that.
+  await db.prepare("UPDATE issues SET description='Reviewed by the willam team' WHERE workspace='bulk' AND number=40").run();
+  const literal=await bulkRead('issue-search?q=willam');
+  assert.deepEqual(literal.items.map(i=>i.id),[40]);
+  assert.equal(literal.total,1);
+  assert.deepEqual((await bulkRead('issue-search?q=willam&status=Open')).items,[]);
+  assert.deepEqual((await bulkRead('issue-search?q=wilam')).items.map(i=>i.id),[9,7]);
   assert.equal((await bulkRead('issue-search?reporter='+bulk.user.id+'&reporter='+memberId)).total,1205);
   assert.equal((await bulkRead('issue-search?assignment=none&assignment='+memberId)).total,1205);
   const narrowed=await bulkRead('issue-search?excludeReporter='+memberId+'&assignment='+memberId+'&q=wilam');
@@ -2723,7 +2761,10 @@ try {
   await json('POST','admin/recover',{identity:created.email,password:recovered,setupKey},null,404);
   await json('POST','admin/recover',{identity:owner.name,password:'short',setupKey},null,400);
   await json('GET','users',undefined,admin);
-  await json('POST','admin/recover',{identity:owner.email,password:recovered,setupKey});
+  const recovery=await call('v2/admin/recover',{method:'POST',headers:{'Content-Type':'application/json','cf-connecting-ip':scenarioAddress},
+    body:JSON.stringify({identity:owner.email,password:recovered,setupKey})});
+  assert.equal(recovery.status,200);
+  assert.equal(recovery.headers.get('Clear-Site-Data'),'"cache"');
   await json('GET','users',undefined,admin,401);
   await json('POST','login',{identity:owner.name,password,admin:true},null,401);
   const ownerAgain=await json('POST','login',{identity:owner.name,password:recovered,admin:true,api:true});
