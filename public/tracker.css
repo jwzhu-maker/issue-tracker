@@ -154,6 +154,23 @@ dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bot
 @media (prefers-reduced-motion: reduce) { .upload-progress progress:indeterminate { animation: none; background-position: center; } }
 .dialog-head h2, .space b, .media a, .media small { overflow-wrap: anywhere; }
 
+.issue-updates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  column-gap: 18px;
+  margin-top: 15px;
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.issue-updates > form { min-width: 0; margin: 0; border: 0; padding: 0; }
+.issue-updates > [data-form="assignment"] { margin-bottom: 18px; }
+.issue-updates [data-form="assignment"] > label { margin-bottom: 20px; }
+.issue-updates select { text-overflow: ellipsis; }
+.issue-updates .primary:disabled { cursor: default; }
+/* Expanded status details need the full width for comments and evidence. */
+.issue-updates > [data-form="update"]:has(> [data-evidence]:not([hidden])) { display: contents; }
+.issue-updates [data-form="update"] > :not(.field-with-help) { grid-column: 1 / -1; }
+.issue-updates [data-form="update"] > .primary { justify-self: start; }
 .issue-actions{flex-wrap:wrap;margin:16px 0}
 
 .report-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
@@ -1371,3 +1388,122 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   font: inherit; font-size: 13px; color: inherit; border: 1px solid var(--line); border-radius: 6px;
 }
 .date-entry button { font-size: 13px; }
+
+/* Personal activity and reported issues have independent filters. */
+.work-panel { margin-bottom: var(--section-gap); }
+.work-panel summary { cursor: pointer; padding: 16px var(--panel-inset); border-radius: inherit; }
+.work-panel summary::-webkit-details-marker { display: none; }
+.work-panel summary:is(:hover,:focus-visible) { background: #f9f6fc; }
+.work-panel summary .icon { color: var(--purple); flex: none; }
+.work-panel[open] summary .icon { transform: rotate(180deg); }
+.work-controls, .work-dates:not([hidden]), .work-dates label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.work-controls { padding: 0 var(--panel-inset) 16px; font-size: 13px; color: var(--muted); }
+.work-dates label { gap: 6px; }
+.work-controls :is(select,input) {
+  max-width: 100%; min-width: 0; font: inherit; color: #51495a; border: 1px solid #ded9e3;
+  padding: 7px 10px; border-radius: 6px; background: white; min-height: 36px;
+}
+.work-results .due-list { max-height: min(48vh, 520px); overflow-y: auto; }
+.work-results .due-row {
+  padding: 12px var(--panel-inset); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+}
+.work-issue { flex: 1 1 16rem; min-width: 0; }
+.work-actions { margin-top: 5px; color: #644381; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.work-results .due-meta { margin: 0; }
+.work-notice > .help, .work-notice > .outline { margin: 0 var(--panel-inset) 16px; }
+.work-results .due-list:not(:empty) + .work-notice > :first-child { margin-top: 14px; }
+.reports-heading { padding: 0 0 12px; }
+
+#created-options { width: min(240px, 85vw); max-height: 55dvh; }
+#created-options [data-date-mode] {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px;
+  border-radius: 5px; padding: 8px 10px; text-align: start; font-size: 13px; color: #51495a;
+}
+#created-options [data-date-mode] span { flex: 1; }
+#created-options [aria-pressed=true], #created-options .date-back {
+  color: var(--purple); font-weight: 600; background: #f7f3fb;
+}
+#created-options [data-date-mode]:is(:hover,:focus-visible) { background: #f2eafa; }
+#created-options [data-date-mode=range] {
+  border-block-start: 1px solid var(--line); margin-block-start: 3px;
+}
+:dir(ltr) .date-back svg,
+:dir(rtl) :is([data-date-mode=range],[data-date-mode=specific]) svg:last-child { transform: scaleX(-1); }
+.date-range { padding: 10px 5px 5px; display: grid; gap: 10px; }
+.date-range label { padding: 0; justify-content: space-between; }
+.date-range input[type=date] {
+  width: 142px; min-width: 0; height: 36px; padding: 5px; font: inherit;
+  color: inherit; border: 1px solid var(--line); border-radius: 6px;
+}
+@media (max-width: 760px) {
+  #created-filter { white-space: normal; height: auto; overflow-wrap: anywhere; }
+  #created-options [data-date-mode] { min-height: 42px; }
+  #created-options { max-height: 45dvh; }
+}
+
+/* All issues shares one toolbar and result set between the list and the board. */
+.issue-layout {
+  display: inline-flex; gap: 2px; padding: 3px; margin-inline-start: auto;
+  border: 1px solid #dfdbe6; background: #eeedf3; border-radius: 9px;
+}
+.issue-layout button {
+  display: inline-flex; gap: 6px; align-items: center; padding: 8px 13px;
+  border-radius: 6px; font-size: 13px; color: #645e70; font-weight: 600;
+}
+.issue-layout button:hover { color: var(--purple); }
+.issue-layout [aria-pressed=true] { color: var(--purple); background: white; box-shadow: 0 1px 4px #28103a24; }
+.issue-board {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min(218px, 88%), 1fr);
+  overflow-x: auto; gap: 12px; margin: 0 var(--panel-inset) 16px;
+}
+.board-column {
+  min-height: 230px; max-height: max(360px, calc(100dvh - 340px)); overflow-y: auto;
+  padding: 0 9px 10px; border-radius: 10px; background: #f5f5f8; scrollbar-width: thin;
+  scroll-padding-top: 52px; overflow-wrap: anywhere;
+}
+.board-column h2 {
+  position: sticky; top: 0; z-index: 1; margin: 0; padding: 15px 5px;
+  display: flex; align-items: center; gap: 8px; background: inherit; font-size: 14px;
+}
+.board-column h2::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--stage); }
+.board-column h2 small {
+  margin-inline-start: auto; min-width: 22px; padding: 3px 6px; text-align: center;
+  font-size: 11px; background: #e8e7ee; color: #575063; border-radius: 6px;
+}
+.board-column .help { margin: 0 5px 10px; }
+.board-column.drag-over { outline: 2px solid var(--stage); outline-offset: -2px; background: color-mix(in srgb, var(--stage) 15%, white); }
+.board-empty { display: grid; place-items: center; height: 80px; border: 1px dashed #cecbd6; border-radius: 8px; color: #948e9f; }
+.issue-card {
+  position: relative; border-radius: 8px; border: 1px solid #e4e1ea; background: white;
+  box-shadow: 0 2px 3px #28103a08;
+}
+.issue-card + .issue-card { margin-top: 9px; }
+.issue-card:hover { border-color: #c6afd9; box-shadow: 0 3px 7px #28103a12; }
+.issue-card .issue-link {
+  align-items: stretch; width: 100%; gap: 7px; padding: 13px; border-radius: inherit;
+  overflow-wrap: anywhere; text-align: start; color: #302939;
+}
+.issue-card[draggable=true] .issue-link { cursor: grab; }
+.issue-card.dragging, .issue-card[aria-busy=true] { opacity: .5; }
+.issue-card[aria-busy=true] .issue-link { cursor: progress; }
+.issue-card .issue-link small { padding-inline-end: 24px; font-size: 11px; line-height: 17px; }
+.issue-card .issue-link b { font-size: 14px; font-weight: 600; line-height: 1.4; }
+.card-area, .card-due, .card-meta { font-size: 12px; color: #6a6375; }
+.card-due, .card-meta, .card-person { display: flex; align-items: center; gap: 6px; }
+.card-meta { justify-content: space-between; margin-top: 6px; }
+.card-meta .pri { font-size: 11px; flex: none; }
+.card-person { min-width: 0; }
+.card-person span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.card-person i, .card-person svg { flex: none; }
+.card-move {
+  position: absolute; inset-inline-end: 5px; top: 5px; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 6px; color: #777081;
+}
+.card-move select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.card-move:hover, .card-move:focus-within { background: var(--lav); color: var(--purple); }
+.card-move:focus-within { outline: 2px solid var(--purple); }
+@media (max-width: 760px) {
+  .issue-layout { margin: 0; }
+  .issue-board { grid-auto-columns: min(280px, 88%); }
+  .card-move { width: 40px; height: 40px; top: 1px; inset-inline-end: 1px; }
+}

@@ -15,7 +15,7 @@ import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
-import {handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
+import {coreStatuses,handoffRefusal,initialStatuses,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
@@ -23,7 +23,7 @@ import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
-import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage} from './issue-browser.mjs';
+import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage, workedIssuePage} from './issue-browser.mjs';
 import {statisticsDownload} from './statistics-export.mjs';
 import {statisticsRecords} from './statistics-records.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
@@ -1509,6 +1509,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(p==='/api/dashboard')return json(await dashboardIssues(db,sql,user,today,now));
     return json(await dueIssuePage(sql,user,today,url.searchParams.get('after'),fail));
   }
+  if(method==='GET' && p==='/api/issue-worked')return json(await workedIssuePage(sql,user,url.searchParams,fail));
   if(method==='GET' && p==='/api/issue-latest')return json(await latestIssueQuery(sql,user).first());
   if(method==='GET' && p==='/api/issue-areas')return json(await issueAreaPage(sql,user,url.searchParams));
   if(method==='GET' && p==='/api/issue-search'){
@@ -1578,7 +1579,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const groups=sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope);
     const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
     if (format) {
-      const {workAreas,projectType,resolutionLabel,statuses:configured=[]}=await workAreaSettings(scope);
+      const {workAreas,projectType,resolutionLabel,statuses:configured=statuses}=await workAreaSettings(scope);
       const deadline='(SELECT deadline FROM workspace_limits WHERE workspace=?1) AS deadline';
       // UAT predates workspace records. Its earliest account or issue marks its recorded start.
       const projectQuery=scope===defaultWorkspace
@@ -1602,7 +1603,7 @@ The project administrator reviews the request after you confirm. If you did not 
         if (!project) fail(404, 'Project not found.');
         project.projectType=projectType;
         project.resolutionLabel=resolutionLabel;
-        const counts = Object.fromEntries([...configured,...statuses].map(status => [status, priorityCounts()]));
+        const counts = Object.fromEntries([...configured,...coreStatuses].map(status => [status, priorityCounts()]));
         for (const row of breakdown.results) {
           const status=canonicalStatus(row.status);
           if(!Object.hasOwn(counts,status))counts[status]=priorityCounts();
@@ -2082,7 +2083,7 @@ ${link.href}`
     return {dueDate,dueTime};
   }
   async function createIssue(project,reporterId,fields,files,submissionKey){
-    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null,webCommit=null,buildVersion=null,feedbackContact=null}=fields;
+    const {title,description,priority,area,status,assignee=null,dueDate=null,dueTime=null,webCommit=null,buildVersion=null,feedbackContact=null}=fields;
     // The tracker build is recorded but left out of requestHash: a retry from a reloaded page is the same report.
     const apiCommit=buildInfo.commit;
     const ref=submissionKey ? await digest(JSON.stringify(['issue',project,reporterId,submissionKey])) : crypto.randomUUID();
@@ -2104,23 +2105,35 @@ ${link.href}`
       for(const file of files){
         attachments.push([file.name,file.type,file.size,await attachmentDigest(file)]);
       }
-      // Preserve existing submission hashes for reports without a build version.
+      // Preserve legacy hashes and distinguish the optional status from a build version.
       const payload=[title,description,priority,area,assignee,dueDate,dueTime,attachments];
       if(buildVersion)payload.push(buildVersion);
+      if(status!==undefined)payload.push({status});
       requestHash=await digest(JSON.stringify(payload));
       const existing=await submissionResult();
       if(existing)return existing;
     }
     if(assignee!==null && !await sql(eligibleAssignee,project,assignee).first()) fail(400,'Choose an active workspace member.');
+    // Check after replay lookup so a retry still succeeds if the chosen stage was retired.
+    let revision=null;
+    if(status!==undefined){
+      const workflow=await handoffStatement(project).first();
+      const choices=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
+      if(!initialStatuses(choices).includes(status))fail(400,'Choose an active project status.');
+      if(workflow?.handoff_rule && !initialStatuses(choices,true,assignee===reporterId).includes(status))
+        fail(403,'Only the assignee can start work in this project.');
+      revision=workflow?.revision??0;
+    }
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
     const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assigned_at,assignee_id,due_date,due_time,web_commit,api_commit,build_version,feedback_contact)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
-        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,COALESCE((SELECT json_extract(statuses,'$[0]') FROM workspace_work_areas WHERE workspace=?),'Open'),?,?,?,1,?,?,?,?,?,?,?,?
+        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,COALESCE(?,(SELECT json_extract(statuses,'$[0]') FROM workspace_work_areas WHERE workspace=?),'Open'),?,?,?,1,?,?,?,?,?,?,?,?
       WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
+        AND (? IS NULL OR COALESCE((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?)
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
-      project,project,project,ref,requestHash,title,description,priority,area,project,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
-      key,user.id,assignee,project,assignee,ref),
+      project,project,project,ref,requestHash,title,description,priority,area,status??null,project,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
+      key,user.id,assignee,project,assignee,revision,project,revision,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,status,?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
     try { await commitIssueChange(commands,files,ref,1,project); }
     catch(error){
@@ -2216,7 +2229,9 @@ ${link.href}`
       const submissionKey=req.headers.get('Idempotency-Key')??b.idempotency_key;
       if(submissionKey!==undefined && (typeof submissionKey!=='string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(submissionKey)))
         fail(400,'Use an idempotency key of 1 to 128 letters, digits, dots, colons, underscores or hyphens.');
-      return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
+      const status=canonicalStatus(b.status);
+      if(status!==undefined && typeof status!=='string')fail(400,'Choose an active project status.');
+      return createIssue(scope,user.id,{title,description,priority,area,status,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
     });
   }
   const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete)(?:\/(\d+))?)?$/);

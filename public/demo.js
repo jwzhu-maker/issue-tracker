@@ -1,7 +1,8 @@
+import {commentEditTimes} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
-import {handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
+import {initialStatuses,handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
 import {projectAdminLimit} from './project-admins.js';
 import {selectionError} from './attachments.js';
 import {sampleAttempts} from './sample-reviews.js';
@@ -52,7 +53,7 @@ export function demoIssues(state,now=Date.now()){
   const rows=[...changed.values()].sort((a,b)=>b.created-a.created||b.id-a.id);
   // Older local posts and sample discussions only stored the display name.
   for(const issue of rows)for(const post of issue.history){
-    if(post.kind==='comment'&&post.actor===guest.name)post.actor_id=guest.id;
+    if(post.actor===guest.name)post.actor_id=guest.id;
   }
   return {issues:rows,events:rows.flatMap(i=>i.history)};
 }
@@ -102,21 +103,32 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   if(!creating&&!previous)throw Object.assign(Error('Issue unavailable.'),{status:404});
   if(previous&&previous.version!==version)
     throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
+  const choices=state.areaSettings.statuses??states;
+  const status=fields.status===undefined?choices[0]:fields.status;
+  if(creating&&!initialStatuses(choices,state.areaSettings.handoffRule,Number(fields.assignee_id)===guest.id).includes(status))
+    throw Error('Choose an active project status.');
   const issue=creating?{
-    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status:state.areaSettings.statuses?.[0]??'Open',created:now,
+    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status,created:now,
     build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
   }:{...previous};
   let kind='status', comment='', target=null;
-  if(creating||mode==='triage'){
+  if(creating||mode==='assignment'||(mode==='triage'&&Object.hasOwn(fields,'assignee_id'))){
+    const assigned=fields.assignee_id?Number(fields.assignee_id):null;
+    const member=state.members.find(u=>u.id===assigned);
+    if(assigned!=null && (!member || (member.blocked && issue.assignee_id!==assigned)))throw Error('Choose an active workspace member.');
+    issue.assignee_id=assigned;
+    issue.assignee=member?.name??null;
+  }
+  if(mode==='assignment'){
+    kind='triage';
+    comment='Assignee: '+(previous.assignee||'Unassigned')+' → '+(issue.assignee||'Unassigned');
+  }else if(creating||mode==='triage'){
     const title=required(fields.title,'Enter a valid title (up to 160 characters).');
     const description=required(fields.description,'Enter a valid description (up to 12000 characters).');
     const area=required(fields.custom_area??fields.area,'Enter a valid work area (up to 60 characters).');
     if(!priorities.includes(fields.priority))throw Error('Choose a listed priority.');
-    const assigned=fields.assignee_id?Number(fields.assignee_id):null;
-    const member=state.members.find(u=>u.id===assigned);
-    if(assigned!=null && (!member || (member.blocked && issue.assignee_id!==assigned)))throw Error('Choose an active workspace member.');
     if(issue.sample && (title!==issue.title||description!==issue.description||area!==issue.area))issue.sample=false;
-    Object.assign(issue,{title,description,area,priority:fields.priority,assignee_id:assigned,assignee:member?.name??null,
+    Object.assign(issue,{title,description,area,priority:fields.priority,
       due_date:fields.due_date||null,due_time:fields.due_time||null});
     if(!creating){
       kind='triage';
@@ -142,7 +154,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     kind='deletion';issue.status='Closed';
     comment='This issue does not need a fix because it was deleted by '+guest.name+'.';
   }else if(mode==='update'||mode==='due-update'){
-    if(fields.status!==issue.status&&!(state.areaSettings.statuses??states).includes(fields.status))throw Error('Unknown status.');
+    if(fields.status!==issue.status&&!choices.includes(fields.status))throw Error('Unknown status.');
     if(state.areaSettings.handoffRule){
       const refusal=handoffRefusal(issue,fields.status,{id:guest.id,admin:true});
       if(refusal)throw Error(refusal);
@@ -168,6 +180,10 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   issue.history=commentHistory([{issue_id:issue.id,version:issue.version,actor:guest.name,actor_id:guest.id,status:issue.status,
     ...(target?{comment_version:target}:{}),
     created:now,kind,comment,fixed_in_build_version:fields.status==='Fixed'&&kind!=='evidence'?issue.fixed_in_build_version:null},...issue.history]);
+  if(kind==='comment-delete'){
+    const post=previous.history.find(event=>event.version===target);
+    issue.history.find(event=>event.version===target).editTimes=commentEditTimes(post);
+  }
   // Reassess edited text, but don't extend the deadline for another low-quality edit or status change.
   issue.expiresAt=temporaryReport(issue)?issue.expiresAt??now+3*day:null;
   if(creating)state.lastNumber=issue.id;
