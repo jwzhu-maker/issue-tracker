@@ -27,6 +27,7 @@ async function setupRelay(t){
 
 test('CodeCommit verifies freshness, identity and signature before activating or storing anything',async t=>{
   const {send,db,call,pulls}=await setupRelay(t);
+  await call('','POST',{...input,region:'us-imaginary-1'},1,400);
   await send(1,{kind:'heartbeat'},401,Math.floor(Date.now()/1000)-350);
   await send(2,{kind:'heartbeat'},401,undefined,'not-the-secret');
   await send(3,{kind:'heartbeat',region:'us-east-2'},403);
@@ -78,7 +79,7 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
   const template=await readFile('public/codecommit-relay.yaml','utf8');
   const source=template.split('ZipFile: |\n')[1].split('\n  DeliveryPolicy:')[0].replace(/^          /gm,'');
   let counter=0,cursor,closed=false,denied=false;
-  const visits=[];
+  const visits=[],closedVisits=[];
   const shim={};
   for(const command of ['GetRepository','GetPullRequest','ListPullRequests','GetSecretValue','UpdateItem','GetItem']){
     shim[command+'Command']=class{constructor(input){this.input=input;this.name=command;}};
@@ -92,17 +93,25 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
           return {repositoryMetadata:{repositoryId:repository,accountId:account,repositoryName:name}};
         case 'ListPullRequests':
           assert.equal(input.repositoryName,name);
+          if(input.pullRequestStatus==='CLOSED'){
+            closedVisits.push(input.nextToken);
+            return input.nextToken?{pullRequestIds:['44']}:{pullRequestIds:['45'],nextToken:'closed2'};
+          }
           assert.equal(input.pullRequestStatus,'OPEN');
           visits.push(input.nextToken);
           return closed?{pullRequestIds:[]}:{pullRequestIds:input.nextToken?['43']:['42'],nextToken:input.nextToken?undefined:'page2'};
-        case 'GetPullRequest':
+        case 'GetPullRequest':{
+          const finished=closed||Number(input.pullRequestId)>43;
           return {pullRequest:{pullRequestId:input.pullRequestId,title:input.pullRequestId==='42'?'APP-007':'APP-008',
-            pullRequestStatus:closed?'CLOSED':'OPEN',authorArn:'arn:aws:iam::123456789012:user/tester',lastActivityDate:new Date(),
+            pullRequestStatus:finished?'CLOSED':'OPEN',authorArn:'arn:aws:iam::123456789012:user/tester',
+            lastActivityDate:new Date(input.pullRequestId==='45'?1:Date.now()),
             pullRequestTargets:[{repositoryName:name,sourceReference:'refs/heads/feature/a',mergeMetadata:{isMerged:closed}}]}};
+        }
         case 'GetItem':return {Item:cursor};
         case 'UpdateItem':
           if(input.UpdateExpression.startsWith('ADD'))return {Attributes:{counterValue:{N:String(++counter)}}};
-          cursor={scanToken:input.ExpressionAttributeValues[':token'],restartId:input.ExpressionAttributeValues[':restart']};
+          cursor={scanToken:input.ExpressionAttributeValues[':token'],restartId:input.ExpressionAttributeValues[':restart'],
+            closedToken:input.ExpressionAttributeValues[':closed']};
           return {};
         default:assert.fail(op);
       }
@@ -122,7 +131,8 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
   assert.equal((await pulls()).pulls[0].author,'tester');
   await exports.handler({});
   assert.deepEqual(visits,[undefined,'page2']);
-  assert.equal((await pulls(8)).pulls[0].number,'43');
+  assert.deepEqual(closedVisits,[undefined,'closed2']);
+  assert.deepEqual((await pulls(8)).pulls.map(p=>[p.number,p.state]),[['43','Open'],['44','Closed']]);
   await call(path+'/sync','POST',{revision:3});
   await exports.handler({});
   assert.equal((await call()).connections[0].scanning,1);
