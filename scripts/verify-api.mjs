@@ -1,4 +1,4 @@
-import {verifyScm} from './verify-scm.mjs';
+import {verifyScm,verifyManagedScm} from './verify-scm.mjs';
 import {verifyBrowserAccounts} from './verify-browser-accounts.mjs';
 import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
@@ -781,6 +781,7 @@ try {
     assert.equal((body.items?.[0]??body).title,'Existing UAT ticket');
   }
   await verifyScm(db);
+  await verifyManagedScm(db);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
   assert.equal(legacy.web_commit,null);assert.equal(legacy.api_commit,null);
