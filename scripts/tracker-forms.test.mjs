@@ -13,8 +13,17 @@ import {buildMarkdown} from './build-markdown.mjs';
 await buildMarkdown('public');
 const {renderMarkdown}=await import('../public/issue-markdown.js');
 const {MarkdownIt}=await import('../public/vendor/markdown.js');
-let serial=0;
+// Import once. Unique module URLs keep every closed jsdom window in Node's module cache.
+const {mountTracker}=await import('../public/tracker.js');
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
+// Node 22 retains completed test hooks until the file finishes. Drop the
+// callback after teardown so its closure can release the window and DOM.
+function afterBrowserTest(t,cleanup){
+  t.after(()=>{
+    try { cleanup(); } finally { cleanup=null; }
+  });
+}
+
 function browser(t,path='/',{build}={}) {
   // A build stamps the page's meta tags, as scripts/build-vercel.mjs and the Worker do.
   const head=build?`<meta name="build-commit" content="${build}"><meta name="build-time" content="2026-12-07T09:00:00.000Z">`:'';
@@ -37,7 +46,7 @@ function browser(t,path='/',{build}={}) {
   const previous={};
   for(const [key,value] of Object.entries(globals)){previous[key]=globalThis[key];globalThis[key]=value;}
   const originalFetch=globalThis.fetch;
-  t.after(()=>{
+  afterBrowserTest(t,()=>{
     dom.window.close();
     globalThis.fetch=originalFetch;
     for(const key of Object.keys(globals)){
@@ -85,7 +94,7 @@ async function app(t,path,user,onRequest=()=>undefined,page={}) {
       } catch {this.onerror();}
     }
   };
-  await import('../public/tracker.js?test='+ ++serial);
+  mountTracker();
   await settle();
   return {...ui,calls,getUpload:()=>sent.at(-1)};
 }
@@ -388,7 +397,7 @@ test('scrolling near Show more issues loads the next page without a click',async
     observe(target){this.target=target;}
     disconnect(){this.target=null;}
   };
-  t.after(()=>{delete globalThis.IntersectionObserver;});
+  afterBrowserTest(t,()=>{delete globalThis.IntersectionObserver;});
   find('[data-action="nav-issues"]').click();await settle();
   const watcher=observers.findLast(o=>o.target);
   assert.equal(watcher.target.dataset.action,'more-issues');
@@ -1327,7 +1336,8 @@ test('free signup offers three replacement codes and requests new verification i
 test('free signup copies the current sign-in URL and selects it when clipboard access fails',async t=>{
   const {action,find,window}=await app(t,'/',null);
   const written=[];
-  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{written.push(url);}}}));
+  const navigator={clipboard:{writeText:async url=>{written.push(url);}}};
+  t.mock.getter(globalThis,'navigator',()=>navigator);
   await action('free-signup');
   const preview=find('[data-link-preview]'), button=preview.querySelector('button');
   const code=find('[data-form="free-signup"]').elements.code;
@@ -1343,7 +1353,7 @@ test('free signup copies the current sign-in URL and selects it when clipboard a
   edit('orchard-store');
   assert.ok(!button.classList.contains('copied'));
   assert.equal(preview.querySelector('[role=status]').textContent,'');
-  t.mock.getter(globalThis,'navigator',()=>({}));
+  delete navigator.clipboard;
   button.click();await settle();
   assert.equal(window.getSelection().toString(),'https://tracker.test/projects/orchard-store/login');
   assert.equal(preview.querySelector('[role=status]').dataset.message,'warning');
@@ -2597,7 +2607,8 @@ test('site management copies the selected workspace and sign-in role, with a man
     if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'toa',name:'TOA',issueCount:3}];
   });
   const written=[];
-  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{written.push(url);}}}));
+  const navigator={clipboard:{writeText:async url=>{written.push(url);}}};
+  t.mock.getter(globalThis,'navigator',()=>navigator);
   await action('nav-workspaces');
   const buttons=[...document.querySelectorAll('.workspace-links button')];
   assert.equal(buttons.length,4);
@@ -2606,7 +2617,7 @@ test('site management copies the selected workspace and sign-in role, with a man
   assert.deepEqual(written,['uat/login','uat/admin','toa/login','toa/admin'].map(path=>'https://tracker.test/projects/'+path));
   assert.ok(buttons.every(button=>button.classList.contains('copied')));
   assert.match(find('.toast').textContent,/link copied/);
-  t.mock.getter(globalThis,'navigator',()=>({}));
+  delete navigator.clipboard;
   buttons[3].click();await settle();
   const field=find('dialog input[readonly]');
   assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/toa/admin');
