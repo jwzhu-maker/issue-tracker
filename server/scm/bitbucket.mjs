@@ -8,6 +8,10 @@ const states=new Map([['OPEN','Open'],['MERGED','Merged'],['DECLINED','Closed'],
 const api=(path,token)=>request('bitbucket','/repositories/'+path,{Authorization:'Bearer '+token});
 function normalize(pr,repo,external){
   const state=states.get(pr.state);
+  // A path can be reused after a rename or transfer. Never accept data from
+  // the replacement repository under the previous owner's sharing policy.
+  if(pr.destination?.repository?.uuid&&pr.destination.repository.uuid!==repo.repository)
+    throw Object.assign(Error('Bitbucket repository changed'),{status:403});
   if(!state||!positive(pr.id)||String(pr.id)!==external||pr.destination?.repository?.uuid!==repo.repository)
     throw Error('Unexpected Bitbucket pull request');
   return {provider:'Bitbucket',repository:repo.path,number:external,title:pr.title,branch:pr.source?.branch?.name,

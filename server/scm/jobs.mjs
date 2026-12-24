@@ -64,13 +64,14 @@ export async function refresh(env,repo,id){
   const display={...snapshot};
   delete display.branch;
   const verified=Date.now();
-  await db.batch([
+  const result=await db.batch([
     ...links,
     db.prepare(`DELETE FROM scm_pulls WHERE ${where} AND NOT EXISTS
       (SELECT 1 FROM scm_links WHERE pull=scm_pulls.id)`).bind(...args),
     db.prepare('UPDATE scm_pulls SET snapshot=?,verified=?,due=?,lease=NULL,attempts=0 WHERE '+where)
       .bind(JSON.stringify(display),verified,verified+(['Open','Draft'].includes(display.state)?hour/4:12*hour),...args),
   ]);
+  if(repo.id&&result[2].meta.changes)console.info('SCM refresh unmatched',repo.provider);
 }
 
 // Start with open changes. Then scan the most recently updated pages with an
@@ -86,13 +87,18 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
   };
   const owned=live+' AND lease=?';
   const args=[repo.id,repo.epoch,lease];
-  let entries,next;
+  let invalid=0,next;
+  const entries=[];
   try{
     const result=await repo.adapter.list(env,repo,cursor);
     const recent=result.items.filter(pr=>cursor.mode==='open'||!pr.updated||pr.updated>=cursor.since);
-    entries=recent.filter(pr=>pr.number!==alreadyQueued)
-      .map(pr=>({number:pr.number,keys:matches(pr),updated:pr.updated}));
-    if(result.more&&recent.length===result.items.length&&recent.length)
+    invalid=result.invalid||0;
+    for(const pr of recent){
+      if(pr.number===alreadyQueued)continue;
+      try{entries.push({number:pr.number,keys:matches(pr),updated:pr.updated});}
+      catch{invalid++;}
+    }
+    if(result.more&&recent.length===result.items.length&&(recent.length||invalid))
       next={...cursor,number:cursor.number+1};
     else if(cursor.mode==='open')next={...cursor,mode:'recent',number:1};
   }catch(error){
@@ -106,7 +112,7 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
   const verified=Date.now();
   // Keep unmatched metadata out of storage. Existing PRs still need a read if
   // the last reference was edited out. An in-flight webhook read takes priority.
-  await db.batch([
+  const [queued]=await db.batch([
     db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
       SELECT c.workspace,c.lifecycle,c.id,json_extract(pr.value,'$.number'),?
       FROM (SELECT * FROM scm_connections WHERE ${owned}) c JOIN json_each(?) pr
@@ -120,9 +126,12 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
       WHERE scm_pulls.lease IS NULL AND scm_pulls.attempts=0`)
       .bind(verified,...args,JSON.stringify(entries)),
     db.prepare(`UPDATE scm_connections SET verified=?,synced=coalesce(?,synced),cursor=?,due=?,
-      lease=NULL,error=NULL,attempts=0 WHERE ${owned}`)
-      .bind(verified,next?null:cursor.start,next?JSON.stringify(next):null,next?verified:verified+15*60000,...args),
+      lease=NULL,error=?,attempts=0 WHERE ${owned}`)
+      .bind(verified,next?null:cursor.start,next?JSON.stringify(next):null,next?verified:verified+15*60000,
+        invalid?'invalid':null,...args),
   ]);
+  if(invalid)console.warn('SCM scan skipped invalid requests',repo.provider,repo.id,invalid);
+  if(queued.meta.changes)console.info('SCM reconciliation queued',repo.provider,queued.meta.changes);
   if(immediate){
     const {results}=await db.prepare('SELECT id FROM scm_pulls WHERE lifecycle=? AND binding=? AND due<=? ORDER BY due,id LIMIT 4')
       .bind(repo.lifecycle,repo.id,Date.now()).all();
@@ -159,12 +168,15 @@ export async function refreshDue(env){
       }
     }
   }
-  const {results}=await db.prepare(`SELECT p.id AS job,p.lifecycle AS incarnation,p.binding,c.*
+  const {results}=await db.prepare(`SELECT p.id AS job,p.due AS pending_since,p.lifecycle AS incarnation,p.binding,c.*
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
     WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR
       (c.state='active' AND c.provider<>'codecommit' AND ${allowed}))
     ORDER BY p.due,p.id LIMIT 6`).bind(Date.now(),...filters).all();
+  const oldest=results[0];
+  if(oldest?.pending_since&&now-oldest.pending_since>600000)
+    console.warn('SCM backlog exceeds ten minutes',oldest.provider||'github',now-oldest.pending_since);
   for(const row of results){
     try{
       const repo=row.id?await repository(env,row):operators.find(r=>r.lifecycle===row.incarnation&&r.binding===row.binding);
