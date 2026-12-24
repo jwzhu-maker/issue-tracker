@@ -95,7 +95,7 @@ Every five minutes the relay scans up to 20 open requests, 20 due known IDs and 
 | Disconnect | Confirm **Disconnect** to remove the binding, credentials, readers, receipts and cached links. Remove the provider webhook and revoke its token. For GitHub remove the repository from the installation if no other project needs it. For CodeCommit delete the relay stack after reviewing any failure messages. |
 | Archive or restore a project | Archive stops synchronization and clears visibility. Resume connections explicitly after reactivation. Deletion purges integration data. Project exports do not contain connections, credentials or PRs. Reconnect and grant access after a restore. |
 
-The admin list shows the 20 latest configuration changes. It never returns a stored access token or webhook secret. Pending setup expires automatically. Connection changes use an expected revision. If another administrator changes a connection, refresh before editing again.
+The admin list shows the 20 latest configuration changes. It never returns a stored access token or webhook secret. Unfinished initial setups expire automatically. An expired rotation removes the pending secret and keeps the reader list hidden from issue views until a new rotation succeeds. Connection changes use an expected revision. If another administrator changes a connection, refresh before editing again.
 
 ### Delivery and capacity
 

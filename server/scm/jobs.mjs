@@ -152,7 +152,11 @@ export async function refreshDue(env){
   if(env.SCM_CONNECTION_KEY){
     await db.batch([
       db.prepare('DELETE FROM scm_receipts WHERE rowid IN (SELECT rowid FROM scm_receipts WHERE expires<=? LIMIT 500)').bind(now),
-      db.prepare('DELETE FROM scm_connections WHERE expires<=?').bind(now),
+      // An abandoned rotation should erase the pending secret without silently
+      // deleting the administrator's existing binding or approved readers.
+      db.prepare(`UPDATE scm_connections SET credentials=NULL,state='expired',expires=NULL,
+        revision=revision+1,epoch=epoch+1 WHERE state='pending' AND epoch>1 AND expires<=?`).bind(now),
+      db.prepare("DELETE FROM scm_connections WHERE state='pending' AND epoch=1 AND expires<=?").bind(now),
     ]);
     const {results}=await db.prepare(`SELECT c.* FROM scm_connections c JOIN ${projects} l
       ON l.id=c.lifecycle AND l.workspace=c.workspace WHERE l.delete_at IS NULL AND c.state='active'

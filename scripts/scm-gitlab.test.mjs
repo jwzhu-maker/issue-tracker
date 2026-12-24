@@ -212,3 +212,65 @@ test('one invalid MR cannot block the next page or partially replace valid issue
   assert.equal((await pulls()).pulls[0].title,'APP-007 Fix');
   assert.equal((await pulls(8)).pulls.length,0);
 });
+
+test('a newer webhook respects an outstanding provider retry window',async t=>{
+  const {db,deliver,drain,state,event,env}=await gitlab(t);
+  await deliver();
+  await drain();
+  state.failure=new Response(null,{status:429,headers:{'retry-after':'900'}});
+  await deliver({...event,event_id:'limited'});
+  await drain();
+  const due=()=>db.prepare('SELECT due,attempts FROM scm_pulls').get();
+  const before=due(),reads=state.reads;
+  assert.ok(before.due>Date.now()+800000);
+  state.failure=null;
+  await deliver({...event,event_id:'edited'});
+  await drain();
+  assert.deepEqual(due(),before);
+  assert.equal(state.reads,reads);
+  db.exec('UPDATE scm_pulls SET due=1');
+  await refreshDue(env);
+  assert.equal(state.reads,reads+1);
+  assert.equal(due().attempts,0);
+});
+
+test('an expired rotation erases the pending credential and preserves access policy until reverified',async t=>{
+  const {env,db,call,deliver,setup,input,pulls,drain}=await gitlab(t);
+  const path='/'+setup.id;
+  await deliver();
+  await drain();
+  await call(path,'PATCH',{revision:2,readers:[2],approved:true});
+  const rotation=await call(path+'/rotate','POST',{...input,revision:3});
+  db.exec('UPDATE scm_connections SET expires=1');
+  await refreshDue(env);
+  const expired=(await call()).connections[0];
+  assert.equal(expired.state,'expired');
+  assert.deepEqual(expired.readers,[2]);
+  assert.equal(db.prepare('SELECT credentials FROM scm_connections').get().credentials,null);
+  await deliver(undefined,rotation.secret,401);
+  await call(path+'/resume','POST',{revision:expired.revision},1,400);
+  assert.deepEqual(await pulls(),{enabled:false});
+  const renewed=await call(path+'/rotate','POST',{...input,revision:expired.revision});
+  await deliver(undefined,renewed.secret);
+  await drain();
+  assert.equal((await pulls()).pulls.length,1);
+});
+
+test('a disconnect during a managed provider read cannot recreate cached metadata',async t=>{
+  const {db,deliver,drain,state,call,event,setup,mr,pulls}=await gitlab(t);
+  await deliver();
+  await drain();
+  await call('/'+setup.id,'PATCH',{revision:2,readers:[2],approved:true});
+  const late=Promise.withResolvers();
+  state.failure=late.promise;
+  await deliver({...event,event_id:'slow-read'});
+  assert.ok(db.prepare('SELECT lease FROM scm_pulls').get().lease);
+  await call('/'+setup.id,'DELETE',{revision:3});
+  late.resolve(Response.json(mr));
+  await drain();
+  assert.deepEqual(await pulls(),{enabled:false});
+  await deliver(undefined,undefined,404);
+  for(const table of ['scm_pulls','scm_links','scm_receipts']){
+    assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
+  }
+});

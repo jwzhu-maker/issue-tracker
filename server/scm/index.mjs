@@ -22,7 +22,11 @@ async function receiptFor(req,provider,bytes){
 }
 const enqueue=`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
   SELECT workspace,id,?,?,? FROM ${projects} WHERE id=? AND delete_at IS NULL`;
-const replace=` ON CONFLICT(lifecycle,binding,external) DO UPDATE SET due=excluded.due,lease=NULL,attempts=0 RETURNING id`;
+// A newer delivery supersedes a running read. If the previous read was already
+// throttled, reuse its scheduled retry without shortening the provider's delay.
+const replace=` ON CONFLICT(lifecycle,binding,external) DO UPDATE SET
+  due=CASE WHEN scm_pulls.lease IS NULL AND scm_pulls.attempts>0 THEN scm_pulls.due ELSE excluded.due END,
+  lease=NULL RETURNING id`;
 
 async function deliver(env,ctx,{repo,external,revoke},receipt){
   const db=env.DB,now=Date.now();
