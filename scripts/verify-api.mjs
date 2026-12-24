@@ -5,6 +5,7 @@ import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
 import {verifyIssueBuilds} from './verify-issue-builds.mjs';
 import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
+import {verifyAdminHandover} from './verify-admin-handover.mjs';
 import {verifyIssueWorkflow} from './verify-issue-workflow.mjs';
 import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
@@ -604,7 +605,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label','0050_first_admin_handover'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -690,6 +691,11 @@ try {
       // A project that saved its work areas before 0030 keeps them and starts with the rule off.
       await db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision) VALUES('handoff-upgrade','Construction','[\"General\",\"Boring\"]',4)").run();
     }
+    if(name==='0050_first_admin_handover.sql'){
+      // Until 0050 the first administrator was the lowest-numbered administrator, not the oldest member.
+      await db.batch([[-53,'reporter'],[-52,'admin'],[-51,'admin']].map(([id,role])=>db.prepare(`INSERT INTO users(id,workspace,name,email,password,salt,role,created)
+        VALUES(?1,'first-admin-upgrade','Member '||?1,'member'||?1,'','',?2,1)`).bind(id,role)));
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
@@ -698,6 +704,8 @@ try {
     {project_type:'Construction',work_areas:'["General","Boring"]',revision:4,handoff_rule:0});
   await db.prepare("DELETE FROM workspace_work_areas WHERE workspace='handoff-upgrade'").run();
   await db.prepare('DELETE FROM users WHERE id=-29').run();
+  assert.deepEqual((await db.prepare("SELECT id FROM users WHERE workspace='first-admin-upgrade' AND first_admin=1").all()).results,[{id:-52}]);
+  await db.prepare("DELETE FROM users WHERE workspace='first-admin-upgrade'").run();
   assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
     {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
   assert.equal(await db.prepare("SELECT reporter_digest_hour FROM workspace_limits WHERE workspace='migration-check'").first('reporter_digest_hour'),-1);
@@ -1968,13 +1976,8 @@ try {
   await json('POST',transferPath(waiting.id),{},recipientToken,403);
   await json('POST',transferPath(reporter.id),{},outgoingToken,409);
   await json('POST',transferPath(reporter.id),{},admin,403);
-  // The first administrator keeps their role.
+  // The first administrator's role moves only by an accepted handover.
   await json('POST',transferPath(waiting.id),{},webAdmin,403);
-  // A reporter account older than the first administrator would become the first administrator.
-  await db.prepare(`INSERT INTO users(id,workspace,name,email,password,salt,role,created)
-    VALUES(0,'web','Early reporter','early-reporter@example.invalid','','','reporter',?)`).bind(Date.now()).run();
-  await json('POST',transferPath(0),{},outgoingToken,409);
-  await db.prepare('DELETE FROM users WHERE id=0').run();
   assert.equal(transferAttempts.length,0);
   const beforeTransfer=outbox.length;
   await json('POST',transferPath(waiting.id),{},outgoingToken);
@@ -2736,6 +2739,7 @@ try {
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
   await verifyIssueWorkflow({db,call,json,api});
+  await verifyAdminHandover({db,call,json,owner:ownerAgain.access_token,password,outbox});
   console.log('Passed: issue workflow rule off by default, revisioned saves, each role\'s status changes, Closed only through Fixed, mid-flow issues and the setting racing a status change.');
   await verifyAttachmentRecovery({db,bucket,call});
   await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});
