@@ -61,6 +61,24 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.deepEqual(kept,{...areas,revision:3});
   assert.equal((await sessionWorkspace(other)).handoffRule,true);
 
+  // Clarification is assigned in the first event, without claiming someone else started work.
+  const question={title:'Is this expected?',description:'Discount remains after checkout.',
+    status:'Need more information or clarification',assignee_id:other.id,idempotency_key:'clarify'};
+  const create=(body,expected=201)=>json('POST','issues',body,reporter.token,expected);
+  for(const status of ['Fixed','Completed','Closed','Missing','',null,42])await create({...question,status},400);
+  await create({...question,status:'In progress'},403);
+  await create({...question,status:'In progress',assignee_id:null},403);
+  const selfAssigned=await create({...question,status:'In progress',assignee_id:reporter.id,idempotency_key:'self'});
+  assert.equal(selfAssigned.status,'In progress');
+  const asked=await create(question);
+  const savedQuestion=await read(asked.id);
+  assert.equal(savedQuestion.assignee_id,other.id);
+  assert.equal(savedQuestion.status,question.status);
+  assert.deepEqual(savedQuestion.history.map(e=>[e.status,e.version]),[[question.status,1]]);
+  await move(asked,other,'Open');
+  assert.deepEqual(await create(question,200),asked);
+  await create({...question,status:'Open'},409);
+
   // Enforcement for each role on an assigned issue.
   const flow=await report('Checkout total is wrong');
   for(const actor of [other,reporter,admin]) await refuse(flow,actor,'In progress',handoffMessages.assigneeOnly);
@@ -167,6 +185,8 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await json('PATCH',workflowRoute,{statuses:choices,revision:5,handoffRule:false},other.token,403);
   assert.deepEqual((await save(choices,5)).statuses,choices);
   assert.deepEqual((await sessionWorkspace(other)).statuses,choices);
+  await create({...question,idempotency_key:'removed'},400);
+  assert.deepEqual(await create(question,200),asked);
   const custom=await report('Custom status');
   assert.equal(custom.status,'Queued');
   await move(custom,other,'Open',400);
@@ -176,6 +196,9 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.deepEqual((await json('GET','issues/'+custom.id+'?workflow=1',undefined,other.token)).workflow,workflow);
   assert.deepEqual((await json('GET','dashboard?today=2026-12-22',undefined,other.token)).workflow,workflow);
   assert.equal((await read(custom.id)).workflow,undefined);
+  const reviewed=await create({...question,status:'QA & review',idempotency_key:'custom'});
+  assert.equal(reviewed.status,'QA & review');
+  await move(reviewed,other,'Queued');
   await save(['Queued'],6);
   await save(choices,6,409);
   assert.equal((await read(custom.id)).status,'QA & review');

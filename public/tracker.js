@@ -8,7 +8,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
-import {defaultStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
+import {coreStatuses, defaultStatuses, initialStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
@@ -62,7 +62,7 @@ function applyWorkflow(workflow){
 }
 const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeWorkflow)):name;
 function statusColor(name){
-  return colors[defaultStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
+  return colors[coreStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
 import {createDemoToken, demoAreas, demoHealth, demoIssues, demoRequest, editDemoIssue, editDemoMember, editDemoSettings, guest, newDemo, sampleMedia} from './demo.js';
 import {openDemo} from './demo-storage.js';
@@ -995,7 +995,7 @@ function projectSummary(){
   </div>`;
 }
 function metrics(){const total=issueCount(),open=statusCount('Open'),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
-const custom=states.some(s=>!defaultStatuses.includes(s));
+const custom=states.some(s=>!coreStatuses.includes(s));
 const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',usesFixed()?'Fixed and closed':'Completed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
@@ -1054,7 +1054,7 @@ const at=(value,size)=>(value/size*100).toFixed(2)+'%';
 const yLabels=[0,1,2,3,4].map(i=>`<span class="chart-y" style="top:${at(y(max*i/4),155)};right:calc(100% - ${at(plotLeft-15,550)})">${max*i/4}</span>`).join('');
 const xLabels=a.map((v,i)=>i%Math.ceil(range/7)===0?`<span class="chart-x" style="left:${at(x(i),550)}">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</span>`:'').join('');
 return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M${plotLeft} ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/>`).join('')}<path d="${line(a)} L532 125H${plotLeft}Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/>`:'').join('')}${slots}</svg><div class="chart-labels" aria-hidden="true" data-no-i18n>${yLabels}${xLabels}</div></div><div class="graph-tooltip" role="status" hidden></div></div>`;}
-const status=s=>`<span data-no-i18n class="pill ${defaultStatuses.includes(s)?slug(s):'in-progress'}"><i></i>${esc(statusLabel(s))}</span>`;
+const status=s=>`<span data-no-i18n class="pill ${coreStatuses.includes(s)?slug(s):'in-progress'}"><i></i>${esc(statusLabel(s))}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
 const issueTableEnd='</tbody></table></div>';
@@ -1829,7 +1829,7 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include status, assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
   "status": "Fixed",
   "version": 1,
   "comment": "Restored the missing checkout button handler."
@@ -2177,7 +2177,7 @@ function workflowForm(project,settings) {
         ${resolutionLabels.map(name=>option(name,settings.resolutionLabel)).join('')}
       </select></label>
       <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc(statusLines(settings.statuses??defaultStatuses,settings))}</textarea></label>
-      <p class="help">${label('Add or remove lines to change the choices. New issues start with the first status. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.')}</p>
+      <p class="help">${label('Add or remove lines to change the choices. The first status is the default for new issues. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.')}</p>
       <fieldset class="password-rules"><legend>Status changes</legend>
         <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>${label('The assignee fixes, the reporter closes')}</label></div>
         <p class="help" id="handoff-rule-help">${label('When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.')}</p>
@@ -2676,8 +2676,12 @@ function loadIssueChoices(){
   const request=Promise.all([api('assignees'),api('work-areas').catch(error=>{
     if(error.status===404) return {workAreas:moduleChoices};
     throw error;
-  })]).then(([assignees,{workAreas}])=>{
-    if(issueChoices===cache) cache.value={assignees,workAreas};
+  })]).then(([assignees,settings])=>{
+    const {workAreas}=settings;
+    if(issueChoices===cache){
+      cache.value={assignees,workAreas};
+      if(applyWorkflow(settings))updateWorkspacePanels();
+    }
     return {assignees,workAreas};
   }).finally(()=>{if(cache.request===request) cache.request=null;});
   cache.request=request;
@@ -2802,6 +2806,7 @@ function newIssue(previous=null){
     </div>
     <div hidden data-custom-module><label>Custom work area<input name="custom_area" maxlength="60" required disabled></label></div>
     <label>Reported in build version <small>Optional</small><input type="text" name="build_version" maxlength="100" placeholder="2.4.1 (123)"></label>
+    <label>Status<select name="status" required ${cached?'':'disabled'}></select></label>
     <label>Assigned to <small>Optional</small><select name="assignee_id" ${cached?'':'disabled'}>${cached?assigneeOptions(cached.assignees,previous?.assignee_id):loadingOption()}</select></label>
     <div class="form-grid">
       <label>Due by date <small>Optional</small><input type="date" name="due_date" max="9999-12-31"></label>
@@ -2812,6 +2817,17 @@ function newIssue(previous=null){
       ${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
   const fields=form.elements;
+  let statusChosen=false;
+  function refreshStatuses(){
+    const selected=fields.status.value;
+    const choices=initialStatuses(choicesForStatus,handoffRule,Number(fields.assignee_id.value)===participant().id);
+    fields.status.innerHTML=choices.map(s=>`<option data-no-i18n value="${esc(s)}">${esc(statusLabel(s))}</option>`).join('');
+    if(statusChosen&&choices.includes(selected))fields.status.value=selected;
+    else statusChosen=false;
+  }
+  fields.status.addEventListener('change',()=>{statusChosen=true;});
+  fields.assignee_id.addEventListener('change',refreshStatuses);
+  refreshStatuses();
   if(previous)fields.title.focus();
   enableMarkdown(fields.description);
   enableMentions(fields.description,async()=>(await request).assignees);
@@ -2820,7 +2836,7 @@ function newIssue(previous=null){
   let shown=cached&&JSON.stringify(cached), loading=!cached;
   function applyChoices(choices){
     const next=JSON.stringify(choices);
-    if(next===shown) return;
+    if(next===shown) return refreshStatuses();
     shown=next;workAreas=choices.workAreas;
     for(const [select,html] of [[fields.area,workAreaOptions(workAreas)],[fields.assignee_id,assigneeOptions(choices.assignees,loading?previous?.assignee_id:null)]]){
       const selection=select.value;
@@ -2828,7 +2844,11 @@ function newIssue(previous=null){
       if(loading) select.disabled=false;
       else if([...select.options].some(o=>o.value===selection)) select.value=selection;
     }
-    if(loading) form.querySelector('button:not([type=button])').disabled=false;
+    refreshStatuses();
+    if(loading){
+      fields.status.disabled=false;
+      form.querySelector('button:not([type=button])').disabled=false;
+    }
     loading=false;
   }
   request.then(choices=>{if(form.isConnected)applyChoices(choices);},error=>{
@@ -3910,7 +3930,7 @@ if(a==='back-to-site-management'){
 }
 if(a.startsWith('nav-'))return navigate(a.slice(4));
 if(a==='metric-open')return navigate('issues',null,false,{status:['Open']});
-if(a==='metric-progress')return navigate('issues',null,false,{status:[...new Set(['In progress',...states.filter(s=>!defaultStatuses.includes(s))])]});
+if(a==='metric-progress')return navigate('issues',null,false,{status:[...new Set(['In progress',...states.filter(s=>!coreStatuses.includes(s))])]});
 if(a.startsWith('filter-'))return navigate('issues',null,false,{status:[states[Number(a.slice(7))]]});
 if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved')return navigate('issues',null,false,{status:resolvedStatuses});
@@ -4564,7 +4584,7 @@ async function submitDemo(form,data,fields){
       navigate('issues');
       if(form.querySelector('[data-report-another]').checked)newIssue(issue);
       if(issue.expiresAt)toast('This demo report will be removed after 3 days.','info');
-      else if(issue.status!=='Open')toast(code(issue.id)+' reported as '+issue.status);
+      else if(issue.status!=='Open')toast(code(issue.id)+' reported as '+statusLabel(issue.status));
       else toast(tf('{code} reported as Open',{code:code(issue.id)}));
     }else if(due){
       finishDueUpdate(form,issue);
@@ -4992,7 +5012,7 @@ try{
     events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
   navigate('issues');
   if(another)newIssue(issue);
-  toast(code(issue.id) + ' reported as '+issue.status);
+  toast(code(issue.id) + ' reported as '+statusLabel(issue.status));
  }else if(mode==='update'||mode==='due-update'){
   const onHome=mode==='due-update', previous=detail;
   const {id,version,status:currentStatus}=onHome

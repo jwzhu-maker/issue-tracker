@@ -1,7 +1,7 @@
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
-import {handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
+import {initialStatuses,handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
 import {projectAdminLimit} from './project-admins.js';
 import {selectionError} from './attachments.js';
 import {sampleAttempts} from './sample-reviews.js';
@@ -102,8 +102,12 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   if(!creating&&!previous)throw Object.assign(Error('Issue unavailable.'),{status:404});
   if(previous&&previous.version!==version)
     throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
+  const choices=state.areaSettings.statuses??states;
+  const status=fields.status===undefined?choices[0]:fields.status;
+  if(creating&&!initialStatuses(choices,state.areaSettings.handoffRule,Number(fields.assignee_id)===guest.id).includes(status))
+    throw Error('Choose an active project status.');
   const issue=creating?{
-    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status:state.areaSettings.statuses?.[0]??'Open',created:now,
+    id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status,created:now,
     build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
   }:{...previous};
   let kind='status', comment='', target=null;
@@ -142,7 +146,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     kind='deletion';issue.status='Closed';
     comment='This issue does not need a fix because it was deleted by '+guest.name+'.';
   }else if(mode==='update'||mode==='due-update'){
-    if(fields.status!==issue.status&&!(state.areaSettings.statuses??states).includes(fields.status))throw Error('Unknown status.');
+    if(fields.status!==issue.status&&!choices.includes(fields.status))throw Error('Unknown status.');
     if(state.areaSettings.handoffRule){
       const refusal=handoffRefusal(issue,fields.status,{id:guest.id,admin:true});
       if(refusal)throw Error(refusal);
