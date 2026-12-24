@@ -21,7 +21,7 @@ export async function sendReporterFixEmails(env,now=Date.now()){
     const summary=(count===1?'1 issue you reported was ':`${count} issues you reported were `)+label.toLowerCase();
     const sent=env.RESEND_API_KEY && env.WORKSPACE_EMAIL_FROM && await sendTrackerEmail(env,{
       to:[row.email],subject:`${label} issues · ${row.name} · ${day}`,
-      text:`${summary} in “${row.name}” on ${day} (UTC). Open My reports to verify the ${label==='Fixed'?'fixes':'work'} and close the issues when ready.`,
+      text:`${summary} in “${row.name}” on ${day} (UTC). Open My work → My reports to verify the ${label==='Fixed'?'fixes':'work'} and close the issues when ready.`,
     },`reporter-fixes/${reporter_id}/${day}`);
     if(sent){
       await db.prepare('UPDATE reporter_fix_days SET retry_at=NULL WHERE reporter_id=? AND day=? AND retry_at=?')
