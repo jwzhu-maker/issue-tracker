@@ -1,4 +1,4 @@
-export const states=['Open','In progress','Fixed','Closed'];
+export {defaultStatuses as states} from './issue-workflow.js';
 export const colors=['#688bdb','#e7af51','#68b5a0','#8a72ac'];
 function report(summary,steps,expected){
   const list=steps.map((step,index)=>`${index+1}. ${step}`).join('\n');

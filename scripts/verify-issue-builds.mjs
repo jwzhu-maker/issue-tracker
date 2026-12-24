@@ -69,7 +69,11 @@ export async function verifyIssueBuilds({db,call,apiCommit}) {
   const markdown='## Steps\n\n'+'- Log\n'.repeat(1998)+'OK';
   assert.equal(markdown.length,12000);
   form.set('title','Multipart report'); form.set('description',markdown); form.set('web_commit',webCommit);
+  form.set('status','Need more information or clarification');
+  form.set('assignee_id',String(actor));
   const uploaded=await send('issues','POST',form,201);
+  assert.equal(uploaded.status,form.get('status'));
+  assert.equal(uploaded.assignee_id,actor);
   assert.equal((await send('issues/'+uploaded.id,'GET',undefined,200)).description,markdown);
   form.set('description',markdown+'!');
   await send('issues','POST',form,400);
