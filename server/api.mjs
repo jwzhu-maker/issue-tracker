@@ -6,6 +6,8 @@ import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
 import {factorAttempt,factorClaim,manageMfa} from './admin-mfa.mjs';
+import {acceptHandover,cancelHandover,declineHandover,firstProjectAdmin,handoverExpiry,handoverStatement,handoverStatus,
+  leaveProject,mailHandover,requestHandover} from './admin-handover.mjs';
 import {cancelPendingUploads,legacyAttachmentInventory,reclaimPendingUploads,uploadLeaseMs,uploadMetadata} from './attachment-recovery.mjs';
 import {deadlineNotice} from './project-deadlines.mjs';
 import {purgeProject, recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
@@ -205,7 +207,6 @@ const deletedAccess = accessCodes.get('deleted');
 const accessNames = new Map([...accessCodes].map(([name,code])=>[code,name]));
 const withAccess = u => ({...u,blocked:Number(Boolean(u.blocked)),accessStatus:accessNames.get(u.blocked)});
 const projectAdminCount = `(SELECT COUNT(*) FROM users WHERE workspace=? AND blocked!=${deletedAccess} AND (role='admin' OR ${delegatedRoleFilter}))`;
-const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role='admin')";
 const activeMembers = 'FROM users WHERE workspace=? AND blocked=0 AND pending=0';
 const eligibleAssignee = 'SELECT name '+activeMembers+' AND id=?';
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
@@ -402,7 +403,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     cookies.get(cookieName);
   const key=token?.length===64?await digest(token):'';
   // Routine requests never need password hashes, salts or email verification proofs.
-  const needsPassword=method==='POST' && (p==='/api/account/password'||p.startsWith('/api/account/mfa/'));
+  const needsPassword=method==='POST' && (p==='/api/account/password'||p==='/api/account/leave'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
     +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
@@ -524,7 +525,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
-    let settings,feedbackVideoMiB,handoffRule=false,fixes=[];
+    let settings,feedbackVideoMiB,handoffRule=false,fixes=[],handover={};
     if(user){
       // Load the signed-in page's settings and optional notifications in one D1 round trip.
       const feedback=scope!==defaultWorkspace;
@@ -535,7 +536,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
         ? await cookieHashes(cookies,digest) : null;
       const [limits,rule,...optional]=await db.batch([
         limitsStatement(scope),handoffStatement(scope),
-        ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace)]:[]),
+        ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace),handoverStatement(sql,scope,user.id)]:[]),
         ...(summary?[sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id)]:[]),
         ...(hashes?[sql(`SELECT u.id,COALESCE(w.current_code,w.code) AS code,w.name
           FROM json_each(?1) c CROSS JOIN sessions s ON s.token=c.value
@@ -555,10 +556,13 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       if(workspace&&rule.results[0]?.project_type)workspace.projectType=rule.results[0].project_type;
       if(workspace&&rule.results[0]?.resolution_label)workspace.resolutionLabel=rule.results[0].resolution_label;
       if(workspace&&rule.results[0]?.statuses)workspace.statuses=JSON.parse(rule.results[0].statuses);
-      if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
+      if(feedback){
+        feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
+        handover=handoverStatus(optional.shift().results[0],user.id);
+      }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
@@ -746,9 +750,9 @@ The project administrator reviews the request after you confirm. If you did not 
       }
     }
     const condition=guards.length?' WHERE '+guards.join(' AND '):'';
-    return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending,verification_hash)
-      SELECT ?,?,?,?,?,?,?,?,?${condition} RETURNING *`,
-      name,email,hash,salt,role,now,workspace,Number(pending),verificationHash,...guardArgs);
+    return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending,verification_hash,first_admin)
+      SELECT ?,?,?,?,?,?,?,?,?,?='admin' AND NOT EXISTS (SELECT 1 FROM users WHERE workspace=? AND role='admin')${condition} RETURNING *`,
+      name,email,hash,salt,role,now,workspace,Number(pending),verificationHash,role,workspace,...guardArgs);
   }
   async function createUser(b,role,workspace,pending=false,verificationHash=null,managed=false) {
     try {
@@ -1047,6 +1051,37 @@ The project administrator reviews the request after you confirm. If you did not 
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
     return json({ok:true},200,{...clearCookie,...clearCachedFiles});
+  }
+  if(p==='/api/account/leave' && method==='POST') {
+    if(isSiteOwner(user)) fail(403,'The site owner cannot leave this workspace.');
+    const b=await readJSON(req);
+    await limit('leave-project:'+user.id,10,600000);
+    if(await passwordHash(passwordInput(b.currentPassword,'current password'),user.salt)!==user.password) fail(403,'Check your current password.');
+    await leaveProject({sql,db,fail,user,workspace:scope,currentCredential,actorArgs});
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
+  }
+  const handoverAnswer=p.match(/^\/api\/admin-handover\/(accept|decline)$/)?.[1];
+  if(handoverAnswer && method==='POST') {
+    const context={sql,db,fail,user,workspace:scope,currentCredential,actorArgs};
+    const name=(await projectRecord(scope)).name;
+    if(handoverAnswer==='decline'){
+      const {email}=await declineHandover(context);
+      await sendHandoverMail(email,'Your handover request was declined',
+        `${user.name} declined to become the first project administrator of “${name}”. You keep the role.`);
+      return json({ok:true});
+    }
+    const {email,signInRequired}=await acceptHandover(context);
+    await sendHandoverMail(email,'You have handed over your project',
+      `${user.name} is now the first project administrator of “${name}”. You are a reporter in this project. Sign in again to continue.`);
+    return json({ok:true,signInRequired},200,signInRequired?{...clearCookie,...clearCachedFiles}:{});
+  }
+  // The change has committed, so its email never delays or fails the response.
+  async function sendHandoverMail(email,subject,text){
+    const delivery=mailHandover(env,email,subject,text).catch(()=>false).then(sent=>{
+      if(!sent)console.error('Administrator handover email could not be delivered',scope);
+    });
+    if(ctx?.waitUntil)ctx.waitUntil(delivery);
+    else await delivery;
   }
   if(p==='/api/account/password' && method==='POST') {
     const b=await readJSON(req);
@@ -1355,7 +1390,8 @@ The project administrator reviews the request after you confirm. If you did not 
     const project=workspace.workspace;
     const uat=project===defaultWorkspace;
     const adminFilter=(uat ? delegatedRoleFilter : "role='admin'")+` AND blocked!=${deletedAccess}`;
-    if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked FROM users WHERE workspace=? AND ${adminFilter} ORDER BY name`,project).all()).results.map(withAccess));
+    if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked,id=${firstProjectAdmin} AS firstAdmin FROM users
+      WHERE workspace=? AND ${adminFilter} ORDER BY name`,project,project).all()).results.map(({firstAdmin,...u})=>({...withAccess(u),...(firstAdmin?{firstAdmin:true}:{})})));
     if(!id && method==='POST' && uat) fail(400,'Promote an existing reporter in User management.');
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project,false,null,true),workspace.code),201);
     if(id && method==='PATCH'){
@@ -1672,7 +1708,7 @@ The project administrator reviews the request after you confirm. If you were not
     else await deliver();
     return json({pending:true,verifyEmail:true},202);
   }
-  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer|sessions(?:\/(?:all|[a-f0-9]{64}))?))?)?$/);
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer|handover|sessions(?:\/(?:all|[a-f0-9]{64}))?))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
   const reporterDirectory=user.role==='reporter' && p==='/api/users' && (method==='GET'||method==='POST');
@@ -1696,8 +1732,10 @@ The project administrator reviews the request after you confirm. If you were not
         const {results}=await sql('SELECT id,name,role FROM users WHERE workspace=? AND pending=0 AND blocked=0 ORDER BY name',scope).all();
         return json(results.map(u=>({...u,role:canonicalRole(u.role)})));
       }
-      const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',memberWorkspace).all();
-      return json(results.map(u=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),awaitingVerification:unverifiedEmail(u.pending)})));
+      const {results}=await sql(`SELECT id,name,email,role,assignment_roles,blocked,pending,created,id=${firstProjectAdmin} AS firstAdmin,${handoverExpiry} AS handoverExpires
+        FROM users WHERE workspace=? ORDER BY pending DESC,created DESC`,memberWorkspace,memberWorkspace).all();
+      return json(results.map(({firstAdmin,handoverExpires,...u})=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),
+        awaitingVerification:unverifiedEmail(u.pending),...(firstAdmin?{firstAdmin:true}:{}),...(handoverExpires?{handoverExpires}:{})})));
     }
     if(method==='POST') {
       const b=await readJSON(req);
@@ -1755,22 +1793,40 @@ Sign in with ${reporter.email} after verification.`},
     if(!r.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
   }
+  if(memberAction==='handover'){
+    if(!['POST','DELETE'].includes(method)) fail(405,'Method not allowed.');
+    if(memberWorkspace===defaultWorkspace) fail(403,'In this workspace only the site owner can assign project-admin roles.');
+    const context={sql,fail,limit,user,siteOwner:isSiteOwner(user),workspace:memberWorkspace,memberId:Number(memberId),currentCredential,actorArgs};
+    if(method==='DELETE'){
+      await cancelHandover(context);
+      return json({ok:true});
+    }
+    const request=await requestHandover(context);
+    const project=await projectRecord(memberWorkspace);
+    const email=await sql('SELECT email FROM users WHERE id=?',memberId).first('email');
+    const link=new URL('/projects/'+project.code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+    await sendHandoverMail(email,'You have been asked to take over a project',
+      `You have been asked to become the first project administrator of “${project.name}” (${project.code}). Sign in within 7 days to accept or decline:
+${link.href}
+
+Nothing changes until you accept. Then you take over the role and the current first project administrator becomes a reporter.`);
+    return json(request,201);
+  }
   if(memberAction==='transfer' && method==='POST'){
     if(ownerProject || isSiteOwner(user)) fail(403,'Only a project administrator can transfer their own role.');
     // In the built-in workspace only the site owner assigns project-admin roles.
     if(scope===defaultWorkspace) fail(403,'In this workspace only the site owner can assign project-admin roles.');
     const first=await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first('id');
-    if(first===user.id) fail(403,'The first project administrator cannot transfer their role.');
+    if(first===user.id) fail(403,'The first admin role changes hands only when the new holder accepts. Use Hand over first admin role.');
     // The batch holds the write lock across both updates. changes() gates the promotion
     // on the demotion, including when a concurrent transfer already revoked this session.
-    // The first administrator is the lowest-numbered admin account, so the write also refuses an
-    // outgoing first administrator and a recipient who would become the first administrator.
+    // The write also refuses an outgoing first administrator, whose role needs an accepted handover.
     const [outgoing,incoming]=await db.batch([
       sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${currentCredential}
-        AND id<>${firstProjectAdmin} AND ?>${firstProjectAdmin}
+        AND id<>${firstProjectAdmin}
         AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0)
         AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
-        user.id,scope,...actorArgs,scope,Number(memberId),scope,memberId,scope,scope),
+        user.id,scope,...actorArgs,scope,memberId,scope,scope),
       sql('UPDATE users SET role=? WHERE id=? AND workspace=? AND changes()=1 RETURNING email',
         scope===defaultWorkspace?'project-admin':'admin',memberId,scope),
     ]);
