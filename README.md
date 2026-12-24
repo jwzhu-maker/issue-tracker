@@ -120,6 +120,8 @@ The project hour determines when eligible reporters receive the previous UTC day
 
 A ticket includes a title, description, work area, priority, reporter, creation date, and status history. When reporting, choose a work area or enter a custom name. You can assign the issue to an active project member and optionally enter a due date, a time, or both. By default, reports start **Open**. The other statuses are **In progress**, **Fixed**, and **Closed**. A tester can move a ticket back to Open after retesting.
 
+**All issues** opens in **List** view by default. Choose **Board** to group the current results by status. Drag a card to another column or use its two-arrow menu to save a status change. Moving to **Fixed** or **Completed** opens the issue for the required comment. Select the card to see its details and history. Column counts cover the cards loaded so far. Choose **Show more issues** to load the next page or **List** to return to the table.
+
 Under **All issues** or **My reports**, search titles, descriptions, issue numbers, modules, reporters, and assignees. Search suggests names as you type and tolerates small spelling errors in names. Combine status and priority filters with one or more assignees, **Assigned to me**, or **Unassigned**. In **All issues**, use **Created by** to include or exclude anyone who raised an issue, including administrators.
 
 **Created date** uses your local time zone. Choose **Today**, **Yesterday**, **Last 7 days**, or **Last 30 days**. The last 7 and 30 days include today. **Custom date range** includes both the From and To dates. To see only the 16th and 20th, choose **Specific dates** and add each day. Choose **Any time** to clear the date filter.
