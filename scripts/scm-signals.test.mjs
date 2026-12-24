@@ -187,6 +187,58 @@ test('a push replaces both summaries and fences a review response from the previ
   assert.equal(db.prepare('SELECT count(*) AS n FROM scm_signals WHERE source=?').get(first).n,0);
 });
 
+test('different webhook IDs during a provider read coalesce into one follow-up and a bounded retry',async t=>{
+  const {settings,read,deliver,data,drain,state,env,db}=await enabled(t);
+  await settings();
+  const firstRead=Promise.withResolvers(),nextRead=Promise.withResolvers();
+  const firstStart=Promise.withResolvers(),nextStart=Promise.withResolvers();
+  let runs=0;
+  data.delay=()=>{
+    if(++runs===1){firstStart.resolve();return firstRead.promise;}
+    nextStart.resolve();
+    return nextRead.promise;
+  };
+  const event=()=>deliver('pull_request_review',{pull_request:state.pr});
+  await event();
+  await firstStart.promise;
+  for(let i=0;i<6;i++)await event();
+  assert.equal(runs,1);
+  assert.equal((await read()).signals.reviews.state,'stale');
+  firstRead.resolve(Response.json(data.votes));
+  await nextStart.promise;
+  assert.equal((await read()).signals.reviews.state,'stale');
+  for(let i=0;i<4;i++)await event();
+  nextRead.resolve(Response.json(data.votes));
+  await drain();
+  assert.equal(runs,2);
+  assert.equal((await read()).signals.reviews.state,'stale');
+  assert.ok(db.prepare("SELECT due FROM scm_signals WHERE kind='reviews' AND lease IS NULL").get().due<=Date.now());
+  delete data.delay;
+  data.votes=[{user:{id:5},state:'CHANGES_REQUESTED',commit_id:first}];
+  await refreshDue(env);
+  assert.equal((await read()).signals.reviews.state,'changes_requested');
+});
+
+test('a status for a shared commit refreshes each linked PR and leaves both review histories unchanged',async t=>{
+  const {settings,deliver,data,drain,env,db,pulls}=await enabled(t);
+  await settings();
+  const prior=db.prepare('SELECT * FROM scm_pulls').get();
+  const copy=db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,snapshot,verified,due)
+    SELECT workspace,lifecycle,binding,'42',json_set(snapshot,'$.number','42'),verified,due
+    FROM scm_pulls WHERE id=? RETURNING id`).get(prior.id);
+  db.prepare('INSERT INTO scm_links(issue,pull,code) SELECT issue,?,code FROM scm_links WHERE pull=?').run(copy.id,prior.id);
+  db.prepare(`INSERT INTO scm_signals(pull,kind,source,summary,verified)
+    SELECT ?,kind,source,summary,verified FROM scm_signals WHERE pull=?`).run(copy.id,prior.id);
+  data.context='failure';
+  await deliver('status',{sha:first});
+  await drain();
+  const states=async()=>(await pulls()).pulls.map(p=>p.signals.checks.state).sort();
+  assert.deepEqual(await states(),['failed','stale']);
+  await refreshDue(env);
+  assert.deepEqual(await states(),['failed','failed']);
+  assert.ok((await pulls()).pulls.every(p=>p.signals.reviews.approvals===1&&p.signals.checks.url.endsWith('/'+p.number+'/checks')));
+});
+
 test('permission failures and retry delays belong to one capability, recovery works without another delivery',async t=>{
   const {db,env,settings,read,data,call,deliver,drain,state,path}=await enabled(t);
   data.error=403;
