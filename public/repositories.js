@@ -3,7 +3,10 @@ import {t,locale,translateTree} from './i18n.js';
 export const repositorySettings='<details class="assignment-settings scm-settings"><summary>Repository connections</summary><div class="scm-content"></div></details>';
 const names={github:'GitHub',gitlab:'GitLab',bitbucket:'Bitbucket Cloud',codecommit:'AWS CodeCommit'};
 const states={pending:'Awaiting verification',active:'Connected',denied:'Access lost',paused:'Paused'};
-const warnings={access:'Check repository access.',throttled:'Provider rate limit reached. Sync will retry.',unavailable:'Sync delayed. The tracker will retry.'};
+const changes={connect:'Setup started',verify:'Connected',share:'Readers saved',rotate:'Credentials replaced',
+  sync:'Sync requested',disconnect:'Disconnected',pause:'Paused',resume:'Resumed'};
+const warnings={access:'Check repository access.',throttled:'Provider rate limit reached. Sync will retry.',
+  invalid:'Some requests could not be imported.',unavailable:'Sync delayed. The tracker will retry.'};
 const clock=value=>value?new Date(value).toLocaleString(locale()):'—';
 const button=(cmd,label,style='outline')=>`<button type="button" class="${style}" data-scm="${cmd}">${label}</button>`;
 const consent=`<label class="scm-consent"><input type="checkbox" name="approved" required>
@@ -14,22 +17,26 @@ function providerInputs(provider,data,esc,row){
     value="${esc(row?.path)}" placeholder="${provider==='gitlab'?'group/project':'owner/repository'}"></label>`;
   if(provider==='github')return `<p class="help">Install the GitHub App on the repository, then authorize as a repository administrator.</p>
     ${data.githubInstall?`<a href="${esc(data.githubInstall)}" target="_blank" rel="noopener noreferrer">Install GitHub App</a>`:''}${path}`;
-  if(provider==='codecommit')return `<p class="help">Use the account, region and repository name from the AWS console.</p>
-    <label>AWS account ID<input name="account" inputmode="numeric" required pattern="[0-9]{12}" maxlength="12"></label>
-    <label>AWS region<input name="region" required placeholder="us-east-1" autocapitalize="off"></label>
-    <label>Repository name<input name="path" required maxlength="100" autocapitalize="off"></label>
-    <label>Repository ID<input name="repository" required autocomplete="off" autocapitalize="off"></label>`;
+  if(provider==='codecommit'){
+    const [account,region,name]=row?.path.split('/')||[];
+    return `<p class="help">Use the account, region and repository name from the AWS console.</p>
+      <label>AWS account ID<input name="account" value="${esc(account)}" inputmode="numeric" required pattern="[0-9]{12}" maxlength="12"></label>
+      <label>AWS region<input name="region" value="${esc(region)}" required placeholder="us-east-1" autocapitalize="off"></label>
+      <label>Repository name<input name="path" value="${esc(name)}" required maxlength="100" autocapitalize="off"></label>
+      <label>Repository ID<input name="repository" value="${esc(row?.relayRepository?.split(':').at(-1))}" required autocomplete="off" autocapitalize="off"></label>`;
+  }
   return path+`<label>Access token<input name="token" type="password" required autocomplete="new-password" maxlength="2048"></label>
     <p class="help">${provider==='gitlab'?'Use a project access token with read_api.':'Use a repository access token with repository and pull request read access.'}</p>`;
 }
 
 function setupInstructions(info,esc){
   const {provider,hook,secret,userCode}=info;
-  const field=(label,value)=>`<label>${label}<input readonly data-no-i18n value="${esc(value)}" autocomplete="off"></label>`;
-  return `<section class="scm-setup">
+  const field=(label,value)=>`<div class="scm-copy"><label>${label}<input readonly data-no-i18n dir="ltr" value="${esc(value)}" autocomplete="off"></label>
+    ${button('copy','Copy')}</div>`;
+  return `<section class="scm-setup" tabindex="-1">
     <h4>Finish setup</h4>
     ${userCode?`<p>Approve this code on GitHub. Only enter codes you requested yourself.</p>
-      <code>${esc(userCode)}</code> <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Authorize on GitHub</a>`:
+      <code dir="ltr">${esc(userCode)}</code> <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Authorize on GitHub</a>`:
     `<p>${provider==='codecommit'?'Deploy the relay in the repository region with this URL and secret.':
       provider==='gitlab'?'Add a project webhook for merge request events and send a test event.':
       'Add a signed webhook for pull requests, then open or edit a pull request.'}</p>
@@ -45,8 +52,8 @@ function setupInstructions(info,esc){
 // unsaved drafts, and the one-time setup secret must never enter their payloads.
 export function bindRepositories(details,api,esc,current){
   if(!details)return;
-  const host=details.querySelector('.scm-content');
-  let data,setup,busy=false;
+  const host=details.querySelector('.scm-content'),win=details.ownerDocument.defaultView;
+  let data,setup,expiration,busy=false;
   const active=()=>current()&&details.isConnected;
   const request=(path='',method='GET',body)=>api('scm/connections'+path,
     {isCurrent:active,method,body:body?JSON.stringify(body):undefined});
@@ -58,14 +65,19 @@ export function bindRepositories(details,api,esc,current){
     </fieldset>${consent}<button class="primary">Save readers</button></form>`;
   function card(row){
     const pending=row.state==='pending',available=data.providers.includes(row.provider);
+    const showing=setup?.id===row.id;
+    const status=!available?'Disabled':row.state==='active'&&(!row.verified||Date.now()-row.verified>=86400000)?
+      'Awaiting verification':states[row.state];
     return `<article data-connection="${esc(row.id)}">
-      <header><b data-no-i18n>${esc(names[row.provider])}</b><span class="pill ${row.state==='active'?'fixed':'closed'}">${states[row.state]}</span></header>
+      <header><b data-no-i18n>${esc(names[row.provider])}</b><span class="pill ${status==='Connected'?'fixed':'closed'}">${status}</span></header>
       <strong data-no-i18n>${esc(row.path)}</strong>
-      ${setup?.id===row.id?setupInstructions(setup,esc):''}
+      ${showing?setupInstructions(setup,esc):''}
       ${row.error?`<p class="scm-warning">${warnings[row.error]}</p>`:''}
-      ${pending?`<p class="help"><span>Expires</span> ${esc(clock(row.expires))}</p>`:
+      ${pending?(showing?'':`<p class="help"><span>Expires</span> ${esc(clock(row.expires))}</p>`):
         `<div class="scm-health"><span>Last webhook</span><time>${esc(clock(row.hookAt))}</time>
+          <span>Last checked</span><time>${esc(clock(row.verified))}</time>
           <span>Last sync</span><time>${esc(clock(row.synced))}</time></div>
+          ${available&&row.state==='active'&&!row.hookAt?'<p class="help">Waiting for the first webhook.</p>':''}
           ${row.scanning?'<p class="help">Import in progress</p>':''}`}
       <div class="scm-actions">
         ${available&&pending&&row.provider==='github'&&row.canVerify?button('verify','Check authorization','primary'):''}
@@ -86,7 +98,8 @@ export function bindRepositories(details,api,esc,current){
       ${data.audit.length?`<details class="scm-log"><summary>Recent changes</summary><ol>
         ${data.audit.map(entry=>`<li><time>${esc(clock(entry.created))}</time>
           <span data-no-i18n>${esc(entry.actor)} · ${esc(data.connections.find(row=>row.id===entry.connection)?.path??entry.connection.slice(0,8))}</span>
-          · ${esc(entry.action)}</li>`).join('')}</ol></details>`:''}`;
+          · <span>${esc(changes[entry.action])}</span>
+          ${entry.readers?`<span data-no-i18n>${esc(entry.readers.map(id=>data.members.find(member=>member.id===id)?.name||'#'+id).join(', ')||'—')}</span>`:''}</li>`).join('')}</ol></details>`:''}`;
     translateTree(host);
   }
   function edit(row,container){
@@ -114,6 +127,7 @@ export function bindRepositories(details,api,esc,current){
       if(!active())return;
       if(setup&&!data.connections.some(row=>row.id===setup.id&&row.state==='pending'))setup=null;
       render(message);
+      if(setup)host.querySelector('.scm-setup')?.focus();
     }catch(error){
       if(!active())return;
       if(error.status===403||error.status===401)setup=null;
@@ -140,7 +154,12 @@ export function bindRepositories(details,api,esc,current){
       void run(async()=>'');
     }
   });
-  details.closest('dialog')?.addEventListener('close',()=>{setup=null;host.replaceChildren();},{once:true});
+  details.closest('dialog')?.addEventListener('close',()=>{
+    if(active())return;
+    win.clearTimeout(expiration);
+    setup=null;
+    host.replaceChildren();
+  },{once:true});
   host.addEventListener('change',event=>{
     if(event.target.name!=='provider')return;
     const inputs=event.target.form.querySelector('[data-scm-inputs]');
@@ -163,7 +182,13 @@ export function bindRepositories(details,api,esc,current){
         return 'Readers saved';
       }
       const result=await request(row?'/'+row.id+'/rotate':'','POST',body);
+      if(!active())return;
       setup={...result,provider:row?.provider||body.provider};
+      win.clearTimeout(expiration);
+      expiration=win.setTimeout(()=>{
+        setup=null;
+        host.querySelector('.scm-setup')?.remove();
+      },Math.max(0,setup.expires-Date.now()));
       return 'Follow the setup instructions, then refresh.';
     });
   });
@@ -172,6 +197,13 @@ export function bindRepositories(details,api,esc,current){
     if(target.matches('input[readonly]'))target.select();
     const cmd=target.closest('[data-scm]')?.dataset.scm;
     if(!cmd||busy)return;
+    if(cmd==='copy'){
+      const input=target.closest('.scm-copy').querySelector('input');
+      const fallback=()=>{input.focus();input.select();target.textContent=t('Copy manually');};
+      if(!win.navigator.clipboard?.writeText)return fallback();
+      void win.navigator.clipboard.writeText(input.value).then(()=>{target.textContent=t('Copied');},fallback);
+      return;
+    }
     const row=rowOf(target);
     const editor=row?target.closest('article').querySelector('[data-scm-edit]'):host.querySelector('[data-scm-create]');
     if(cmd==='new'||cmd==='rotate')return edit(row,editor);
