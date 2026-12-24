@@ -4475,6 +4475,22 @@ for(const [code,values] of Object.entries(commentHistoryTranslations)){
 }
 requiredTranslationKeys.push(...commentHistoryKeys);
 
+const retainedAttachments='Attachments will remain visible on the issue.';
+for(const [code,message] of Object.entries({
+  'zh-CN':'附件仍会显示在此问题中。',
+  'zh-TW':'附件仍會顯示在此問題中。',
+  de:'Die Anhänge bleiben im Issue sichtbar.',
+  fr:'Les pièces jointes resteront visibles dans le problème.',
+  es:'Los archivos adjuntos seguirán visibles en la incidencia.',
+  ms:'Lampiran akan kekal kelihatan pada isu ini.',
+  ja:'添付ファイルは引き続き課題に表示されます。',
+  ko:'첨부 파일은 이슈에 계속 표시됩니다.',
+  pt:'Os anexos continuarão visíveis no problema.',
+  ar:'ستظل المرفقات ظاهرة في المشكلة.',
+  hi:'अटैचमेंट समस्या में दिखाई देते रहेंगे।',
+}))dictionaries[code][retainedAttachments]=message;
+requiredTranslationKeys.push(retainedAttachments);
+
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));
 

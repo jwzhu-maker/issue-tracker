@@ -1,3 +1,4 @@
+import {attachmentNames} from './attachment-names.js';
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
@@ -169,8 +170,9 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   const problem=selectionError(files);
   if(problem)throw Error(problem);
   issue.version++;issue.updated=now;
+  const reserveName=attachmentNames(issue.files);
   issue.files=[...issue.files,...files.map((blob,n)=>({
-    id:issue.version+'-'+n,name:blob.name,type:blob.type,blob,event_version:issue.version,
+    id:issue.version+'-'+n,name:reserveName(blob.name),type:blob.type,blob,event_version:issue.version,
   }))];
   issue.history=commentHistory([{issue_id:issue.id,version:issue.version,actor:guest.name,actor_id:guest.id,status:issue.status,
     ...(target?{comment_version:target}:{}),

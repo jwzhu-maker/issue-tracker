@@ -922,6 +922,8 @@ test('a concurrent attachment appears with its history count without replacing t
   assert.equal(find('.history .fix-note strong').textContent,'Checking');
   assert.equal(find('.media a[download]').textContent,'trace.log');
   assert.equal(find('.history-attachments').textContent,'1 attachment');
+  await action('show-attachments');
+  assert.equal(document.activeElement,find('.media a[download]'));
   assert.equal(find('form[data-form="update"] textarea'),draft);
   assert.equal(draft.value,'Unsent explanation');
   draft.value='';
@@ -3334,6 +3336,57 @@ test('pasting files into the report dialog queues attachments with removable ima
   // A browser's Copy image carries HTML but no plain text, so it still attaches from a text field.
   assert.equal(paste(field,{types:['text/html','Files'],files:[image]}),true);
   assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt','screenshot.png']);
+});
+
+test('pasted comment attachments get distinct names and history jumps to only that event’s files',async t=>{
+  const files=['image.png','image.png','notes.txt'].map((name,i)=>({
+    id:'old-'+i,name,type:i===2?'application/octet-stream':'image/png',event_version:1,
+  }));
+  const history=[{actor:'Other',kind:'status',status:'Open',version:1,created:1}];
+  const {action,submit,window,document,find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,history,files};
+    if(route==='issues/1/comments'){
+      const addedFiles=body.getAll('files').map(({name,type},i)=>({id:'new-'+i,name,type,event_version:2}));
+      return {...ticket,version:2,files:[...files,...addedFiles],historyEntry:{
+        actor:'Dev',actor_id:tester.id,kind:'comment',status:'Open',version:2,created:Date.now(),comment:body.get('comment'),
+      }};
+    }
+  });
+  await action('comment');
+  const field=find('[name=comment]');
+  field.value='Follow-up';
+  const image=new window.File(['screen'],'image.png',{type:'image/png'});
+  const note=new window.File(['trace'],'notes.txt',{type:'text/plain'});
+  for(const batch of [[image],[image,note]]){
+    const paste=new window.Event('paste',{bubbles:true,cancelable:true});
+    field.dispatchEvent(Object.assign(paste,{clipboardData:{files:batch}}));
+    assert.ok(paste.defaultPrevented);
+  }
+  const expected=['image (2).png','image (3).png','notes (2).txt'];
+  assert.deepEqual([...document.querySelectorAll('.attachment-list li > span')].map(el=>el.textContent),expected);
+  await submit();
+  const request=calls.find(c=>c.route==='issues/1/comments');
+  assert.equal(request.method,'POST');
+  assert.equal(request.body.get('version'),'1');
+  assert.equal(request.body.get('comment'),'Follow-up');
+  assert.deepEqual(request.body.getAll('files').map(f=>f.name),expected);
+  const links=document.querySelectorAll('.history-attachments');
+  assert.equal(links.length,2);
+  assert.equal(links[0].title,expected.join('\n'));
+  const scrolled=[];
+  window.HTMLElement.prototype.scrollIntoView=function(){scrolled.push(this);};
+  for(const [index,prefix] of [[0,'new-'],[1,'old-']]){
+    assert.equal(links[index].textContent,'3 attachments');
+    links[index].click();
+    await settle();
+    const matches=[...document.querySelectorAll('.media .history-match')];
+    assert.deepEqual(matches.map(el=>el.dataset.fileId),[prefix+'0',prefix+'1',prefix+'2']);
+    assert.equal(document.activeElement,matches[0]);
+    assert.equal(scrolled.at(-1),matches[0]);
+  }
+  await action('delete-comment');
+  assert.match(find('[data-message=warning]').textContent,/Attachments will remain visible/);
+  assert.equal(find('.attachment-drop'),null);
 });
 
 test('a saved image whose preview fails to load shows the original once',async t=>{
