@@ -8292,6 +8292,22 @@ test('counts and cards follow a list that does not start with Open, and describe
   assert.deepEqual(searches.at(-1),['Doing']);
 });
 
+test('the Active work card says how many issues need clarification',async t=>{
+  for(const [counts,active,note] of [
+    [{Open:3,'In progress':2,[clarificationStatus]:2},'4','2 need clarification'],
+    [{Open:3,'In progress':2,[clarificationStatus]:1},'3','1 needs clarification'],
+    [{Open:3,'In progress':2},'2','Between open and resolved'],
+  ]){
+    const {find}=await app(t,'/?workspace=mobile',tester,route=>{
+      if(route==='session')return {...pagedSession,user:tester};
+      if(route==='dashboard')return {counts,recent:[],reported:[],due:{items:[],next:null}};
+    });
+    const card=[...find('.metrics').children].find(el=>el.querySelector('.metric-top span').textContent==='Active work');
+    assert.equal(card.querySelector('strong').textContent,active);
+    assert.equal(card.querySelector('small').textContent,note);
+  }
+});
+
 test('a refresh that arrives while a card is held waits for the drop',async t=>{
   const reads=[];let row={...ticket,version:1};
   const {action,find,change,drag,window,calls}=await app(t,'/?workspace=mobile',tester,async(route,method)=>{

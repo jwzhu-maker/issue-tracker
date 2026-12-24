@@ -9,7 +9,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
-import {coreStatuses, defaultStatuses, initialStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
+import {clarificationStatus, coreStatuses, defaultStatuses, initialStatuses, handoffMessages, handoffRefusal, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
@@ -1022,9 +1022,15 @@ function projectSummary(){
 // New reports take the first status of the list. Issues still Open after a list change wait for work too.
 const openStatuses=()=>states.filter((s,i)=>i===0||s==='Open');
 const activeStatuses=()=>states.filter(s=>!resolvedStatuses.includes(s)&&!openStatuses().includes(s));
+// Issues waiting for an answer count as active work, so the card says how many of them there are.
+function activeNote(){
+  const waiting=activeStatuses().includes(clarificationStatus)?statusCount(clarificationStatus):0;
+  if(!waiting)return 'Between open and resolved';
+  return esc(waiting===1?t('1 needs clarification'):tf('{count} need clarification',{count:waiting}));
+}
 function metrics(){const total=issueCount(),open=openStatuses().reduce((n,s)=>n+statusCount(s),0),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
 const custom=activeStatuses().some(s=>s!=='In progress');
-const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',openStatuses().length===1?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc',custom?'Between open and resolved':'Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',usesFixed()?'Fixed and closed':'Completed and closed','metric-resolved']];
+const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',openStatuses().length===1?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc',custom?activeNote():'Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',usesFixed()?'Fixed and closed':'Completed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
