@@ -5,7 +5,14 @@ import {positive} from './http.mjs';
 const encode=new TextEncoder();
 const reply=(status,body={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 const uuid=/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
-const validRegion=/^(?:us|eu|ap|ca|sa|af|me|il|mx)-(?:[a-z]+)-[1-9]\d?$/;
+// Commercial CodeCommit endpoints from the AWS service model. Other
+// partitions require different console URLs and a separately tested relay.
+const regions=new Set([
+  'af-south-1','ap-east-1','ap-northeast-1','ap-northeast-2','ap-northeast-3','ap-south-1','ap-south-2',
+  'ap-southeast-1','ap-southeast-2','ap-southeast-3','ca-central-1','eu-central-1','eu-north-1','eu-south-1',
+  'eu-west-1','eu-west-2','eu-west-3','il-central-1','me-central-1','me-south-1','sa-east-1',
+  'us-east-1','us-east-2','us-west-1','us-west-2',
+]);
 const project=`EXISTS (SELECT 1 FROM ${projects} l WHERE l.id=scm_connections.lifecycle
   AND l.workspace=scm_connections.workspace AND l.delete_at IS NULL)`;
 
@@ -55,7 +62,7 @@ async function relay(req,bytes,env,repo){
     if(!accepted)return reply(202,{accepted:false});
     const {results}=await db.prepare(`SELECT external FROM scm_pulls WHERE lifecycle=? AND binding=?
       AND due<=? ORDER BY due,id LIMIT 20`).bind(repo.lifecycle,repo.id,now).all();
-    return reply(200,{accepted:true,recheck:results.map(r=>r.external),restart:accepted.cursor});
+    return reply(200,{accepted:true,recheck:results.map(r=>r.external),restart:accepted.cursor,since:repo.created});
   }
   if(body.kind==='complete'){
     await db.prepare(`UPDATE scm_connections SET sequence=?,verified=?,synced=?,hook_at=?,
@@ -95,7 +102,7 @@ export const codecommit={
   configured:env=>Boolean(callbackOrigin(env)),
   begin(env,input,fail){
     const {account,region,path,repository}=input;
-    if(typeof account!=='string'||!/^\d{12}$/.test(account)||typeof region!=='string'||!validRegion.test(region)||
+    if(typeof account!=='string'||!/^\d{12}$/.test(account)||!regions.has(region)||
       !path||!/^[\w.-]{1,100}$/.test(path)||path==='.'||path==='..'||typeof repository!=='string'||!uuid.test(repository))
       fail(400,'Check the AWS account, region, repository name and ID.');
     const secret=randomSecret();

@@ -128,7 +128,7 @@ Resources:
             const {SecretString}=await sm.send(new GetSecretValueCommand({SecretId:SIGNING_SECRET}));
             async function post(sequence,kind,extra={}){
               const time=String(Math.floor(Date.now()/1000));
-              const body=JSON.stringify({version:1,kind,account:ACCOUNT,region:AWS_REGION,
+              const body=JSON.stringify({version:1,kind,account:ACCOUNT,region:AWS_REGION,eventId:event.id,
                 repository:REPOSITORY_ID,name:REPOSITORY,...extra});
               const mac=createHmac('sha256',SecretString).update([connection,time,sequence,body].join('\n')).digest('hex');
               const response=await fetch(DESTINATION,{method:'POST',body,redirect:'error',
@@ -137,12 +137,13 @@ Resources:
               if(!response.ok)throw Error('Tracker returned '+response.status);
               return response.json();
             }
-            async function refresh(number){
+            async function refresh(number,since=0){
               if(!/^[1-9]\d*$/.test(number))throw Error('Invalid pull request ID');
               const seq=await reserve();
               const {pullRequest:pr}=await cc.send(new GetPullRequestCommand({pullRequestId:number}));
               const target=pr.pullRequestTargets.find(t=>t.repositoryName===REPOSITORY);
               if(!target||pr.pullRequestId!==number)throw Error('Unexpected destination repository');
+              if(pr.lastActivityDate.getTime()<since)return;
               const author=pr.authorArn?.split('/').at(-1);
               await post(seq,'pull',{pull:{number,title:pr.title,status:pr.pullRequestStatus,
                 merged:target.mergeMetadata?.isMerged===true,branch:target.sourceReference.replace(/^refs\/heads\//,''),
@@ -163,15 +164,22 @@ Resources:
               }
               const {Item}=await db.send(new GetItemCommand({...state,ConsistentRead:true}));
               const restart=heartbeat.restart||'';
-              const nextToken=restart===Item?.restartId?.S?Item.scanToken?.S:undefined;
+              const reset=restart&&restart!==Item?.restartId?.S;
+              const nextToken=reset?undefined:Item?.scanToken?.S;
               const page=await cc.send(new ListPullRequestsCommand({repositoryName:REPOSITORY,
                 pullRequestStatus:'OPEN',maxResults:20,nextToken:nextToken||undefined}));
               // Re-read known IDs even when they disappear from the open list after a missed close.
               const ids=new Set([...page.pullRequestIds,...heartbeat.recheck.slice(0,20)]);
               for(const id of ids)await refresh(id);
+              // A PR may open AND close between two sweeps with no event delivered.
+              // Scan closed IDs separately, retaining the cursor in AWS. Never
+              // forward historical PRs that have not changed since onboarding.
+              const closed=await cc.send(new ListPullRequestsCommand({repositoryName:REPOSITORY,
+                pullRequestStatus:'CLOSED',maxResults:10,nextToken:reset?undefined:Item?.closedToken?.S||undefined}));
+              for(const id of closed.pullRequestIds)if(!ids.has(id))await refresh(id,heartbeat.since);
               if(!page.nextToken)await post(await reserve(),'complete',{restart});
-              await db.send(new UpdateItemCommand({...state,UpdateExpression:'SET scanToken=:token, restartId=:restart',
-                ExpressionAttributeValues:{':token':{S:page.nextToken||''},':restart':{S:restart}}}));
+              await db.send(new UpdateItemCommand({...state,UpdateExpression:'SET scanToken=:token, restartId=:restart, closedToken=:closed',
+                ExpressionAttributeValues:{':token':{S:page.nextToken||''},':restart':{S:restart},':closed':{S:closed.nextToken||''}}}));
             }catch(error){
               if(['AccessDenied','AccessDeniedException','RepositoryDoesNotExistException'].includes(error.name))
                 await post(await reserve(),'denied');
