@@ -19,6 +19,8 @@ export function tabAccounts(workspace,onLogout){
   // A tab the user signed out of stays signed out, also when it opens a new link, instead of
   // quietly taking over another account's login.
   let newLogin=fresh || (!id && ((saved?.workspace===workspace && saved.id===null) || stored===signedOut));
+  // A choice read from session storage may be older than the one saved under the current code.
+  let unchecked=!fresh && saved?.workspace!==workspace;
   let channel;
   try {
     channel=new window.BroadcastChannel('tracker:logout');
@@ -53,6 +55,24 @@ export function tabAccounts(workspace,onLogout){
     history.replaceState({...history.state,trackerAccount:{workspace:code,id}},'',current);
   }
 
+  // Several codes can open one project: `/` uses the permanent 'uat' alias, and a renamed project
+  // keeps its old codes. A page saves its choice under the code it opened with and the current one,
+  // so when the server names the current code, the choice saved there is this tab's latest.
+  // Returns true when it differs, so the caller reads the session again with it.
+  function useLatest(code){
+    const check=unchecked && code!==workspace;
+    unchecked=false;
+    if(!check)return false;
+    let latest=null;
+    try {latest=window.sessionStorage.getItem(key(code));} catch { /* Keep the current choice. */ }
+    const pinned=validId(Number(latest))?Number(latest):null;
+    if(pinned?pinned===id:(latest!==signedOut || newLogin))return false;
+    id=pinned;
+    newLogin=!pinned;
+    enabled=enabled || Boolean(pinned);
+    return true;
+  }
+
   return {
     get enabled(){return enabled;},
     get id(){return id;},
@@ -77,6 +97,7 @@ export function tabAccounts(workspace,onLogout){
       if(session.user)remember(code,session.user.id);
     },
     remember,
+    useLatest,
     selectWorkspace(code,memberId){
       // Pin only the destination. Back must restore the current tab account.
       try { window.sessionStorage.setItem(key(code),String(memberId)); }

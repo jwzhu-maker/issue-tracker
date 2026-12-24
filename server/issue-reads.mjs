@@ -31,8 +31,10 @@ const issueFields = {
   // The page the reporter used and the API that received the report, each a full commit SHA or null.
   web_commit:'i.web_commit', api_commit:'i.api_commit',
 };
-export const issueJoins = `FROM issues i JOIN users u ON u.id=i.reporter_id
-    AND (u.workspace=i.workspace OR (i.workspace='uat' AND u.workspace=':feedback'))
+// Feedback from other workspaces is filed in the built-in one by an account in ':feedback'.
+export const reporterMatch = user=>`${user}.id=i.reporter_id
+    AND (${user}.workspace=i.workspace OR (i.workspace='uat' AND ${user}.workspace=':feedback'))`;
+export const issueJoins = `FROM issues i JOIN users u ON ${reporterMatch('u')}
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 const columns=fields=>fields.map(([name,expr])=>expr+' AS '+name).join(',');
 const issueColumns=columns(Object.entries(issueFields));

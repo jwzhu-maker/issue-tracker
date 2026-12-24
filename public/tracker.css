@@ -228,6 +228,7 @@ dialog.export-modal { width: min(540px, 94vw); }
 .donut:focus-visible { outline: 3px solid #bba1dc; outline-offset: 3px; }
 .break-legend { max-height: 240px; overflow-y: auto; }
 .break-legend button span, .pill, #status-options label { overflow-wrap: anywhere; white-space: normal; }
+.break-legend button span { text-align: start; }
 .break-legend button.graph-active { color: var(--purple); }
 .break-legend button.graph-active span { text-decoration: underline; }
 @media(max-width:760px) { .metric-count strong { font-size: 27px; } }
@@ -917,6 +918,8 @@ dialog.attachment-viewer[open] {
   background: #f2eafa;
 }
 main .issue-link:focus { outline: 2px solid var(--purple); outline-offset: 3px; }
+/* The sticky column heading would cover the top of a ring outside the first card. */
+main .issue-card .issue-link:focus { outline-offset: -2px; }
 .shortcut-trigger { border: 1px solid var(--line); border-radius: 50%; font-weight: 650; }
 .shortcut-help h3 {
   margin: 0; padding: 10px 22px; font-size: 14px; font-weight: 650;
