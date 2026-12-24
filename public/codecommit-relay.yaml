@@ -173,7 +173,11 @@ Resources:
               const client=new CodeBuildClient();
               const {ids}=await client.send(new ListBuildsForProjectCommand({projectName:BUILD_PROJECT}));
               if(!ids?.length)return [];
-              const {builds}=await client.send(new BatchGetBuildsCommand({ids:ids.slice(0,100)}));
+              const page=ids.slice(0,100);
+              const {builds,buildsNotFound}=await client.send(new BatchGetBuildsCommand({ids:page}));
+              // A missing newer build could supersede a success for the same commit.
+              const returned=new Set(builds.map(b=>b.id));
+              if(buildsNotFound?.length||returned.size!==page.length||page.some(id=>!returned.has(id)))return [];
               const location='https://git-codecommit.'+AWS_REGION+'.amazonaws.com/v1/repos/'+REPOSITORY;
               return builds.filter(b=>b.projectName===BUILD_PROJECT&&b.source?.type==='CODECOMMIT'&&
                 b.source.location===location&&b.id?.startsWith(BUILD_PROJECT+':')).sort((a,b)=>b.buildNumber-a.buildNumber);

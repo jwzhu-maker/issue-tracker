@@ -108,6 +108,8 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
   const source=template.split('ZipFile: |\n')[1].split('\n  DeliveryPolicy:')[0].replace(/^          /gm,'');
   let counter=0,cursor,closed=false,denied=false,reviewDenied=false,buildCount=0,reviewCount=0;
   const commit='9'.repeat(40),buildId='app-ci:'+repository;
+  const otherRevision='app-ci:b'+repository.slice(1),otherRepository='app-ci:c'+repository.slice(1);
+  let partial=false;
   const visits=[],closedVisits=[];
   const shim={};
   for(const command of ['GetRepository','GetPullRequest','ListPullRequests','GetSecretValue','UpdateItem','GetItem',
@@ -149,14 +151,15 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
         case 'ListBuildsForProject':
           buildCount++;
           assert.equal(input.projectName,'app-ci');
-          return {ids:[buildId]};
+          return {ids:[otherRevision,otherRepository,buildId]};
         case 'BatchGetBuilds':{
-          assert.equal(input.ids[0],buildId);
+          assert.deepEqual([...input.ids],[otherRevision,otherRepository,buildId]);
           const run={projectName:'app-ci',id:buildId,buildNumber:13,resolvedSourceVersion:commit,
             source:{type:'CODECOMMIT',location:'https://git-codecommit.us-east-1.amazonaws.com/v1/repos/'+name},
             buildStatus:'FAILED',startTime:new Date(),environment:{secret:'do not send'}};
-          return {builds:[{...run,buildNumber:15,resolvedSourceVersion:'3'.repeat(40),buildStatus:'SUCCEEDED'},
-            {...run,buildNumber:14,source:{...run.source,location:'other'},buildStatus:'SUCCEEDED'},run]};
+          if(partial)return {builds:[{...run,buildStatus:'SUCCEEDED'}],buildsNotFound:[otherRevision,otherRepository]};
+          return {builds:[{...run,id:otherRevision,buildNumber:15,resolvedSourceVersion:'3'.repeat(40),buildStatus:'SUCCEEDED'},
+            {...run,id:otherRepository,buildNumber:14,source:{...run.source,location:'other'},buildStatus:'SUCCEEDED'},run]};
         }
         case 'GetItem':return {Item:cursor};
         case 'UpdateItem':
@@ -212,6 +215,9 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
   assert.equal((await pulls()).pulls[0].signals.reviews.state,'unavailable');
   assert.equal((await call()).connections[0].health.reviews.error,'access');
   assert.equal((await pulls()).pulls[0].signals.checks.state,'failed');
+  partial=true;
+  await exports.handler({detail:{pullRequestId:'42'}});
+  assert.equal((await pulls()).pulls[0].signals.checks.state,'unavailable');
   denied=true;
   await assert.rejects(exports.handler({}),/AccessDeniedException/);
   assert.deepEqual(await pulls(),{enabled:false});
