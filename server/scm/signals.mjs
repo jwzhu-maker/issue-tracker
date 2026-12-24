@@ -47,19 +47,22 @@ export async function signalDelivery(env,ctx,{repo,kind,source,external},receipt
         AND ${activeProject} AND EXISTS (SELECT 1 FROM scm_signals WHERE ${match})
       ON CONFLICT(connection,delivery) DO UPDATE SET expires=excluded.expires WHERE scm_receipts.expires<=?`)
       .bind(repo.epoch+':'+receipt.key,now+receipt.ttl,repo.id,repo.epoch,...params,now),
-    db.prepare(`UPDATE scm_signals SET due=CASE WHEN attempts>0 AND lease IS NULL THEN due ELSE ? END,
-      lease=NULL,error=coalesce(error,'refreshing') WHERE changes()=1 AND ${match} RETURNING pull`)
-      .bind(now,...params),
+    // Check-run bursts often arrive while a provider read is in flight. Keep
+    // that lease and request a single follow-up, even for many delivery IDs.
+    db.prepare(`UPDATE scm_signals SET due=CASE WHEN lease IS NOT NULL OR attempts>0 THEN due ELSE ? END,
+      error=CASE WHEN lease IS NOT NULL THEN 'queued' ELSE coalesce(error,'refreshing') END
+      WHERE changes()=1 AND ${match} RETURNING pull`).bind(now,...params),
   ]);
   // A single source commit can be shared by many PRs. Bound the synchronous
   // work for each webhook and leave the rest in the durable queue.
   if(jobs.results.length)defer(ctx,refreshSignal(env,repo,jobs.results[0].pull,kind));
 }
 
-export async function refreshSignal(env,repo,pull,kind,waiting){
+export async function refreshSignal(env,repo,pull,kind,waiting,followUp=true){
   if(!enabledSignals(env,repo).includes(kind)||!repo.adapter.signal)return;
   const now=Date.now(),db=env.DB,lease=crypto.randomUUID();
-  const job=await db.prepare(`UPDATE scm_signals SET lease=?,due=?
+  const job=await db.prepare(`UPDATE scm_signals SET lease=?,due=?,
+    error=CASE WHEN error='queued' THEN 'refreshing' ELSE error END
     WHERE pull=? AND kind=? AND due<=? AND source IS NOT NULL
     AND EXISTS (SELECT 1 FROM scm_connections WHERE id=? AND epoch=? AND state='active' AND ${kind}=1
       AND ${activeProject} AND EXISTS (SELECT 1 FROM scm_pulls p WHERE p.id=? AND p.verified IS NOT NULL
@@ -98,7 +101,15 @@ export async function refreshSignal(env,repo,pull,kind,waiting){
     if(job.attempts===7)console.error('SCM signal needs attention',repo.provider,kind,repo.id);
     return;
   }
-  const result=await db.prepare(`UPDATE scm_signals SET summary=?,verified=?,error=NULL,attempts=0,due=NULL,lease=NULL
-    WHERE ${owns}`).bind(JSON.stringify(summary),Date.now(),...args).run();
-  record(result.meta.changes?'verified':'superseded');
+  // Never publish a result superseded by a delivery. If a second burst
+  // arrives during the follow-up, leave it queued for the scheduler.
+  const finished=Date.now();
+  const result=await db.prepare(`UPDATE scm_signals SET
+    summary=CASE WHEN error='queued' THEN summary ELSE ? END,
+    verified=CASE WHEN error='queued' THEN verified ELSE ? END,
+    due=CASE WHEN error='queued' THEN ? END,
+    error=CASE WHEN error='queued' THEN 'refreshing' END,attempts=0,lease=NULL
+    WHERE ${owns} RETURNING due`).bind(JSON.stringify(summary),finished,finished,...args).first();
+  record(result&&result.due===null?'verified':'superseded');
+  if(result?.due&&followUp)await refreshSignal(env,repo,pull,kind,result.due,false);
 }
