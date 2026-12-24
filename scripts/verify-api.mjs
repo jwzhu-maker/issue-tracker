@@ -2511,11 +2511,33 @@ try {
   const firstWork=await memberRead(workQuery);
   assert.equal(firstWork.items.length,50);
   assert.equal(firstWork.items[0].workedAt,1999);
+  assert.deepEqual(firstWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'triage',status:null,count:1,lastAt:1999},
+    {kind:'comment',status:null,count:1,lastAt:1000},
+  ]);
   const remainingWork=await memberRead(workQuery+'&after='+encodeURIComponent(firstWork.next));
   assert.deepEqual([...firstWork.items,...remainingWork.items].map(i=>i.id),[10,...Array.from({length:52},(_,i)=>62-i)]);
   assert.equal(remainingWork.next,null);
   assert.equal((await memberRead('issue-worked')).items[0].workedAt,2000);
   assert.deepEqual((await bulkRead('issue-worked')).items.map(i=>i.id),[10]);
+  // A later change by another actor and an out-of-range comment must not change this summary.
+  for(const [version,actor,kind,status] of [
+    [1,memberId,'status','Open'],[3,memberId,'status','In progress'],[4,memberId,'comment','In progress'],
+    [5,memberId,'comment','In progress'],[6,memberId,'status','Fixed'],[7,bulk.user.id,'status','Open'],
+    [8,memberId,'comment','Open'],
+  ]){
+    await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+      SELECT id,?,?,?,1000+?,? FROM issues WHERE workspace='bulk' AND number=11`).bind(actor,status,kind,version,version).run();
+  }
+  const [workedIssue]=(await memberRead('issue-worked?start=1001&end=1008')).items;
+  assert.equal(workedIssue.status,'Open');
+  assert.equal(workedIssue.workedAt,1006);
+  assert.deepEqual(workedIssue.workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'status',status:'Fixed',count:1,lastAt:1006},
+    {kind:'comment',status:null,count:2,lastAt:1005},
+    {kind:'status',status:'In progress',count:1,lastAt:1003},
+    {kind:'report',status:null,count:1,lastAt:1001},
+  ]);
   assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
   await bulkRead('issue-worked?workspace=uat',403);
   await json('GET','issue-worked',undefined,undefined,401);

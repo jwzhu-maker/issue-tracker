@@ -1002,7 +1002,11 @@ test('assigned searches keep the current assignee across pages and reset on My r
 
 test('My work loads personal activity independently, ignores stale responses and opens the selected issue',async t=>{
   const today=deferred(), searches=[];
-  const other={...ticket,id:2,title:'Shared issue',reporter_id:7,workedAt:100};
+  const other={...ticket,id:2,title:'Shared issue',reporter_id:7,workedAt:100,workActions:[
+    {kind:'status',status:'In progress',count:1,lastAt:50},
+    {kind:'status',status:'Fixed',count:1,lastAt:100},
+    {kind:'comment',count:2,lastAt:80},
+  ]};
   const {action,find,change,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {...pagedSession,user:tester};
     if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
@@ -1015,6 +1019,7 @@ test('My work loads personal activity independently, ignores stale responses and
     }
     if(route==='issues/2/comments'){
       other.workedAt=200;other.version++;
+      other.workActions[2]={kind:'comment',count:3,lastAt:200};
       return {...other,historyEntry:{actor:'Dev',kind:'comment',comment:'Checked',version:2,status:'Open',created:200}};
     }
     if(route==='issues/2')return {...other,files:[],history:[]};
@@ -1031,6 +1036,9 @@ test('My work loads personal activity independently, ignores stale responses and
   assert.ok(!searches[1].has('start')&&!searches[1].has('end'));
   today.resolve({items:[],next:null});await settle();
   assert.match(find('.work-results').textContent,/Shared issue/);
+  assert.equal(find('.work-results .work-actions').textContent,
+    'Fixed the issue · Added a comment ×2 · Changed status to In progress');
+  assert.equal(find('.work-results .pill').textContent,'Open');
   assert.doesNotMatch(find('#results').textContent,/Shared issue/);
   await action('more-work');
   assert.equal(searches[2].get('after'),'[100,2]');
@@ -1042,10 +1050,25 @@ test('My work loads personal activity independently, ignores stale responses and
   await action('dismiss');
   assert.equal(find('#work-period').value,'all');
   assert.equal(find('.work-results time').dateTime,new Date(200).toISOString());
+  assert.match(find('.work-results .work-actions').textContent,/^Added a comment ×3 · Fixed the issue/);
   assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
   find('.work-panel summary').click();await delay(5);
   assert.equal(find('.work-results .issue-link'),null);
   assert.equal(find('#results .issue-link b').textContent,ticket.title);
+});
+
+test('work actions follow resolution terminology and show custom status names as text',async t=>{
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',resolutionLabel:'Completed'}};
+    if(route==='issue-worked')return {items:[{...ticket,workedAt:100,workActions:[
+      {kind:'status',status:'Fixed',count:1,lastAt:100},
+      {kind:'status',status:'<b>Testing</b>',count:1,lastAt:80},
+    ]}],next:null};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-actions').textContent,'Completed the issue · Changed status to <b>Testing</b>');
+  assert.equal(find('.work-actions b'),null);
 });
 
 test('custom work dates reject reversed ranges and recover from a failed read',async t=>{
@@ -6663,7 +6686,9 @@ test('the demo supports issue shortcuts without copying private links or writing
   await ui.action('dismiss');
   await ui.action('nav-mine');
   ui.find('.work-panel summary').click();await delay(5);
-  assert.ok(ui.find('.work-results [data-action="issue-56"]'));
+  const row=ui.find('.work-results [data-action="issue-56"]').closest('li');
+  assert.match(row.textContent,/Added a comment/);
+  assert.match(row.textContent,/Changed status to In progress/);
   assert.equal(ui.find('#results [data-action="issue-56"]'),null);
   assert.deepEqual(ui.calls.map(c=>c.route),['session']);
 });

@@ -12,23 +12,38 @@ export function workPeriod({period,from,to},now=new Date()){
   return period==='yesterday'?{start:midnight(-1),end:midnight(0)}:{start:midnight(1-Number(period)),end:midnight(1)};
 }
 
-// The demo keeps comment revisions inside the original post instead of separate events.
+// The first saved revision is the original post. Later revisions and edited_at
+// are the times the author edited it. A deleted demo post retains only edit times.
+export function commentEditTimes(event){
+  if(event.deleted)return event.editTimes??[];
+  if(event.edited_at==null)return [];
+  return [...(event.revisions??[]).slice(1).map(r=>r.created),event.edited_at];
+}
+
 export function demoWork(issues,actorId,{start=-Infinity,end=Infinity}){
   const rows=[];
   for(const issue of issues){
-    let workedAt=null;
-    const include=time=>{
-      if(time>=start&&time<end&&(workedAt===null||time>workedAt))workedAt=time;
-    };
+    const actions=new Map();
+    function include(time,kind,status=null){
+      if(time<start||time>=end)return;
+      const key=kind==='status'?'status:'+status:kind;
+      const action=actions.get(key)??{kind,status,count:0,lastAt:time};
+      action.count++;
+      action.lastAt=Math.max(action.lastAt,time);
+      actions.set(key,action);
+    }
     for(const event of issue.history){
       if(event.actor_id===actorId){
-        include(event.created);
-        if(event.edited_at)include(event.edited_at);
-        for(const revision of event.revisions??[])include(revision.created);
+        // Seeded reports and status changes predate the kind field.
+        const kind=event.kind??'status';
+        if(kind==='status'&&event.version===1)include(event.created,'report');
+        else include(event.created,kind,kind==='status'?event.status:null);
+        for(const time of commentEditTimes(event))include(time,'comment-edit');
       }
-      if(event.deleted?.actor_id===actorId)include(event.deleted.created);
+      if(event.deleted?.actor_id===actorId)include(event.deleted.created,'comment-delete');
     }
-    if(workedAt!==null)rows.push({...issue,workedAt});
+    const workActions=[...actions.values()];
+    if(workActions.length)rows.push({...issue,workActions,workedAt:Math.max(...workActions.map(a=>a.lastAt))});
   }
   return rows.sort((a,b)=>b.workedAt-a.workedAt||b.id-a.id);
 }
