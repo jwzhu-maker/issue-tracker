@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {demoWork} from '../public/issue-work.js';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {
@@ -230,6 +231,9 @@ test('demo revisions keep the original post and track description changes',()=>{
   const removed=change(state,updated,'comment',{target:'2',remove:'1',reason:'Duplicate'},now+day);
   assert.equal(removed.history[0].comment,null);
   assert.equal(removed.history[0].deleted.reason,'Duplicate');
+  assert.deepEqual(demoWork([removed],guest.id,{start:now+day})[0].workActions.map(a=>a.kind),
+    ['comment-edit','comment-delete']);
+  assert.equal(removed.history[0].revisions,undefined);
   const triaged=change(state,removed,'triage',{...fields,description:'New description'},now+day);
   assert.ok(triaged.history[0].comment.endsWith(fields.description));
 });

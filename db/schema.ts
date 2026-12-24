@@ -19,14 +19,25 @@ export const users = sqliteTable('users', {
   issueMail:text('issue_mail'), digestZone:text('digest_zone').notNull().default('UTC'),
   digestHour:integer('digest_hour').notNull().default(9), digestDay:text('digest_day'),
   digestRetry:integer('digest_retry').notNull().default(0),
-  id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
+  id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(),
+  // 1 marks the project's first administrator. Only an accepted handover moves it to another account.
+  firstAdmin:integer('first_admin').notNull().default(0),
+  assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
 },t=>[
   uniqueIndex('workspace_users_name').on(t.workspace,sql`${t.name} COLLATE NOCASE`),
   uniqueIndex('workspace_users_email').on(t.workspace,t.email),
   // Preserve the existing uniqueness rule while indexing case-insensitive sign-ins.
   index('workspace_users_email_nocase').on(t.workspace,sql`${t.email} COLLATE NOCASE`),
   index('pending_request_expiry').on(t.pending,t.created).where(sql`pending=1 OR pending=3`),
+  uniqueIndex('workspace_first_admin').on(t.workspace).where(sql`first_admin=1`),
 ]);
+// A first administrator's unanswered request to hand over the role. Accepting it swaps both roles.
+export const adminHandovers=sqliteTable('admin_handovers',{
+  workspace:text('workspace').primaryKey().notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  fromUser:integer('from_user').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  toUser:integer('to_user').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  created:integer('created').notNull(),
+},t=>[index('admin_handovers_from').on(t.fromUser),index('admin_handovers_to').on(t.toUser)]);
 export const adminMfa=sqliteTable('admin_mfa',{
   userId:integer('user_id').primaryKey().notNull().references(()=>users.id,{onDelete:'cascade'}),
   secret:text('secret').notNull(), lastStep:integer('last_step').notNull(),

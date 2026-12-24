@@ -31,7 +31,7 @@ function legacyArchive(entries,{keepBuilds=false}={}){
       const value=JSON.parse(original);
       if(name==='project.json'){delete value.workspace;value.formatVersion=1;value.deleteAt=1;}
       if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;
-        for(const key of ['issue_mail','digest_zone','digest_hour','digest_day','digest_retry'])delete row[key];
+        for(const key of ['issue_mail','digest_zone','digest_hour','digest_day','digest_retry','first_admin'])delete row[key];
       }
       if(/^(issues|events)\//.test(name))for(const row of value)delete row.fixed_in_build_version;
       if(name.startsWith('events/')){
@@ -114,7 +114,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,resolution_label:'Fixed',statuses:'["Open","Review","Fixed","Closed"]'}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,12);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,13);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
   assert.deepEqual(records('events').map(r=>[r.issue_id,r.comment_version]),[[1,null],[1,null],[1,2]]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);

@@ -58,7 +58,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -81,6 +81,13 @@ function normalizeRecord(section,row,project){
       {issue_mail:null,digest_zone:'UTC',digest_hour:9,digest_day:null,digest_retry:0};
     if(Object.keys(defaults).some(key=>Object.hasOwn(row,key)))throw Error('Unexpected record fields in '+section);
     row={...row,...defaults};
+  }
+  if(section==='members'){
+    if(project.formatVersion<13){
+      if(Object.hasOwn(row,'first_admin'))throw Error('Unexpected record fields in members');
+      row={...row,first_admin:0};
+    }
+    if(row.first_admin!==0 && !(row.first_admin===1 && row.role==='admin'))throw Error('Invalid first administrator');
   }
   // Issues exported before version 4 have no recorded build.
   if(project.formatVersion<4 && section==='issues'){

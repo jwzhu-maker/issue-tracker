@@ -202,6 +202,8 @@ dialog.export-modal { width: min(540px, 94vw); }
 #export-status:empty, [data-action="export-sign-in"][hidden] { display: none; }
 
 .admin-seat-count { margin: 0; padding: 14px 20px; font-size: 14px; }
+.member-list .first-admin { display: block; color: var(--muted); font-size: 12px; }
+.handover-notice { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; margin-bottom: 20px; }
 
 .metric-count { display: block; padding: 0; margin: -1px 0 7px; line-height: 1.1; }
 .metric-count strong { font-size: 32px; letter-spacing: -1.3px; font-weight: 620; }
@@ -405,6 +407,7 @@ dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:non
     color: var(--muted);
   }
   .member-list .member-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .member-list .first-admin { grid-column: 2; }
   .member-list .member-actions:has(button) { margin-top: 12px; }
   .member-actions button {
     min-height: 44px;
@@ -1389,6 +1392,31 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 }
 .date-entry button { font-size: 13px; }
 
+/* Personal activity and reported issues have independent filters. */
+.work-panel { margin-bottom: var(--section-gap); }
+.work-panel summary { cursor: pointer; padding: 16px var(--panel-inset); border-radius: inherit; }
+.work-panel summary::-webkit-details-marker { display: none; }
+.work-panel summary:is(:hover,:focus-visible) { background: #f9f6fc; }
+.work-panel summary .icon { color: var(--purple); flex: none; }
+.work-panel[open] summary .icon { transform: rotate(180deg); }
+.work-controls, .work-dates:not([hidden]), .work-dates label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.work-controls { padding: 0 var(--panel-inset) 16px; font-size: 13px; color: var(--muted); }
+.work-dates label { gap: 6px; }
+.work-controls :is(select,input) {
+  max-width: 100%; min-width: 0; font: inherit; color: #51495a; border: 1px solid #ded9e3;
+  padding: 7px 10px; border-radius: 6px; background: white; min-height: 36px;
+}
+.work-results .due-list { max-height: min(48vh, 520px); overflow-y: auto; }
+.work-results .due-row {
+  padding: 12px var(--panel-inset); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+}
+.work-issue { flex: 1 1 16rem; min-width: 0; }
+.work-actions { margin-top: 5px; color: #644381; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.work-results .due-meta { margin: 0; }
+.work-notice > .help, .work-notice > .outline { margin: 0 var(--panel-inset) 16px; }
+.work-results .due-list:not(:empty) + .work-notice > :first-child { margin-top: 14px; }
+.reports-heading { padding: 0 0 12px; }
+
 #created-options { width: min(240px, 85vw); max-height: 55dvh; }
 #created-options [data-date-mode] {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px;
@@ -1482,27 +1510,3 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   .issue-board { grid-auto-columns: min(280px, 88%); }
   .card-move { width: 40px; height: 40px; top: 1px; inset-inline-end: 1px; }
 }
-
-/* Personal activity and reported issues have independent filters. */
-.work-panel { margin-bottom: var(--section-gap); }
-.work-panel summary { cursor: pointer; padding: 16px var(--panel-inset); border-radius: inherit; }
-.work-panel summary::-webkit-details-marker { display: none; }
-.work-panel summary:is(:hover,:focus-visible) { background: #f9f6fc; }
-.work-panel summary .icon { color: var(--purple); flex: none; }
-.work-panel[open] summary .icon { transform: rotate(180deg); }
-.work-controls, .work-dates:not([hidden]), .work-dates label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.work-controls { padding: 0 var(--panel-inset) 16px; font-size: 13px; color: var(--muted); }
-.work-dates label { gap: 6px; }
-.work-controls :is(select,input) {
-  max-width: 100%; min-width: 0; font: inherit; color: #51495a; border: 1px solid #ded9e3;
-  padding: 7px 10px; border-radius: 6px; background: white; min-height: 36px;
-}
-.work-results .due-list { max-height: min(48vh, 520px); overflow-y: auto; }
-.work-results .due-row {
-  padding: 12px var(--panel-inset); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
-}
-.work-results .issue-link { flex: 1 1 16rem; min-width: 0; }
-.work-results .due-meta { margin: 0; }
-.work-notice > .help, .work-notice > .outline { margin: 0 var(--panel-inset) 16px; }
-.work-results .due-list:not(:empty) + .work-notice > :first-child { margin-top: 14px; }
-.reports-heading { padding: 0 0 12px; }

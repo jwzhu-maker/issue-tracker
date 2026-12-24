@@ -5,6 +5,7 @@ import {verifyAdminMfa} from './verify-admin-mfa.mjs';
 import {verifyAttachmentRecovery} from './verify-attachment-recovery.mjs';
 import {verifyIssueBuilds} from './verify-issue-builds.mjs';
 import {verifyReporterFixes} from './verify-reporter-fixes.mjs';
+import {verifyAdminHandover} from './verify-admin-handover.mjs';
 import {verifyIssueWorkflow} from './verify-issue-workflow.mjs';
 import {verifyDeadlineEmails} from './verify-deadline-emails.mjs';
 import {readTar,verifyProjectLifecycle} from './verify-project-lifecycle.mjs';
@@ -617,7 +618,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label','0050_first_admin_handover'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -703,6 +704,11 @@ try {
       // A project that saved its work areas before 0030 keeps them and starts with the rule off.
       await db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision) VALUES('handoff-upgrade','Construction','[\"General\",\"Boring\"]',4)").run();
     }
+    if(name==='0050_first_admin_handover.sql'){
+      // Until 0050 the first administrator was the lowest-numbered administrator, not the oldest member.
+      await db.batch([[-53,'reporter'],[-52,'admin'],[-51,'admin']].map(([id,role])=>db.prepare(`INSERT INTO users(id,workspace,name,email,password,salt,role,created)
+        VALUES(?1,'first-admin-upgrade','Member '||?1,'member'||?1,'','',?2,1)`).bind(id,role)));
+    }
     const statements=(await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint').filter(s=>s.trim());
     await db.batch(statements.map(s=>db.prepare(s)));
   }
@@ -711,6 +717,8 @@ try {
     {project_type:'Construction',work_areas:'["General","Boring"]',revision:4,handoff_rule:0});
   await db.prepare("DELETE FROM workspace_work_areas WHERE workspace='handoff-upgrade'").run();
   await db.prepare('DELETE FROM users WHERE id=-29').run();
+  assert.deepEqual((await db.prepare("SELECT id FROM users WHERE workspace='first-admin-upgrade' AND first_admin=1").all()).results,[{id:-52}]);
+  await db.prepare("DELETE FROM users WHERE workspace='first-admin-upgrade'").run();
   assert.deepEqual(await db.prepare('SELECT day,fixed_count,seen_count,retry_at FROM reporter_fix_days WHERE reporter_id=7').first(),
     {day:rolloutFixDay,fixed_count:1,seen_count:0,retry_at:null});
   assert.equal(await db.prepare("SELECT reporter_digest_hour FROM workspace_limits WHERE workspace='migration-check'").first('reporter_digest_hour'),-1);
@@ -1990,13 +1998,8 @@ try {
   await json('POST',transferPath(waiting.id),{},recipientToken,403);
   await json('POST',transferPath(reporter.id),{},outgoingToken,409);
   await json('POST',transferPath(reporter.id),{},admin,403);
-  // The first administrator keeps their role.
+  // The first administrator's role moves only by an accepted handover.
   await json('POST',transferPath(waiting.id),{},webAdmin,403);
-  // A reporter account older than the first administrator would become the first administrator.
-  await db.prepare(`INSERT INTO users(id,workspace,name,email,password,salt,role,created)
-    VALUES(0,'web','Early reporter','early-reporter@example.invalid','','','reporter',?)`).bind(Date.now()).run();
-  await json('POST',transferPath(0),{},outgoingToken,409);
-  await db.prepare('DELETE FROM users WHERE id=0').run();
   assert.equal(transferAttempts.length,0);
   const beforeTransfer=outbox.length;
   await json('POST',transferPath(waiting.id),{},outgoingToken);
@@ -2530,10 +2533,6 @@ try {
   const personal=await memberRead('issue-search?mine=1&areas=1');
   assert.deepEqual(personal.items.map(i=>i.id),[9]);assert.deepEqual(personal.areas,['Work 09']);
   assert.deepEqual((await memberRead('issue-search?assignment=mine')).items.map(i=>i.id),[7]);
-  // The project administrator created the bulk issues. A regular member can filter by that creator.
-  const participants=await memberRead('issue-search?people=1');
-  assert.equal(participants.people.find(p=>p.id===bulk.user.id&&p.role==='reporter').name,'Bulk lead');
-  assert.equal((await memberRead('issue-search?reporter='+bulk.user.id)).total,1204);
   // A user can work on someone else's reports. Neither assignment nor a teammate's later
   // changes count. The same issue can also match several different time periods.
   await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
@@ -2546,16 +2545,42 @@ try {
   const firstWork=await memberRead(workQuery);
   assert.equal(firstWork.items.length,50);
   assert.equal(firstWork.items[0].workedAt,1999);
+  assert.deepEqual(firstWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'triage',status:null,count:1,lastAt:1999},
+    {kind:'comment',status:null,count:1,lastAt:1000},
+  ]);
   const remainingWork=await memberRead(workQuery+'&after='+encodeURIComponent(firstWork.next));
   assert.deepEqual([...firstWork.items,...remainingWork.items].map(i=>i.id),[10,...Array.from({length:52},(_,i)=>62-i)]);
   assert.equal(remainingWork.next,null);
   assert.equal((await memberRead('issue-worked')).items[0].workedAt,2000);
   assert.deepEqual((await bulkRead('issue-worked')).items.map(i=>i.id),[10]);
+  // A later change by another actor and an out-of-range comment must not change this summary.
+  for(const [version,actor,kind,status] of [
+    [1,memberId,'status','Open'],[3,memberId,'status','In progress'],[4,memberId,'comment','In progress'],
+    [5,memberId,'comment','In progress'],[6,memberId,'status','Fixed'],[7,bulk.user.id,'status','Open'],
+    [8,memberId,'comment','Open'],
+  ]){
+    await db.prepare(`INSERT INTO events(issue_id,actor_id,status,kind,created,version)
+      SELECT id,?,?,?,1000+?,? FROM issues WHERE workspace='bulk' AND number=11`).bind(actor,status,kind,version,version).run();
+  }
+  const [workedIssue]=(await memberRead('issue-worked?start=1001&end=1008')).items;
+  assert.equal(workedIssue.status,'Open');
+  assert.equal(workedIssue.workedAt,1006);
+  assert.deepEqual(workedIssue.workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'status',status:'Fixed',count:1,lastAt:1006},
+    {kind:'comment',status:null,count:2,lastAt:1005},
+    {kind:'status',status:'In progress',count:1,lastAt:1003},
+    {kind:'report',status:null,count:1,lastAt:1001},
+  ]);
   assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
   await bulkRead('issue-worked?workspace=uat',403);
   await json('GET','issue-worked',undefined,undefined,401);
   for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]'])
     await bulkRead('issue-worked?'+invalid,400);
+  // The project administrator created the bulk issues. A regular member can filter by that creator.
+  const participants=await memberRead('issue-search?people=1');
+  assert.equal(participants.people.find(p=>p.id===bulk.user.id&&p.role==='reporter').name,'Bulk lead');
+  assert.equal((await memberRead('issue-search?reporter='+bulk.user.id)).total,1204);
   assert.deepEqual(participants.people.map(p=>[p.role,p.id]).sort(),
     [['assignment',memberId],['reporter',memberId],['reporter',bulk.user.id]].sort());
   for(const q of ['william','wilam','willam']){
@@ -2755,6 +2780,7 @@ try {
   await verifyDeadlineEmails({db,call,outbox,attempts:deadlineAttempts});
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
   await verifyIssueWorkflow({db,call,json,api});
+  await verifyAdminHandover({db,call,json,owner:ownerAgain.access_token,password,outbox});
   console.log('Passed: issue workflow rule off by default, revisioned saves, each role\'s status changes, Closed only through Fixed, mid-flow issues and the setting racing a status change.');
   await verifyAttachmentRecovery({db,bucket,call});
   await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});

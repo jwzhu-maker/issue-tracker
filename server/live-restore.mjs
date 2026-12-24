@@ -1,3 +1,4 @@
+import {flagFirstAdmin} from './admin-handover.mjs';
 import {readArchive,tables} from './project-archive.mjs';
 import {projectArchiveFields} from './project-export.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
@@ -132,6 +133,7 @@ function publish(db,project,rows,currentCredential,actorArgs){
     }
     if(page.length)commands.push(sql(query,'['+page.join(',')+']'));
   }
+  commands.push(sql(flagFirstAdmin,workspace));
   return db.batch(commands);
 }
 
