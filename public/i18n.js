@@ -3943,7 +3943,7 @@ const demoKeys = [
   'Select Mobile in the traffic dashboard and refresh the page. The chart switches back to all devices instead of keeping the filter.',
   'The export counts one order twice. The total should be $2,640. The two screenshots show the original and corrected reports.',
   'Watch tour',
-  'Report an issue, assign it to Guest user and attach a screenshot. Change its status in Issues assigned to me, then find it in My reports.',
+  'Report an issue, assign it to Guest user and attach a screenshot. Change its status in Issues assigned to me, then find it in My work.',
   'The demo was reset in another tab.'
 ];
 const demoTranslations = {
@@ -3977,7 +3977,7 @@ const demoTranslations = {
     '在流量仪表板上选择“移动设备”，然后刷新页面。图表未保留筛选条件，又显示了所有设备的数据。',
     '导出的报表重复计算了一笔订单。正确总额应为 $2,640。两张截图分别显示原始报表和修正后的报表。',
     '观看演示',
-    '报告问题，将其分配给访客用户并附上截图。前往“分配给我的问题”更改状态，然后在“我的报告”中查看。',
+    '报告问题，将其分配给访客用户并附上截图。前往“分配给我的问题”更改状态，然后在“我的工作”中查看。',
     '演示已在其他标签页中重置。'
   ],
   'zh-TW':[
@@ -4010,7 +4010,7 @@ const demoTranslations = {
     '在流量儀表板選取「行動裝置」，然後重新整理頁面。圖表未保留篩選條件，又顯示了所有裝置的資料。',
     '匯出的報表重複計算了一筆訂單。正確總額應為 $2,640。兩張截圖分別顯示原始及修正後的報表。',
     '觀看示範',
-    '回報問題，指派給訪客並附上螢幕截圖。在「指派給我的問題」中變更狀態，然後前往「我的回報」查看。',
+    '回報問題，指派給訪客並附上螢幕截圖。在「指派給我的問題」中變更狀態，然後前往「我的工作」查看。',
     '示範已在其他分頁重設。'
   ],
   'de':[
@@ -4043,7 +4043,7 @@ const demoTranslations = {
     'Im Traffic-Dashboard „Mobil“ auswählen und die Seite neu laden. Das Diagramm zeigt wieder alle Geräte an und verliert den Filter.',
     'Der Export zählt eine Bestellung doppelt. Die Summe sollte 2.640 $ betragen. Die Screenshots zeigen den ursprünglichen und den korrigierten Bericht.',
     'Tour ansehen',
-    'Ein Issue melden, dem Gast zuweisen und einen Screenshot anhängen. Unter „Mir zugewiesene Issues“ den Status ändern. Das Issue erscheint unter „Meine Meldungen“.',
+    'Ein Issue melden, dem Gast zuweisen und einen Screenshot anhängen. Unter „Mir zugewiesene Issues“ den Status ändern. Das Issue erscheint unter „Meine Arbeit“.',
     'Die Demo wurde in einem anderen Tab zurückgesetzt.'
   ],
   'fr':[
@@ -4076,7 +4076,7 @@ const demoTranslations = {
     'Sélectionnez « Mobile » sur le tableau de bord du trafic, puis rechargez la page. Le graphique affiche de nouveau tous les appareils et perd le filtre.',
     'L’export compte une commande deux fois. Le total devrait être de 2 640 $. Les deux captures montrent le rapport initial et le rapport corrigé.',
     'Voir la démo',
-    'Signalez un problème, attribuez-le à Invité et joignez une capture d’écran. Modifiez son état dans « Problèmes qui me sont attribués », puis retrouvez-le dans « Mes signalements ».',
+    'Signalez un problème, attribuez-le à Invité et joignez une capture d’écran. Modifiez son état dans « Problèmes qui me sont attribués », puis retrouvez-le dans « Mon travail ».',
     'La démo a été réinitialisée dans un autre onglet.'
   ],
   'es':[
@@ -4109,7 +4109,7 @@ const demoTranslations = {
     'Selecciona «Móvil» en el panel de tráfico y actualiza la página. El gráfico vuelve a mostrar todos los dispositivos y pierde el filtro.',
     'La exportación cuenta un pedido dos veces. El total debería ser de 2640 $. Las dos capturas muestran el informe original y el corregido.',
     'Ver recorrido',
-    'Informa de una incidencia, asígnala a Invitado y adjunta una captura. Cambia su estado en «Incidencias asignadas a mí» y búscala en «Mis informes».',
+    'Informa de una incidencia, asígnala a Invitado y adjunta una captura. Cambia su estado en «Incidencias asignadas a mí» y búscala en «Mi trabajo».',
     'La demo se ha restablecido en otra pestaña.'
   ],
   'ms':[
@@ -4142,7 +4142,7 @@ const demoTranslations = {
     'Pilih Mudah alih pada papan pemuka trafik dan muat semula halaman. Carta kembali menunjukkan semua peranti dan penapis hilang.',
     'Eksport mengira satu pesanan dua kali. Jumlah yang betul ialah $2,640. Kedua-dua tangkapan skrin menunjukkan laporan asal dan laporan yang dibetulkan.',
     'Tonton demo',
-    'Laporkan isu, tugaskannya kepada Pengguna tetamu dan lampirkan tangkapan skrin. Tukar status dalam “Isu yang diberikan kepada saya” dan cari isu itu dalam “Laporan saya”.',
+    'Laporkan isu, tugaskannya kepada Pengguna tetamu dan lampirkan tangkapan skrin. Tukar status dalam “Isu yang diberikan kepada saya” dan cari isu itu dalam “Kerja saya”.',
     'Demo telah ditetapkan semula dalam tab lain.'
   ],
   'ja':[
@@ -4175,7 +4175,7 @@ const demoTranslations = {
     'アクセス状況のダッシュボードで「モバイル」を選んでページを再読み込みすると、フィルターが解除され、グラフにすべてのデバイスが表示されます。',
     'エクスポートで注文が 1 件重複して集計されています。正しい合計は $2,640 です。2 枚の画像で修正前後のレポートを比較できます。',
     '動画を見る',
-    '課題を報告し、ゲストユーザーに割り当て、スクリーンショットを添付します。「自分が担当する課題」でステータスを変更し、「自分の報告」で確認します。',
+    '課題を報告し、ゲストユーザーに割り当て、スクリーンショットを添付します。「自分が担当する課題」でステータスを変更し、「自分の作業」で確認します。',
     '別のタブでデモがリセットされました。'
   ],
   'ko':[
@@ -4208,7 +4208,7 @@ const demoTranslations = {
     '트래픽 대시보드에서 모바일을 선택하고 페이지를 새로고침하면 필터가 풀리면서 차트가 모든 기기 보기로 돌아갑니다.',
     '내보낸 보고서에서 주문 한 건이 두 번 집계됩니다. 올바른 합계는 $2,640입니다. 두 스크린샷에서 수정 전후의 보고서를 비교할 수 있습니다.',
     '영상 보기',
-    '이슈를 보고하고 게스트 사용자에게 할당한 후 스크린샷을 첨부하세요. 나에게 할당된 이슈에서 상태를 변경한 뒤 내 보고서에서 확인하세요.',
+    '이슈를 보고하고 게스트 사용자에게 할당한 후 스크린샷을 첨부하세요. 나에게 할당된 이슈에서 상태를 변경한 뒤 내 작업에서 확인하세요.',
     '다른 탭에서 데모가 초기화되었습니다.'
   ],
   'pt':[
@@ -4241,7 +4241,7 @@ const demoTranslations = {
     'Selecione «Móvel» no painel de tráfego e recarregue a página. O gráfico perde o filtro e volta a mostrar todos os dispositivos.',
     'A exportação conta uma encomenda duas vezes. O total deveria ser de 2640 $. As capturas mostram o relatório original e o corrigido.',
     'Ver demonstração',
-    'Relate um problema, atribua-o a Visitante e anexe uma captura de ecrã. Altere o estado em «Problemas atribuídos a mim» e consulte «Meus relatos».',
+    'Relate um problema, atribua-o a Visitante e anexe uma captura de ecrã. Altere o estado em «Problemas atribuídos a mim» e consulte «Meu trabalho».',
     'A demonstração foi reposta noutro separador.'
   ],
   'ar':[
@@ -4274,7 +4274,7 @@ const demoTranslations = {
     'اختر «الهاتف المحمول» في لوحة الزيارات ثم أعد تحميل الصفحة. يعود المخطط إلى عرض كل الأجهزة ويفقد عامل التصفية.',
     'يُحتسب أحد الطلبات مرتين عند التصدير. يجب أن يكون المجموع 2,640 دولارًا. تعرض اللقطتان التقرير الأصلي والتقرير المصحح.',
     'شاهد الجولة',
-    'أبلغ عن مشكلة وأسندها إلى المستخدم الزائر وأرفق لقطة شاشة. غيّر حالتها في «المشكلات المعيّنة لي» ثم ابحث عنها في «بلاغاتي».',
+    'أبلغ عن مشكلة وأسندها إلى المستخدم الزائر وأرفق لقطة شاشة. غيّر حالتها في «المشكلات المعيّنة لي» ثم ابحث عنها في «عملي».',
     'أُعيد ضبط العرض التجريبي في علامة تبويب أخرى.'
   ],
   'hi':[
@@ -4307,7 +4307,7 @@ const demoTranslations = {
     'ट्रैफ़िक डैशबोर्ड में मोबाइल चुनें और पेज फिर से लोड करें। फ़िल्टर हट जाता है और चार्ट में फिर से सभी डिवाइस दिखने लगते हैं।',
     'एक्सपोर्ट में एक ऑर्डर दो बार गिना गया। सही कुल राशि $2,640 है। दोनों स्क्रीनशॉट में मूल और सुधारी गई रिपोर्ट दिखाई गई हैं।',
     'डेमो देखें',
-    'समस्या रिपोर्ट करें, उसे अतिथि उपयोगकर्ता को सौंपें और स्क्रीनशॉट जोड़ें। “मुझे असाइन की गई समस्याएँ” में उसकी स्थिति बदलें और फिर उसे “मेरी रिपोर्ट” में देखें।',
+    'समस्या रिपोर्ट करें, उसे अतिथि उपयोगकर्ता को सौंपें और स्क्रीनशॉट जोड़ें। “मुझे असाइन की गई समस्याएँ” में उसकी स्थिति बदलें और फिर उसे “मेरा काम” में देखें।',
     'दूसरे टैब में डेमो रीसेट किया गया।'
   ],
 };
@@ -4523,6 +4523,188 @@ for(const [code,label] of Object.entries({
   hi:'अधिक जानकारी या स्पष्टीकरण की आवश्यकता है',
 }))dictionaries[code][clarificationKey]=label;
 requiredTranslationKeys.push(clarificationKey);
+
+// Wording for projects that resolve issues as Completed, the editable status list, comment
+// revisions and session management. Names in quotes are typed into the status list as written.
+const workflowKeys=['Completed reports','Review the completed work in My reports and close the issues when ready.',
+  '1 issue completed on {day} (UTC)','{count} issues completed on {day} (UTC)','Active work',
+  'Completed and closed issues count toward the limit.','Issue statuses (one per line)','Issue statuses saved',
+  'The assignee completes, the reporter closes',
+  'When on, only the assignee can move an issue to In progress or Completed, and only the reporter or an administrator can close or reopen it. An issue must be Completed before it can be closed. Issues keep their current status when you turn this on.',
+  'Includes project duration, daily rates, completed and closed totals, and a deadline forecast.',
+  'Assign this issue first. In this project only the assignee can start, pause or complete it.',
+  'In this project only the assignee can start, pause or complete this issue.',
+  'Enter 1 to 50 statuses.','Enter a valid status name (up to 60 characters).',
+  'Use unique statuses and keep the original capitalization of built-in names. New and Resolved are reserved.',
+  'Start the list with an active status for new issues.','Choose an active project status.',
+  'Only the assignee can start work in this project.','{code} reported as {status}',
+  'Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.',
+  'Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.',
+  'Enter a valid deletion reason (up to 500 characters).','Member not found.','Session not found.',
+  // The project's own name for the resolution status replaces Fixed in these three.
+  'Add or remove lines to change the choices. The first status is the default for new issues. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.',
+  'Custom statuses follow the same rules as In progress. Keep Open first, plus Fixed and Closed, while this rule is on.',
+  'The handoff rule requires Open first, plus Fixed and Closed. Turn it off to remove them.'];
+const workflowTranslations={
+  'zh-CN':['你报告的问题已完成','请在“我的报告”中查看已完成的工作，然后关闭相应问题。','{day}（UTC）完成了 1 个问题','{day}（UTC）完成了 {count} 个问题','进行中的工作',
+    '已完成和已关闭的问题也计入上限。','问题状态（每行一个）','问题状态已保存','负责人完成，报告人关闭',
+    '开启后，只有负责人可以将问题改为“处理中”或“已完成”，只有报告人或管理员可以关闭或重新打开问题。问题必须先标记为“已完成”才能关闭。开启时，现有问题保持当前状态。',
+    '包括项目时长、每日平均数、已完成及已关闭的问题数，以及能否按期完成的预测。',
+    '请先分派此问题。在此项目中，只有负责人可以开始、暂停或完成它。','在此项目中，只有负责人可以开始、暂停或完成此问题。',
+    '请输入 1 到 50 个状态。','请输入有效的状态名称（最多 60 个字符）。','状态不能重复，内置名称须保留原有的大小写。“New”和“Resolved”为保留名称。',
+    '请将一个未解决的状态放在首位，供新问题使用。','请选择项目当前可用的状态。','在此项目中，只有负责人可以开始处理。','{code} 已报告，状态为{status}',
+    '作者可发送当前问题版本和替换后的评论内容。请在 URL 中使用原评论的版本。','发送当前问题版本。作者可在发布后 15 分钟内删除。管理员也可以删除评论，但须提供成员可见的原因。',
+    '请输入有效的删除原因（最多 500 个字符）。','找不到该成员。','找不到该会话。',
+    '增加或删除行即可更改可选状态。第一个状态是新问题的默认状态。只有“Fixed”和“Closed”算作已解决。移除某个状态后，现有问题仍保留该状态，直到有人更改。',
+    '自定义状态遵循与“处理中”相同的规则。启用此规则时，请将“Open”放在首位，并保留“Fixed”和“Closed”。',
+    '交接规则要求“Open”位于首位，并包含“Fixed”和“Closed”。如需移除它们，请先关闭此规则。'],
+  'zh-TW':['你回報的問題已完成','請在「我的回報」中查看已完成的工作，再關閉相應問題。','{day}（UTC）完成了 1 個問題','{day}（UTC）完成了 {count} 個問題','進行中的工作',
+    '已完成和已關閉的問題也計入上限。','問題狀態（每行一個）','已儲存問題狀態','負責人完成，回報者關閉',
+    '開啟後，只有負責人可以將問題改為「處理中」或「已完成」，只有回報者或管理員可以關閉或重新開啟問題。問題必須先標記為「已完成」才能關閉。開啟時，現有問題維持目前狀態。',
+    '包含專案時長、每日平均數、已完成及已關閉的問題數，以及能否如期完成的預測。',
+    '請先指派此問題。在此專案中，只有負責人可以開始、暫停或完成它。','在此專案中，只有負責人可以開始、暫停或完成此問題。',
+    '請輸入 1 到 50 個狀態。','請輸入有效的狀態名稱（最多 60 個字元）。','狀態不能重複，內建名稱須保留原有的大小寫。「New」和「Resolved」為保留名稱。',
+    '請將一個未解決的狀態放在第一位，供新問題使用。','請選擇專案目前可用的狀態。','在此專案中，只有負責人可以開始處理。','已回報 {code}，狀態為{status}',
+    '作者可傳送目前的問題版本和替換後的留言內容。請在 URL 中使用原留言的版本。','傳送目前的問題版本。作者可在發布後 15 分鐘內刪除。管理員也可以刪除留言，但須提供成員可見的原因。',
+    '請輸入有效的刪除原因（最多 500 個字元）。','找不到該成員。','找不到該工作階段。',
+    '新增或刪除行即可變更可選狀態。第一個狀態是新問題的預設狀態。只有「Fixed」和「Closed」算作已解決。移除某個狀態後，現有問題仍會保留該狀態，直到有人變更。',
+    '自訂狀態遵循與「處理中」相同的規則。啟用此規則時，請將「Open」放在第一位，並保留「Fixed」和「Closed」。',
+    '交接規則要求「Open」位於第一位，並包含「Fixed」和「Closed」。如需移除它們，請先關閉此規則。'],
+  de:['Erledigte eigene Issues','Prüfe die erledigten Arbeiten unter „Meine Meldungen“ und schließe die Issues anschließend.','1 Issue am {day} erledigt (UTC)','{count} Issues am {day} erledigt (UTC)','Laufende Arbeit',
+    'Erledigte und geschlossene Tickets zählen mit.','Issue-Status (einer pro Zeile)','Issue-Status gespeichert','Zuständige erledigen, Meldende schließen',
+    'Wenn aktiviert, kann nur die zuständige Person ein Issue auf „In Bearbeitung“ oder „Erledigt“ setzen, und nur die meldende Person oder ein Administrator kann es schließen oder wieder öffnen. Ein Issue muss erledigt sein, bevor es geschlossen werden kann. Bestehende Issues behalten beim Aktivieren ihren Status.',
+    'Enthält Projektdauer, Tagesdurchschnitte, erledigte und geschlossene Vorgänge sowie eine Terminprognose.',
+    'Weise dieses Issue zuerst zu. In diesem Projekt kann nur die zuständige Person es beginnen, pausieren oder erledigen.','In diesem Projekt kann nur die zuständige Person dieses Issue beginnen, pausieren oder erledigen.',
+    'Geben Sie 1 bis 50 Status ein.','Geben Sie einen gültigen Statusnamen ein (bis zu 60 Zeichen).','Verwenden Sie jeden Status nur einmal und behalten Sie die Schreibweise der vorgegebenen Namen bei. „New“ und „Resolved“ sind reserviert.',
+    'Beginnen Sie die Liste mit einem aktiven Status für neue Issues.','Wählen Sie einen aktiven Status dieses Projekts.','In diesem Projekt kann nur die zuständige Person mit der Arbeit beginnen.','{code} gemeldet, Status: {status}',
+    'Autoren können die aktuelle Issue-Version und den neuen Kommentartext senden. Verwenden Sie in der URL die Version des ursprünglichen Kommentars.','Senden Sie die aktuelle Issue-Version. Autoren haben nach dem Veröffentlichen 15 Minuten Zeit. Administratoren können Kommentare auch mit einem für Mitglieder sichtbaren Grund löschen.',
+    'Geben Sie einen gültigen Löschgrund ein (bis zu 500 Zeichen).','Mitglied nicht gefunden.','Sitzung nicht gefunden.',
+    'Fügen Sie Zeilen hinzu oder entfernen Sie sie, um die Auswahl zu ändern. Der erste Status ist der Standard für neue Issues. Nur „Fixed“ und „Closed“ gelten als gelöst. Ein entfernter Status bleibt bei bestehenden Issues, bis ihn jemand ändert.',
+    'Für eigene Status gelten dieselben Regeln wie für „In Bearbeitung“. Solange diese Regel aktiv ist, muss „Open“ an erster Stelle stehen, und „Fixed“ und „Closed“ müssen enthalten sein.',
+    'Die Übergaberegel erfordert „Open“ an erster Stelle sowie „Fixed“ und „Closed“. Deaktivieren Sie die Regel, um sie zu entfernen.'],
+  fr:['Vos signalements terminés','Vérifiez le travail terminé dans vos signalements, puis fermez les tickets.','1 ticket terminé le {day} (UTC)','{count} tickets terminés le {day} (UTC)','Travail en cours',
+    'Les tickets terminés et fermés sont comptés.','États des problèmes (un par ligne)','États des problèmes enregistrés','Le responsable termine, l’auteur ferme',
+    'Une fois activé, seul le responsable peut passer un problème à « En cours » ou « Terminé », et seul l’auteur ou un administrateur peut le fermer ou le rouvrir. Un problème doit être terminé avant d’être fermé. Les problèmes existants gardent leur statut actuel.',
+    'Inclut la durée du projet, les moyennes quotidiennes, les totaux des tickets terminés et clos et une prévision pour l’échéance.',
+    'Attribuez d’abord ce problème. Dans ce projet, seul le responsable peut le commencer, le mettre en pause ou le terminer.','Dans ce projet, seul le responsable peut commencer, mettre en pause ou terminer ce problème.',
+    'Saisissez entre 1 et 50 états.','Saisissez un nom d’état valide (jusqu’à 60 caractères).','N’utilisez chaque état qu’une fois et conservez les majuscules d’origine des noms intégrés. « New » et « Resolved » sont réservés.',
+    'Commencez la liste par un état actif pour les nouveaux problèmes.','Choisissez un état actif du projet.','Dans ce projet, seul le responsable peut commencer le travail.','{code} signalé avec l’état {status}',
+    'Les auteurs peuvent envoyer la version actuelle du problème et le nouveau commentaire. Utilisez la version du commentaire d’origine dans l’URL.','Envoyez la version actuelle du problème. Les auteurs disposent de 15 minutes après la publication. Les administrateurs peuvent aussi supprimer des commentaires en indiquant un motif visible par les membres.',
+    'Saisissez un motif de suppression valide (jusqu’à 500 caractères).','Membre introuvable.','Session introuvable.',
+    'Ajoutez ou supprimez des lignes pour modifier les choix. Le premier état est celui des nouveaux problèmes par défaut. Seuls « Fixed » et « Closed » comptent comme résolus. Un état supprimé reste sur les problèmes existants jusqu’à ce que quelqu’un le modifie.',
+    'Les états personnalisés suivent les mêmes règles que « En cours ». Tant que cette règle est activée, gardez « Open » en premier, ainsi que « Fixed » et « Closed ».',
+    'La règle de passage de relais exige « Open » en premier, ainsi que « Fixed » et « Closed ». Désactivez-la pour les supprimer.'],
+  es:['Tus incidencias completadas','Revisa el trabajo completado en Mis informes y cierra las incidencias cuando corresponda.','1 incidencia completada el {day} (UTC)','{count} incidencias completadas el {day} (UTC)','Trabajo activo',
+    'Se cuentan las incidencias completadas y cerradas.','Estados de las incidencias (uno por línea)','Estados de las incidencias guardados','El responsable completa, el informante cierra',
+    'Si se activa, solo el responsable puede pasar una incidencia a «En curso» o «Completado», y solo el informante o un administrador puede cerrarla o reabrirla. Una incidencia debe estar completada antes de cerrarse. Las incidencias existentes conservan su estado actual.',
+    'Incluye la duración del proyecto, los promedios diarios, los totales de incidencias completadas y cerradas y una previsión de cumplimiento del plazo.',
+    'Asigna primero esta incidencia. En este proyecto solo el responsable puede iniciarla, pausarla o completarla.','En este proyecto solo el responsable puede iniciar, pausar o completar esta incidencia.',
+    'Introduce entre 1 y 50 estados.','Introduce un nombre de estado válido (hasta 60 caracteres).','No repitas estados y conserva las mayúsculas originales de los nombres integrados. «New» y «Resolved» están reservados.',
+    'Empieza la lista con un estado activo para las incidencias nuevas.','Elige un estado activo del proyecto.','En este proyecto solo el responsable puede iniciar el trabajo.','Se ha registrado {code} con el estado {status}',
+    'Los autores pueden enviar la versión actual de la incidencia y el comentario de reemplazo. Usa en la URL la versión del comentario original.','Envía la versión actual de la incidencia. Los autores tienen 15 minutos después de publicar. Los administradores también pueden eliminar comentarios con un motivo visible para los miembros.',
+    'Introduce un motivo de eliminación válido (hasta 500 caracteres).','Miembro no encontrado.','Sesión no encontrada.',
+    'Añade o elimina líneas para cambiar las opciones. El primer estado es el predeterminado para las incidencias nuevas. Solo «Fixed» y «Closed» cuentan como resueltos. Si eliminas un estado, las incidencias existentes lo conservan hasta que alguien lo cambie.',
+    'Los estados personalizados siguen las mismas reglas que «En curso». Mientras esta regla esté activada, mantén «Open» en primer lugar, además de «Fixed» y «Closed».',
+    'La regla de traspaso exige «Open» en primer lugar, además de «Fixed» y «Closed». Desactívala para eliminarlos.'],
+  ms:['Laporan anda yang selesai','Semak kerja yang telah selesai dalam Laporan saya dan tutup isu apabila sedia.','1 isu selesai pada {day} (UTC)','{count} isu selesai pada {day} (UTC)','Kerja aktif',
+    'Isu yang selesai dan ditutup turut dikira.','Status isu (satu setiap baris)','Status isu disimpan','Penerima tugas menyelesaikan, pelapor menutup',
+    'Apabila dihidupkan, hanya penerima tugas boleh menukar isu kepada Sedang dijalankan atau Selesai, dan hanya pelapor atau pentadbir boleh menutup atau membuka semula isu. Isu mesti Selesai sebelum boleh ditutup. Isu sedia ada kekal dengan status semasanya.',
+    'Termasuk tempoh projek, purata harian, jumlah isu selesai dan ditutup serta ramalan pencapaian tarikh akhir.',
+    'Tugaskan isu ini dahulu. Dalam projek ini, hanya penerima tugas boleh memulakan, menjeda atau menyelesaikannya.','Dalam projek ini, hanya penerima tugas boleh memulakan, menjeda atau menyelesaikan isu ini.',
+    'Masukkan 1 hingga 50 status.','Masukkan nama status yang sah (sehingga 60 aksara).','Gunakan status yang unik dan kekalkan huruf besar asal bagi nama terbina dalam. “New” dan “Resolved” dikhaskan.',
+    'Mulakan senarai dengan status aktif untuk isu baharu.','Pilih status projek yang aktif.','Dalam projek ini, hanya penerima tugas boleh memulakan kerja.','{code} dilaporkan dengan status {status}',
+    'Pengarang boleh menghantar versi isu semasa dan komen pengganti. Gunakan versi komen asal dalam URL.','Hantar versi isu semasa. Pengarang mempunyai 15 minit selepas menyiarkan komen. Pentadbir juga boleh memadam komen dengan sebab yang boleh dilihat ahli.',
+    'Masukkan sebab pemadaman yang sah (sehingga 500 aksara).','Ahli tidak ditemui.','Sesi tidak ditemui.',
+    'Tambah atau buang baris untuk menukar pilihan. Status pertama ialah lalai untuk isu baharu. Hanya “Fixed” dan “Closed” dikira sebagai diselesaikan. Status yang dibuang kekal pada isu sedia ada sehingga seseorang menukarnya.',
+    'Status tersuai mengikut peraturan yang sama seperti Sedang dijalankan. Semasa peraturan ini dihidupkan, kekalkan “Open” di tempat pertama, serta “Fixed” dan “Closed”.',
+    'Peraturan serahan memerlukan “Open” di tempat pertama, serta “Fixed” dan “Closed”. Matikan peraturan itu untuk membuangnya.'],
+  ja:['報告した課題の完了','自分の報告で完了した作業を確認し、確認できた課題をクローズしてください。','{day}（UTC）に1件完了','{day}（UTC）に{count}件完了','進行中の作業',
+    '完了・終了済みの課題も含みます。','課題のステータス（1行に1件）','課題のステータスを保存しました','担当者が完了し、報告者がクローズする',
+    'オンにすると、課題を「対応中」または「完了」にできるのは担当者だけになり、クローズまたは再オープンできるのは報告者か管理者だけになります。課題は「完了」になってからでないとクローズできません。既存の課題は現在のステータスのままです。',
+    'プロジェクト期間、1日あたりの平均、完了・終了した課題数、期限に間に合うかの予測を含みます。',
+    'まずこの課題を割り当ててください。このプロジェクトでは、着手、一時停止、完了ができるのは担当者だけです。','このプロジェクトでは、この課題の着手、一時停止、完了ができるのは担当者だけです。',
+    'ステータスを1～50件入力してください。','有効なステータス名を入力してください（最大60文字）。','同じステータスは1回だけ使い、組み込みの名前は元の大文字・小文字のままにしてください。「New」と「Resolved」は予約されています。',
+    '新しい課題用に、未解決のステータスをリストの先頭に置いてください。','プロジェクトで使用中のステータスを選択してください。','このプロジェクトでは、作業を開始できるのは担当者だけです。','{code} を報告しました（ステータス：{status}）',
+    '投稿者は、課題の現在のバージョンと新しいコメントを送信できます。URLには元のコメントのバージョンを使用してください。','課題の現在のバージョンを送信します。投稿者は投稿後15分以内に削除できます。管理者は、メンバーに公開される理由を添えてコメントを削除することもできます。',
+    '有効な削除理由を入力してください（最大500文字）。','メンバーが見つかりません。','セッションが見つかりません。',
+    '行を追加または削除して選択肢を変更します。最初のステータスが新しい課題の既定値になります。解決済みとして数えるのは「Fixed」と「Closed」だけです。ステータスを削除しても、既存の課題は誰かが変更するまでそのままです。',
+    'カスタムステータスには「対応中」と同じルールが適用されます。このルールがオンの間は、「Open」を先頭に置き、「Fixed」と「Closed」を残してください。',
+    '引き継ぎルールでは、「Open」を先頭に置き、「Fixed」と「Closed」を含める必要があります。削除するにはルールをオフにしてください。'],
+  ko:['보고한 이슈의 완료 내역','내 보고서에서 완료된 작업을 확인하고 이슈를 닫으세요.','{day}(UTC)에 이슈 1건 완료','{day}(UTC)에 이슈 {count}건 완료','진행 중인 작업',
+    '완료되거나 종료된 이슈도 포함됩니다.','이슈 상태 (줄당 하나)','이슈 상태를 저장했습니다','담당자가 완료하고 보고자가 종료',
+    '켜면 담당자만 이슈를 진행 중 또는 완료로 바꿀 수 있고, 보고자나 관리자만 이슈를 종료하거나 다시 열 수 있습니다. 이슈는 완료 상태가 되어야 종료할 수 있습니다. 기존 이슈는 현재 상태를 유지합니다.',
+    '프로젝트 기간, 일평균, 완료 및 종료된 이슈 수, 마감일 달성 전망을 포함합니다.',
+    '먼저 이 이슈를 배정하세요. 이 프로젝트에서는 담당자만 이슈를 시작, 일시 중지 또는 완료할 수 있습니다.','이 프로젝트에서는 담당자만 이 이슈를 시작, 일시 중지 또는 완료할 수 있습니다.',
+    '상태를 1~50개 입력하세요.','유효한 상태 이름을 입력하세요(최대 60자).','상태는 중복 없이 입력하고 기본 이름의 원래 대소문자를 유지하세요. “New”와 “Resolved”는 예약된 이름입니다.',
+    '새 이슈에 사용할 활성 상태를 목록의 맨 앞에 두세요.','프로젝트의 활성 상태를 선택하세요.','이 프로젝트에서는 담당자만 작업을 시작할 수 있습니다.','{code} 이슈를 {status} 상태로 보고했습니다',
+    '작성자는 현재 이슈 버전과 새 댓글을 보낼 수 있습니다. URL에는 원래 댓글의 버전을 사용하세요.','현재 이슈 버전을 보내세요. 작성자는 게시 후 15분 이내에 삭제할 수 있습니다. 관리자는 멤버에게 공개되는 사유와 함께 댓글을 삭제할 수도 있습니다.',
+    '유효한 삭제 사유를 입력하세요(최대 500자).','구성원을 찾을 수 없습니다.','세션을 찾을 수 없습니다.',
+    '줄을 추가하거나 삭제하여 선택 항목을 변경하세요. 첫 번째 상태는 새 이슈의 기본값입니다. “Fixed”와 “Closed”만 해결된 것으로 집계됩니다. 상태를 제거해도 기존 이슈는 누군가 변경할 때까지 그 상태를 유지합니다.',
+    '사용자 지정 상태에는 진행 중과 같은 규칙이 적용됩니다. 이 규칙이 켜져 있는 동안에는 “Open”을 첫 번째로 두고 “Fixed”와 “Closed”를 유지하세요.',
+    '인계 규칙을 사용하려면 “Open”이 맨 앞에 있어야 하고 “Fixed”와 “Closed”가 있어야 합니다. 제거하려면 규칙을 끄세요.'],
+  pt:['Seus problemas concluídos','Verifique o trabalho concluído nos seus relatórios e feche os problemas quando estiverem resolvidos.','1 problema concluído em {day} (UTC)','{count} problemas concluídos em {day} (UTC)','Trabalho ativo',
+    'Problemas concluídos e fechados também contam.','Estados dos problemas (um por linha)','Estados dos problemas guardados','O responsável conclui, o relator fecha',
+    'Quando ativado, só o responsável pode mudar um problema para Em andamento ou Concluído, e só o relator ou um administrador pode fechá-lo ou reabri-lo. Um problema precisa estar Concluído antes de ser fechado. Os problemas existentes mantêm o status atual.',
+    'Inclui a duração do projeto, as médias diárias, os totais de problemas concluídos e encerrados e uma previsão de cumprimento do prazo.',
+    'Atribua este problema primeiro. Neste projeto, só o responsável pode iniciá-lo, pausá-lo ou concluí-lo.','Neste projeto, só o responsável pode iniciar, pausar ou concluir este problema.',
+    'Introduza de 1 a 50 estados.','Introduza um nome de estado válido (até 60 caracteres).','Não repita estados e mantenha as maiúsculas originais dos nomes predefinidos. “New” e “Resolved” são reservados.',
+    'Comece a lista com um estado ativo para novos problemas.','Escolha um estado ativo do projeto.','Neste projeto, só o responsável pode iniciar o trabalho.','{code} registado com o estado {status}',
+    'Os autores podem enviar a versão atual do problema e o novo comentário. Use a versão do comentário original no URL.','Envie a versão atual do problema. Os autores têm 15 minutos após a publicação. Os administradores também podem excluir comentários com um motivo visível para os membros.',
+    'Introduza um motivo de exclusão válido (até 500 caracteres).','Membro não encontrado.','Sessão não encontrada.',
+    'Adicione ou remova linhas para alterar as opções. O primeiro estado é o padrão para novos problemas. Só “Fixed” e “Closed” contam como resolvidos. Um estado removido permanece nos problemas existentes até que alguém o altere.',
+    'Os estados personalizados seguem as mesmas regras de Em andamento. Enquanto esta regra estiver ativa, mantenha “Open” em primeiro lugar, além de “Fixed” e “Closed”.',
+    'A regra de entrega exige “Open” em primeiro lugar, além de “Fixed” e “Closed”. Desative-a para os remover.'],
+  ar:['بلاغاتك المكتملة','راجع العمل المكتمل في بلاغاتي وأغلق المشكلات بعد التحقق منها.','أُنجزت مشكلة واحدة بتاريخ {day} (UTC)','عدد المشكلات التي أُنجزت بتاريخ {day} (UTC): {count}','العمل الجاري',
+    'تُحتسب المشكلات المكتملة والمغلقة.','حالات المشكلات (حالة في كل سطر)','تم حفظ حالات المشكلات','المسؤول يُنجز والمبلّغ يُغلق',
+    'عند التفعيل، يستطيع المسؤول وحده نقل المشكلة إلى «قيد التنفيذ» أو «مكتمل»، ويستطيع المبلّغ أو المسؤول الإداري وحده إغلاقها أو إعادة فتحها. يجب أن تكون حالة المشكلة «مكتمل» قبل إغلاقها. تحتفظ المشكلات الحالية بحالتها.',
+    'يتضمن مدة المشروع والمعدلات اليومية وعدد المشكلات المكتملة والمغلقة وتوقع الالتزام بالموعد النهائي.',
+    'أسند هذه المشكلة أولاً. في هذا المشروع يستطيع المسؤول وحده بدء العمل عليها أو إيقافه مؤقتاً أو إكماله.','في هذا المشروع يستطيع المسؤول وحده بدء العمل على هذه المشكلة أو إيقافه مؤقتاً أو إكماله.',
+    'أدخل من 1 إلى 50 حالة.','أدخل اسم حالة صالحًا (حتى 60 حرفًا).','لا تكرّر الحالات وحافظ على الأحرف الكبيرة والصغيرة الأصلية للأسماء المضمّنة. الاسمان «New» و«Resolved» محجوزان.',
+    'ابدأ القائمة بحالة نشطة للمشكلات الجديدة.','اختر حالة نشطة من حالات المشروع.','في هذا المشروع يستطيع المسؤول وحده بدء العمل.','تم تسجيل {code} بحالة {status}',
+    'يمكن لأصحاب التعليقات إرسال إصدار المشكلة الحالي والتعليق البديل. استخدم إصدار التعليق الأصلي في عنوان URL.','أرسل إصدار المشكلة الحالي. أمام صاحب التعليق 15 دقيقة بعد النشر. يمكن للمسؤولين الإداريين أيضًا حذف التعليقات مع ذكر سبب ظاهر للأعضاء.',
+    'أدخل سبب حذف صالحًا (حتى 500 حرف).','العضو غير موجود.','الجلسة غير موجودة.',
+    'أضف أسطرًا أو احذفها لتغيير الخيارات. الحالة الأولى هي الافتراضية للمشكلات الجديدة. تُعد الحالتان «Fixed» و«Closed» فقط محلولتين. عند إزالة حالة، تحتفظ بها المشكلات الحالية إلى أن يغيّرها أحد.',
+    'تخضع الحالات المخصصة لقواعد «قيد التنفيذ» نفسها. أثناء تفعيل هذه القاعدة، أبقِ «Open» أولاً مع «Fixed» و«Closed».',
+    'تتطلب قاعدة التسليم وجود «Open» أولاً مع «Fixed» و«Closed». أوقف القاعدة لإزالتها.'],
+  hi:['आपकी रिपोर्ट की गई पूरी हुई समस्याएँ','मेरी रिपोर्ट में पूरे हुए काम की समीक्षा करें और समस्याएँ बंद करें।','{day} (UTC) को 1 समस्या पूरी हुई','{day} (UTC) को {count} समस्याएँ पूरी हुईं','चालू काम',
+    'पूर्ण और बंद की गई समस्याएँ भी गिनी जाती हैं।','समस्या की स्थितियाँ (प्रति पंक्ति एक)','समस्या की स्थितियाँ सहेजी गईं','जिम्मेदार पूरा करे, रिपोर्टर बंद करे',
+    'चालू होने पर केवल जिम्मेदार व्यक्ति समस्या को प्रगति में या पूर्ण कर सकता है, और केवल रिपोर्टर या व्यवस्थापक उसे बंद कर सकता है या फिर से खोल सकता है। बंद करने से पहले समस्या का पूर्ण होना ज़रूरी है। मौजूदा समस्याएँ अपनी वर्तमान स्थिति में रहती हैं।',
+    'इसमें प्रोजेक्ट की अवधि, दैनिक औसत, पूरी की गई और बंद की गई समस्याओं की संख्या और समय सीमा का अनुमान शामिल है।',
+    'पहले यह समस्या असाइन करें। इस प्रोजेक्ट में केवल जिम्मेदार व्यक्ति इसे शुरू, रोक या पूरा कर सकता है।','इस प्रोजेक्ट में केवल जिम्मेदार व्यक्ति इस समस्या को शुरू, रोक या पूरा कर सकता है।',
+    '1 से 50 स्थितियाँ दर्ज करें।','मान्य स्थिति का नाम दर्ज करें (अधिकतम 60 वर्ण)।','हर स्थिति केवल एक बार लिखें और पहले से मौजूद नामों के बड़े-छोटे अक्षर वैसे ही रखें। “New” और “Resolved” आरक्षित हैं।',
+    'नई समस्याओं के लिए सूची की शुरुआत किसी सक्रिय स्थिति से करें।','प्रोजेक्ट की कोई सक्रिय स्थिति चुनें।','इस प्रोजेक्ट में केवल जिम्मेदार व्यक्ति काम शुरू कर सकता है।','{code} को “{status}” स्थिति के साथ रिपोर्ट किया गया',
+    'लेखक समस्या का वर्तमान संस्करण और नई टिप्पणी भेज सकते हैं। URL में मूल टिप्पणी के संस्करण का उपयोग करें।','समस्या का वर्तमान संस्करण भेजें। पोस्ट करने के बाद लेखकों के पास 15 मिनट होते हैं। व्यवस्थापक भी सदस्यों को दिखने वाले कारण के साथ टिप्पणियाँ हटा सकते हैं।',
+    'हटाने का मान्य कारण दर्ज करें (अधिकतम 500 वर्ण)।','सदस्य नहीं मिला।','सत्र नहीं मिला।',
+    'विकल्प बदलने के लिए पंक्तियाँ जोड़ें या हटाएँ। पहली स्थिति नई समस्याओं के लिए डिफ़ॉल्ट है। केवल “Fixed” और “Closed” को हल किया हुआ माना जाता है। किसी स्थिति को हटाने पर मौजूदा समस्याओं में वह तब तक रहती है जब तक कोई उसे न बदले।',
+    'कस्टम स्थितियों पर वही नियम लागू होते हैं जो “प्रगति में” पर होते हैं। इस नियम के चालू रहने तक “Open” को सबसे पहले रखें और “Fixed” तथा “Closed” को बनाए रखें।',
+    'सौंपने के नियम के लिए “Open” का सबसे पहले होना और “Fixed” तथा “Closed” का होना ज़रूरी है। इन्हें हटाने के लिए नियम बंद करें।'],
+};
+for(const [code,values] of Object.entries(workflowTranslations)){
+  for(const [index,key] of workflowKeys.entries())dictionaries[code][key]=values[index];
+  for(const key of workflowKeys.filter(key=>key.includes('Fixed')))
+    dictionaries[code][key.replaceAll('Fixed','Completed')]=dictionaries[code][key].replaceAll('Fixed','Completed');
+}
+requiredTranslationKeys.push(...workflowKeys,...workflowKeys.filter(key=>key.includes('Fixed')).map(key=>key.replaceAll('Fixed','Completed')));
+
+const outcomeKeys=['Between open and resolved','This name is already in use. Choose another name.',
+  'The project settings or your access changed. Check the status and assignee, then submit the report again.',
+  'If no email arrives, the name or address may already be registered. Ask your administrator.'];
+const outcomeTranslations={
+  'zh-CN':['介于未处理与已解决之间','此名称已被使用。请选择其他名称。','项目设置或你的访问权限已更改。请检查状态和负责人，然后重新提交报告。','如果没有收到邮件，该姓名或邮箱可能已注册。请联系管理员。'],
+  'zh-TW':['介於未處理與已解決之間','此名稱已被使用。請選擇其他名稱。','專案設定或你的存取權限已變更。請檢查狀態和負責人，然後重新提交回報。','如果沒有收到郵件，該姓名或電子郵件可能已註冊。請聯絡管理員。'],
+  de:['Zwischen offen und gelöst','Dieser Name wird bereits verwendet. Wählen Sie einen anderen Namen.','Die Projekteinstellungen oder Ihr Zugriff haben sich geändert. Prüfen Sie Status und zuständige Person und senden Sie die Meldung erneut.','Wenn keine E-Mail ankommt, ist der Name oder die Adresse möglicherweise bereits registriert. Fragen Sie Ihren Administrator.'],
+  fr:['Entre ouvert et résolu','Ce nom est déjà utilisé. Choisissez-en un autre.','Les paramètres du projet ou votre accès ont changé. Vérifiez le statut et la personne assignée, puis envoyez à nouveau le signalement.','Si aucun e-mail n’arrive, le nom ou l’adresse est peut-être déjà enregistré. Demandez à votre administrateur.'],
+  es:['Entre abierto y resuelto','Este nombre ya está en uso. Elija otro.','La configuración del proyecto o su acceso ha cambiado. Compruebe el estado y la persona asignada y vuelva a enviar el informe.','Si no llega ningún correo, es posible que el nombre o la dirección ya estén registrados. Consulte a su administrador.'],
+  ms:['Antara terbuka dan selesai','Nama ini sudah digunakan. Pilih nama lain.','Tetapan projek atau akses anda telah berubah. Semak status dan penerima tugasan, kemudian hantar laporan sekali lagi.','Jika tiada e-mel diterima, nama atau alamat itu mungkin sudah didaftarkan. Tanya pentadbir anda.'],
+  ja:['未着手と解決済みの間','この名前はすでに使用されています。別の名前を選択してください。','プロジェクトの設定またはアクセス権が変更されました。ステータスと担当者を確認し、もう一度報告を送信してください。','メールが届かない場合、その名前またはアドレスはすでに登録されている可能性があります。管理者に確認してください。'],
+  ko:['열림과 해결 사이','이 이름은 이미 사용 중입니다. 다른 이름을 선택하세요.','프로젝트 설정 또는 액세스 권한이 변경되었습니다. 상태와 담당자를 확인한 후 보고서를 다시 제출하세요.','이메일이 도착하지 않으면 이름이나 주소가 이미 등록되어 있을 수 있습니다. 관리자에게 문의하세요.'],
+  pt:['Entre aberto e resolvido','Este nome já está em uso. Escolha outro.','As configurações do projeto ou seu acesso mudaram. Verifique o status e o responsável e envie o relato novamente.','Se nenhum e-mail chegar, o nome ou o endereço talvez já esteja registrado. Fale com o administrador.'],
+  ar:['بين المفتوحة والمحلولة','هذا الاسم مستخدم بالفعل. اختر اسمًا آخر.','تغيّرت إعدادات المشروع أو صلاحية وصولك. تحقق من الحالة والمكلَّف، ثم أرسل البلاغ مرة أخرى.','إذا لم تصل أي رسالة، فقد يكون الاسم أو العنوان مسجلًا بالفعل. اسأل المسؤول.'],
+  hi:['खुली और हल की गई के बीच','यह नाम पहले से उपयोग में है। कोई दूसरा नाम चुनें।','प्रोजेक्ट सेटिंग या आपकी पहुँच बदल गई है। स्थिति और असाइन किए गए व्यक्ति की जाँच करें, फिर रिपोर्ट दोबारा भेजें।','अगर कोई ईमेल न आए, तो नाम या पता पहले से पंजीकृत हो सकता है। अपने व्यवस्थापक से पूछें।'],
+};
+for(const [code,values] of Object.entries(outcomeTranslations))
+  for(const [index,key] of outcomeKeys.entries())dictionaries[code][key]=values[index];
+requiredTranslationKeys.push(...outcomeKeys);
 
 let active = 'en';
 const supported = new Set(languages.map(([code])=>code));

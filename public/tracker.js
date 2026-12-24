@@ -66,7 +66,9 @@ function applyWorkflow(workflow){
   if(changed)syncStatuses(choices,workflow);
   return changed;
 }
-const statusLabel=name=>defaultStatuses.includes(name)?t(statusName(name,activeWorkflow)):name;
+const workflowRevision=()=>(demo?demo.state.areaSettings.revision:workspaceLoad?.workflowRevision)??0;
+// Pass the workflow of another project to use its label for the resolved stage.
+const statusLabel=(name,workflow=activeWorkflow)=>defaultStatuses.includes(name)?t(statusName(name,workflow)):name;
 function statusColor(name){
   return colors[coreStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
@@ -666,11 +668,11 @@ function refreshDueSection(section) {
       continue;
     }
     const editor=row.querySelector('form');
-    if(editor&&Number(editor.dataset.workflowRevision)!==(workspaceLoad?.workflowRevision??0)&&
+    if(editor&&Number(editor.dataset.workflowRevision)!==workflowRevision()&&
       editor.dataset.version===String(issue.version)&&!statusDraftChanged(editor)){
       refreshStatusRule(editor,issue);
       syncStatusFields(editor);
-      editor.dataset.workflowRevision=String(workspaceLoad.workflowRevision);
+      editor.dataset.workflowRevision=String(workflowRevision());
     }
     const attachments=String(issueAttachmentCount(issue));
     if(row.dataset.version!==String(issue.version)||row.dataset.attachments!==attachments||list.dataset.day!==today){
@@ -710,8 +712,15 @@ function showDueReminder(rows) {
 function statusUpdateResult(result,id) {
   if(result?.id!==id||!Number.isSafeInteger(result.version)||result.version<1||
       typeof result.title!=='string'||typeof result.priority!=='string'||
-      (!states.includes(result.status)&&result.status!=='New'))return null;
+      typeof result.status!=='string')return null;
   return normalizeIssue(result);
+}
+// Another member may have used a status this page has not seen, so read the workflow with the issue.
+async function readStatusUpdate(id,epoch){
+  const result=await api('issues/'+id+'?workflow=1');
+  if(epoch!==accountEpoch)return null;
+  if(applyWorkflow(result.workflow))updateWorkspacePanels();
+  return statusUpdateResult(result,id);
 }
 function finishDueUpdate(form,issue,conflict) {
   const section=form.closest('[data-due-issues]');
@@ -831,6 +840,7 @@ async function refresh(includeFixSummary=false){
   if(session.user && (session.user.workspace || 'uat') !== code) throw Error('Workspace mismatch.');
   if(session.workspace?.isDefaultWorkspace)defaultWorkspaceCode=code;
   setWorkspaceCode(session.workspace?.code);
+  if(accounts.useLatest(code))return refresh(includeFixSummary);
   accounts.accept(session,code);
   const resolvedWorkspaceName=session.workspace?.name||workspaceCode;
   workspaceDeleteAt=session.workspace?.deleteAt??null;
@@ -876,6 +886,8 @@ const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="sta
 function render(){
   releaseIssueResources();
   modalRevision++;
+  // The Recent issues list belongs to the dialog this removes. Its rows would hide newer ones.
+  if(workspaceLoad?.list?.view==='overview')workspaceLoad.list=null;
   renderPage();
   if(me && me.id===accounts.id)displayAccount();
 }
@@ -1007,9 +1019,12 @@ function projectSummary(){
       `<span class="pri ${slug(p)}"><i></i>${esc(t(p))} ${summaryButton('metric-priority-'+p,p,summary.priorityCounts[p])}</span>`).join('')}</div></div>
   </div>`;
 }
-function metrics(){const total=issueCount(),open=statusCount('Open'),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
-const custom=states.some(s=>!coreStatuses.includes(s));
-const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',states[0]==='Open'?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc','Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',usesFixed()?'Fixed and closed':'Completed and closed','metric-resolved']];
+// New reports take the first status of the list. Issues still Open after a list change wait for work too.
+const openStatuses=()=>states.filter((s,i)=>i===0||s==='Open');
+const activeStatuses=()=>states.filter(s=>!resolvedStatuses.includes(s)&&!openStatuses().includes(s));
+function metrics(){const total=issueCount(),open=openStatuses().reduce((n,s)=>n+statusCount(s),0),done=statusCount('Fixed')+statusCount('Closed'),prog=total-open-done;
+const custom=activeStatuses().some(s=>s!=='In progress');
+const cards=[['Total issues',total,'layers','#8656b5','#f0e9f7','All reported issues','metric-all'],['Open issues',open,'circle','#5d81c4','#eaf0fb','Awaiting work',openStatuses().length===1?'filter-0':'metric-open'],[custom?'Active work':'In progress',prog,'clock','#bb852f','#fbf1dc',custom?'Between open and resolved':'Currently being worked on',!custom&&states[1]==='In progress'?'filter-1':'metric-progress'],['Resolved',done,'check','#348b72','#e4f3ed',usesFixed()?'Fixed and closed':'Completed and closed','metric-resolved']];
 return `<div class="metrics">${cards.map(([label,n,icon,color,bg,note,cardAction])=>`<div class="metric"><div class="metric-top"><span>${label}</span><i style="color:${color};background:${bg}">${ic(icon,19)}</i></div><button type="button" class="metric-count" data-action="${cardAction}" aria-label="${esc(tf('View {count} {label}',{count:n,label:t(label)}))}"><strong>${n}</strong></button><small>${note}</small></div>`).join('')}</div>${projectSummary()}`;}
 function recentIssues(){
   const loading=workspaceLoad&&workspaceLoad.issues!=='ready';
@@ -1067,7 +1082,7 @@ const at=(value,size)=>(value/size*100).toFixed(2)+'%';
 const yLabels=[0,1,2,3,4].map(i=>`<span class="chart-y" style="top:${at(y(max*i/4),155)};right:calc(100% - ${at(plotLeft-15,550)})">${max*i/4}</span>`).join('');
 const xLabels=a.map((v,i)=>i%Math.ceil(range/7)===0?`<span class="chart-x" style="left:${at(x(i),550)}">${date(start+i*86400000,{month:'short',day:'numeric',timeZone:'UTC'})}</span>`:'').join('');
 return `<div class="chart-wrap"><div class="chart-plot"><svg class="chart" viewBox="0 0 550 155" preserveAspectRatio="none" role="img" aria-label="${esc(tf('Daily reported issues: {reported}. Daily resolutions: {resolved}.',{reported:a.join(', '),resolved:b.join(', ')}))}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ab77cf" stop-opacity=".24"/><stop offset="1" stop-color="#ab77cf" stop-opacity=".025"/></linearGradient></defs>${[0,1,2,3,4].map(i=>`<path d="M${plotLeft} ${y(max*i/4)}H533" stroke="#e8e4ed" stroke-dasharray="3 4"/>`).join('')}<path d="${line(a)} L532 125H${plotLeft}Z" fill="url(#fade)"/><path d="${line(a)}" stroke="#9561bd" stroke-width="2.8" fill="none"/><path d="${line(b)}" stroke="#62ab92" stroke-width="2.4" fill="none"/>${a.map((v,i)=>i%Math.ceil(range/7)===0?`<circle cx="${x(i)}" cy="${y(v)}" r="3.1" fill="white" stroke="#9561bd" stroke-width="1.8"/>`:'').join('')}${slots}</svg><div class="chart-labels" aria-hidden="true" data-no-i18n>${yLabels}${xLabels}</div></div><div class="graph-tooltip" role="status" hidden></div></div>`;}
-const status=s=>`<span data-no-i18n class="pill ${coreStatuses.includes(s)?slug(s):'in-progress'}"><i></i>${esc(statusLabel(s))}</span>`;
+const status=(s,workflow=activeWorkflow)=>`<span data-no-i18n class="pill ${coreStatuses.includes(s)?slug(s):'in-progress'}"><i></i>${esc(statusLabel(s,workflow))}</span>`;
 // The row strings of the latest table() call, so updateResults() can tell when rows were only added.
 let lastTableRows=null;
 const issueTableEnd='</tbody></table></div>';
@@ -1130,7 +1145,8 @@ function refreshPeopleChoices(){
     if(focused)([...choices.querySelectorAll('input')].find(box=>box.value===focused.value)||picker.querySelector('button')).focus();
   }
   const field=root.querySelector('#query');
-  if(field&&document.activeElement===field)showNameSuggestions(field);
+  // Names can arrive after the text was typed. A list closed with Escape or by choosing stays closed.
+  if(field&&document.activeElement===field&&suggesting)showNameSuggestions(field);
 }
 const creationModes={
   any:'Any time',today:'Today',yesterday:'Yesterday',week:'Last 7 days',month:'Last 30 days',
@@ -1238,7 +1254,9 @@ function closeNameSuggestions(field){
   field.removeAttribute('aria-activedescendant');
   field.nextElementSibling.hidden=true;
 }
+let suggesting=false;
 function showNameSuggestions(field){
+  suggesting=true;
   const query=field.value.trim().toLowerCase();
   if(!query)return closeNameSuggestions(field);
   const names=[...new Set(issuePeople().map(person=>person.name))];
@@ -1256,12 +1274,13 @@ function showNameSuggestions(field){
 function chooseName(option){
   const field=root.querySelector('#query');
   q=field.value=option.textContent;
+  suggesting=false;
   closeNameSuggestions(field);
   visibleRows=50;
   startIssueSearch();
 }
 root.addEventListener('focusout',event=>{
-  if(event.target.id==='query')closeNameSuggestions(event.target);
+  if(event.target.id==='query'){suggesting=false;closeNameSuggestions(event.target);}
 });
 root.addEventListener('mousedown',event=>{
   if(event.target.closest('#name-suggestions [role=option]'))event.preventDefault();
@@ -1275,6 +1294,7 @@ root.addEventListener('keydown',event=>{
   if(field.id!=='query'||event.isComposing)return;
   const list=field.nextElementSibling;
   const arrow=event.key==='ArrowDown'||event.key==='ArrowUp';
+  if(event.key==='Escape')suggesting=false;
   if(list.hidden&&arrow)showNameSuggestions(field);
   if(list.hidden)return;
   const current=list.querySelector('[aria-selected=true]');
@@ -1308,7 +1328,8 @@ function filterChoices(key){
       '<label><input type="checkbox" value="mine">Assigned to me</label><label><input type="checkbox" value="none">Unassigned</label>';
     return controls+`<div data-people-choices>${peopleChoices(key)}</div>`;
   }
-  return (key==='status'?states:priorities)
+  // A selected status can be retired while it is shown. Keep it here, not in `states`, so charts and cards ignore it.
+  return (key==='status'?[...new Set([...states,...filters.status.filter(s=>!resolvedStatuses.includes(s))])]:priorities)
     .map(value=>`<label${key==='status'?' data-no-i18n':''}><input type="checkbox" value="${esc(value)}">${esc(key==='status'?statusLabel(value):value)}</label>`).join('');
 }
 function filterPicker(key){
@@ -1341,7 +1362,7 @@ function syncPicker(picker){
     }
   }
   button.value=resolved?'Resolved':selected.join(',');
-  button.textContent=all?t(allLabel):resolved?t('Resolved'):labels.join(', ');
+  button.textContent=all?t(allLabel):resolved?t('Resolved'):(labels.join(', ')||(key==='status'?selected.map(name=>statusLabel(name)).join(', '):''));
   const shortcut=key==='assignment'&&selected.length===1&&['mine','none'].includes(selected[0]);
   if(!all&&!shortcut&&['reporter','assignment'].includes(key)){
     const prefix=t({reporter:excludeReporters?'Exclude':'Created by',assignment:'Assignee'}[key]);
@@ -1362,7 +1383,10 @@ function setPickerOpen(picker,open){
   if(open){
     // Position the menu itself so its unshifted bounds cannot widen the mobile viewport.
     options.style.removeProperty('inset-inline-start');
+    // A right-to-left menu can start off screen, and phones widen the page for it even while measuring.
+    picker.style.overflow='clip';
     const {left,right}=options.getBoundingClientRect();
+    picker.style.removeProperty('overflow');
     const shift=Math.max(8-left,Math.min(0,document.documentElement.clientWidth-8-right));
     if(shift)options.style.insetInlineStart=(document.documentElement.dir==='rtl'?-shift:shift)+'px';
   }
@@ -1480,14 +1504,17 @@ function issueResults(rows){
   }).join('')}</div>`;
 }
 
-let draggedCard=null;
+let draggedCard=null, refreshHeld=false;
+// Replacing the board removes the card in hand, and the browser then drops nothing.
+const holdingCard=()=>showingBoard()&&Boolean(draggedCard?.isConnected);
 function endCardDrag(){
   draggedCard?.classList.remove('dragging');
   draggedCard=null;
   root.querySelector('.board-column.drag-over')?.classList.remove('drag-over');
 }
 root.addEventListener('dragstart',event=>{
-  const card=event.target.closest('.issue-card[draggable="true"]');
+  // Dragging selected text starts on a text node, which is not part of a card move.
+  const card=event.target.closest?.('.issue-card[draggable="true"]');
   if(!card)return;
   if(busy||event.target.closest('.card-move')){event.preventDefault();return;}
   draggedCard=card;
@@ -1495,7 +1522,12 @@ root.addEventListener('dragstart',event=>{
   event.dataTransfer.setData('application/x-issue-id',card.dataset.card);
   card.classList.add('dragging');
 });
-root.addEventListener('dragend',endCardDrag);
+root.addEventListener('dragend',()=>{
+  endCardDrag();
+  if(root.querySelector('#results'))updateResults();
+  if(refreshHeld&&workspaceLoad?.paged)void refreshIssueSearch(workspaceLoad);
+  refreshHeld=false;
+});
 root.addEventListener('dragover',event=>{
   if(!draggedCard?.isConnected)return;
   const column=event.target.closest('.board-column');
@@ -1508,11 +1540,22 @@ root.addEventListener('dragover',event=>{
   column.classList.toggle('drag-over',!disabled);
 });
 root.addEventListener('drop',event=>{
-  const card=draggedCard, column=event.target.closest('.board-column');
+  const card=draggedCard, column=event.target.closest?.('.board-column');
   if(!card?.isConnected||!column)return;
   event.preventDefault();
   endCardDrag();
   void moveCard(card,column.dataset.column);
+});
+// Outside macOS a closed menu saves every status the keys pass. Open it instead, so only the choice is saved.
+root.addEventListener('keydown',event=>{
+  const menu=event.target, {key}=event;
+  if(!menu.matches('.card-move select')||event.altKey||event.ctrlKey||event.metaKey)return;
+  const vertical=key==='ArrowUp'||key==='ArrowDown';
+  if(!vertical&&!/^(ArrowLeft|ArrowRight|Page|Home|End)/.test(key)&&(key.length!==1||key===' '))return;
+  // Safari has no showPicker(), but Up and Down already open its menu.
+  if(vertical&&!menu.showPicker)return;
+  event.preventDefault();
+  if(!busy)try{menu.showPicker?.();}catch{/* Space still opens the menu. */}
 });
 root.addEventListener('change',event=>{
   if(!event.target.matches('.card-move select'))return;
@@ -1550,7 +1593,7 @@ async function moveCard(card,target){
         conflict=error.message;
       }
       if(epoch!==accountEpoch)return;
-      const saved=statusUpdateResult(result,id)??statusUpdateResult(await api('issues/'+id),id);
+      const saved=statusUpdateResult(result,id)??await readStatusUpdate(id,epoch);
       if(epoch!==accountEpoch)return;
       if(!saved)throw Error('Issue unavailable.');
       rememberIssue(saved);
@@ -1611,9 +1654,10 @@ function showWorkedIssues(){
 function refreshWorkedIssues(afterEdit=false){
   const rows=root.querySelector('.work-panel[open] .due-list');
   if(!rows)return;
-  const period=workPeriod(workFilter);
+  const period=workPeriod(workFilter,new Date(Date.now()));
   const target=afterEdit?rows.children.length:0;
-  workedList={period,items:[],next:null,target,scroll:afterEdit?rows.scrollTop:0,load:workspaceLoad};
+  const focused=rows.contains(document.activeElement)?document.activeElement:null;
+  workedList={period,items:[],next:null,target,scroll:afterEdit?rows.scrollTop:0,focused,load:workspaceLoad};
   rows.replaceChildren();
   if(period)void loadWorkedIssues(workedList);
   else showWorkedIssues();
@@ -1654,6 +1698,8 @@ async function loadWorkedIssues(list){
     root.querySelector('.work-results ul').scrollTop=list.scroll;
     list.scroll=0;
   }
+  if(list.focused&&document.activeElement===document.body)keepFocus(root.querySelector('.work-results'),list.focused);
+  list.focused=null;
 }
 root.addEventListener('toggle',event=>{
   const panel=event.target;
@@ -1723,6 +1769,7 @@ function startIssueSearch(delay=0){
     else if(key==='created')for(const range of creationRanges(values))params.append(key,range.join(','));
     else for(const value of values)params.append(key==='reporter'&&excludeReporters?'excludeReporter':key,value);
   }
+  if(filters.status.some(s=>!defaultStatuses.includes(s)))params.set('retired','1');
   if(q.trim())params.set('q',q.trim());
   const query=q.trim().toLowerCase();
   if(query)for(const area of builtInAreas){
@@ -1791,6 +1838,8 @@ const textSearchCheckMs=10*60_000;
 async function checkVisibleIssues(){
   const load=workspaceLoad, list=load?.list;
   const visible=()=>workspaceLoad===load && !document.hidden && !root.querySelector('dialog[open]');
+  // All time has no start and chosen dates keep theirs, so only the periods counted from today move on.
+  if(workedList?.period&&visible()&&workedList.period.start!==workPeriod(workFilter,new Date(Date.now())).start)refreshWorkedIssues(true);
   if(filters.created?.today&&visible()&&filters.created.today!==localDateValue(Date.now())){
     filters.created=creationPreset(filters.created.mode);
     visibleRows=50;
@@ -1822,13 +1871,17 @@ async function checkVisibleIssues(){
   const isCurrent=()=>available() && load.refresh===generation;
   list.checking=true;list.checkedAt=Date.now();
   try{
-    const {latestNumber,issueRevision}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
+    const {latestNumber,issueRevision,workflowRevision:savedWorkflow}=await api('issue-latest',{isCurrent,signal:AbortSignal.timeout(10000)});
     if(isCurrent() && Number.isSafeInteger(latestNumber) &&
       (latestNumber!==list.latestNumber || issueRevision!==list.issueRevision)){
       // The sidebar shows the workspace total even when the list is filtered.
       load.pendingTotal={latestNumber,issueRevision};
       refreshTotal();
       await refreshIssueSearch(load,available);
+    }else if(isCurrent() && savedWorkflow>(load.workflowRevision??0)){
+      // Saving project settings changes no issue. The dashboard brings the new statuses and rule.
+      load.pendingTotal={workflowRevision:savedWorkflow};
+      refreshTotal();
     }
   }catch{/* Keep the current rows and retry on the next tick. */}
   finally{list.checking=false;}
@@ -1875,6 +1928,7 @@ async function refreshIssueSearch(load,available=()=>true){
     fresh.items.push(...shown.items.slice(boundary+1).filter(i=>!ids.has(i.id)));
     fresh.next=shown.next;
   }
+  if(holdingCard()){refreshHeld=true;return;}
   load.list=fresh;
   // An issue opened from this list keeps reading further pages from its replacement.
   if(issueSequenceSource===shown)issueSequenceSource=fresh;
@@ -1885,6 +1939,12 @@ async function refreshIssueSearch(load,available=()=>true){
 function issueViewMatcher(){
   const ranges=creationRanges(filters.created);
   const query=q.trim().toLowerCase(), assignmentFilter=currentAssignment(), person=participant()?.id;
+  const names=i=>[displayPerson(i.reporter),displayPerson(i.assignee)];
+  const contains=i=>[i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area'),...names(i)]
+    .some(s=>s?.toLowerCase().includes(query));
+  // As on the server, text that any issue contains is not a misspelled name. Only the server can tell
+  // for a paged workspace, so the rows shown until it answers match literally.
+  const approximate=query&&!workspaceLoad?.paged&&!issues.some(contains);
   return i=>(page!=='mine'||i.reporter_id===person) &&
     (!filters.status.length||filters.status.includes(i.status)) &&
     (!filters.priority.length||filters.priority.includes(i.priority)) &&
@@ -1894,9 +1954,7 @@ function issueViewMatcher(){
     (!filters.reporter.length||filters.reporter.includes(String(i.reporter_id))!==excludeReporters) &&
     (!assignmentFilter.length||assignmentFilter.some(value=>value==='mine'?i.assignee_id===person:
       value==='none'?i.assignee_id==null:String(i.assignee_id)===value)) &&
-    (!query||[i.title,issueText(i,'title'),i.description,issueText(i,'description'),code(i.id),i.area,issueText(i,'area')]
-      .some(s=>s?.toLowerCase().includes(query))||
-      [i.reporter,i.assignee].some(name=>Number.isFinite(nameRank(displayPerson(name),query))));
+    (!query||contains(i)||approximate&&names(i).some(name=>nameRank(name,query)===3));
 }
 const priorityLevels=['High','Medium','Low'];
 function compareIssueRows(a,b){
@@ -1912,8 +1970,10 @@ function rememberSeenIssues(load,rows){
   for(const row of rows){
     // The highest version any list showed outlives the list, so a saved copy older than it stays hidden.
     if(Number.isSafeInteger(row.version))versions.set(row.id,Math.max(versions.get(row.id)??0,row.version));
-    if((seen.get(row.id)?.version??0)>(row.version??0))continue;
-    seen.delete(row.id);seen.set(row.id,row);
+    const known=seen.get(row.id);
+    if((known?.version??0)>(row.version??0))continue;
+    // Rows from My work carry no description. Keep the one a search already read for this version.
+    seen.delete(row.id);seen.set(row.id,known&&known.version===row.version?{...known,...row}:row);
   }
   while(seen.size>seenIssueLimit)seen.delete(seen.keys().next().value);
 }
@@ -1955,9 +2015,11 @@ function watchMoreIssues(){
   moreIssuesObserver.observe(button);
 }
 function updateResults(){
+  if(holdingCard())return;
   const element=document.getElementById('results');
   const focused=element.contains(document.activeElement)?document.activeElement:null;
   const shown=element.querySelectorAll('tbody tr').length;
+  const cards=()=>[...element.querySelectorAll('.issue-card')], shownCards=new Set(cards().map(card=>card.dataset.card));
   lastTableRows=null;
   const {html,total}=results(), rows=lastTableRows;
   const count=root.querySelector('.issue-result-count'), value=resultCount(total);
@@ -1978,7 +2040,9 @@ function updateResults(){
     }
   }
   element.renderedRows=rows;
-  keepFocus(element,focused,element.querySelectorAll('tbody tr')[shown]);
+  // New cards can land in any column. A background refresh that only replaces cards must not move focus.
+  const now=cards(), added=now.length>shownCards.size?now.find(card=>!shownCards.has(card.dataset.card)):null;
+  keepFocus(element,focused,showingBoard()?added:element.querySelectorAll('tbody tr')[shown]);
   watchMoreIssues();
 }
 // Reading another page only adds rows at the end. Rebuilding the whole table each time grows
@@ -2007,7 +2071,7 @@ function keepFocus(container,focused,addedRow){
   const control=focused.dataset.action;
   const more=focused.hasAttribute('data-more-pending')||Boolean(control?.startsWith('more-'));
   const same=control?[...container.querySelectorAll('[data-action]')].find(el=>el.dataset.action===control):null;
-  const target=(more&&addedRow?.querySelector('button,a,summary'))||same||(more?container.querySelector('[data-more-pending]'):null);
+  const target=(more&&addedRow?.querySelector('button,a,summary'))||same||(more?container.querySelector('[data-more-pending],[data-action^="more-"]'):null);
   target?.focus();
 }
 function roleLabel(role,project=workspaceCode) {
@@ -2117,7 +2181,7 @@ function confirmTermination(view,identity,session,bulk){
     }catch(error){
       if(!current())return;
       const message=document.querySelector('#modal .form-error');
-      message.textContent=error.message;
+      message.textContent=t(error.message);
       message.hidden=false;
       confirm.disabled=false;
     }
@@ -2424,7 +2488,7 @@ async function showWorkspaceIssues(projectCode,offset,trigger) {
     modal('Issues',`<div class="details"><p><b data-no-i18n>${esc(displayWorkspaceName(project.name,projectCode))}</b></p>
       ${list.items.length?list.items.map(issue=>`<div class="cleanup-row workspace-issue"><div>
         <small data-no-i18n>${esc(code(issue.number,projectCode))}</small><b data-no-i18n>${esc(issue.title)}</b>
-        </div>${status(issue.status)}</div>`).join(''):'<p>No issues found.</p>'}
+        </div>${status(issue.status,list.workflow??null)}</div>`).join(''):'<p>No issues found.</p>'}
       <div class="modal-actions page-navigation">${offset?pageButton(pageAction+Math.max(0,offset-20),false):''}
         ${list.hasMore?pageButton(pageAction+(offset+20),true):''}</div></div>`);
   }catch(error){
@@ -3126,12 +3190,28 @@ function enableMentions(field,loadPeople){
     list.innerHTML=matches.map((person,i)=>
       `<div role="option" id="mention-${i}" data-name="${esc(person.name)}">@${esc(assigneeLabel(person))}</div>`
     ).join('');
+    list.style.visibility='';
     list.hidden=false;
     highlight(0);
   }
   field.addEventListener('input',update);
   field.addEventListener('compositionend',update);
-  field.addEventListener('blur',close);
+  // Closing the list moves the form up. While a mouse button or finger is down, keep the space, so
+  // the button under it still gets the click.
+  let pressing=false;
+  field.form?.addEventListener('mousedown',()=>{
+    pressing=true;
+    window.addEventListener('mouseup',()=>setTimeout(()=>{
+      pressing=false;
+      if(list.style.visibility==='hidden'){list.style.visibility='';close();}
+    }),{once:true});
+  },true);
+  field.addEventListener('blur',()=>{
+    if(!pressing||list.hidden)return close();
+    start=null;
+    field.removeAttribute('aria-activedescendant');
+    list.style.visibility='hidden';
+  });
   field.addEventListener('click',close);
   field.addEventListener('selectionchange',()=>{
     if(field.selectionStart!==end || field.selectionEnd!==end)close();
@@ -3216,6 +3296,14 @@ function newIssue(previous=null){
     }
     loading=false;
   }
+  // The project's statuses, rule or people can change while the report is written. After a refusal,
+  // offer the current ones and keep the draft.
+  form.refreshChoices=async()=>{
+    let choices;
+    try{choices=await loadIssueChoices();}catch{return;}
+    // The submitted status stays selected if the project still offers it.
+    if(form.isConnected){statusChosen=true;applyChoices(choices);}
+  };
   request.then(choices=>{if(form.isConnected)applyChoices(choices);},error=>{
     if(!form.isConnected || cached) return;
     const el=form.querySelector('.form-error');
@@ -3533,7 +3621,7 @@ const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && handoffRul
   subject.assignee_id!==participant().id && !isWorkspaceAdmin(participant());
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
-  return `<form data-form="${issue?'due-update':'update'}" data-workflow-revision="${workspaceLoad?.workflowRevision??0}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
+  return `<form data-form="${issue?'due-update':'update'}" data-workflow-revision="${workflowRevision()}" data-current-status="${esc(currentStatus)}"${issue?` data-id="${issue.id}" data-version="${issue.version}"`:''}>
     <div class="field-with-help">
       <label>Update status<select name="status"${issue?'':hint('status')}${helpId?` aria-describedby="${helpId}"`:''}>${rule.options}</select></label>
       <div data-status-rule${helpId?` id="${helpId}"`:' hidden'}>${rule.help}</div>
@@ -3792,7 +3880,8 @@ function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null,reload=f
     return;
   }
   if(reload)workspaceLoad?.details?.delete(id);
-  const saved=reload?null:savedDetail(id);
+  // A draft starts from the current version, or saving it would be refused as out of date.
+  const saved=reload||draft?null:savedDetail(id);
   if(saved){
     showIssueDetail(structuredClone(saved),keepOpen,draft);
     void recheckIssueDetail(id,currentDialog());
@@ -3855,7 +3944,7 @@ function updateOpenIssue(form,previous,updated,epoch){
     }
     if(!complete){display.historyPending=true;display.awaitingVersion=!hasSummary;}
     const draft=pendingStatusDraft(form);
-    showIssueDetail(display,true,draft);
+    showSavedDetail(display,draft);
     if(!complete)void reconcileIssueDetail(display,epoch,hasSummary,draft);
   }else if(!hasSummary){
     // An older Worker returned only an acknowledgement. Update the list from
@@ -3886,6 +3975,13 @@ function showIssueDetail(i,keepOpen=false,draft=null){
   modal(issueDialogTitle(i.id),`${issueNavigation(i.id)}<div class="details">${issueDetailContents(i)}</div>`,'issue-detail-modal',keepOpen);
   bindIssueDetail(i,draft);
 }
+// The saved form is replaced, which would leave keyboard focus outside the open dialog. Move it to the
+// activity the save just added to.
+function showSavedDetail(i,draft){
+  showIssueDetail(i,true,draft);
+  const dialog=root.querySelector('#modal');
+  if(!dialog.contains(document.activeElement))dialog.querySelector('#activity-history-title')?.focus({preventScroll:true});
+}
 function issueFiles(files){
   return files.length?'<h4>Attachments</h4><div class="media">'+files.map(attachmentView).join('')+'</div>':'';
 }
@@ -3898,7 +3994,7 @@ function issueDetailContents(i){
       ${me?action('share-issue','Share issue','outline')+'<small role="status"></small>':''}${action('comment','Add comment','outline')}
       ${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
     </div>`:''}
-    <h4 id="activity-history-title">Activity history</h4>
+    <h4 id="activity-history-title" tabindex="-1">Activity history</h4>
     ${i.historyPending||i.historyFailed?`<p class="help" role="status" ${i.historyFailed?'data-message="error"':''} data-history-pending>`+historyLoadNotice(i)+'</p>':''}
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0"></div>
     ${participant()&&!i.awaitingVersion?`<div class="issue-updates">
@@ -4251,14 +4347,14 @@ async function demoDownload(format,includeDetails){
     reviews:sampleReviewLog(rows,attempts,now,locale()),
   }:undefined;
   const {statisticsDownload}=await import('./vendor/demo-export.js');
-  const response=await statisticsDownload(format,{name,code:'sample',...workflow},new Date(now),counts,priorities,{records});
+  const response=await statisticsDownload(format,{name,code:'sample',...workflow},new Date(now),counts,priorities,{records,statuses:states});
   if(!response.ok)throw Error((await response.json()).error);
   return response;
 }
 async function click(a,trigger,shortcut){
 if(a==='watch-demo'&&demo){
   modal('Interactive demo',`<video controls playsinline aria-describedby="tour-description" src="/demo/report-issue.mp4"></video>
-    <p id="tour-description">Report an issue, assign it to Guest user and attach a screenshot. Change its status in Issues assigned to me, then find it in My reports.</p>`,'tour-modal');
+    <p id="tour-description">Report an issue, assign it to Guest user and attach a screenshot. Change its status in Issues assigned to me, then find it in My work.</p>`,'tour-modal');
   const video=root.querySelector('.tour-modal video');
   video.closest('dialog').addEventListener('close',()=>video.remove(),{once:true});
   void video.play()?.catch(()=>{});
@@ -4352,8 +4448,8 @@ if(a==='back-to-site-management'){
   return navigate('workspaces');
 }
 if(a.startsWith('nav-'))return navigate(a.slice(4));
-if(a==='metric-open')return navigate('issues',null,false,{status:['Open']});
-if(a==='metric-progress')return navigate('issues',null,false,{status:[...new Set(['In progress',...states.filter(s=>!coreStatuses.includes(s))])]});
+if(a==='metric-open')return navigate('issues',null,false,{status:openStatuses()});
+if(a==='metric-progress')return navigate('issues',null,false,{status:activeStatuses().length?activeStatuses():['In progress']});
 if(a.startsWith('filter-'))return navigate('issues',null,false,{status:[states[Number(a.slice(7))]]});
 if(a==='metric-all')return navigate('issues');
 if(a==='metric-resolved')return navigate('issues',null,false,{status:resolvedStatuses});
@@ -4597,10 +4693,12 @@ if(a==='confirm-logout-all'&&me){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Sign out everywhere</button></div></form>`);return;
 }
 if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
-  const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
+  const {id}=detail, url=new URL(workspaceUrl('/?issue='+id),location.origin).href;
+  // A newer copy can replace the dialog's contents, and this button, while the link is copied.
+  const actions=()=>detail?.id===id?root.querySelector('#modal[open] .issue-actions'):null;
   try{
     await window.navigator.clipboard.writeText(url);
-    const notice=trigger.closest('.issue-actions')?.querySelector('[role="status"]');
+    const notice=actions()?.querySelector('[role="status"]');
     if(notice){
       setMessage(notice,'success',t('Issue link copied'));
       setTimeout(()=>{notice.textContent='';},3200);
@@ -4608,10 +4706,10 @@ if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
     return;
   }catch{
     // Offer a selectable link only if the original issue is still open.
-    if(!trigger.closest('dialog[open]')||!trigger.isConnected)return;
+    if(!actions())return;
   }
 }
-if(['share-issue','delete-issue','comment','edit-comment','delete-comment'].includes(a)&&!mayLeaveIssue(trigger.closest('#modal')))return;
+if(['share-issue','delete-issue','comment','edit-comment','delete-comment'].includes(a)&&!mayLeaveIssue(root.querySelector('#modal')))return;
 if(a==='share-issue' && detail && me){
   const url=new URL(workspaceUrl('/?issue='+detail.id),location.origin).href;
   modal(esc(tf('Share {issue}',{issue:code(detail.id)})),`<div class="details share-dialog"><p class="share-intro">Anyone with access to ${esc(displayWorkspaceName())} can open this issue from the link below.</p><div class="share-link-row"><label>Issue link<input readonly spellcheck="false" aria-label="Issue link" value="${esc(url)}"></label>
@@ -4651,10 +4749,12 @@ if(['comment','edit-comment','delete-comment'].includes(a) && detail && particip
   return;
 }
 if(a==='triage' && detail && participant() && !detail.awaitingVersion){
-  const epoch=accountEpoch, revision=modalRevision, selected=detail;
+  const epoch=accountEpoch, revision=modalRevision, {id}=detail;
   const {workAreas}=await loadWorkAreas();
-  if(epoch!==accountEpoch||revision!==modalRevision||detail!==selected)return;
-  if(!mayLeaveIssue(trigger.closest('#modal')))return;
+  if(epoch!==accountEpoch||revision!==modalRevision||detail?.id!==id)return;
+  // A newer copy can replace the dialog's contents, and this button, while the work areas load.
+  const selected=detail;
+  if(!mayLeaveIssue(root.querySelector('#modal')))return;
   const areas=workAreas.includes(selected.area)?workAreas:[...workAreas,selected.area];
   modal(esc(t('Edit issue'))+' · '+esc(code(selected.id)),`<form data-form="triage">
     ${canEditText(selected)?`<label>Issue title<input name="title" required maxlength="160" value="${esc(issueText(selected,'title'))}"></label>
@@ -4763,7 +4863,7 @@ if((a==='download-csv'||a==='download-xlsx') && canExport()){
     const path=endpoint+'format='+format+(document.getElementById('include-reviews').checked?'&includeReviews=1':'');
     const ai=Boolean(document.getElementById('export-ai')?.checked);
     // CSV offers sign-in in the export dialog rather than replacing it on 401.
-    const response=demo&&(demo.state.changes.length||demo.state.name)
+    const response=demo&&(demo.state.changes.length||demo.state.name||demo.state.areaSettings.revision>1)
       ? await demoDownload(format,document.getElementById('include-reviews').checked)
       : await requestApi(path,{method:ai?'POST':'GET',isCurrent:()=>!csv && current()});
     const expected=csv?'application/zip':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -5009,7 +5109,7 @@ async function submitDemo(form,data,fields){
       navigate('issues');
       if(form.querySelector('[data-report-another]').checked)newIssue(issue);
       if(issue.expiresAt)toast('This demo report will be removed after 3 days.','info');
-      else if(issue.status!=='Open')toast(code(issue.id)+' reported as '+statusLabel(issue.status));
+      else if(issue.status!=='Open')toast(tf('{code} reported as {status}',{code:code(issue.id),status:statusLabel(issue.status)}));
       else toast(tf('{code} reported as Open',{code:code(issue.id)}));
     }else if(due){
       finishDueUpdate(form,issue);
@@ -5019,7 +5119,7 @@ async function submitDemo(form,data,fields){
       updateWorkspacePanels();
       if(page==='health')updateNavigationPanel();
       // Never reopen an issue the visitor closed while the save was running.
-      if(form.closest('dialog')?.open)showIssueDetail(issue,true,pendingStatusDraft(form));
+      if(form.closest('dialog')?.open)showSavedDetail(issue,pendingStatusDraft(form));
       toast(mode==='comment'?commentOutcome(fields):mode==='delete-issue'?'Issue deleted and closed':'Issue updated');
     }
     return;
@@ -5069,14 +5169,11 @@ async function submitDemo(form,data,fields){
       if(mode==='work-areas'){
         workAreaControllers.get(form)?.(saved.workAreas);
         refreshWorkflowType(form.closest('dialog'),saved.projectType);
-        updateWorkspacePanels();
       }
       const changed=mode==='issue-workflow'&&(form.elements.statuses.defaultValue!==form.elements.statuses.value||
         form.dataset.savedLabel!==form.elements.resolutionLabel.value);
-      if(changed){
-        showSavedWorkflow(form,saved);
-        updateWorkspacePanels();
-      }
+      if(changed)showSavedWorkflow(form,saved);
+      updateWorkspacePanels();
       toast(changed?'Issue statuses saved':mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
     }
     return;
@@ -5189,7 +5286,9 @@ try{
    let updated;
    if(mode==='comment'){
      const path='issues/'+id+'/comments';
-     updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version},
+     // A new comment replaces nothing, so it follows a change this page already knows about.
+     const current=b.target?version:Math.max(version,knownIssueVersion(workspaceLoad,id));
+     updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version:current},
        b.remove?'DELETE':b.target?'PATCH':'POST');
    }
    else if(mode==='assignment'){
@@ -5406,10 +5505,11 @@ try{
    await navigate('workspaces');toast('Workspace created');
  }else if(mode==='switch-workspace'){
    let code=b.code.trim();
-   if(/^https?:\/\//i.test(code)||code.startsWith('/projects/')){
+   if(/^https?:\/\//i.test(code)||code.startsWith('/')){
      let url;
      try{url=new URL(code,location.origin);}catch{throw Error('Enter a valid workspace code.');}
-     code=url.origin===location.origin ? url.pathname.match(projectPath)?.[1] || '' : '';
+     // Issue links and project home pages name the project in the query, as the page itself reads it.
+     code=url.origin===location.origin ? url.pathname.match(projectPath)?.[1] || url.searchParams.get('workspace')?.trim() || '' : '';
    }
    code=code.toLowerCase();
    if(code.length>32||!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code))throw Error('Enter a valid workspace code.');
@@ -5448,7 +5548,7 @@ try{
     events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
   navigate('issues');
   if(another)newIssue(issue);
-  toast(code(issue.id) + ' reported as '+statusLabel(issue.status));
+  toast(tf('{code} reported as {status}',{code:code(issue.id),status:statusLabel(issue.status)}));
  }else if(mode==='update'||mode==='due-update'){
   const onHome=mode==='due-update', previous=detail;
   const {id,version,status:currentStatus}=onHome
@@ -5479,7 +5579,7 @@ try{
   if(onHome){
     // A successful save may return only an acknowledgement on an older Worker.
     // A conflict likewise needs the latest row, but never another write.
-    const issue=statusUpdateResult(updated,id)??statusUpdateResult(await api('issues/'+id),id);
+    const issue=statusUpdateResult(updated,id)??await readStatusUpdate(id,epoch);
     if(epoch!==accountEpoch)return;
     if(!issue)throw Error('Issue unavailable.');
     rememberIssue(issue);
@@ -5531,7 +5631,7 @@ try{
    await refreshRoster(request);toast('Password reset. The user must sign in again.');
  }
  else if(mode==='add-member'){const reporter=await send(rosterPath(),b);forgetIssueChoices();await refreshRoster(request);if(reporter.deliveryUncertain)toast('The invitation email may not have been sent. If it does not arrive, cancel the invitation and add the reporter again.','warning');
-   else toast(reporter.verifyEmail?'Invitation sent. An administrator approves access after the email is confirmed.':reporter.pending?'Verification email sent':'Reporter created');}
+   else toast(reporter.verifyEmail?t('Invitation sent. An administrator approves access after the email is confirmed.')+' '+t('If no email arrives, the name or address may already be registered. Ask your administrator.'):reporter.pending?'Verification email sent':'Reporter created');}
  else if(mode==='member-access'){
    await send(rosterPath('/'+form.dataset.id),{accessStatus:b.accessStatus,previousAccessStatus:form.dataset.previous},'PATCH');
    forgetIssueChoices();await refreshRoster(request);toast('Account access updated');
@@ -5552,6 +5652,7 @@ try{
     link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login')+(accounts.enabled?'?account=new':'');link.textContent=t('Sign in in a new tab');
     el.append(' ',link);
   }
+  if(mode==='new'&&[400,403,409].includes(error.status))void form.refreshChoices?.();
   if(error.secondFactorRequired && (mode==='login'||mode==='admin')){
     const label=form.querySelector('[data-login-factor]'),input=label.querySelector('input');
     label.hidden=false;input.disabled=false;input.required=true;input.focus();
