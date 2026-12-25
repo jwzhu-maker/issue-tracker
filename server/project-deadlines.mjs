@@ -1,4 +1,4 @@
-import {sendTrackerEmail} from './email.mjs';
+import {deliverTrackerEmail} from './email.mjs';
 
 const day=86400000;
 const milestones=[30,20,10,5,3,1];
@@ -26,7 +26,7 @@ export async function sendDeadlineReminders(env,now=Date.now()){
     WHERE ${activeAdmin} AND l.delete_at IS NULL
     ON CONFLICT(user_id,deadline,days) DO NOTHING`).bind(JSON.stringify(milestones),today).run();
 
-  // Lease a bounded batch atomically across overlapping ticks. NULL marks a delivered email.
+  // Lease a bounded batch atomically across overlapping ticks. NULL marks a finished one.
   const leaseUntil=now+10*60000;
   const {results}=await db.prepare(`UPDATE deadline_emails SET retry_at=?3 WHERE rowid IN (
     SELECT e.rowid ${eligibleRecipient} AND e.retry_at<=?2 ORDER BY e.retry_at,e.rowid LIMIT 8
@@ -36,11 +36,13 @@ export async function sendDeadlineReminders(env,now=Date.now()){
       ${eligibleRecipient} AND e.user_id=?2 AND e.deadline=?3 AND e.days=?4 AND e.retry_at=?5`)
       .bind(today,user_id,deadline,days,leaseUntil).first();
     if(!recipient)continue;
-    const sent=env.RESEND_API_KEY && env.WORKSPACE_EMAIL_FROM && await sendTrackerEmail(env,{
+    const outcome=env.RESEND_API_KEY && env.WORKSPACE_EMAIL_FROM && await deliverTrackerEmail(env,{
       to:[recipient.email],subject:`Project deadline reminder · ${recipient.name}`,
       text:`This is the ${days}-day reminder for “${recipient.name}” (${recipient.code}). The project deadline is ${deadline} (UTC). Open Project health to review outstanding issues.`,
     },`project-deadline/${user_id}/${deadline}/${days}`);
-    if(sent){
+    if(outcome==='rejected')console.error('Project deadline email was refused',user_id,deadline,days);
+    // An address the provider refuses stays refused, so asking again every ten minutes cannot help.
+    if(outcome==='sent' || outcome==='rejected'){
       await db.prepare('UPDATE deadline_emails SET retry_at=NULL WHERE user_id=? AND deadline=? AND days=? AND retry_at=?')
         .bind(user_id,deadline,days,leaseUntil).run();
     }else{

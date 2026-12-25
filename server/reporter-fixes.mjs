@@ -1,5 +1,5 @@
 import {resolutionLabel} from '../public/issue-workflow.js';
-import {deliverTrackerEmail,isMailbox,sendTrackerEmail} from './email.mjs';
+import {deliverTrackerEmail,isMailbox} from './email.mjs';
 
 const eligible=`FROM reporter_fix_days d JOIN users u ON u.id=d.reporter_id
   JOIN workspaces w ON w.code=u.workspace JOIN workspace_limits s ON s.workspace=w.code
@@ -19,11 +19,13 @@ export async function sendReporterFixEmails(env,now=Date.now()){
     const count=row.fixed_count;
     const label=resolutionLabel(row);
     const summary=(count===1?'1 issue you reported was ':`${count} issues you reported were `)+label.toLowerCase();
-    const sent=env.RESEND_API_KEY && env.WORKSPACE_EMAIL_FROM && await sendTrackerEmail(env,{
+    const outcome=env.RESEND_API_KEY && env.WORKSPACE_EMAIL_FROM && await deliverTrackerEmail(env,{
       to:[row.email],subject:`${label} issues · ${row.name} · ${day}`,
       text:`${summary} in “${row.name}” on ${day} (UTC). Open My work → My reports to verify the ${label==='Fixed'?'fixes':'work'} and close the issues when ready.`,
     },`reporter-fixes/${reporter_id}/${day}`);
-    if(sent){
+    if(outcome==='rejected')console.error('Reporter fix email was refused',reporter_id,day);
+    // An address the provider refuses stays refused. The count still appears at the next sign-in.
+    if(outcome==='sent' || outcome==='rejected'){
       await db.prepare('UPDATE reporter_fix_days SET retry_at=NULL WHERE reporter_id=? AND day=? AND retry_at=?')
         .bind(reporter_id,day,leaseUntil).run();
     }else console.error('Reporter fix email will retry',reporter_id,day);

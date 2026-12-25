@@ -55,4 +55,11 @@ export async function verifyDeadlineEmails({db,call,outbox,attempts}){
   await db.prepare('UPDATE workspace_lifecycle SET delete_at=? WHERE workspace=?').bind(midnight+30*day,project).run();
   await tick(midnight+day);
   assert.equal(mail().length,21);
+  // An address the provider refuses is not asked again. The other administrators still get their reminder.
+  await db.prepare('UPDATE workspace_lifecycle SET delete_at=NULL WHERE workspace=?').bind(project).run();
+  const {id}=await db.prepare(`INSERT INTO users(workspace,name,email,role,password,salt,created)
+    VALUES(?,'Refused administrator','rejected-deadline@example.invalid','project-admin','','',1) RETURNING id`).bind(project).first();
+  await tick(midnight+day);
+  assert.equal(mail().length,24);
+  assert.deepEqual((await db.prepare('SELECT retry_at FROM deadline_emails WHERE user_id=?').bind(id).all()).results,[{retry_at:null}]);
 }

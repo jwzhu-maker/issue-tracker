@@ -1,5 +1,6 @@
 import {commentHistory} from '../public/issue-history.js';
 import {defaultStatuses as statuses,statusKey} from '../public/issue-workflow.js';
+import {linksPayload,readLinks} from './issue-links.mjs';
 import {recordProjectActivity} from './project-lifecycle.mjs';
 import {accountCookie,browserCookies,cookieHashes} from './browser-sessions.mjs';
 
@@ -146,7 +147,7 @@ export const issueForUpdate=`SELECT i.id AS internalId,i.ref,${issueColumns} ${i
 export const workflowPayload=`json_object('revision',revision,'projectType',project_type,
   'statuses',json(statuses),'resolutionLabel',resolution_label,'handoffRule',json(CASE handoff_rule WHEN 1 THEN 'true' ELSE 'false' END))`;
 const detailQuery=includeWorkflow=>`, target AS (${issueTarget(scope,'?6')}), parts(kind,ordinal,sequence,payload) AS (
-    SELECT 'issue',0,0,json_object(${Object.entries(issueFields).map(([k,v])=>"'"+k+"',"+v).join(',')})
+    SELECT 'issue',0,0,json_object(${Object.entries(issueFields).map(([k,v])=>"'"+k+"',"+v).join(',')},'links',json(${linksPayload('i.id')}))
       ${issueJoins} WHERE i.id=(SELECT id FROM target)
     UNION ALL
     ${includeWorkflow?`SELECT 'workflow',0,0,${workflowPayload} FROM workspace_work_areas WHERE workspace=${scope}
@@ -202,7 +203,8 @@ export async function readIssues({db,headers,requested,defaultWorkspace,now,dige
   const children=kind=>results.filter(row=>row.kind===kind).map(row=>JSON.parse(row.payload));
   const contact=results.find(row=>row.kind==='contact');
   const workflow=children('workflow')[0];
-  return {...JSON.parse(issue.payload),...(workflow?{workflow}:{}),...(contact?{feedback_contact:contact.payload}:{}),files:children('file'),history:commentHistory(children('event').map(event=>{
+  const summary=JSON.parse(issue.payload);
+  return {...summary,links:readLinks(summary.links),...(workflow?{workflow}:{}),...(contact?{feedback_contact:contact.payload}:{}),files:children('file'),history:commentHistory(children('event').map(event=>{
     if(event.comment_version===null)delete event.comment_version;
     return event;
   }))};
