@@ -8422,6 +8422,111 @@ test('Repository connections localize setup, reset consent, copy the secret and 
   assert.equal(section.innerHTML.includes(secret),false);
 });
 
+test('Repository signal permissions need fresh consent after a selection changes and allow immediate removal',async t=>{
+  const row={id:'example',path:'team/site',provider:'github',state:'active',readers:[1],revision:3,
+    signals:{reviews:false,checks:false},health:{}};
+  const updates=[];
+  const {action,find,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route==='scm/connections'&&method==='GET')return {providers:['github'],capabilities:['reviews','checks'],
+      members:[{id:1,name:'Dev'},{id:2,name:'Sam'}],audit:[],connections:[row]};
+    if(route==='scm/connections/example'&&method==='PATCH'){
+      const input=JSON.parse(body);
+      updates.push(input);
+      if(input.signals){
+        row.signals=input.signals;
+        row.health=input.signals.checks?{checks:{error:'access',attempts:8}}:{};
+      }else row.readers=input.readers;
+      return {revision:++row.revision};
+    }
+  });
+  await action('workspace-settings');
+  find('[name=minLength]').value='16';
+  const section=find('.scm-settings');
+  section.open=true;
+  section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  const editor=()=>find('[data-scm-form=signals]');
+  const form=editor();
+  assert.equal(form.querySelector('button').disabled,true);
+  form.elements.reviews.click();
+  assert.equal(form.checkValidity(),false);
+  form.elements.signalApproval.click();
+  form.elements.checks.click();
+  assert.equal(form.elements.signalApproval.checked,false);
+  form.requestSubmit();
+  assert.equal(updates.length,0);
+  form.elements.signalApproval.click();
+  form.requestSubmit();
+  await settle();
+  assert.deepEqual(updates[0],{revision:3,signals:{reviews:true,checks:true},signalApproval:true});
+  assert.match(editor().textContent,/Check read permissions/);
+  assert.match(editor().textContent,/Repeated failures/);
+  const share=find('[data-scm-form=share]');
+  assert.match(share.textContent,/commit IDs/);
+  share.elements.approved.click();
+  share.querySelector('[value="2"]').click();
+  assert.equal(share.elements.approved.checked,false);
+  share.elements.approved.click();
+  share.requestSubmit();
+  await settle();
+  assert.equal(updates[1].signalApproval,true);
+  assert.deepEqual(updates[1].readers,[1,2]);
+  editor().elements.checks.click();
+  assert.equal(editor().elements.signalApproval.required,false);
+  editor().requestSubmit();
+  await settle();
+  assert.deepEqual(updates[2],{revision:5,signals:{reviews:true,checks:false},signalApproval:false});
+  assert.equal(find('[name=minLength]').value,'16');
+});
+
+test('Development localizes review counts and builds, keeps focus on refresh and clears removed signals',async t=>{
+  const verified=Date.now(),source='a'.repeat(40),url='https://github.com/mobile/web/pull/27';
+  const pr={provider:'GitHub',state:'Open',title:'MOBILE-001',repository:'mobile/web',number:'27',url,author:'Alex',verified,
+    signals:{reviews:{approvals:1,changes:0,required:2,state:'pending',url,source,verified},
+      checks:{state:'failed',failed:1,total:3,url:url+'/checks',source,verified}}};
+  const {window,find,action}=await app(t,'/?workspace=mobile',{...tester,locale:'zh-CN'},route=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[pr]};
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  assert.match(find('.scm-signals').textContent,/批准数 1/);
+  assert.match(find('.scm-signals').textContent,/等待评审/);
+  assert.match(find('.scm-signals').textContent,/失败 1\/3/);
+  const link=find('.scm-signal[data-result=failed] a');
+  assert.equal(link.rel,'noopener noreferrer');
+  assert.equal(link.href,url+'/checks');
+  assert.equal(link.getAttribute('aria-label'),'构建检查 · mobile/web #27');
+  link.focus();
+  pr.signals.checks.state='passed';
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.equal(window.document.activeElement,find('.scm-signal[data-result=passed] a'));
+  Object.assign(pr.signals.checks,{state:'cancelled',cancelled:1});
+  pr.signals.reviews={state:'pending'};
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.match(find('.scm-signals').textContent,/已取消 1\/3/);
+  assert.match(find('.scm-signals').textContent,/等待同步/);
+  assert.doesNotMatch(find('.scm-signals').textContent,/等待评审/);
+  pr.signals.reviews.url='https://unexpected.invalid/secret';
+  pr.signals.checks.url='javascript:alert(1)';
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.equal(find('.scm-signal a'),null);
+  delete pr.signals;
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.equal(find('.scm-signals'),null);
+  assert.equal(find('.development a').href,url);
+  await action('comment');
+  assert.ok(find('[name=comment]'));
+});
+
 test('Development copies the public issue key, hides old responses and leaves issue editing available',async t=>{
   const rows=[ticket,{...ticket,id:2,title:'Another issue'}];
   const old=deferred();

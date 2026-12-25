@@ -2,6 +2,8 @@ import {issueTarget} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,repository} from './providers.mjs';
 import {denied} from './http.mjs';
 import {linkStatements,matches} from './links.mjs';
+import {enabledSignals,siteSignals} from './signal-policy.mjs';
+import {queueSignals,refreshSignal} from './signals.mjs';
 
 export const hour=3600000;
 const leaseMs=5*60000;
@@ -25,7 +27,7 @@ export function defer(ctx,task){
   ctx.waitUntil(task.catch(()=>console.warn('Repository sync will retry')));
 }
 
-export async function refresh(env,repo,id){
+export async function refresh(env,repo,id,immediate=false){
   const db=env.DB,lease=crypto.randomUUID(),now=Date.now();
   const managed=repo.id?` AND EXISTS (SELECT 1 FROM scm_connections WHERE ${live})`:'';
   const job=await db.prepare(`UPDATE scm_pulls SET lease=?,due=? WHERE id=? AND due<=?
@@ -64,15 +66,20 @@ export async function refresh(env,repo,id){
   }
   const display={...snapshot};
   delete display.branch;
+  delete display.source;
   const verified=Date.now();
   const result=await db.batch([
     ...links,
     db.prepare(`DELETE FROM scm_pulls WHERE ${where} AND NOT EXISTS
       (SELECT 1 FROM scm_links WHERE pull=scm_pulls.id)`).bind(...args),
+    ...queueSignals(db,env,repo,id,lease,snapshot.source,verified),
     db.prepare('UPDATE scm_pulls SET snapshot=?,verified=?,due=?,lease=NULL,attempts=0 WHERE '+where)
       .bind(JSON.stringify(display),verified,verified+(['Open','Draft'].includes(display.state)?hour/4:12*hour),...args),
   ]);
   if(repo.id&&result[2].meta.changes)console.info('SCM refresh unmatched',repo.provider);
+  if(immediate&&result.at(-1).meta.changes){
+    await Promise.all(enabledSignals(env,repo).map(kind=>refreshSignal(env,repo,id,kind)));
+  }
 }
 
 // Start with open changes. Then scan the most recently updated pages with an
@@ -173,12 +180,22 @@ export async function refreshDue(env){
       }
     }
   }
+  // Bound provider calls per invocation. Reserve two base PR slots per optional
+  // read (a GitHub check may need a token, check runs, suites and statuses).
+  const capabilities=siteSignals(env);
+  const pending=env.SCM_CONNECTION_KEY&&capabilities.length?(await db.prepare(`SELECT s.pull,s.kind,s.due AS waiting,c.*
+    FROM scm_signals s JOIN scm_pulls p ON p.id=s.pull
+    JOIN scm_connections c ON c.lifecycle=p.lifecycle AND c.id=p.binding
+    WHERE s.due<=?1 AND p.verified IS NOT NULL AND p.lease IS NULL AND p.due>?1 AND p.attempts=0
+      AND c.state='active' AND c.provider<>'codecommit'
+      AND s.kind IN (SELECT value FROM json_each(?)) AND ${allowed}
+    ORDER BY s.due,s.pull,s.kind LIMIT 2`).bind(Date.now(),JSON.stringify(capabilities),...filters).all()).results:[];
   const {results}=await db.prepare(`SELECT p.id AS job,p.due AS pending_since,p.lifecycle AS incarnation,p.binding,c.*
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
     WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR
       (c.state='active' AND c.provider<>'codecommit' AND ${allowed}))
-    ORDER BY p.due,p.id LIMIT 6`).bind(Date.now(),...filters).all();
+    ORDER BY p.due,p.id LIMIT ?`).bind(Date.now(),...filters,6-pending.length*2).all();
   const oldest=results[0];
   if(oldest?.pending_since&&now-oldest.pending_since>600000)
     console.warn('SCM backlog exceeds ten minutes',oldest.provider||'github',now-oldest.pending_since);
@@ -191,6 +208,17 @@ export async function refreshDue(env){
       console.warn('Repository job unavailable',row.job);
       await db.prepare('UPDATE scm_pulls SET due=? WHERE id=? AND due<=? AND lease IS NULL')
         .bind(now+leaseMs,row.job,now).run();
+    }
+  }
+  for(const row of pending){
+    if(row.waiting&&now-row.waiting>600000)console.warn('SCM signal backlog exceeds ten minutes',row.provider,row.kind,now-row.waiting);
+    try{
+      const repo=await repository(env,row);
+      if(repo)await refreshSignal(env,repo,row.pull,row.kind,row.waiting);
+    }catch{
+      console.warn('SCM signal job unavailable',row.id,row.kind);
+      await db.prepare('UPDATE scm_signals SET due=? WHERE pull=? AND kind=? AND due<=? AND lease IS NULL')
+        .bind(now+leaseMs,row.pull,row.kind,now).run();
     }
   }
 }

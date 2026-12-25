@@ -16,6 +16,7 @@ async function gitlab(t){
     assert.equal(options.headers['PRIVATE-TOKEN'],input.token);
     const u=new URL(url);
     assert.equal(u.origin,'https://gitlab.com');
+    if(state.signal&&/\/(approvals|approval_state|pipelines|jobs)\b/.test(u.pathname))return state.signal(u);
     if(u.pathname==='/api/v4/projects/acme%2Fweb%2Fmobile')return Response.json(project);
     if(u.pathname==='/api/v4/projects/89/merge_requests'){
       if(u.searchParams.get('per_page')==='1')return Response.json([]);
@@ -306,4 +307,75 @@ test('a provider redirect suspends the binding without forwarding credentials',a
   await drain();
   assert.equal((await call()).connections[0].state,'denied');
   assert.deepEqual(await pulls(),{enabled:false});
+});
+
+test('GitLab reports MR rules and only the current source pipeline, with plan-aware fallback',async t=>{
+  const {mr,state,call,deliver,pulls,setup,drain,hook,project,db,env}=await gitlab(t);
+  const source='a'.repeat(40),older='b'.repeat(40);
+  mr.sha=source;
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
+  await deliver();await drain();
+  const routes=[];
+  let denied=false,success=false;
+  state.signal=url=>{
+    routes.push(url.pathname);
+    assert.ok(url.pathname.startsWith('/api/v4/projects/89/'));
+    if(url.pathname.endsWith('/approvals'))return Response.json({iid:3,project_id:89,approved_by:[
+      {user:{id:11,name:'Hidden reviewer'}},{user:{id:11}}],approvals_required:1,approved:true});
+    if(url.pathname.endsWith('/approval_state'))return denied?new Response(null,{status:403}):
+      Response.json({rules:[{approvals_required:2,approved:false}]});
+    if(url.pathname.endsWith('/pipelines'))return Response.json([{id:205,project_id:89,sha:older,status:'success'},
+      {id:206,project_id:91,sha:source,status:'success'},{id:203,project_id:89,sha:source,status:success?'success':'failed'}]);
+    assert.equal(url.pathname,'/api/v4/projects/89/pipelines/203/jobs');
+    return Response.json([{pipeline:{id:203,sha:source},status:success?'success':'failed',allow_failure:false},
+      {status:'failed',allow_failure:true,commit:{id:source}}]);
+  };
+  await call('/'+setup.id,'PATCH',{revision:3,signalApproval:true,signals:{reviews:true,checks:true}});
+  await drain();
+  const {signals}= (await pulls()).pulls[0];
+  assert.equal(signals.reviews.approvals,1);
+  assert.equal(signals.reviews.required,2);
+  assert.equal(signals.reviews.state,'pending');
+  assert.equal(signals.checks.url,'https://gitlab.com/acme/web/mobile/-/pipelines/203');
+  assert.equal(signals.checks.required,1);
+  assert.equal(signals.checks.failed,1);
+  assert.equal(signals.checks.state,'failed');
+  assert.doesNotMatch(JSON.stringify(signals),/Hidden reviewer/);
+  const sent=routes.length;
+  const event=async(sha,destination=project)=>{
+    await hook('gitlab/'+setup.id,{'x-gitlab-token':setup.secret,'x-gitlab-event':'Pipeline Hook'},
+      JSON.stringify({object_kind:'pipeline',project:destination,object_attributes:{sha}}));
+    await drain();
+  };
+  await event(older);
+  await event(source,{id:91});
+  assert.equal(routes.length,sent);
+  success=true;
+  await event(source);
+  assert.equal((await pulls()).pulls[0].signals.checks.state,'passed');
+  denied=true;
+  db.exec('UPDATE scm_pulls SET due=1');
+  await refreshDue(env);
+  await refreshDue(env);
+  assert.equal((await pulls()).pulls[0].signals.reviews.state,'approved');
+  assert.equal((await pulls()).pulls[0].signals.reviews.required,1);
+});
+
+test('GitLab discards unpinned approvals if the MR moves during the provider reads',async t=>{
+  const {mr,state,call,deliver,pulls,setup,drain,db}=await gitlab(t);
+  mr.sha='b'.repeat(40);
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
+  await deliver();await drain();
+  state.signal=url=>{
+    if(url.pathname.endsWith('/approvals'))return Response.json({iid:3,project_id:89,approved_by:[{user:{id:11}}]});
+    mr.sha='c'.repeat(40);
+    return Response.json({rules:[]});
+  };
+  await call('/'+setup.id,'PATCH',{revision:3,signalApproval:true,signals:{reviews:true,checks:false}});
+  await drain();
+  const row=(await pulls()).pulls[0];
+  assert.equal(row.state,'Draft');
+  assert.equal(row.signals.reviews.state,'unavailable');
+  assert.equal(db.prepare('SELECT summary FROM scm_signals').get().summary,null);
+  assert.ok(db.prepare('SELECT due FROM scm_pulls').get().due<=Date.now());
 });
