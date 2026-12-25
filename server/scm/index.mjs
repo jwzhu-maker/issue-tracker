@@ -1,0 +1,153 @@
+import {issueTarget,reporterMatch} from '../issue-reads.mjs';
+import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
+import {digest,readBody} from './security.mjs';
+import {defer,hour,refresh,scan} from './jobs.mjs';
+
+export {references} from './links.mjs';
+export {refreshDue} from './jobs.mjs';
+export {connections} from './connections.mjs';
+
+const reply=status=>new Response(null,{status});
+const deliveryHeaders={
+  github:['x-github-delivery'],
+  gitlab:['idempotency-key','x-gitlab-webhook-uuid'],
+  bitbucket:['x-request-uuid'],
+};
+
+// Delivery IDs distinguish separate events with identical payloads. Hash the
+// identifier to bound storage, and give a payload-only fallback a shorter life.
+async function receiptFor(req,provider,bytes){
+  const id=deliveryHeaders[provider].map(name=>req.headers.get(name)).find(value=>value&&value.length<=256);
+  if(id)return {key:'id:'+await digest(new TextEncoder().encode(id)),ttl:7*24*hour};
+  return {key:'body:'+await digest(bytes),ttl:300000};
+}
+const enqueue=`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
+  SELECT workspace,id,?,?,? FROM ${projects} WHERE id=? AND delete_at IS NULL`;
+// A newer delivery supersedes a running read. If the previous read was already
+// throttled, reuse its scheduled retry without shortening the provider's delay.
+const replace=` ON CONFLICT(lifecycle,binding,external) DO UPDATE SET
+  due=CASE WHEN scm_pulls.lease IS NULL AND scm_pulls.attempts>0 THEN scm_pulls.due ELSE excluded.due END,
+  lease=NULL RETURNING id`;
+
+async function deliver(env,ctx,{repo,external,revoke},receipt){
+  const db=env.DB,now=Date.now();
+  if(repo.id&&!enabledProviders(env,repo.workspace).includes(repo.provider))return;
+  if(revoke){
+    if(repo.id){
+      await db.prepare(`UPDATE scm_connections SET state='denied',error='access',verified=NULL,
+        revision=revision+1,epoch=epoch+1,due=NULL,lease=NULL WHERE id=? AND epoch=? AND state='active'`)
+        .bind(repo.id,repo.epoch).run();
+    }else await db.prepare('DELETE FROM scm_pulls WHERE lifecycle=? AND binding=?').bind(repo.lifecycle,repo.binding).run();
+    return;
+  }
+  if(!repo.id){
+    const job=await db.prepare(enqueue+replace).bind(repo.binding,external,now,repo.lifecycle).first();
+    if(job)defer(ctx,refresh(env,repo,job.id));
+    return;
+  }
+  // Only the first authenticated delivery can enqueue the job or complete setup.
+  // All three statements run in one D1 transaction, including the receipt.
+  const [accepted,,jobs]=await db.batch([
+    db.prepare(`INSERT INTO scm_receipts(connection,delivery,expires)
+      SELECT id,?,? FROM scm_connections WHERE id=? AND epoch=? AND ${activeProject}
+      AND (state='active' OR (state='pending' AND expires>?))
+      ON CONFLICT(connection,delivery) DO UPDATE SET expires=excluded.expires WHERE scm_receipts.expires<=?`)
+      .bind(repo.epoch+':'+receipt.key,now+receipt.ttl,repo.id,repo.epoch,now,now),
+    db.prepare(`UPDATE scm_connections SET hook_at=?,expires=NULL,state='active',
+      verified=CASE WHEN state='pending' THEN ? ELSE verified END,
+      due=CASE WHEN state='pending' THEN ? ELSE due END,
+      revision=revision+(state='pending') WHERE changes()=1 AND id=?`).bind(now,now,now,repo.id),
+    db.prepare(enqueue+' AND changes()=1'+replace).bind(repo.id,external,now,repo.lifecycle),
+  ]);
+  console.info('SCM delivery',repo.provider,accepted.meta.changes?'accepted':'duplicate or inactive');
+  if(jobs.results[0])defer(ctx,refresh(env,repo,jobs.results[0].id));
+  if(accepted.meta.changes&&repo.state==='pending')defer(ctx,scan(env,repo,true,external));
+}
+
+export async function webhook(req,env,ctx,provider,id){
+  const adapter=providers.get(provider);
+  if(!adapter||Boolean(id)!==(provider!=='github'))return reply(404);
+  try{
+    if(env.SCM_HOOK_LIMITER){
+      const key=provider+':'+(req.headers.get('cf-connecting-ip')||'unknown');
+      const {success}=await env.SCM_HOOK_LIMITER.limit({key});
+      if(!success)return new Response(null,{status:429,headers:{'Retry-After':'60'}});
+    }
+    if(Number(req.headers.get('content-length'))>1024*1024)return reply(413);
+    const bytes=await readBody(req);
+    if(!bytes)return reply(413);
+    let repos;
+    if(id){
+      const row=await env.DB.prepare('SELECT * FROM scm_connections WHERE id=? AND provider=?').bind(id,provider).first();
+      if(!row||!enabledProviders(env,row.workspace).includes(provider))return reply(404);
+      const repo=await repository(env,row);
+      if(adapter.relay)return await adapter.relay(req,bytes,env,repo);
+      repos=[repo];
+    }else{
+      repos=operatorRepositories(env).filter(r=>r.adapter===adapter);
+      if(!repos.length&&!env.SCM_CONNECTION_KEY)return reply(404);
+    }
+    const events=await adapter.receive(req,bytes,env,repos);
+    if(!events){
+      console.warn('SCM delivery rejected',provider);
+      return reply(401);
+    }
+    if(events.length){
+      const receipt=await receiptFor(req,provider,bytes);
+      for(const event of events)await deliver(env,ctx,event,receipt);
+    }
+    return reply(202);
+  }catch(error){
+    if(error instanceof SyntaxError)return reply(400);
+    console.warn('SCM webhook could not be stored',provider);
+    return reply(503);
+  }
+}
+
+export async function development(env,user,number,key,cursor,fail){
+  if(!Number.isSafeInteger(number)||number<=0)fail(404,'Issue not found.');
+  const lifecycle=user.workspace==='uat'?0:user.lifecycleId;
+  const bindings=operatorRepositories(env).filter(r=>r.lifecycle===lifecycle&&r.readers.includes(user.id)).map(r=>r.binding);
+  const enabled=enabledProviders(env,user.workspace);
+  if(!bindings.length&&!enabled.length)return {enabled:false};
+  let offset=0;
+  if(cursor){
+    try{offset=Number(atob(cursor));}catch{offset=-1;}
+    if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)fail(400,'Invalid page.');
+  }
+  const now=Date.now(),cutoff=now-24*hour;
+  // Check grants, workspace, aliases, session and snapshots in the same read.
+  // Start with the single authorized issue, then its indexed links. CROSS JOIN
+  // prevents SQLite from starting with a site-wide scan of cached requests.
+  // Only the final page needs full snapshots.
+  const {results}=await env.DB.prepare(`WITH target AS MATERIALIZED (
+      SELECT i.id,i.workspace,l.id AS lifecycle FROM issues i
+      JOIN users reporter ON ${reporterMatch('reporter')}
+      JOIN ${projects} l ON l.workspace=i.workspace AND l.delete_at IS NULL
+      JOIN users u ON u.workspace=l.workspace AND u.id=? AND u.blocked=0 AND u.pending=0
+      JOIN sessions s ON s.user_id=u.id AND s.token=? AND s.kind='browser' AND s.expires>?
+      WHERE l.id=? AND i.id=(${issueTarget('l.workspace','?')})
+    ), visible AS (
+      SELECT value AS binding,0 AS delayed FROM json_each(?)
+      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?) FROM target t
+      CROSS JOIN scm_connections c ON c.lifecycle=t.lifecycle AND c.workspace=t.workspace
+      WHERE c.state='active' AND c.verified>? AND c.provider IN (SELECT value FROM json_each(?))
+        AND ? IN (SELECT value FROM json_each(c.readers))
+    ), page AS (
+      SELECT DISTINCT p.id,json_extract(p.snapshot,'$.state') IN ('Open','Draft') AS active,
+        coalesce(nullif(json_extract(p.snapshot,'$.updated'),0),p.verified) AS updated
+        FROM target t CROSS JOIN scm_links x ON x.issue=t.id
+        CROSS JOIN scm_pulls p ON p.id=x.pull AND p.lifecycle=t.lifecycle AND p.workspace=t.workspace
+        JOIN workspace_codes c ON c.code=x.code AND c.workspace=t.workspace
+        WHERE p.binding IN (SELECT binding FROM visible) AND p.verified>?
+        ORDER BY active DESC,updated DESC,p.id DESC LIMIT 51 OFFSET ?
+    )
+    SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed
+      FROM target LEFT JOIN page ON 1=1 LEFT JOIN scm_pulls p ON p.id=page.id
+      ORDER BY page.active DESC,page.updated DESC,page.id DESC`)
+    .bind(user.id,key,now,lifecycle,number,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
+  if(!results.length)fail(404,'Issue not found.');
+  if(!results[0].enabled)return {enabled:false};
+  return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,
+    pulls:results.slice(0,50).filter(row=>row.snapshot).map(row=>({...JSON.parse(row.snapshot),verified:row.verified}))};
+}

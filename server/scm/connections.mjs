@@ -1,0 +1,172 @@
+import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
+import {defer,hour,scan} from './jobs.mjs';
+import {callbackOrigin,seal} from './security.mjs';
+
+const changed='Repository settings changed. Refresh and try again.';
+const duplicate='This repository is already connected to this workspace.';
+const retry='The provider could not verify this repository. Check its path, access and permissions.';
+const approval='Confirm that the repository owner approves sharing with the selected members.';
+
+function hookUrl(env,provider,id){
+  const origin=callbackOrigin(env);
+  if(!origin||provider==='github')return null;
+  return origin+'/api/scm/hooks/'+provider+'/'+id;
+}
+
+function readers(input,fail){
+  if(!Array.isArray(input)||!input.every(Number.isSafeInteger))fail(400,'Choose active workspace members.');
+  return JSON.stringify([...new Set(input)].sort((a,b)=>a-b));
+}
+
+class SetupError extends Error {
+  constructor(status,message){super(message);this.status=status;}
+}
+async function checkProvider(run,fail){
+  try{return await run((status,message)=>{throw new SetupError(status,message);});}
+  catch(error){
+    if(error instanceof SetupError)fail(error.status,error.message);
+    if(error.status===429)fail(429,'Provider rate limit reached. Try again later.');
+    fail(422,retry);
+  }
+}
+
+// Keep authorization and version checks in the actual writes, including after a
+// remote API request. A session may be revoked or an admin demoted mid-setup.
+export async function connections({env,user,key,method,id,action,body,fail,limit,ctx}){
+  const db=env.DB,workspace=user.workspace,now=Date.now();
+  const lifecycle=workspace==='uat'?0:user.lifecycleId;
+  if(!Number.isSafeInteger(lifecycle))fail(403,'Active workspace required.');
+  const sql=(query,...values)=>db.prepare(query).bind(...values);
+  const admin=`EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+    JOIN ${projects} l ON l.workspace=u.workspace WHERE s.token=? AND s.kind='browser'
+    AND s.expires>unixepoch('subsec')*1000 AND u.id=? AND u.role=? AND u.pending=0 AND u.blocked=0
+    AND u.workspace=? AND l.id=? AND l.delete_at IS NULL)`;
+  const actor=[key,user.id,user.role,workspace,lifecycle];
+  const available=enabledProviders(env,workspace);
+  if(!id&&method==='GET'){
+    const [list,members,audit]=await db.batch([
+      sql(`SELECT id,provider,path,readers,state,revision,expires,hook_at AS hookAt,synced,verified,error,attempts,
+        cursor IS NOT NULL AS scanning,creator,
+        CASE WHEN provider='codecommit' THEN repository END AS relayRepository FROM scm_connections
+        WHERE workspace=? AND lifecycle=? AND ${admin} ORDER BY created DESC,id`,workspace,lifecycle,...actor),
+      sql(`SELECT id,name FROM users WHERE workspace=? AND blocked=0 AND pending=0 AND ${admin}
+        ORDER BY name COLLATE NOCASE,id`,workspace,...actor),
+      sql(`SELECT a.connection,a.created,a.action,u.name AS actor,a.readers FROM scm_audit a
+        LEFT JOIN users u ON u.id=a.actor AND u.workspace=a.workspace WHERE a.workspace=? AND ${admin}
+        ORDER BY a.id DESC LIMIT 20`,workspace,...actor),
+    ]);
+    return {providers:available,members:members.results,
+      audit:audit.results.map(entry=>({...entry,readers:entry.readers?JSON.parse(entry.readers):null})),
+      githubInstall:available.includes('github')&&/^[\w-]+$/.test(env.GITHUB_APP_SLUG||'')?
+        'https://github.com/apps/'+env.GITHUB_APP_SLUG+'/installations/new':null,
+      connections:list.results.map(row=>({...row,readers:JSON.parse(row.readers),
+        hook:hookUrl(env,row.provider,row.id),canVerify:row.creator===user.id}))};
+  }
+  if(method==='GET'||(!id&&method!=='POST'))fail(404,'Unknown repository operation.');
+  await limit('scm-change:'+lifecycle,100,600000);
+  const row=id?await sql(`SELECT * FROM scm_connections WHERE id=? AND workspace=? AND lifecycle=? AND ${admin}`,
+    id,workspace,lifecycle,...actor).first():null;
+  if(id&&!row)fail(404,'Repository connection not found.');
+  if(row&&row.revision!==body.revision)fail(409,changed);
+  const provider=row?.provider??body.provider;
+  const adapter=providers.get(provider);
+  const connection=id||crypto.randomUUID();
+  const where=`id=? AND workspace=? AND lifecycle=? AND revision=? AND ${admin}`;
+  const args=[id,workspace,lifecycle,row?.revision,...actor];
+  const write=async(statement,operation,grants=null)=>{
+    try{
+      const [,entry]=await db.batch([statement,sql(`INSERT INTO scm_audit(workspace,connection,actor,action,created,readers)
+        SELECT ?,?,?,?,?,? WHERE changes()=1`,workspace,connection,user.id,operation,Date.now(),grants)]);
+      if(!entry.meta.changes)fail(409,changed);
+    }catch(error){
+      if(String(error.message).includes('UNIQUE constraint failed: scm_connections'))fail(409,duplicate);
+      throw error;
+    }
+    return {id:connection,revision:(row?.revision||0)+1};
+  };
+  // Removal and pause remain available even if the site has disabled a provider.
+  if(row&&method==='DELETE'&&!action){
+    await write(sql('DELETE FROM scm_connections WHERE '+where,...args),'disconnect');
+    return {ok:true};
+  }
+  if(row&&method==='PATCH'&&!action){
+    if(body.paused===true&&row.state==='active'){
+      return write(sql(`UPDATE scm_connections SET state='paused',epoch=epoch+1,revision=revision+1,
+        due=NULL,lease=NULL,cursor=NULL,verified=NULL WHERE ${where}`,...args),'pause');
+    }
+    if(Array.isArray(body.readers)){
+      if(body.approved!==true)fail(400,approval);
+      const grants=readers(body.readers,fail);
+      return write(sql(`UPDATE scm_connections SET readers=?,revision=revision+1 WHERE ${where}
+        AND NOT EXISTS (SELECT 1 FROM json_each(?) r WHERE NOT EXISTS (SELECT 1 FROM users u
+          WHERE u.id=r.value AND u.workspace=? AND u.blocked=0 AND u.pending=0))`,grants,...args,grants,workspace),'share',grants);
+    }
+  }
+  if(!adapter||!available.includes(provider))fail(400,'This repository provider is not enabled for this workspace.');
+  if(method!=='POST')fail(400,'Unknown repository operation.');
+  await limit('scm-provider:'+lifecycle,30,600000);
+  const start=async()=>{
+    const current=await sql(`SELECT * FROM scm_connections WHERE id=? AND state='active' AND ${activeProject}`,id).first();
+    if(!current)return;
+    const repo=await repository(env,current);
+    if(repo?.adapter.list)await scan(env,repo,true);
+  };
+  if(!row||action==='rotate'){
+    if(body.approved!==true)fail(400,approval);
+    const input={...body,path:(body.path??row?.path)?.trim?.()};
+    const pending=await checkProvider(reject=>adapter.begin(env,input,reject),fail);
+    if(row?.repository&&pending.repository&&row.repository!==String(pending.repository))
+      fail(409,'The replacement credential must belong to the same repository.');
+    const target={id:connection,workspace,lifecycle,provider};
+    const secret=await seal(env,target,pending.credentials);
+    const expires=pending.expires??now+hour;
+    const remote=pending.repository==null?null:String(pending.repository);
+    const statement=row?
+      sql(`UPDATE scm_connections SET credentials=?,path=?,state='pending',creator=?,expires=?,revision=revision+1,
+        epoch=epoch+1,hook_at=NULL,verified=NULL,synced=NULL,cursor=NULL,lease=NULL,due=NULL,attempts=0,
+        error=NULL,sequence=0 WHERE ${where}`,secret,pending.path,user.id,expires,...args):
+      sql(`INSERT INTO scm_connections(id,workspace,lifecycle,provider,path,repository,credentials,state,creator,created,expires)
+        SELECT ?,?,?,?,?,?,?,'pending',?,?,? WHERE ${admin}
+        AND (SELECT count(*) FROM scm_connections WHERE workspace=?)<50
+        AND NOT EXISTS (SELECT 1 FROM scm_connections WHERE workspace=? AND provider=? AND lower(path)=lower(?))`,
+        connection,workspace,lifecycle,provider,pending.path,remote,secret,user.id,now,expires,
+        ...actor,workspace,workspace,provider,pending.path);
+    const result=await write(statement,row?'rotate':'connect');
+    return {...result,expires,hook:hookUrl(env,provider,connection),...pending.setup};
+  }
+  if(action==='verify'&&row.state==='pending'&&adapter.verify){
+    if(row.creator!==user.id||row.expires<=now)fail(403,'Restart setup from your own administrator account.');
+    await limit('scm-verify:'+id,1,5000,1,'Wait a few seconds before checking authorization again.');
+    const repo=await repository(env,row);
+    const verified=await checkProvider(reject=>adapter.verify(env,repo,reject),fail);
+    if(row.repository&&row.repository!==String(verified.repository))fail(409,'The repository identity changed. Restart setup.');
+    if(operatorRepositories(env).some(r=>r.lifecycle===lifecycle&&r.provider===provider&&r.repository===verified.repository))
+      fail(409,duplicate);
+    const result=await write(sql(`UPDATE scm_connections SET path=?,repository=?,installation=?,state='active',
+      credentials=NULL,verified=?,due=?,expires=NULL,revision=revision+1 WHERE ${where}
+      AND expires>unixepoch('subsec')*1000`,verified.path,String(verified.repository),verified.installation,
+      now,now,...args),'verify');
+    defer(ctx,start());
+    return result;
+  }
+  if(action==='sync'&&row.state==='active'){
+    await limit('scm-sync:'+id,1,60000,1,'Wait one minute before requesting another sync.');
+    if(adapter.relay){
+      return write(sql(`UPDATE scm_connections SET cursor=?,revision=revision+1 WHERE ${where}`,
+        crypto.randomUUID(),...args),'sync');
+    }
+    const cursor=JSON.stringify({mode:'open',number:1,start:now,since:row.synced?row.synced-300000:row.created});
+    const result=await write(sql(`UPDATE scm_connections SET due=?,lease=NULL,cursor=?,revision=revision+1
+      WHERE ${where} AND (error IS NOT 'throttled' OR due<=?)`,now,cursor,...args,now),'sync');
+    defer(ctx,start());
+    return result;
+  }
+  if(action==='resume'&&['paused','denied'].includes(row.state)){
+    const result=await write(sql(`UPDATE scm_connections SET state='active',epoch=epoch+1,revision=revision+1,
+      verified=NULL,due=?,lease=NULL,cursor=NULL,synced=NULL,error=NULL,attempts=0 WHERE ${where}`,
+      adapter.list?now:null,...args),'resume');
+    if(adapter.list)defer(ctx,start());
+    return result;
+  }
+  fail(400,'Unknown repository operation.');
+}

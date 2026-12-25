@@ -1,4 +1,5 @@
 import {assignmentRoleChoices} from './assignment-roles.js';
+import {repositoryLabels} from './repository-translations.js';
 export const languages = [
   ['en','English'],['zh-CN','简体中文'],['zh-TW','繁體中文'],['de','Deutsch'],
   ['fr','Français'],['es','Español'],['ms','Bahasa Melayu'],['ja','日本語'],
@@ -4814,4 +4815,32 @@ export function translateTree(container) {
     for(const child of [...node.childNodes])visit(child);
   };
   visit(container);
+}
+
+const developmentKeys=['Development','Copy issue key','Issue key copied','Last checked','No linked pull requests yet.','Showing the 50 most recently checked pull requests.','Merged','Draft'];
+const developmentTranslations={
+  'zh-CN':['开发','复制问题编号','已复制问题编号','上次检查','暂无关联的拉取请求。','显示最近检查的 50 个拉取请求。','已合并','草稿'],
+  'zh-TW':['開發','複製問題編號','已複製問題編號','上次檢查','尚無關聯的提取要求。','顯示最近檢查的 50 個提取要求。','已合併','草稿'],
+  de:['Entwicklung','Vorgangsschlüssel kopieren','Vorgangsschlüssel kopiert','Zuletzt geprüft','Noch keine verknüpften Pull Requests.','Die 50 zuletzt geprüften Pull Requests werden angezeigt.','Zusammengeführt','Entwurf'],
+  fr:['Développement','Copier la clé du ticket','Clé du ticket copiée','Dernière vérification','Aucune pull request liée.','Les 50 dernières pull requests vérifiées sont affichées.','Fusionnée','Brouillon'],
+  es:['Desarrollo','Copiar clave de incidencia','Clave de incidencia copiada','Última comprobación','Aún no hay solicitudes de incorporación vinculadas.','Se muestran las 50 últimas solicitudes comprobadas.','Fusionada','Borrador'],
+  ms:['Pembangunan','Salin kunci isu','Kunci isu disalin','Semakan terakhir','Belum ada permintaan tarik yang dipautkan.','50 permintaan tarik yang terakhir disemak dipaparkan.','Digabungkan','Draf'],
+  ja:['開発','課題キーをコピー','課題キーをコピーしました','最終確認','リンクされたプルリクエストはまだありません。','最近確認したプルリクエストを50件表示しています。','マージ済み','下書き'],
+  ko:['개발','이슈 키 복사','이슈 키를 복사했습니다','마지막 확인','아직 연결된 풀 리퀘스트가 없습니다.','최근 확인한 풀 리퀘스트 50개를 표시합니다.','병합됨','초안'],
+  pt:['Desenvolvimento','Copiar chave da tarefa','Chave da tarefa copiada','Última verificação','Nenhum pull request vinculado.','São exibidos os últimos 50 pull requests verificados.','Mesclado','Rascunho'],
+  ar:['التطوير','نسخ مفتاح المشكلة','تم نسخ مفتاح المشكلة','آخر تحقق','لا توجد طلبات سحب مرتبطة بعد.','تظهر آخر 50 طلب سحب تم التحقق منها.','مدمج','مسودة'],
+  hi:['विकास','समस्या की कुंजी कॉपी करें','समस्या की कुंजी कॉपी की गई','अंतिम जाँच','अभी कोई पुल अनुरोध लिंक नहीं है।','हाल में जाँचे गए 50 पुल अनुरोध दिखाए जा रहे हैं।','मर्ज किया गया','ड्राफ़्ट'],
+};
+for(const [code,values] of Object.entries(developmentTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(developmentKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...developmentKeys);
+
+for(const row of repositoryLabels){
+  const key=row[0];
+  for(let index=1;index<languages.length;index++){
+    const code=languages[index][0];
+    dictionaries[code][key]??=row[index];
+  }
+  requiredTranslationKeys.push(key);
 }
