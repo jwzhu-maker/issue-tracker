@@ -34,16 +34,19 @@ export async function changeIssueLink({sql,db,fail,find,user,now,guard,issueKey,
   }
   const link=current??storedLink(id,otherId,body.relation);
   const pair=[link.source,link.target];
-  // The first update decides the whole change. It names the link as it was read, so a link that another
-  // member removed or added meanwhile writes nothing here.
+  // The first update decides the whole change. It repeats what was read about the link and the other issue,
+  // whose version it does not check, so a change another member made to them meanwhile writes nothing here.
+  const room='(SELECT count(*) FROM issue_links WHERE source=? OR target=?)<?';
   const present=removed?' AND EXISTS (SELECT 1 FROM issue_links WHERE source=? AND target=? AND kind=?)'
-    :' AND NOT EXISTS (SELECT 1 FROM issue_links WHERE source=? AND target=?)';
+    :` AND NOT EXISTS (SELECT 1 FROM issue_links WHERE source=? AND target=?)
+      AND EXISTS (SELECT 1 FROM issues WHERE id=?) AND ${room} AND ${room}`;
+  const expected=removed?[...pair,link.kind]:[...pair,otherId,id,id,maxLinks,otherId,otherId,maxLinks];
   const event=(issueId,relatedNumber)=>sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
     SELECT id,?,status,?,version,?,'triage' FROM issues WHERE id=? AND changes()=1`,
     user.id,now,linkNote(relationFrom(issueId,link),issueKey(relatedNumber),removed),issueId);
   const [changed]=await db.batch([
     sql(`UPDATE issues SET updated=?,version=version+1 WHERE id=? AND version=? AND ${guard.sql}${present}`,
-      now,id,issue.version,...guard.args,...pair,...(removed?[link.kind]:[])),
+      now,id,issue.version,...guard.args,...expected),
     removed?sql('DELETE FROM issue_links WHERE source=? AND target=? AND changes()=1',...pair)
       :sql('INSERT INTO issue_links(source,target,kind) SELECT ?,?,? WHERE changes()=1',...pair,link.kind),
     event(id,otherNumber),

@@ -9100,6 +9100,28 @@ test('a bulk edit saves each selected issue with its own version and lists the o
   assert.equal(document.activeElement,find('[data-action="select-issues"]'));
 });
 
+test('saving an opened issue keeps the bulk selection and its list of assignees',async t=>{
+  const {find,document,action,calls,change}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/2'&&method==='GET')return {...bulkRows[1],files:[],history:[]};
+    return bulkApi((path,fields)=>({...bulkRows[Number(path.split('/')[1])-1],...fields,version:fields.version+1,files:[],historyEntry:null}))(route,method,body);
+  });
+  await action('nav-issues');await action('select-issues');
+  find('[data-select="1"]').click();
+  await action('issue-2');
+  change(find('dialog [data-form=update] [name=status]'),'In progress');
+  find('dialog [data-form=update]').requestSubmit();await settle();await settle();
+  assert.equal(find('dialog').open,false);
+  assert.equal(find('[data-selected]').textContent,'1 selected');
+  // The page was rebuilt, so the new form needs the assignees again.
+  const {assignee}=find('[data-form=bulk-edit]').elements;
+  assert.equal(assignee.disabled,false);
+  assert.deepEqual([...assignee.options].map(o=>o.value),['keep','','1','5']);
+  change(assignee,'5');
+  find('[data-form=bulk-edit]').requestSubmit();await settle();await settle();
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1/triage').map(c=>JSON.parse(c.body)),[{assignee_id:5,version:1}]);
+  assert.equal(document.querySelectorAll('[data-select]:checked').length,0);
+});
+
 test('a bulk edit stops at the write limit, and filtering or leaving the list clears hidden selections',async t=>{
   const many=Array.from({length:60},(_,k)=>({...ticket,id:60-k,version:1}));
   let rows=many;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
+import {changeIssueLink} from '../server/issue-links.mjs';
 
 // Links between issues and members' saved views, against the disposable Worker and D1.
 export async function verifyIssueLinks({db,json}){
@@ -95,6 +96,32 @@ export async function verifyIssueLinks({db,json}){
   assert.equal((await read(hub.id)).links.length,50);
   assert.match((await link(hub.id,1,'relates_to',400)).error,/up to 50/);
   assert.match((await link(1,hub.id,'relates_to',400)).error,/up to 50/);
+
+  // Another member's change can land between the checks and the write. `meanwhile` runs exactly there.
+  const sql=(query,...args)=>db.prepare(query).bind(...args);
+  const find=number=>sql("SELECT id AS internalId,version FROM issues WHERE workspace='link-check' AND number=?",number).first();
+  const linkDuring=async(number,issue,meanwhile)=>changeIssueLink({sql,find,number,other:null,user:ana,now:created,
+    db:{batch:async statements=>{await meanwhile();return db.batch(statements);}},guard:{sql:'1=1',args:[]},
+    fail:(status,message)=>{throw Object.assign(Error(message),{status});},issueKey:String,
+    body:{version:(await find(number)).version,issue,relation:'relates_to'}});
+  const hubId=(await find(hub.id)).internalId, spoke=await find(149);
+  const hubLinks=()=>sql('SELECT count(*) AS n FROM issue_links WHERE source=?1 OR target=?1',hubId).first('n');
+  const unlinkSpoke=()=>sql('DELETE FROM issue_links WHERE source=? AND target=?',hubId,spoke.internalId).run();
+  const linkSpoke=()=>sql("INSERT INTO issue_links(source,target,kind) VALUES(?,?,'relates_to')",hubId,spoke.internalId).run();
+  // The 50th link is taken meanwhile, whichever side the request started from.
+  for(const [number,issue] of [[1,hub.id],[hub.id,1]]){
+    await unlinkSpoke();
+    const unchanged=await versions();
+    await assert.rejects(linkDuring(number,issue,linkSpoke),{status:409});
+    assert.equal(await hubLinks(),50);
+    assert.deepEqual(await versions(),unchanged);
+  }
+  // With room for one more, the same request succeeds.
+  await unlinkSpoke();
+  await linkDuring(1,hub.id,async()=>{});
+  assert.equal(await hubLinks(),50);
+  // The other issue is deleted meanwhile.
+  await assert.rejects(linkDuring(1,149,()=>sql('DELETE FROM issues WHERE id=?',spoke.internalId).run()),{status:409});
 
   // Saved views belong to one member.
   const view={status:['Open','Needs clarification'],priority:['High'],area:['Checkout'],due:['none'],assignment:['mine','none',String(ben.id)],
