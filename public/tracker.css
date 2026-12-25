@@ -169,21 +169,35 @@ dialog form > :is(.help, .password-help):has(+ .help:not([hidden])) { margin-bot
 
 .issue-updates {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
-  column-gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px 12px;
   margin-top: 15px;
   border-top: 1px solid var(--line);
   padding-top: 15px;
 }
 .issue-updates > form { min-width: 0; margin: 0; border: 0; padding: 0; }
-.issue-updates > [data-form="assignment"] { margin-bottom: 18px; }
-.issue-updates [data-form="assignment"] > label { margin-bottom: 20px; }
+.issue-updates > form > label, .issue-updates .field-with-help { margin-bottom: 10px; }
+.issue-updates select, .issue-updates .primary { min-height: 38px; padding-block: 6px; }
 .issue-updates select { text-overflow: ellipsis; }
+.issue-updates .primary { width: 100%; white-space: normal; }
 .issue-updates .primary:disabled { cursor: default; }
-/* Expanded status details need the full width for comments and evidence. */
-.issue-updates > [data-form="update"]:has(> [data-evidence]:not([hidden])) { display: contents; }
-.issue-updates [data-form="update"] > :not(.field-with-help) { grid-column: 1 / -1; }
-.issue-updates [data-form="update"] > .primary { justify-self: start; }
+@media (min-width: 521px) {
+  /* Share the button column, leaving the full row for guidance and evidence. */
+  .issue-updates { grid-template-columns: minmax(0, 1fr) auto; }
+  .issue-updates > form {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: end;
+  }
+  .issue-updates > form > :not(label, .primary) { grid-column: 1 / -1; }
+  .issue-updates > form > label { margin-bottom: 0; }
+  .issue-updates .primary { grid-column: 2; }
+  .issue-updates [data-evidence][hidden] ~ .primary { grid-row: 1; }
+  .issue-updates form:has(> [data-evidence][hidden]) > .field-with-help { display: contents; }
+  .issue-updates [data-status-rule] { grid-column: 1 / -1; margin-top: 8px; }
+  .issue-updates .field-with-help { gap: 0; }
+}
 .issue-actions{flex-wrap:wrap;margin:16px 0}
 
 .report-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
