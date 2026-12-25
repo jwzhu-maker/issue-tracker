@@ -3546,6 +3546,38 @@ test('a saved image whose preview fails to load shows the original once',async t
   assert.match(find('.attachment-viewer img').src,/files\/big\?workspace=mobile$/);
 });
 
+test('only the selected original image can finish loading in the viewer',async t=>{
+  const files=['a','b'].map(id=>({id,name:id+'.png',type:'image/png',event_version:1}));
+  const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  find('.media .attachment-preview').click();
+  const viewport=find('.attachment-scroll');
+  const status=()=>viewport.querySelector('[role=status]');
+  const image=()=>viewport.querySelector('img');
+  assert.equal(status().textContent,'Loading…');
+  image().dispatchEvent(new window.Event('load'));
+  assert.equal(status(),null);
+  assert.equal(image().hidden,false);
+
+  find('.attachment-navigation button:last-child').click();
+  const pending=image();
+  assert.equal(pending.hidden,true);
+  assert.equal(status().textContent,'Loading…');
+  find('.attachment-navigation button:first-child').click();
+  pending.dispatchEvent(new window.Event('load'));
+  assert.equal(status().textContent,'Loading…');
+  assert.equal(image().hidden,true);
+  image().dispatchEvent(new window.Event('error'));
+  assert.equal(status().textContent,'File unavailable.');
+  assert.equal(status().classList.contains('loading'),false);
+
+  find('.attachment-navigation button:last-child').click();
+  assert.equal(status().textContent,'Loading…');
+  image().dispatchEvent(new window.Event('load'));
+  assert.equal(status(),null);
+  assert.equal(image().hidden,false);
+});
+
 test('Vim keys move and scroll images without moving the issue underneath',async t=>{
   const files=['a','b'].map(id=>({id,name:id+'.png',type:'image/png',event_version:1}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
