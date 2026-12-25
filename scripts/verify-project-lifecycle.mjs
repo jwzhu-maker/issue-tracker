@@ -211,6 +211,12 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   // Assignment roles must be a JSON list, as the write path requires.
   assert.equal((await restore(resign(savedTar,'"assignment_roles": "[]"','"assignment_roles": "{}"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"first_admin": 1','"first_admin": 2'))).status,400);
+  // Settings and issues follow the ranges their forms enforce.
+  for(const [from,to] of [['"video_mib": 20','"video_mib": 99'],['"unresolved_days": 30','"unresolved_days": -3'],
+    ['"reporter_digest_hour": -1','"reporter_digest_hour": 24'],['"password_min_length": 10','"password_min_length": -1'],
+    ['"password_require_upper": 0','"password_require_upper": 2'],['"priority": "Medium"','"priority": "Urgent"'],
+    ['"status": "Open"','"status": "    "']])
+    assert.equal((await restore(resign(savedTar,from,to))).status,400,to);
   // A link needs a known kind, one direction and two issues of this archive.
   assert.equal((await restore(resign(savedTar,'"kind": "blocks"','"kind": "blockz"'))).status,400);
   const [{source,target}]=linksBefore, pair=(a,b)=>`"source": ${a},\n    "target": ${b}`;
