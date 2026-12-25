@@ -39,7 +39,7 @@ function legacyArchive(entries,{keepBuilds=false}={}){
         value.splice(value.findIndex(row=>row.kind==='comment-edit'),1);
         for(const row of value)delete row.comment_version;
       }
-      if(name.startsWith('issues/'))for(const row of value){row.version=2;delete row.assigned_at;delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
+      if(name.startsWith('issues/'))for(const row of value){row.version=Math.min(row.version,2);delete row.assigned_at;delete row.request_hash;delete row.build_version;if(!keepBuilds){delete row.web_commit;delete row.api_commit;}}
       if(name.startsWith('files/'))for(const row of value){delete row.path;delete row.bmp_source_id;}
       // The issue workflow rule was added after version 1.
       if(name.startsWith('workAreas/'))for(const row of value){delete row.handoff_rule;delete row.statuses;delete row.resolution_label;}
@@ -69,7 +69,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       const project={workspace:'fixture',created:1,lifecycleId:await env.DB.prepare("SELECT id FROM workspace_lifecycle WHERE workspace='fixture'").first('id')};
       const response=await projectExport(env,project,Date.now(),{table:'sessions',key:'source-session',userId:1,browserOnly:false});
       if(response.status!==200)return response;
-      await env.DB.batch([env.DB.prepare(${JSON.stringify(issueInsert(2))}),env.DB.prepare(${JSON.stringify(eventInsert(2))})]);
+      await env.DB.batch([env.DB.prepare(${JSON.stringify(issueInsert(3))}),env.DB.prepare(${JSON.stringify(eventInsert(3))})]);
       return response;
     }}`}));
   t.after(()=>source.dispose());
@@ -98,6 +98,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare(`INSERT INTO events(issue_id,actor_id,status,created,version,kind,comment,comment_version)
       VALUES (1,1,'Open',2,2,'comment','Original',NULL),(1,1,'Open',3,3,'comment-edit','Correction',2)`),
     db.prepare("INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,'bytes.bin','application/octet-stream',?)").bind(key,bytes.length),
+    db.prepare(issueInsert(2)),db.prepare(eventInsert(2)),
+    db.prepare("INSERT INTO issue_links(source,target,kind) VALUES(1,2,'blocks')"),
     ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
     db.prepare('UPDATE files SET bmp_source_id=? WHERE id=?').bind(originalBmp,extra[1][0]),
   ]);
@@ -113,11 +115,12 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   // Archive tools without PAX support still see an ASCII name with the extension.
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,resolution_label:'Fixed',statuses:'["Open","Review","Fixed","Closed"]'}]);
-  assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,13);
+  assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit],[2,webCommit,apiCommit]]);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,14);
+  assert.deepEqual(records('links'),[{source:1,target:2,kind:'blocks'}]);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
-  assert.deepEqual(records('events').map(r=>[r.issue_id,r.comment_version]),[[1,null],[1,null],[1,2]]);
-  assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),2);
+  assert.deepEqual(records('events').map(r=>[r.issue_id,r.comment_version]),[[1,null],[1,null],[1,2],[2,null]]);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),3);
   await db.prepare("DELETE FROM sessions WHERE token='source-session'").run();
   assert.equal((await source.dispatchFetch('http://local.test/')).status,409);
   assert.equal(await db.prepare('SELECT COUNT(*) AS n FROM project_export_runs').first('n'),0);
@@ -169,6 +172,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       assert.equal(detail.history[0].comment,archived?'Original':'Correction');
       if(!archived)assert.deepEqual(detail.history[0].revisions,[{comment:'Original',created:2}]);
       assert.ok(detail.files.some(file=>file.id===key));
+      // Links were added in version 14. Older archives restore without them.
+      assert.deepEqual(detail.links,archived?[]:[{id:2,title:'Issue 2',status:'Open',relation:'blocks'}]);
       const download=await call('files/'+key,'GET',undefined,headers);
       assert.equal(download.status,200);
       assert.deepEqual(new Uint8Array(await download.arrayBuffer()),bytes);

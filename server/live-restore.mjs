@@ -74,6 +74,7 @@ function validateLinks(rows,project){
     const versions=issues.get(row.id);
     check(validId(row.version) && versions.has(row.version) && !Array.from(versions).some(v=>v>row.version));
   }
+  for(const row of rows.links)check(issues.has(row.source) && issues.has(row.target));
   for(const row of rows.files)check(issues.get(row.issue_id)?.has(row.event_version));
   for(const row of rows.fixDays)check(members.has(row.reporter_id));
   for(const row of rows.deadlineEmails)check(members.has(row.user_id));
@@ -106,7 +107,7 @@ function publish(db,project,rows,currentCredential,actorArgs){
       now,threeMonthsAfter(now)-14*86400000,workspace),
   ];
   // Apply quotas last, since historical usage can exceed today's limits.
-  for(const section of ['aliases','members','workAreas','reviews','issues','events','files','fixDays','deadlineEmails','settings']){
+  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','files','fixDays','deadlineEmails','settings']){
     if(section==='fixDays'){
       // Event triggers reconstructed counts. Replace them with the saved acknowledgements.
       commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));
