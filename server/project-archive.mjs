@@ -1,3 +1,4 @@
+import {isRelation} from '../public/issue-links.js';
 import {statusListError,resolutionLabels} from '../public/issue-workflow.js';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
 import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
@@ -5,7 +6,7 @@ import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const parseJSON=data=>JSON.parse(decoder.decode(data));
 export const tables={members:'users',aliases:'workspace_codes',workAreas:'workspace_work_areas',
-  reviews:'project_reviews',issues:'issues',events:'events',files:'files',settings:'workspace_limits',
+  reviews:'project_reviews',issues:'issues',events:'events',links:'issue_links',files:'files',settings:'workspace_limits',
   fixDays:'reporter_fix_days',deadlineEmails:'deadline_emails',lifecycle:'workspace_lifecycle'};
 const block=512;
 const maxEntryBytes=maxVideoMiB*MiB;
@@ -58,7 +59,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -124,6 +125,8 @@ function normalizeRecord(section,row,project){
     if(Object.hasOwn(row,'bmp_source_id'))throw Error('Unexpected record fields in files');
     row={...row,bmp_source_id:null};
   }
+  if(section==='links' && (project.formatVersion<14 || !isRelation(row?.kind) || !(row.source<row.target)))
+    throw Error('Invalid issue link');
   const fields=projectArchiveFields[section];
   if(!row || fields.some(key=>!Object.hasOwn(row,key)) || Object.keys(row).some(key=>!fields.includes(key)))
     throw Error('Unexpected record fields in '+section);
