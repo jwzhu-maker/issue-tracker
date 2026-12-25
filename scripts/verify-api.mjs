@@ -1357,6 +1357,7 @@ try {
   assert.equal(resolved.history[0].kind,'evidence');
   assert.deepEqual(resolved.files.map(f=>f.event_version),[1,1,1,1,8,8,8,9,9,9,10,10,10]);
   assert.equal(resolved.attachment_count,resolved.files.length);
+  assert.deepEqual(resolved.files.slice(-3).map(f=>f.name),['after (4).png','recording (3).mp4','notes (3).txt']);
   assert.equal((await json('GET','issue-search?status=Closed',undefined,token)).items[0].attachment_count,13);
   const document=resolved.files.find(f=>f.name==='notes.txt');
   const download=await call('files/'+document.id,{headers:{Authorization:'Bearer '+token}});
@@ -1832,7 +1833,22 @@ try {
   assert.ok(!feed.some(e=>[note,'Revised **note**','Second correction'].includes(e.comment)));
   await json('PATCH',postPath,{version:7,comment:'Restore'},activeMobile,404);
   await json('DELETE',postPath,{version:7,reason:'Repeat'},subAdmin,404);
-  await json('POST',commentsPath,{version:7,comment:'Recent'},activeMobile);
+  const commentForm=new FormData();
+  commentForm.set('version','7');
+  // Reuse the 4,000-character Markdown comment above. Multipart expands its line breaks.
+  commentForm.set('comment',note);
+  for(const name of ['login.png','login.png','trace.log','trace.log']){
+    commentForm.append('files',name.endsWith('.png')?new Blob([png],{type:'image/png'}):new Blob(['trace']),name);
+  }
+  const postRequest=new Request('http://localhost/api/'+commentsPath,{method:'POST',headers:{Authorization:'Bearer '+activeMobile},body:commentForm});
+  const posted=await call(commentsPath,{method:'POST',headers:Object.fromEntries(postRequest.headers),body:await postRequest.arrayBuffer()});
+  assert.equal(posted.status,200);
+  const withFiles=await posted.json();
+  assert.equal(withFiles.historyEntry.kind,'comment');
+  assert.equal(withFiles.historyEntry.comment,note);
+  assert.deepEqual(withFiles.addedFiles.map(f=>f.name),['login (2).png','login (3).png','trace.log','trace (2).log']);
+  assert.ok(withFiles.addedFiles.every(f=>f.event_version===8));
+  assert.deepEqual((await json('GET','issues/1',undefined,subAdmin)).files,[...assigned.addedFiles,...withFiles.addedFiles]);
   await json('DELETE',commentsPath+'/8',{version:8},activeMobile);
   assert.equal((await json('GET','issues/1',undefined,activeMobile)).history[0].deleted.actor_id,mobileReporter.id);
   // Both a browser and a tool must lose access after the account password changes.

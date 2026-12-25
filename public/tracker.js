@@ -702,7 +702,7 @@ root.addEventListener('toggle',event=>{
   editor.insertAdjacentHTML('beforeend',statusForm(issue.status,issue));
   const form=editor.querySelector('form');
   translateTree(form);
-  enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
+  enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count),issue.files);
 },true);
 function showDueReminder(rows) {
   dueAlertPending=false;
@@ -2295,7 +2295,7 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include status, assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters.</dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include status, assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters. <code>multipart/form-data: version, comment, files</code></dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
   "status": "Fixed",
   "version": 1,
   "comment": "Restored the missing checkout button handler."
@@ -3441,15 +3441,25 @@ function demoFileUrl(file,preview){
 }
 function attachmentView(file) {
   const name=esc(file.name);
+  const identity=`data-file-id="${esc(file.id)}" data-event-version="${esc(file.event_version)}"`;
   const image=['image/png','image/jpeg','image/webp'].includes(file.type);
   const video=['video/mp4','video/webm'].includes(file.type);
   const url=esc(demo?demoFileUrl(file,image||video):workspaceUrl('/api/v2/files/'+file.id));
   if(image||video){
     const poster=demo&&!file.blob&&video?Object.values(sampleMedia).find(names=>names.includes(file.name))?.[0]:null;
     const thumbnail=image?`<img alt="" data-original="${url}" src="${demo?url:esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy" width="220" height="160">`:`<video muted playsinline ${poster?'preload="none" poster="/demo/'+poster+'"':'preload="metadata"'} src="${url}"></video>`;
-    return `<button type="button" class="attachment-preview" data-file-id="${esc(file.id)}" data-action="preview-attachment" aria-haspopup="dialog">${demo&&video?'<span class="demo-video">'+thumbnail+ic('play',24)+'</span>':thumbnail}<span data-no-i18n>${name}</span></button>`;
+    return `<button type="button" class="attachment-preview" ${identity} data-action="preview-attachment" aria-haspopup="dialog">${demo&&video?'<span class="demo-video">'+thumbnail+ic('play',24)+'</span>':thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
-  return `<a href="${url}" download${demo?'="'+name+'"':''} data-no-i18n>${name}</a>`;
+  return `<a ${identity} href="${url}" download${demo?'="'+name+'"':''} data-no-i18n>${name}</a>`;
+}
+function showHistoryAttachments(trigger){
+  const gallery=trigger.closest('.details').querySelector('[data-issue-files]');
+  for(const item of gallery.querySelectorAll('[data-event-version]')){
+    item.classList.toggle('history-match',item.dataset.eventVersion===trigger.dataset.eventVersion);
+  }
+  const first=gallery.querySelector('.history-match');
+  first?.focus({preventScroll:true});
+  first?.scrollIntoView({block:'start',inline:'nearest'});
 }
 function openAttachmentPreview(trigger){
   const thumbnail=trigger.querySelector('img,video');
@@ -3611,11 +3621,12 @@ function discussion(post){
 }
 function historyEntry(event,files,change) {
   const message = event.kind === 'build' ? t(event.fixed_in_build_version?'updated the fix build':'cleared the fix build') : event.kind === 'comment' ? t('commented') : event.kind === 'deletion' ? t('deleted the issue') : event.kind === 'triage' ? t('updated triage') : event.kind === 'evidence' ? t('added resolution evidence') : event.version === 1 ? t('reported the issue') : tf('set status to {status}',{status:statusLabel(event.status)});
-  const evidenceCount = files.filter(file=>file.event_version===event.version).length;
+  const attached=files.filter(file=>file.event_version===event.version);
   const text=change?change.note:event.comment;
   const note=event.kind==='comment'?discussion(event):text?`<p class="fix-note" data-history-comment>${esc(text)}</p>`:'';
   const comparison=change?`<details class="description-changes"><summary>${esc(t('View changes'))} · ${esc(t('Description'))}</summary></details>`:'';
-  const attachments = evidenceCount ? `<small class="history-attachments">${esc(tf(evidenceCount===1?'{count} attachment':'{count} attachments',{count:evidenceCount}))}</small>` : '';
+  const attachments=attached.length?`<button type="button" class="history-attachments" data-action="show-attachments"
+    data-event-version="${esc(event.version)}" title="${esc(attached.map(file=>file.name).join('\n'))}">${esc(tf(attached.length===1?'{count} attachment':'{count} attachments',{count:attached.length}))}</button>`:'';
   return `<div class="history-entry"><i class="dot" style="--c:${statusColor(event.status)}"></i>
     <span class="history-action"><b data-no-i18n>${esc(displayPerson(event.actor))}</b> ${esc(message)}</span>
     <small class="history-time">${date(event.created)} · ${shortTime(event.created)}</small>
@@ -4095,7 +4106,7 @@ function bindIssueDetail(i,draft){
       picker.querySelector('.form-error').hidden=true;
     };
     const form=root.querySelector('#modal form[data-form="update"]');
-    const addFiles=enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count));
+    const addFiles=enableAttachments(form,videoMiB,count=>syncStatusSubmit(form,count),i.files);
     if(draft){
       if([...form.elements.status.options].some(option=>option.value===draft.status&&!option.disabled))
         form.elements.status.value=draft.status;
@@ -4448,6 +4459,7 @@ if(a==='request-issue-limit')return requestIssueLimit();
 if(a==='cancel-limit-request')return trigger.closest('dialog').close();
 if(a==='shortcuts')return help();
 if(a==='preview-attachment')return openAttachmentPreview(trigger);
+if(a==='show-attachments')return showHistoryAttachments(trigger);
 if(a==='accounts' && me && accounts.id===me.id)return accountMenu();
 if(a.startsWith('open-project-') && me){
   const project=otherWorkspaces.find(item=>a==='open-project-'+item.id);
@@ -4846,12 +4858,15 @@ if(['comment','edit-comment','delete-comment'].includes(a) && detail && particip
   modal(esc(t(title))+' · '+esc(code(detail.id)),`<form data-form="comment">
     ${editing||removing?`<input type="hidden" name="target" value="${version}">`:''}
     ${removing?`<input type="hidden" name="remove" value="1">
-      <p data-message="warning">The comment and its revisions will be hidden. The deletion stays in activity history.</p>
+      <p data-message="warning">The comment and its revisions will be hidden. The deletion stays in activity history.
+        ${detail.files.some(file=>file.event_version===version)?'<span>Attachments will remain visible on the issue.</span>':''}</p>
       <blockquote class="comment-preview" dir="auto" data-no-i18n>${esc(post.comment)}</blockquote>
       ${access.reason?'<label>Deletion reason (visible to members)<textarea name="reason" rows="3" maxlength="500" required></textarea></label>':''}`:markdownField('comment')}
+    ${!editing&&!removing?attachmentField(videoMiB):''}
     ${err}<div class="modal-actions">${action('issue-'+detail.id,'Back','outline')}<button class="primary${removing?' danger':''}"${hint('submit')}>${submit}</button></div></form>`,'comment-modal');
   if(!removing){
     const comment=root.querySelector('[data-form="comment"] textarea');
+    if(!editing)enableAttachments(comment.form,videoMiB,undefined,detail.files);
     enableMarkdown(comment,editing?post.comment:undefined);
     enableMentions(comment,loadIssueMembers);
     if(editing||shortcut==='comment')comment.focus();
@@ -4883,7 +4898,7 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
   enableMarkdown(form.elements.description,issueText(selected,'description'));
   form.elements.area.value=selected.area;
   form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));
-  enableAttachments(form,videoMiB);
+  enableAttachments(form,videoMiB,undefined,selected.files);
   if(shortcut)form.elements[shortcut].focus();
   return;
 }
@@ -5398,7 +5413,10 @@ try{
      const path='issues/'+id+'/comments';
      // A new comment replaces nothing, so it follows a change this page already knows about.
      const current=b.target?version:Math.max(version,knownIssueVersion(workspaceLoad,id));
-     updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version:current},
+     if(data.has('files')){
+       data.set('version',String(current));
+       updated=await api(path,{method:'POST',body:data,uploadForm:form});
+     }else updated=await send(b.target?path+'/'+b.target:path,b.remove?{version,reason:b.reason}:{comment:b.comment,version:current},
        b.remove?'DELETE':b.target?'PATCH':'POST');
    }
    else if(mode==='assignment'){
