@@ -1,6 +1,7 @@
 import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
+import {connections,development,webhook} from './scm/index.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
@@ -356,6 +357,8 @@ export function workspaceCode(value) {
 async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const url=new URL(req.url), method=req.method;
   let p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,'');
+  const hook=url.pathname.match(/^\/api\/scm\/hooks\/([a-z]+)(?:\/([0-9a-f-]{36}))?$/);
+  if(hook&&method==='POST')return webhook(req,env,ctx,hook[1],hook[2]);
   const origin = req.headers.get('origin');
   const authorization = req.headers.get('authorization');
   if (!['GET','HEAD'].includes(method)) {
@@ -418,6 +421,12 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   // An account whose own cookie is gone falls back to the workspace cookie, which can be someone else's login.
   const otherLogin=Boolean(accountId && user && user.id!==accountId && cookieName===legacy);
   if(accountId && user?.id!==accountId)user=null;
+  const pulls=p.match(/^\/api\/issues\/(\d+)\/pull-requests$/);
+  if(pulls&&method==='GET'){
+    if(!user)fail(401,'Sign in to continue.');
+    if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    return json(await development(env,user,Number(pulls[1]),key,url.searchParams.get('cursor'),fail));
+  }
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
@@ -964,6 +973,13 @@ The project administrator reviews the request after you confirm. If you did not 
   if(method!=='GET' && !lifecycleRoute && !ownerHousekeeping && !securingOwnAccount){
     if(user.delete_at || (projectPath && isSiteOwner(user) && (await projectRecord(projectPath[1]))?.delete_at))
       fail(403,'Reactivate this archived project before making changes.');
+  }
+  const scm=p.match(/^\/api\/scm\/connections(?:\/([0-9a-f-]{36})(?:\/(verify|sync|rotate|resume))?)?$/);
+  if(scm){
+    admin();
+    if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    const body=method==='GET'?{}:await readJSON(req);
+    return json(await connections({env,user,key,method,id:scm[1],action:scm[2],body,fail,limit,ctx}));
   }
   if(p==='/api/reporter-fixes/seen' && method==='POST'){
     const {reporterId,days}=await readJSON(req);

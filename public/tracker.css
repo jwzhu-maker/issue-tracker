@@ -1510,3 +1510,48 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   .issue-board { grid-auto-columns: min(280px, 88%); }
   .card-move { width: 40px; height: 40px; top: 1px; inset-inline-end: 1px; }
 }
+
+.development:empty{display:none}
+.development ul{list-style:none;padding:0;margin:0}
+.development li{padding:.5rem 0;overflow-wrap:anywhere}
+.development small{display:block;margin-top:.2rem}
+
+.scm-content { padding: 0 16px 16px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.scm-content[aria-busy] { cursor: progress; }
+.scm-content article, .scm-content .scm-log { border-block-start: 1px solid var(--line); margin-block-start: 14px; padding-block-start: 14px; }
+.scm-content article > strong { font-size: 15px; display: block; margin-block: 5px 10px; }
+.scm-content header, .scm-toolbar, .scm-actions {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between;
+}
+.scm-actions { justify-content: flex-start; margin-block: 12px; }
+.scm-content summary { cursor: pointer; color: var(--purple); font-weight: 600; }
+.scm-content form, .scm-setup, .scm-content [data-scm-edit]:has(> p) {
+  padding: 12px; margin-block: 12px; background: #f9f7fb; border: 1px solid var(--line); border-radius: 9px;
+}
+.scm-content a { display: inline-block; margin-block-end: 10px; color: #64378d; }
+.scm-content p, .scm-content h4 { margin: 0 0 10px; }
+.scm-content .scm-message { color: #325d50; margin-block: 8px; }
+.scm-content .scm-message:empty { display: none; }
+.scm-content .scm-warning, .scm-content [role=alert] { color: #89332b; }
+.scm-content fieldset { border: none; margin: 0; padding: 0; }
+.scm-content legend { font-weight: 600; margin-block-end: 5px; }
+.scm-health { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 2px 10px; color: var(--muted); font-size: 12px; }
+.scm-health time { text-align: end; }
+.scm-readers { max-height: 12rem; overflow-y: auto; margin-block-end: 12px; }
+.scm-content .scm-consent, .scm-readers label {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0; padding-block: 5px; font-weight: 500;
+}
+.scm-content input[type=checkbox] { flex: none; margin: 2px 0; width: 16px; height: 16px; }
+.scm-consent + button { margin-block-start: 10px; }
+.scm-setup code, .scm-setup input { display: block; padding: 8px; border: 1px solid #d8d1de; border-radius: 6px; background: white; width: 100%; margin-block: 4px 10px; }
+.scm-copy { display: flex; gap: 8px; align-items: center; }
+.scm-copy label { min-width: 0; flex: 1; }
+.scm-copy button { flex: none; max-width: 42%; white-space: normal; }
+.scm-setup:focus-visible { outline: 2px solid var(--purple); }
+.scm-log ol { padding-inline-start: 18px; font-size: 12px; }
+.scm-log time { color: var(--muted); display: block; }
+@media(max-width: 760px){
+  .scm-content { padding-inline: 10px; }
+  .scm-content input:not([type=checkbox]), .scm-content select { font-size: 16px; min-height: 44px; }
+  .scm-content button { min-height: 40px; white-space: normal; }
+}

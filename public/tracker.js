@@ -2,6 +2,8 @@ import {demoWork,workPeriod} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
+import {bindRepositories,repositorySettings} from './repositories.js';
+import {watchDevelopment} from './development.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
 import {sha256} from './vendor/sha256.js';
@@ -2945,7 +2947,7 @@ function showWorkspaceSettings(project,settings){
     </p>
     <p data-limit-result role="status" hidden></p>
   </section>`;
-  modal('Project settings',`${archiveControls}${usageSection}${limitSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
+  modal('Project settings',`${archiveControls}${usageSection}${limitSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}${project===workspaceCode?repositorySettings:''}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
@@ -2977,6 +2979,7 @@ function showWorkspaceSettings(project,settings){
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`,'project-settings-modal',true);
   const form=root.querySelector('[data-form="work-areas"]');
   if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
+  bindRepositories(root.querySelector('#modal .scm-settings'),api,esc,currentDialog());
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
 }
@@ -3420,8 +3423,10 @@ function newIssue(previous=null){
 }
 // These belong to the open issue, including when its dialog is reused.
 const demoFileUrls=[];
-let commentObserver;
+let commentObserver,stopDevelopment;
 function releaseIssueResources(){
+  stopDevelopment?.();
+  stopDevelopment=null;
   commentObserver?.disconnect();
   commentObserver=null;
   for(const url of demoFileUrls)URL.revokeObjectURL(url);
@@ -4059,9 +4064,10 @@ function issueDetailContents(i){
     <div data-issue-files>${issueFiles(i.files)}</div>
     ${demo&&i.expiresAt?'<p class="demo-note">'+esc(tf('Temporary demo report. Removed on {date}.',{date:new Date(i.expiresAt).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})}))+'</p>':''}
     ${participant()&&!i.awaitingVersion?`<div class="actions issue-actions">
-      ${me?action('share-issue','Share issue','outline')+'<small role="status"></small>':''}${action('comment','Add comment','outline')}
+      ${me?action('share-issue','Share issue','outline')+action('copy-key','Copy issue key','outline')+'<small role="status"></small>':''}${action('comment','Add comment','outline')}
       ${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
     </div>`:''}
+    ${me?'<section class="development"></section>':''}
     <h4 id="activity-history-title" tabindex="-1">Activity history</h4>
     ${i.historyPending||i.historyFailed?`<p class="help" role="status" ${i.historyFailed?'data-message="error"':''} data-history-pending>`+historyLoadNotice(i)+'</p>':''}
     <div class="history" role="region" aria-labelledby="activity-history-title" tabindex="0"></div>
@@ -4077,6 +4083,11 @@ function bindIssueDetail(i,draft){
   const roster=picker?loadIssueMembers({isCurrent:()=>picker.isConnected&&picker.closest('dialog').open}):null;
   renderHistory(root.querySelector('#modal .history'),i,roster);
   detail=i;
+  const epoch=accountEpoch;
+  stopDevelopment?.();
+  if(me)stopDevelopment=watchDevelopment(root.querySelector('#modal .development'),
+    (_active,cursor,signal)=>api('issues/'+i.id+'/pull-requests'+(cursor?'?cursor='+encodeURIComponent(cursor):''),
+      {isCurrent:()=>false,signal}),esc,translateTree,()=>epoch===accountEpoch&&detail===i,code(i.id));
   if(participant()&&!i.awaitingVersion){
     void loadAssignmentOptions(picker,i,roster);
     picker.onchange=()=>{
@@ -4772,6 +4783,24 @@ if(a==='account-mfa' && isWorkspaceAdmin(me)){
 if(a==='confirm-logout-all'&&me){
   modal('Sign out everywhere',`<form data-form="logout-all"><p data-message="warning">Revoke all browser sessions and API tokens for ${esc(me.email)} in ${esc(displayWorkspaceName())}?</p>
     ${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Sign out everywhere</button></div></form>`);return;
+}
+if(a==='copy-key'&&detail&&me){
+  const key=code(detail.id);
+  const notice=trigger.closest('.issue-actions')?.querySelector('[role="status"]');
+  try{
+    await window.navigator.clipboard.writeText(key);
+    if(notice?.isConnected)setMessage(notice,'success',t('Issue key copied'));
+  }catch{
+    if(!notice?.closest('dialog[open]'))return;
+    const field=document.createElement('input');
+    field.readOnly=true;
+    field.setAttribute('aria-label',t('Copy issue key'));
+    field.value=key;
+    notice.replaceChildren(field);
+    field.focus();
+    field.select();
+  }
+  return;
 }
 if(a==='share-issue'&&detail&&me&&shortcut==='copy'){
   const {id}=detail, url=new URL(workspaceUrl('/?issue='+id),location.origin).href;

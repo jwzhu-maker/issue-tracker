@@ -1,3 +1,4 @@
+import {verifyScm,verifyManagedScm,gitlabResponse} from './verify-scm.mjs';
 import {verifyBrowserAccounts} from './verify-browser-accounts.mjs';
 import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
@@ -97,6 +98,7 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
   compatibilityDate: '2026-05-15',
   d1Databases: ['DB'], r2Buckets: ['BUCKET'],
   outboundService: async request=>{
+    if(request.url.startsWith('https://gitlab.com/'))return gitlabResponse(request);
     if(request.url==='https://api.openai.com/v1/chat/completions') {
       const {model,reasoning_effort,store,max_completion_tokens,response_format,messages}=await request.json();
       const name=response_format?.json_schema?.name??'export';
@@ -160,7 +162,8 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     outbox.push(mail);
     return Response.json({id:'fixture'});
   },
-  bindings: {TRUSTED_PROXY_SECRET:proxyKey,ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
+  bindings: {SCM_CONNECTION_KEY:randomBytes(32).toString('hex'),SCM_WEBHOOK_ORIGIN:'https://tracker.test',SCM_PROVIDERS:'gitlab',
+    TRUSTED_PROXY_SECRET:proxyKey,ADMIN_MFA_KEY:encryptionKey,OPENAI_API_KEY:'fixture',RESEND_API_KEY:'test-mail-key',WORKSPACE_EMAIL_FROM:'tracker@example.invalid',ADMIN_SETUP_HASH:createHash('sha256').update(setupKey).digest('hex')},
 }));
 // Miniflare's dispatchFetch() wraps the stream of a Response it then drops, and undici cancels that
 // stream once the dropped Response is garbage-collected. A body left unread across another request
@@ -618,7 +621,7 @@ try {
   assert.equal(renameSnapshot.prevId,lifecycleSnapshot.id);
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
-    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label','0050_first_admin_handover'];
+    '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label','0050_first_admin_handover','0051_scm_pulls','0052_scm_connections'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -800,6 +803,8 @@ try {
     const body=await response.json();
     assert.equal((body.items?.[0]??body).title,'Existing UAT ticket');
   }
+  await verifyScm(db);
+  await verifyManagedScm(db,dispatch);
   const legacy=await json('GET','issues/17',undefined,legacyToken);
   assert.equal(legacy.due_date,null);assert.equal(legacy.due_time,null);
   assert.equal(legacy.web_commit,null);assert.equal(legacy.api_commit,null);
