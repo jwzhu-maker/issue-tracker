@@ -4,6 +4,8 @@ import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
 import {initialStatuses,handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
+import {isRelation,linkNote,maxLinks,relationFrom,sortLinks,storedLink} from './issue-links.js';
+import {issueView,maxViews,viewNameLimit} from './issue-views.js';
 import {projectAdminLimit} from './project-admins.js';
 import {selectionError} from './attachments.js';
 import {sampleAttempts} from './sample-reviews.js';
@@ -30,6 +32,7 @@ export function newDemo(now=Date.now()){
     }))],
     tokens:[{id:1,name:'Release assistant',created:now-2*day,expires:now+28*day,last_used:now-day}],
     attempts:[], changes:[], lastNumber:sample(now).issues[0].id,
+    links:[{source:54,target:59,kind:'blocks'},{source:55,target:59,kind:'relates_to'}], views:[], lastView:0,
   };
 }
 
@@ -56,6 +59,17 @@ export function demoIssues(state,now=Date.now()){
   for(const issue of rows)for(const post of issue.history){
     if(post.actor===guest.name)post.actor_id=guest.id;
   }
+  const byNumber=new Map(rows.map(issue=>[issue.id,issue]));
+  for(const issue of rows)issue.links=[];
+  // Demos saved before links were added have none. A link to an expired report disappears with it.
+  for(const link of state.links??[]){
+    const pair=[byNumber.get(link.source),byNumber.get(link.target)];
+    if(!pair[0]||!pair[1])continue;
+    for(const [issue,other] of [pair,[...pair].reverse()])
+      issue.links.push({id:other.id,title:other.title,status:other.status,relation:relationFrom(issue.id,link),
+        sample:other.sample,sample_title:other.sample_title,sample_platform:other.sample_platform});
+  }
+  for(const issue of rows)sortLinks(issue.links);
   return {issues:rows,events:rows.flatMap(i=>i.history)};
 }
 
@@ -134,9 +148,16 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
       due_date:fields.due_date||null,due_time:fields.due_time||null});
     if(!creating){
       kind='triage';
-      const changes=[];
-      if(title!==previous.title)changes.push('Title: '+previous.title+' → '+title);
+      // The same lines the server records, with the replaced description last.
+      const changes=[], due=row=>[row.due_date,row.due_time].filter(Boolean).join(' ')||'None';
+      const record=(name,before,after)=>{if(before!==after)changes.push(name+': '+before+' → '+after);};
+      record('Title',previous.title,title);
+      record('Priority',previous.priority,issue.priority);
+      record('Assignee',previous.assignee||'Unassigned',issue.assignee||'Unassigned');
+      record('Work area',previous.area,area);
+      record('Due by',due(previous),due(issue));
       if(description!==previous.description)changes.push(descriptionMarker+previous.description);
+      if(!changes.length&&!files.length)return previous;
       comment=changes.join('\n');
     }
   }else if(mode==='comment'){
@@ -188,11 +209,57 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     const post=previous.history.find(event=>event.version===target);
     issue.history.find(event=>event.version===target).editTimes=commentEditTimes(post);
   }
+  if(creating)state.lastNumber=issue.id;
+  return keep(state,issue,now);
+}
+function keep(state,issue,now){
   // Reassess edited text, but don't extend the deadline for another low-quality edit or status change.
   issue.expiresAt=temporaryReport(issue)?issue.expiresAt??now+3*day:null;
-  if(creating)state.lastNumber=issue.id;
   state.changes=[issue,...state.changes.filter(i=>i.id!==issue.id)];
   return issue;
+}
+
+// Link two demo issues, or remove their link, and record it in both histories like the server.
+export function linkDemoIssue(state,{id,version,other,relation,remove=false,issueKey},now=Date.now()){
+  const find=number=>demoIssues(state,now).issues.find(i=>i.id===number);
+  const issue=find(id), linked=find(other);
+  if(!issue)throw Object.assign(Error('Issue unavailable.'),{status:404});
+  if(issue.version!==version)throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
+  if(!linked)throw Error('Choose an issue in this project.');
+  if(id===other)throw Error('An issue cannot be linked to itself.');
+  state.links??=[];
+  const at=state.links.findIndex(link=>link.source===Math.min(id,other)&&link.target===Math.max(id,other));
+  let link;
+  if(remove){
+    if(at<0)throw Error('These issues are not linked.');
+    [link]=state.links.splice(at,1);
+  }else{
+    if(!isRelation(relation))throw Error('Choose how the issues are related.');
+    if(at>=0)throw Error('These issues are already linked. Remove that link first.');
+    if(Math.max(issue.links.length,linked.links.length)>=maxLinks)throw Error('An issue can have up to 50 linked issues.');
+    link=storedLink(id,other,relation);
+    state.links.push(link);
+  }
+  for(const [row,related] of [[linked,id],[issue,other]]){
+    const saved={...row,version:row.version+1,updated:now};
+    saved.history=commentHistory([{issue_id:row.id,version:saved.version,actor:guest.name,actor_id:guest.id,status:row.status,
+      created:now,kind:'triage',comment:linkNote(relationFrom(row.id,link),issueKey(related),remove),fixed_in_build_version:null},...row.history]);
+    keep(state,saved,now);
+  }
+  return find(id);
+}
+
+export function saveDemoView(state,fields){
+  const name=required(fields.name,'Enter a valid view name (up to 60 characters).'), view=issueView(fields.view);
+  if(name.length>viewNameLimit)throw Error('Enter a valid view name (up to 60 characters).');
+  if(!view)throw Error('This view has a filter that cannot be saved.');
+  const views=state.views??=[], same=views.find(saved=>saved.name.toLowerCase()===name.toLowerCase());
+  if(same)return Object.assign(same,{name,view});
+  if(views.length>=maxViews)throw Error('You can keep up to 30 saved views. Delete one before saving another.');
+  const saved={id:state.lastView=(state.lastView??0)+1,name,view};
+  views.push(saved);
+  views.sort((a,b)=>a.name.localeCompare(b.name));
+  return saved;
 }
 
 export function demoHealth(state,issues,now=Date.now()){
