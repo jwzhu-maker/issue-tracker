@@ -33,7 +33,7 @@ function dueQuery(sql,user,today,after){
 
 const dueOrder=i=>[i.due_date,i.due_time||'',i.id];
 export async function dueIssuePage(sql,user,today,after,fail){
-  const values=cursor(after,v=>v.length===3&&/^\d{4}-\d\d-\d\d$/.test(v[0])&&/^(?:\d\d:\d\d)?$/.test(v[1])&&positiveId(v[2]),fail);
+  const values=cursor(after,v=>v.length===3&&typeof v[0]==='string'&&typeof v[1]==='string'&&/^\d{4}-\d\d-\d\d$/.test(v[0])&&/^(?:\d\d:\d\d)?$/.test(v[1])&&positiveId(v[2]),fail);
   return issuePage((await dueQuery(sql,user,today,values).all()).results,dueOrder);
 }
 

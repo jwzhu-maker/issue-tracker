@@ -1266,6 +1266,34 @@ try {
   assert.deepEqual(await thumbnailState(),{size_bytes:bytes.length,failures:0,waiting:0});
   const preserved=await thumbnail(thumbnailEnv,pngId,()=>assert.fail('re-rendered a saved preview'));
   assert.deepEqual(Buffer.from(await new Response(preserved).arrayBuffer()),bytes);
+  // A decode that ends the Worker records nothing afterwards. The attempt was counted first, so the image
+  // waits its turn like any other failure and is given up after the same number of tries.
+  await requeue();
+  const crash=()=>new Promise(()=>{});
+  const endless={DB:db,BUCKET:{get:id=>thumbnailBucket.get(id),put:crash}};
+  for(let attempt=1;attempt<=thumbnailAttempts;attempt++){
+    void thumbnail(endless,pngId,()=>new Uint8Array(bytes));
+    while((await thumbnailState()).failures<attempt)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.deepEqual(await thumbnailState(),{size_bytes:null,failures:attempt,waiting:1});
+    await db.prepare('UPDATE file_thumbnails SET retry_at=0 WHERE file_id=?').bind(pngId).run();
+  }
+  assert.equal(await thumbnail(thumbnailEnv,pngId,()=>assert.fail('rendered after the last attempt')),null);
+  assert.deepEqual(await thumbnailState(),{size_bytes:0,failures:0,waiting:0});
+  // An unavailable bucket says nothing about the image, so it does not use up an attempt.
+  await requeue();
+  await assert.rejects(thumbnail({DB:db,BUCKET:{get:id=>thumbnailBucket.get(id),put:async()=>{throw Error('R2 unavailable');}}},
+    pngId,()=>new Uint8Array(bytes)),/R2 unavailable/);
+  assert.deepEqual(await thumbnailState(),{size_bytes:null,failures:0,waiting:0});
+  await thumbnail(thumbnailEnv,pngId,()=>new Uint8Array(bytes));
+  // A 100 × 100 WebP canvas around a 16383 × 16383 frame would need gigabytes to decode.
+  const bomb=Buffer.from('524946462c00000057454250565038580a000000000000006300006300005650384c0e0000002ffebfff0f000000000000000000','hex');
+  const bombId=crypto.randomUUID();
+  await thumbnailBucket.put(bombId,bomb);
+  await db.prepare("INSERT INTO files(id,issue_id,name,type,size,event_version) SELECT ?,issue_id,'canvas.webp','image/webp',?,event_version FROM files WHERE id=?")
+    .bind(bombId,bomb.length,pngId).run();
+  assert.equal((await call('files/'+bombId+'/thumbnail',{headers:{Authorization:'Bearer '+token}})).status,404);
+  assert.deepEqual(await db.prepare('SELECT size_bytes,failures FROM file_thumbnails WHERE file_id=?').bind(bombId).first(),{size_bytes:0,failures:0});
+  await db.prepare('DELETE FROM files WHERE id=?').bind(bombId).run();
   // An image the renderer rejects by its header is recorded at once, without retries.
   const oversized=crypto.randomUUID(), header=Buffer.alloc(33);
   Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(header);
@@ -2477,7 +2505,8 @@ try {
   await json('GET',overviewPath,undefined,undefined,401);
   await bulkRead(overviewPath+'&workspace=uat',403);
   await bulkRead('dashboard?today=2020-02-31',400);
-  await bulkRead('issue-due?today='+browseDay+'&after=broken',400);
+  for(const after of ['broken','[["2026-01-01"],"",1]','["2026-01-01",[],1]'])
+    await bulkRead('issue-due?'+new URLSearchParams({today:browseDay,after}),400);
   const combined=await bulkRead('issue-search?status=Open&status=Closed');
   assert.equal(combined.total,1205);
   assert.deepEqual(combined.items.slice(0,2).map(i=>i.id),[1205,1204]);
