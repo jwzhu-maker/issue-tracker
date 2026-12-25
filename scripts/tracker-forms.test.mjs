@@ -730,14 +730,16 @@ test('an older recheck finishing after Reload issue cannot bring back the earlie
   assert.equal(reads,2);
   change(find('[name=status]'),'In progress');
   find('form[data-form="update"]').requestSubmit();await settle();
-  // Reloading discards the status change after asking.
+  // Reloading keeps the status change, so there is nothing to ask about.
   const prompts=[];
   window.confirm=message=>{prompts.push(message);return true;};
   find('#modal [data-reload]').click();await settle();
-  assert.equal(prompts.length,1);
+  assert.equal(prompts.length,0);
   assert.equal(find('.details h3').textContent,'Version 2');
+  assert.equal(find('[name=status]').value,'In progress');
   late.resolve({...ticket,title:'Version 1',files:[],history:[]});await settle();
   find('[data-action="dismiss"]').click();await settle();
+  assert.equal(prompts.length,1);
   find('#results [data-action="issue-1"]').click();
   assert.equal(find('.details h3').textContent,'Version 2');
   await settle();
@@ -5840,12 +5842,14 @@ test('a due-board conflict leaves an unsent fix comment available to copy when t
 test('navigating away during a due issue conflict keeps the old draft out of the next view',async t=>{
   const overdue={...ticket,due_date:'2000-01-01',reporter_id:tester.id,version:1};
   const latest=deferred();
-  const {find,calls,change,action}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+  const {find,calls,change,action,window}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route==='issues')return [overdue];
     if(route===`issues/${overdue.id}`)return method==='PATCH'
       ? {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409}
       : latest.promise;
   });
+  const prompts=[];
+  window.confirm=message=>{prompts.push(message);return true;};
   await action('go-to-due-issues');
   await expandDueIssue(find,overdue.id);
   const form=find('[data-form="due-update"]');
@@ -5858,6 +5862,7 @@ test('navigating away during a due issue conflict keeps the old draft out of the
   await settle();
   assert.equal(find('dialog').open,false);
   await action('nav-overview');
+  assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
   await expandDueIssue(find,overdue.id);
   const replacement=find('[data-form="due-update"]');
   assert.notEqual(replacement,form);
@@ -7584,9 +7589,9 @@ test('a slow automatic refresh cannot replace a newer All issues search',async t
   assert.match(find('#results').textContent,/No issues found/);
 });
 
-for(const actionName of ['share-issue','comment','triage','delete-issue','reload-after-409']){
+for(const actionName of ['share-issue','comment','triage','delete-issue']){
   test('leaving a status draft requires confirmation for '+actionName,async t=>{
-    const {find,window,change,action,drag,submit}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method)=>{
+    const {find,window,change,action,drag}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method)=>{
       if(route==='issues/1')return method==='PATCH'?{error:'Changed',httpStatus:409}:{...ticket,history:[],files:[]};
     });
     const prompts=[];
@@ -7595,13 +7600,7 @@ for(const actionName of ['share-issue','comment','triage','delete-issue','reload
     change(form.elements.status,'Fixed');
     form.elements.comment.value='Keep this fix explanation';
     drag(form.querySelector('.attachment-drop'),'drop',[new window.File(['result'],'report.txt',{type:'text/plain'})]);
-    const leave=async()=>{
-      if(actionName==='reload-after-409'){
-        find('.form-error [data-action="issue-1"]').click();
-        await settle();
-      }else await action(actionName);
-    };
-    if(actionName==='reload-after-409')await submit();
+    const leave=()=>action(actionName);
     await leave();
     assert.deepEqual(prompts,['Discard unsaved changes and close this issue?']);
     assert.equal(find('dialog form[data-form=update]'),form);
@@ -7612,6 +7611,30 @@ for(const actionName of ['share-issue','comment','triage','delete-issue','reload
     assert.equal(form.isConnected,false);
   });
 }
+
+test('Reload issue after a conflict keeps the unsent status, note, build and files',async t=>{
+  let version=1;
+  const {find,window,change,drag,submit}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method)=>{
+    if(route!=='issues/1')return;
+    if(method==='PATCH'){version=2;return {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409};}
+    return {...ticket,version,title:'Version '+version,history:[],files:[]};
+  });
+  const prompts=[];
+  window.confirm=msg=>{prompts.push(msg);return false;};
+  const form=find('dialog form[data-form=update]');
+  change(form.elements.status,'Fixed');
+  form.elements.comment.value='Keep this fix explanation';
+  form.elements.fixed_in_build_version.value='2.4.1';
+  drag(form.querySelector('.attachment-drop'),'drop',[new window.File(['result'],'report.txt',{type:'text/plain'})]);
+  await submit();
+  find('.form-error [data-action="issue-1"]').click();await settle();
+  assert.deepEqual(prompts,[]);
+  assert.equal(find('.details h3').textContent,'Version 2');
+  const next=find('dialog form[data-form=update]');
+  assert.notEqual(next,form);
+  assert.deepEqual([next.elements.status.value,next.elements.comment.value,next.elements.fixed_in_build_version.value,next.dataset.attachmentCount],
+    ['Fixed','Keep this fix explanation','2.4.1','1']);
+});
 
 test('a normal closure after reopening a deleted issue restores the delete action during reconciliation',async t=>{
   const prior={...ticket,status:'Closed',version:2,files:[],history:[{kind:'deletion',version:2,created:2,actor:'Dev',status:'Closed'}]};
@@ -8970,4 +8993,479 @@ test('a refused report keeps its draft and offers the statuses the project uses 
   await submit();await settle();
   const sent=calls.filter(c=>c.route==='issues'&&c.method==='POST').at(-1).body;
   assert.deepEqual(['status','title'].map(name=>sent.get(name)),['To do','Totals are wrong']);
+});
+
+const linkedIssue={...ticket,id:1,title:'Checkout total',version:3,files:[],history:[],links:[
+  {id:4,title:'Login <b>fails</b>',status:'Open',relation:'blocked_by'},{id:9,title:'Refund total',status:'Closed',relation:'duplicated_by'}]};
+
+test('issue details list related issues, warn about open blockers and add a link by search or key',async t=>{
+  const {find,document,window,action,calls,change,submit}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method,body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return url.searchParams.get('q')==='slow'?
+      {items:[{...ticket,id:4},{...ticket,id:12,title:'Slow <i>search</i>'},{...ticket,id:1}],next:null}:{items:[ticket],next:null};
+    if(route==='issues/1')return linkedIssue;
+    if(route==='issues/1/links')return JSON.parse(body).issue===12?
+      {...ticket,version:4,links:[...linkedIssue.links,{id:12,title:'Slow search',status:'Open',relation:'relates_to'}],
+        historyEntry:{version:4,kind:'triage',status:'Open',actor:'Dev',created:5,comment:'Link added: Related to MOBILE-012'}}:
+      {error:'These issues are already linked. Remove that link first.',httpStatus:409};
+  });
+  const rows=()=>[...document.querySelectorAll('.issue-links li')].map(li=>li.textContent.replace(/\s+/g,' ').trim());
+  assert.deepEqual(rows(),['Blocked by MOBILE-004Login <b>fails</b> Open','Duplicated by MOBILE-009Refund total Closed']);
+  assert.match(find('.issue-links [data-message=warning]').textContent,/Waiting for 1 unresolved issue\./);
+  assert.equal(find('[data-action="unlink-4"]').getAttribute('aria-label'),'Remove link to MOBILE-004');
+  await action('link-issue');
+  const field=find('[data-form=link-issue] [name=issue]');
+  assert.equal(document.activeElement,field);
+  const type=async text=>{field.value=text;field.dispatchEvent(new window.Event('input',{bubbles:true}));await delay(270);await settle();};
+  // A key needs no search. Linked issues and the open one are not offered again.
+  await type('MOBILE-004');
+  assert.equal(calls.filter(c=>c.route==='issue-search'&&c.search.includes('q=')).length,0);
+  await type('slow');
+  assert.deepEqual([...find('#link-choices').options].map(o=>[o.value,o.textContent]),[['MOBILE-012','Slow <i>search</i>']]);
+  field.value='someone';await submit();
+  assert.match(find('.form-error').textContent,/Enter an issue key or number from this project/);
+  field.value='4';await submit();
+  assert.match(find('.form-error').textContent,/already linked/);
+  assert.ok(find('.form-error [data-reload]'));
+  field.value='mobile-012';change(find('[name=relation]'),'relates_to');await submit();
+  assert.deepEqual(JSON.parse(calls.filter(c=>c.route==='issues/1/links').at(-1).body),{version:3,issue:12,relation:'relates_to'});
+  assert.equal(rows().length,3);
+  assert.match(find('.history').textContent,/Link added: Related to MOBILE-012/);
+});
+
+test('removing a link keeps an unsent status note, and an older Worker shows no section',async t=>{
+  let modern=true;
+  const {find,action,calls,change}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return modern?linkedIssue:{...linkedIssue,links:undefined};
+    if(route==='issues/1/links/4')return {...ticket,version:4,links:linkedIssue.links.slice(1),
+      historyEntry:{version:4,kind:'triage',status:'Open',actor:'Dev',created:5,comment:'Link removed: Blocked by MOBILE-004'}};
+  });
+  change(find('[data-form=update] [name=status]'),'Fixed');
+  find('[data-form=update] [name=comment]').value='Half a note';
+  await action('unlink-4');
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1/links/4').map(c=>[c.method,JSON.parse(c.body)]),[['DELETE',{version:3}]]);
+  assert.equal(find('[data-action="unlink-4"]'),null);
+  assert.equal(find('.issue-links [data-message=warning]'),null);
+  assert.deepEqual([find('[data-form=update] [name=status]').value,find('[data-form=update] [name=comment]').value],['Fixed','Half a note']);
+  modern=false;
+  const other=await app(t,'/?workspace=mobile&issue=1',tester,route=>route==='issues/1'?{...linkedIssue,links:undefined}:undefined);
+  assert.equal(other.find('.issue-links'),null);
+  assert.ok(other.find('[data-action="comment"]'));
+});
+
+const bulkRows=[1,2,3].map(id=>({...ticket,id,title:'Issue '+id,version:id}));
+const bulkApi=(onWrite,rows=bulkRows)=>(route,method,body)=>{
+  if(route==='session')return {...pagedSession,user:tester};
+  if(route==='dashboard')return {counts:{Open:3},recent:[],reported:[],due:{items:[],next:null}};
+  if(route==='issue-search')return {items:rows,next:null,total:rows.length};
+  if(route==='assignees')return [{id:1,name:'Dev',assignment_roles:[]},{id:5,name:'Kim <QA>',assignment_roles:['Tester']}];
+  if(method==='PATCH')return onWrite(route,JSON.parse(body));
+};
+test('a bulk edit saves each selected issue with its own version and lists the ones refused',async t=>{
+  const {find,document,action,calls,change}=await app(t,'/?workspace=mobile',tester,bulkApi((route,body)=>{
+    const id=Number(route.split('/')[1]);
+    if(id===2)return {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409};
+    return {...bulkRows[id-1],...body,status:body.status??'Open',version:body.version+1,files:[],historyEntry:null};
+  }));
+  await action('nav-issues');
+  assert.equal(find('[data-select]'),null);
+  await action('select-issues');
+  const form=find('[data-form=bulk-edit]'), apply=form.querySelector('button.primary');
+  const box=id=>find(`[data-select="${id}"]`), output=()=>find('[data-selected]').textContent;
+  assert.equal(document.activeElement,find('[data-select-all]'));
+  assert.equal(box(1).getAttribute('aria-label'),'Select MOBILE-001');
+  assert.deepEqual([...form.elements.status.options].map(o=>o.value),['keep','Open','In progress','Needs clarification','Closed']);
+  assert.equal(form.elements.assignee.options[3].textContent.trim(),'Kim <QA> · Tester');
+  find('[data-select-all]').click();
+  assert.equal(output(),'3 selected');
+  assert.equal(apply.disabled,true,'nothing to change yet');
+  change(form.elements.priority,'Low');change(form.elements.assignee,'5');change(form.elements.status,'Closed');
+  assert.equal(apply.disabled,false);
+  form.requestSubmit();await settle();await settle();
+  const writes=calls.filter(c=>c.method==='PATCH').map(c=>[c.route,JSON.parse(c.body)]);
+  assert.deepEqual(writes,[
+    ['issues/1/triage',{assignee_id:5,priority:'Low',version:1}],['issues/1',{status:'Closed',version:2}],
+    ['issues/2/triage',{assignee_id:5,priority:'Low',version:2}],
+    ['issues/3/triage',{assignee_id:5,priority:'Low',version:3}],['issues/3',{status:'Closed',version:4}]]);
+  assert.match(form.querySelector('.form-error').textContent.replace(/\s+/g,' '),/1 issue was not fully updated: MOBILE-002 This issue changed/);
+  assert.equal(output(),'1 selected');
+  assert.deepEqual([1,2,3].map(id=>box(id).checked),[false,true,false]);
+  assert.equal(find('.toast').textContent.trim(),'2 issues updated');
+  // One dashboard read and one list read follow the whole edit, not one per issue.
+  assert.equal(calls.slice(calls.findLastIndex(c=>c.method==='PATCH')+1).filter(c=>c.route==='dashboard').length,1);
+  await action('cancel-selection');
+  assert.equal(find('[data-form=bulk-edit]'),null);
+  assert.equal(find('[data-select]'),null);
+  assert.equal(document.activeElement,find('[data-action="select-issues"]'));
+});
+
+test('a bulk edit stops at the write limit, and filtering or leaving the list clears hidden selections',async t=>{
+  const many=Array.from({length:60},(_,k)=>({...ticket,id:60-k,version:1}));
+  let rows=many;
+  const {find,document,action,calls,change,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='issue-search')return {items:rows,next:null,total:rows.length};
+    return bulkApi(()=>({error:'Too many attempts. Try again in ten minutes.',httpStatus:429}))(route,method,body,url);
+  });
+  await action('nav-issues');await action('select-issues');
+  find('[data-select-all]').click();
+  assert.equal(find('[data-selected]').textContent,'50 selected, the most at once');
+  // The 51st cannot be added.
+  find('[data-select="5"]').click();
+  assert.equal(find('[data-select="5"]').checked,false);
+  change(find('[data-form=bulk-edit]').elements.priority,'Low');
+  find('[data-form=bulk-edit]').requestSubmit();await settle();
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+  assert.match(find('[data-form=bulk-edit] .form-error').textContent,/Try again in ten minutes/);
+  assert.equal(find('[data-selected]').textContent,'50 selected, the most at once');
+  rows=many.slice(0,2);
+  const query=find('#query');query.value='save';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await delay(200);await settle();
+  assert.equal(find('[data-selected]').textContent,'2 selected');
+  await action('view-board');
+  assert.equal(find('[data-form=bulk-edit]'),null);
+  assert.equal(window.getComputedStyle(find('[data-action="select-issues"]')).display,'none');
+  await action('view-list');
+  assert.equal(document.querySelector('[data-select]'),null);
+});
+
+test('saved views restore filters, search, order and layout, and need a Worker that supports them',async t=>{
+  const urgent={status:['Open'],priority:['High'],area:[],due:['none'],assignment:['mine'],reporter:['7'],created:{mode:'week'},
+    excludeReporters:true,q:'total',order:'priority',layout:'list'};
+  let supported=true, stored=[{id:3,name:'Urgent <mine>',view:urgent},{id:4,name:'Damaged',view:{...urgent,order:'sideways'}}];
+  const {find,action,calls,window,submit,change}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='session')return {...pagedSession,user:tester,savedViews:supported};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[ticket],next:null,total:1};
+    if(route==='issue-views'&&method==='GET')return stored;
+    if(route==='issue-views')return {id:8,...JSON.parse(body)};
+    if(route==='issue-views/3')return {ok:true};
+  });
+  const label=()=>find('#views-filter').textContent, search=()=>new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
+  await action('nav-issues');
+  assert.equal(calls.some(c=>c.route==='issue-views'),false,'views are read when the menu first opens');
+  find('#views-filter').click();await settle();
+  assert.equal(find('[data-action="open-view-3"]').textContent,'Urgent <mine>');
+  await action('open-view-3');
+  const sent=search();
+  assert.deepEqual(['status','priority','due','assignment','excludeReporter','q','order'].map(name=>sent.get(name)),['Open','High','none','mine','7','total','priority']);
+  const [start,end]=sent.get('created').split(',').map(Number);
+  assert.equal(Math.round((end-start)/86400000),7);
+  assert.equal(find('#query').value,'total');
+  assert.equal(label(),'Urgent <mine>');
+  change(find('#issue-order'),'newest');
+  assert.equal(label(),'Saved views');
+  find('#views-filter').click();await settle();
+  await action('open-view-4');
+  assert.match(find('.toast').textContent,/no longer available/);
+  assert.equal(find('#issue-order').value,'newest');
+  if(find('#views-options').hidden)find('#views-filter').click();
+  await action('save-view');
+  find('[data-form=save-view] [name=name]').value='Newest urgent';await submit();
+  const saved=JSON.parse(calls.filter(c=>c.route==='issue-views'&&c.method==='POST').at(-1).body);
+  assert.deepEqual(saved,{name:'Newest urgent',view:{...urgent,order:'newest'}});
+  assert.equal(find('dialog').open,false);
+  assert.equal(label(),'Newest urgent');
+  if(find('#views-options').hidden)find('#views-filter').click();
+  window.confirm=()=>false;await action('delete-view-3');
+  assert.equal(calls.some(c=>c.method==='DELETE'),false);
+  window.confirm=()=>true;await action('delete-view-3');
+  assert.equal(find('[data-action="open-view-3"]'),null);
+  assert.ok(find('[data-action="open-view-8"]'));
+  supported=false;
+  const older=await app(t,'/?workspace=mobile',tester,route=>route==='session'?{...pagedSession,user:tester}:
+    route==='dashboard'?{counts:{},recent:[],reported:[],due:{items:[],next:null}}:route==='issue-search'?{items:[ticket],next:null}:undefined);
+  await older.action('nav-issues');
+  assert.equal(older.find('#views-filter'),null);
+});
+
+test('the demo links issues, edits several at once and keeps a view without contacting the API',async t=>{
+  const {find,action,submit,change,calls}=await app(t,'/',null);
+  const before=calls.length;
+  await action('nav-issues');
+  find('#results [data-action="issue-61"]').click();await settle();
+  await action('link-issue');
+  find('[data-form=link-issue] [name=issue]').value='58';change(find('[name=relation]'),'duplicates');await submit();
+  assert.match(find('.issue-links').textContent,/Duplicates[\s\S]*Incorrect total in exported report/);
+  assert.match(find('.history').textContent,/Link added: Duplicates/);
+  find('dialog [data-action="issue-58"]').click();await settle();
+  assert.match(find('.issue-links').textContent,/Duplicated by[\s\S]*Checkout button/);
+  await action('unlink-61');
+  assert.equal(find('.issue-links li'),null);
+  await action('dismiss');
+  await action('select-issues');
+  for(const id of [61,60])find(`[data-select="${id}"]`).click();
+  const form=find('[data-form=bulk-edit]');
+  change(form.elements.priority,'Low');change(form.elements.status,'Closed');
+  form.requestSubmit();for(let n=0;n<6;n++)await settle();
+  assert.match(find('.toast').textContent,/2 issues updated/);
+  await action('cancel-selection');
+  find('#results [data-action="issue-60"]').click();await settle();
+  assert.match(find('.detail-tags').textContent,/Closed[\s\S]*Low priority/);
+  assert.match(find('.history').textContent,/Priority: \w+ → Low/);
+  await action('dismiss');
+  find('#views-filter').click();await action('save-view');
+  find('[data-form=save-view] [name=name]').value='Everything';await submit();await settle();
+  assert.equal(find('#views-filter').textContent,'Everything');
+  assert.equal(calls.length,before);
+});
+
+test('an expired session found by a lookup keeps an open draft and says how to continue',async t=>{
+  let expired=false;
+  const {find,window,action}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(expired)return {error:'Sign in to access the testing workspace.',httpStatus:401};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  await action('comment');
+  expired=true;
+  const field=find('[data-form=comment] textarea');
+  field.value='A long explanation @';field.setSelectionRange(20,20);
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));await settle();await settle();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(find('[data-form=comment] textarea'),field);
+  assert.equal(field.value,'A long explanation @');
+  window.confirm=()=>true;
+  await action('dismiss');await settle();
+  // Once the draft is gone, the page asks for a sign-in as before.
+  assert.ok(find('dialog [name=identity]'));
+});
+
+test('a new comment follows a change a teammate made meanwhile instead of being refused',async t=>{
+  let posts=0;
+  const {find,action,submit,calls}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,version:posts?4:1,files:[],history:[]};
+    if(route==='issues/1/comments'){
+      posts++;
+      const {version,comment}=JSON.parse(body);
+      return version===4?{...ticket,version:5,files:[],historyEntry:{version:5,kind:'comment',status:'Open',actor:'Dev',actor_id:1,created:5,comment}}:
+        {error:'This issue changed. Reopen it to get the latest version.',httpStatus:409};
+    }
+  });
+  await action('comment');
+  find('[data-form=comment] textarea').value='Seen on Android too';await submit();await settle();
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1/comments').map(c=>JSON.parse(c.body).version),[1,4]);
+  assert.equal(find('[data-form=comment]'),null);
+  assert.match(find('.toast').textContent,/Comment posted/);
+});
+
+test('Back asks before it closes a dialog with a draft, and staying keeps the page and its history entry',async t=>{
+  const {find,window,action}=await app(t,'/?workspace=mobile',tester);
+  await action('nav-issues');
+  await action('new');
+  find('[data-form=new] [name=title]').value='Half a report';
+  const prompts=[], back=async()=>{window.history.back();await delay(20);await settle();};
+  window.confirm=message=>{prompts.push(message);return false;};
+  await back();
+  assert.deepEqual(prompts,['Discard unsaved changes and close this form?']);
+  assert.equal(find('dialog').open,true);
+  assert.equal(find('[data-form=new] [name=title]').value,'Half a report');
+  assert.equal(window.history.state.trackerView.target,'issues');
+  const leaving=new window.Event('beforeunload',{cancelable:true});window.dispatchEvent(leaving);
+  assert.equal(leaving.defaultPrevented,true);
+  window.confirm=()=>true;
+  await back();
+  assert.equal(find('[data-form=new]'),null);
+  assert.match(find('h1').textContent,/overview/);
+  const free=new window.Event('beforeunload',{cancelable:true});window.dispatchEvent(free);
+  assert.equal(free.defaultPrevented,false);
+});
+
+test('attachments and timed requests work in browsers without toWellFormed and AbortSignal.timeout',async t=>{
+  const wellFormed=Object.getOwnPropertyDescriptor(String.prototype,'toWellFormed'), timeout=Object.getOwnPropertyDescriptor(AbortSignal,'timeout');
+  t.after(()=>{Object.defineProperty(String.prototype,'toWellFormed',wellFormed);Object.defineProperty(AbortSignal,'timeout',timeout);});
+  delete String.prototype.toWellFormed;delete AbortSignal.timeout;
+  const {attachmentNames}=await import('../public/attachment-names.js');
+  // Cutting through an emoji must not leave half of it.
+  assert.equal(attachmentNames()('a'.repeat(175)+'😀😀.png'),'a'.repeat(175)+'.png');
+  let checks=0;
+  const {find,action,document,window,drag}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard'){checks++;return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};}
+    if(route==='activity')return [];
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  for(let n=0;n<2;n++){window.dispatchEvent(new window.Event('focus'));await settle();await settle();}
+  assert.equal(checks,3,'the overview keeps refreshing');
+  await action('new');
+  drag(find('[data-form=new] .attachment-drop'),'drop',[new window.File(['x'],'log.txt',{type:'text/plain'})]);
+  assert.match(find('.attachment-list').textContent,/log\.txt/);
+});
+
+test('a saved status closes its dialog while the activity chart is still loading, and keeps due drafts',async t=>{
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due={...ticket,id:5,title:'Due now',due_date:today}, other={...ticket,id:2,title:'Another'};
+  const stalled=deferred();
+  let saving=false;
+  const {find,action,change}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[other],reported:[],due:{items:[due],next:null}};
+    if(route==='activity')return saving?stalled.promise:[];
+    if(route==='issues/2')return method==='PATCH'?(saving=true,{...other,status:'In progress',version:2}):{...other,files:[],history:[]};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,5);
+  const draft=find('[data-form=due-update]');
+  change(draft.elements.status,'Fixed');draft.elements.comment.value='Unsent due note';
+  find('[data-recent-issues] [data-action="issue-2"]').click();await settle();
+  change(find('dialog [data-form=update] [name=status]'),'In progress');
+  find('dialog [data-form=update]').requestSubmit();await settle();
+  assert.equal(find('dialog').open,false);
+  assert.match(find('.toast').textContent,/Status saved/);
+  assert.equal(find('[data-form=due-update]'),draft);
+  assert.equal(draft.elements.comment.value,'Unsent due note');
+  stalled.resolve([]);
+});
+
+// Overview with one due issue whose status editor holds an unsent note.
+async function overviewWithDueDraft(t,respond=()=>undefined){
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const due={...ticket,id:5,title:'Due now',due_date:today}, other={...ticket,id:2,title:'Another'};
+  const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    const answer=respond(route,method);
+    if(answer!==undefined)return answer;
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[other],reported:[],due:{items:[due],next:null}};
+    if(route==='issues/2')return {...other,files:[],history:[]};
+  });
+  await ui.action('go-to-due-issues');
+  await expandDueIssue(ui.find,5);
+  const draft=ui.find('[data-form=due-update]');
+  ui.change(draft.elements.status,'Fixed');draft.elements.comment.value='Unsent due note';
+  return {...ui,draft};
+}
+
+test('every way off Overview asks before it drops a due issue draft',async t=>{
+  const {find,window,action,draft}=await overviewWithDueDraft(t);
+  const prompts=[];
+  let answer=false;
+  window.confirm=message=>{prompts.push(message);return answer;};
+  for(const leave of ['nav-issues','metric-all','metric-resolved','filter-0']){
+    await action(leave);
+    assert.equal(find('[data-form=due-update]'),draft,leave);
+  }
+  window.dispatchEvent(new window.PopStateEvent('popstate',{state:null}));await settle();
+  assert.equal(find('[data-form=due-update]'),draft);
+  assert.equal(draft.elements.comment.value,'Unsent due note');
+  assert.deepEqual(prompts,Array(5).fill('Discard unsaved changes and close this form?'));
+  answer=true;
+  await action('metric-resolved');
+  assert.equal(find('[data-form=due-update]'),null);
+  assert.equal(find('h1').textContent,'All issues');
+});
+
+test('leaving a due draft held through a lapsed session settles the page on the browser\'s account',async t=>{
+  const other={...tester,id:42,name:'Other reporter'};
+  let account=tester, expired=false;
+  const {find,window,action,draft,calls}=await overviewWithDueDraft(t,(route,method)=>{
+    if(route==='session')return {...pagedSession,user:account};
+    if(expired&&method==='GET')return {error:'Sign in to access the testing workspace.',httpStatus:401};
+  });
+  expired=true;
+  find('[data-recent-issues] [data-action="issue-2"]').click();await settle();
+  assert.equal(find('[data-form=due-update]'),draft);
+  assert.match(find('.toast').textContent,/session has expired/);
+  // Another account signs in from the new tab. Closing a dialog leaves the draft and its account alone.
+  account=other;expired=false;
+  if(find('dialog').open)await action('dismiss');
+  assert.equal(find('[data-form=due-update]'),draft);
+  assert.match(find('.profile').textContent,new RegExp(tester.name));
+  const reads=calls.filter(call=>call.route==='session').length;
+  window.confirm=()=>true;
+  await action('metric-all');await settle();
+  assert.ok(calls.filter(call=>call.route==='session').length>reads);
+  assert.match(find('.profile').textContent,/Other reporter/);
+  assert.doesNotMatch(find('.profile').textContent,new RegExp(tester.name));
+});
+
+test('an error that arrives after its dialog was closed is still reported',async t=>{
+  const answer=deferred(), admin={...tester,role:'admin'};
+  const {find,action}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
+    if(route==='users')return [admin,{id:9,name:'Sam',email:'sam@example.invalid',role:'reporter',assignment_roles:[],created:1}];
+    if(route==='users/9'&&method==='PATCH')return answer.promise;
+  });
+  await action('nav-users');
+  await action('block-9');
+  find('[data-form=block]').requestSubmit();await settle();
+  find('dialog').close();
+  answer.resolve({error:'Reporter not found.',httpStatus:404});await settle();
+  assert.match(find('.toast').textContent,/Reporter not found/);
+});
+
+test('saving Project settings asks before it drops edits in the other sections',async t=>{
+  const admin={...tester,role:'admin'};
+  const {find,action,window,calls,change}=await app(t,'/?workspace=mobile',admin,(route,method)=>{
+    if(route==='workspaces/mobile/settings')return method==='PATCH'?{ok:true,name:'Mobile',code:'mobile'}:
+      {settingsVersion:2,name:'Mobile',code:'mobile',issueCount:1,members:[{id:1,name:'Dev',assignment_roles:[]}],unresolvedDays:30,reporterDigestHour:-1,
+        areaSettings:{projectType:'Software engineering',workAreas:['General'],revision:0,handoffRule:false},lifecycle:{status:'Active',id:1},videoMiB:20,minLength:10};
+  });
+  await action('workspace-settings');await settle();
+  const main=find('[data-form=workspace-settings]'), areas=find('[data-form=work-areas]');
+  const saves=()=>calls.filter(c=>c.method==='PATCH').length, prompts=[];
+  window.confirm=message=>{prompts.push(message);return false;};
+  change(main.elements.unresolvedDays,'14');
+  areas.elements.workAreas.value+='\nPayments';areas.elements.workAreas.dispatchEvent(new window.Event('input',{bubbles:true}));
+  main.requestSubmit();await settle();
+  assert.equal(prompts.length,1);assert.equal(saves(),0);
+  assert.equal(find('dialog').open,true);
+  assert.equal(find('[data-form=work-areas]'),areas);
+  window.confirm=()=>true;
+  main.requestSubmit();await settle();
+  assert.equal(saves(),1);
+});
+
+test('a report edited after a lost response can be sent as another report',async t=>{
+  let attempts=0;
+  const {find,action,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='assignees')return [];
+    if(route==='work-areas')return {workAreas:['General'],projectType:'Software engineering',revision:0};
+    if(route==='issues'&&method==='POST')return ++attempts===1?{error:'The server could not complete the request. Please try again.',httpStatus:502}:
+      attempts===2?{error:'This submission key was used for a different issue. Start a new report.',httpStatus:409}:{...ticket,id:8};
+  });
+  await action('new');await settle();
+  const form=find('[data-form=new]');
+  form.elements.title.value='Totals';form.elements.description.value='Wrong';
+  await submit();
+  form.elements.description.value='Wrong in the export too';
+  await submit();
+  assert.match(form.querySelector('.form-error').textContent,/An earlier attempt to send this report was saved/);
+  form.querySelector('.form-error button').click();await settle();await settle();
+  const keys=calls.filter(c=>c.route==='issues'&&c.method==='POST').map(c=>c.body.get('idempotency_key'));
+  assert.equal(keys[0],keys[1]);assert.notEqual(keys[1],keys[2]);
+  assert.match(find('.toast').textContent,/MOBILE-008 reported as Open/);
+});
+
+test('an unsent due comment sent from its issue leaves the overview',async t=>{
+  const developer={...tester,assignment_roles:['Developer']}, today='2000-01-01';
+  let due=[{...ticket,due_date:today}], version=1;
+  const {find,action,change,document,window}=await app(t,'/?workspace=mobile',developer,(route,method)=>{
+    if(route==='session')return {...pagedSession,user:developer};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:due,next:null}};
+    if(route==='activity')return [];
+    if(route==='issues/1')return method==='PATCH'?{...ticket,status:'Fixed',version:++version}:{...ticket,version,files:[],history:[]};
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  await action('go-to-due-issues');
+  await expandDueIssue(find,1);
+  const editor=find('[data-form=due-update]');
+  change(editor.elements.status,'Fixed');editor.elements.comment.value='Corrected the timeout';
+  // The issue drops off the due list elsewhere, so its draft moves to the panel.
+  due=[];
+  window.dispatchEvent(new window.Event('focus'));await settle();await settle();
+  assert.match(find('[data-due-drafts]').textContent,/Unsent comment/);
+  find('[data-due-drafts] button').click();await settle();
+  assert.equal(find('dialog [name=comment]').value,'Corrected the timeout');
+  find('dialog [data-form=update]').requestSubmit();await settle();await settle();
+  assert.doesNotMatch(find('[data-due-issues]').textContent,/Unsent comment/);
+});
+
+test('the token form allows no date the server counts as too late, and a malformed code is not a connection problem',async t=>{
+  // 04:00 in Singapore is still the day before in UTC.
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-03-01T20:00:00Z')});
+  const {find,action}=await app(t,'/?workspace=mobile',tester,route=>route==='tokens'?[]:undefined);
+  await action('nav-api');
+  await action('create-api-token');
+  assert.equal(find('[name=expiry_date]').max,'2027-03-01');
+  const bad=await app(t,'/?workspace=bad_code',null,route=>route==='session'?{error:'Use a workspace code starting with a letter, with letters, digits or hyphens.',httpStatus:400}:undefined);
+  assert.match(bad.find('h1').textContent,/bad_code.*not found/);
+  assert.equal(bad.find('[data-action="retry"]'),null);
 });
