@@ -15,20 +15,23 @@ const modules=await Promise.all([config.main,...files].map(async file=>({
 })));
 const auth={1:randomBytes(32).toString('hex'),2:randomBytes(32).toString('hex')};
 const origin='https://worker.test';
+const source='d'.repeat(40);
 const repo={id:543,path_with_namespace:'sample/test'};
 const token=randomBytes(16).toString('hex');
 const mr={title:'SMOKE-7 Improve page',iid:5,target_project_id:543,project_id:543,author:{username:'dev'},source_branch:'feat/a',
-  state:'opened',updated_at:new Date().toISOString()};
+  sha:source,state:'opened',updated_at:new Date().toISOString()};
 let calls=0;
 const limiter=config.ratelimits.find(v=>v.name==='SCM_HOOK_LIMITER');
 assert.ok(limiter,'Worker build must include the webhook rate limiter');
 assert.ok(config.triggers.crons.includes('1-59/5 * * * *'));
 const githubRepo={id:351,full_name:'test/site',permissions:{admin:true}};
-const gp={number:92,title:'SMOKE-7',state:'open',base:{repo:githubRepo},head:{ref:'feature/branch'},user:{login:'dev'},updated_at:new Date().toISOString()};
+const gp={number:92,title:'SMOKE-7',state:'open',base:{repo:githubRepo},head:{ref:'feature/branch',sha:source},user:{login:'dev'},updated_at:new Date().toISOString()};
+let conclusion='failure';
 const ghSecret=randomBytes(32).toString('hex');
 const githubKey=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
 const bucketRepo={uuid:'{'+crypto.randomUUID()+'}',full_name:'sample/store'};
-const bp={id:70,title:'SMOKE-7',state:'OPEN',destination:{repository:bucketRepo},source:{branch:{name:'topic'}},author:{display_name:'Dev'}};
+const bp={id:70,title:'SMOKE-7',state:'OPEN',destination:{repository:bucketRepo},source:{branch:{name:'topic'},commit:{hash:source}},
+  participants:[{user:{uuid:'reviewer'},approved:true}],author:{display_name:'Dev'}};
 const options={
   modules,modulesRoot:dir,compatibilityDate:config.compatibility_date,compatibilityFlags:config.compatibility_flags,
   d1Databases:['DB'],r2Buckets:['BUCKET'],ratelimits:{[limiter.name]:{namespace_id:limiter.namespace_id,simple:limiter.simple}},
@@ -48,23 +51,40 @@ const options={
       if(path==='/app/installations/7001/access_tokens'){
         const grant=await req.json();
         assert.deepEqual(grant.repository_ids,[351]);
+        if(grant.permissions.checks){
+          assert.deepEqual(grant.permissions,{checks:'read',statuses:'read'});
+          return Response.json({token:'gh-checks-only'});
+        }
+        assert.deepEqual(grant.permissions,{pull_requests:'read'});
         return Response.json({token:'gh-pr-only'});
+      }
+      if(path.startsWith('/repos/test/site/commits/'+source+'/')){
+        assert.equal(req.headers.get('Authorization'),'Bearer gh-checks-only');
+        if(path.endsWith('/status'))return Response.json({sha:source,total_count:0,statuses:[]});
+        if(path.endsWith('/check-suites'))return Response.json({total_count:0,check_suites:[]});
+        if(path.endsWith('/check-runs'))return Response.json({total_count:1,check_runs:[{head_sha:source,status:'completed',conclusion}]});
       }
       assert.equal(req.headers.get('Authorization'),'Bearer gh-pr-only');
       if(path==='/repos/test/site/pulls')return Response.json([gp]);
       if(path==='/repos/test/site/pulls/92')return Response.json(gp);
+      if(path==='/repos/test/site/pulls/92/reviews')return Response.json([{user:{id:1},state:'APPROVED',commit_id:source}]);
     }
     if(u.hostname==='api.bitbucket.org'){
       assert.equal(req.headers.get('Authorization'),'Bearer '+token);
       if(u.pathname==='/2.0/repositories/sample/store')return Response.json(bucketRepo);
       if(u.pathname.endsWith('/pullrequests'))return Response.json({values:[bp]});
       if(u.pathname.endsWith('/pullrequests/70'))return Response.json(bp);
+      if(u.pathname.endsWith('/commit/'+source+'/statuses'))return Response.json({values:[{key:'ci',state:'FAILED'}]});
     }
     assert.equal(u.hostname,'gitlab.com');
     assert.equal(req.headers.get('PRIVATE-TOKEN'),token);
     if(u.pathname==='/api/v4/projects/sample%2Ftest')return Response.json(repo);
     if(u.pathname==='/api/v4/projects/543/merge_requests')return Response.json([mr]);
     if(u.pathname==='/api/v4/projects/543/merge_requests/5'){calls++;return Response.json(mr);}
+    if(u.pathname.endsWith('/5/approvals'))return Response.json({project_id:543,iid:5,approved_by:[{user:{id:2}}]});
+    if(u.pathname.endsWith('/5/approval_state'))return Response.json({rules:[]});
+    if(u.pathname.endsWith('/5/pipelines'))return Response.json([{id:123,sha:source,status:'failed'}]);
+    if(u.pathname.endsWith('/123/jobs'))return Response.json([{status:'failed',commit:{id:source}}]);
     return new Response(null,{status:404});
   },
 };
@@ -82,7 +102,7 @@ try{
   };
   const root=resolve('dist/.openai/drizzle');
   const journal=JSON.parse(await readFile(root+'/meta/_journal.json','utf8')).entries;
-  assert.ok(journal.some(entry=>entry.tag==='0052_scm_connections'));
+  assert.ok(journal.some(entry=>entry.tag==='0053_scm_signals'));
   for(const entry of journal){
     const sql=await readFile(root+'/'+entry.tag+'.sql','utf8');
     await db.batch(sql.split('--> statement-breakpoint').filter(s=>s.trim()).map(s=>db.prepare(s)));
@@ -111,14 +131,31 @@ try{
     assert.equal(res.status,status,data);
   };
   const allow=async(c,revision)=>read(route+'/'+c.id,'PATCH',{revision,readers:[2],approved:true});
+  const enable=async c=>{
+    assert.equal((await visible()).pulls[0].signals,undefined);
+    await read(route+'/'+c.id,'PATCH',{revision:3,signalApproval:true,signals:{reviews:true,checks:true}});
+  };
+  const verifySignals=async expected=>{
+    let signals;
+    for(let attempt=0;attempt<60;attempt++){
+      signals=(await visible()).pulls[0].signals;
+      if(signals?.checks?.state===expected&&signals?.reviews?.approvals===1)break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(signals?.reviews?.approvals,1);
+    assert.equal(signals?.checks?.state,expected);
+    assert.equal(signals?.reviews?.source,source);
+    assert.equal(signals?.checks?.source,source);
+  };
   const finish=async(c,provider)=>{
     const result=await visible();
     assert.equal(result.pulls.length,1);
     assert.equal(result.pulls[0].provider,provider);
     assert.deepEqual(await read(pulls),{enabled:false});
-    await read(route+'/'+c.id,'DELETE',{revision:3});
+    await read(route+'/'+c.id,'DELETE',{revision:4});
     assert.deepEqual(await visible(),{enabled:false});
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_pulls').first('n'),0);
+    assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_signals').first('n'),0);
     console.log('Verified',provider,'and removed connection');
   };
 
@@ -140,6 +177,8 @@ try{
   mr.state='merged';
   await deliver(setup.secret,'two',202);
   await expectState('Merged');
+  await enable(setup);
+  await verifySignals('failed');
   await finish(setup,'GitLab');
 
   const gh=await read(route,'POST',{provider:'github',path:'test/site',approved:true});
@@ -152,6 +191,13 @@ try{
   const event=JSON.stringify({action:'closed',repository:githubRepo,installation:{id:7001},pull_request:gp});
   await postHook(origin+'/api/scm/hooks/github',event,{'x-github-event':'pull_request','x-hub-signature-256':sign(ghSecret,event),'x-github-delivery':'github-test'});
   await expectState('Merged');
+  await enable(gh);
+  await verifySignals('failed');
+  conclusion='success';
+  const rerun=JSON.stringify({repository:githubRepo,installation:{id:7001},check_run:{head_sha:source}});
+  await postHook(origin+'/api/scm/hooks/github',rerun,{'x-github-event':'check_run','x-hub-signature-256':sign(ghSecret,rerun),
+    'x-github-delivery':'github-rerun'});
+  await verifySignals('passed');
   await finish(gh,'GitHub');
 
   const bb=await read(route,'POST',{provider:'bitbucket',path:'sample/store',approved:true,token});
@@ -165,6 +211,8 @@ try{
   bp.state='DECLINED';
   await bbEvent('pullrequest:rejected');
   await expectState('Closed');
+  await enable(bb);
+  await verifySignals('failed');
   await finish(bb,'Bitbucket');
 
   const aws={account:'123456789012',region:'us-east-1',repository:crypto.randomUUID(),name:'site'};
@@ -183,6 +231,12 @@ try{
   await deliverAws(4,{kind:'pull',pull:{...initial.pull,status:'CLOSED',merged:true}});
   await deliverAws(3,initial);
   await expectState('Merged');
+  await enable(cc);
+  const updated=Date.now();
+  await deliverAws(5,{version:2,kind:'pull',settingsRevision:4,pull:{...initial.pull,source,status:'CLOSED',merged:true},
+    signals:{reviews:{source,approvals:1,satisfied:true,updated},
+      checks:{source,updated,status:'FAILED',buildId:'site-ci:'+crypto.randomUUID()}}});
+  await verifySignals('failed');
   await finish(cc,'AWS CodeCommit');
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_connections').first('n'),0);
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_receipts').first('n'),0);

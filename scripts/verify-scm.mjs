@@ -78,13 +78,17 @@ export async function verifyScm(db){
 }
 
 const project={id:52,path_with_namespace:'group/project'};
-const mr={iid:8,target_project_id:52,state:'opened',source_branch:'uat-017',title:'Login',author:{username:'Sam'}};
+const mr={iid:8,target_project_id:52,state:'opened',source_branch:'uat-017',title:'Login',author:{username:'Sam'},sha:'a'.repeat(40)};
 
 export function gitlabResponse(request){
   assert.equal(request.headers.get('PRIVATE-TOKEN'),'scoped-test-token');
   const path=new URL(request.url).pathname;
   if(path==='/api/v4/projects/group%2Fproject')return Response.json(project);
   if(path==='/api/v4/projects/52/merge_requests/8')return Response.json(mr);
+  if(path==='/api/v4/projects/52/merge_requests/8/approvals')
+    return Response.json({iid:8,project_id:52,approved_by:[{user:{id:7,username:'private-reviewer'}}]});
+  if(path==='/api/v4/projects/52/merge_requests/8/approval_state')return Response.json({rules:[]});
+  if(path==='/api/v4/projects/52/merge_requests/8/pipelines')return Response.json([]);
   assert.equal(path,'/api/v4/projects/52/merge_requests');
   return Response.json([mr]);
 }
@@ -129,11 +133,23 @@ export async function verifyManagedScm(db,dispatch){
     }
     assert.equal(visible.pulls?.[0]?.number,'8');
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_receipts WHERE connection=?').bind(c.id).first('n'),1);
-    await run(path,'PATCH',{revision:3,readers:[],approved:true});
+    assert.equal(visible.pulls[0].signals,undefined);
+    await run(path,'PATCH',{revision:3,signals:{checks:true,reviews:true},signalApproval:true});
+    for(let poll=0;poll<100;poll++){
+      visible=await run('issues/17/pull-requests');
+      const signals=visible.pulls[0].signals;
+      if(signals.reviews.verified&&signals.checks.verified)break;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(visible.pulls[0].signals.reviews.approvals,1);
+    assert.equal(visible.pulls[0].signals.checks.state,'unknown');
+    assert.doesNotMatch(JSON.stringify(visible),/private-reviewer|scoped-test-token/);
+    await run(path,'PATCH',{revision:4,readers:[],approved:true});
     assert.deepEqual(await run('issues/17/pull-requests'),{enabled:false});
-    await run(path,'DELETE',{revision:4});
+    await run(path,'DELETE',{revision:5});
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_pulls WHERE binding=?').bind(c.id).first('n'),0);
-    assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_audit WHERE connection=?').bind(c.id).first('n'),4);
+    assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_audit WHERE connection=?').bind(c.id).first('n'),5);
+    assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_signals').first('n'),0);
   }finally{
     await db.batch([
       db.prepare('DELETE FROM scm_audit WHERE actor=?').bind(admin),

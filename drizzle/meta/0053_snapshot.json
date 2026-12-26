@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "59deacaf-51f8-4c34-b768-9e6a9696d57d",
+  "id": "e34377c0-4769-48ff-8692-c0c437603f17",
   "prevId": "956fb553-1c56-4bdc-b918-dd4d7d517267",
   "tables": {
     "admin_handovers": {
@@ -780,141 +780,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "issue_links": {
-      "name": "issue_links",
-      "columns": {
-        "source": {
-          "name": "source",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "target": {
-          "name": "target",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "issue_links_target": {
-          "name": "issue_links_target",
-          "columns": [
-            "target"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "issue_links_source_issues_id_fk": {
-          "name": "issue_links_source_issues_id_fk",
-          "tableFrom": "issue_links",
-          "tableTo": "issues",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "issue_links_target_issues_id_fk": {
-          "name": "issue_links_target_issues_id_fk",
-          "tableFrom": "issue_links",
-          "tableTo": "issues",
-          "columnsFrom": [
-            "target"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "issue_links_source_target_pk": {
-          "columns": [
-            "source",
-            "target"
-          ],
-          "name": "issue_links_source_target_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "issue_views": {
-      "name": "issue_views",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "view": {
-          "name": "view",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "issue_views_name": {
-          "name": "issue_views_name",
-          "columns": [
-            "user_id",
-            "\"name\" COLLATE NOCASE"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "issue_views_user_id_users_id_fk": {
-          "name": "issue_views_user_id_users_id_fk",
-          "tableFrom": "issue_views",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "issues": {
       "name": "issues",
       "columns": {
@@ -1607,6 +1472,13 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "signals": {
+          "name": "signals",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -1704,6 +1576,22 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
+        },
+        "reviews": {
+          "name": "reviews",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "checks": {
+          "name": "checks",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         },
         "state": {
           "name": "state",
@@ -2119,6 +2007,120 @@
             "delivery"
           ],
           "name": "scm_receipts_connection_delivery_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "scm_signals": {
+      "name": "scm_signals",
+      "columns": {
+        "pull": {
+          "name": "pull",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "verified": {
+          "name": "verified",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "due": {
+          "name": "due",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lease": {
+          "name": "lease",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "scm_signal_source": {
+          "name": "scm_signal_source",
+          "columns": [
+            "source",
+            "kind",
+            "pull"
+          ],
+          "isUnique": false
+        },
+        "scm_signal_due": {
+          "name": "scm_signal_due",
+          "columns": [
+            "due",
+            "pull"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "scm_signals_pull_scm_pulls_id_fk": {
+          "name": "scm_signals_pull_scm_pulls_id_fk",
+          "tableFrom": "scm_signals",
+          "tableTo": "scm_pulls",
+          "columnsFrom": [
+            "pull"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "scm_signals_pull_kind_pk": {
+          "columns": [
+            "pull",
+            "kind"
+          ],
+          "name": "scm_signals_pull_kind_pk"
         }
       },
       "uniqueConstraints": {},
@@ -2828,13 +2830,6 @@
   },
   "internal": {
     "indexes": {
-      "issue_views_name": {
-        "columns": {
-          "\"name\" COLLATE NOCASE": {
-            "isExpression": true
-          }
-        }
-      },
       "workspace_users_name": {
         "columns": {
           "\"name\" COLLATE NOCASE": {

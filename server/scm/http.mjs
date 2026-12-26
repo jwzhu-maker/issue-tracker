@@ -10,6 +10,12 @@ export const positive=n=>Number.isSafeInteger(n)&&n>0;
 export const denied=error=>[301,302,303,307,308,401,403,404,410,422].includes(error.status);
 export const pageSize=50;
 
+// Count outbound calls without recording their URLs, headers or responses.
+export const measured=(read,metrics)=>metrics?(...args)=>{
+  metrics.requests++;
+  return read(...args);
+}:read;
+
 export async function request(provider,path,headers,body){
   // Workers support manual and follow. Keep credentials on the original host
   // and reject a redirect through the non-2xx path below.
