@@ -11,6 +11,7 @@ async function bitbucket(t){
     links:{html:{href:'https://not-bitbucket.invalid'}},updated_on:new Date().toISOString()};
   const second={...pr,id:43,title:'APP-007 and APP-008',draft:false};
   const items=[pr,second];
+  const signals={};
   const pages=[];
   const input={path:'team/site',provider:'bitbucket',token:'repository-read',approved:true};
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
@@ -21,6 +22,7 @@ async function bitbucket(t){
     const path='/2.0/repositories/team/site';
     assert.ok(u.pathname.startsWith(path));
     if(u.pathname===path)return Response.json(repo);
+    if(signals.read&&/\/(statuses|pipelines)\b/.test(u.pathname))return signals.read(u);
     if(u.pathname===path+'/pullrequests'){
       if(u.searchParams.has('page')){
         const n=Number(u.searchParams.get('page'));
@@ -43,7 +45,7 @@ async function bitbucket(t){
     await f.drain();
   }
   await f.call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
-  return {...f,repo,pr,event,send,setup,pages,second,input};
+  return {...f,repo,pr,event,send,setup,pages,second,input,signals};
 }
 
 test('Bitbucket rejects tampered and wrong destination events, maps state and constructs safe links',async t=>{
@@ -97,4 +99,61 @@ test('Bitbucket path reuse suspends the old binding before importing another rep
   await refreshDue(env);
   assert.equal((await call()).connections[0].state,'denied');
   assert.deepEqual(await pulls(),{enabled:false});
+});
+
+test('Bitbucket accepts only signed status and approval updates to the pinned destination and current commit',async t=>{
+  const {pr,repo,event,send,setup,drain,call,hook,pulls,signals,env}=await bitbucket(t);
+  const source='1'.repeat(40),different='2'.repeat(40);
+  pr.source.commit={hash:source};
+  pr.participants=[{role:'AUTHOR',approved:true,user:{uuid:'author'}},
+    {approved:true,user:{uuid:'approved'}},{state:'changes_requested',user:{uuid:'requester'}}];
+  await send();
+  const reads=[];
+  let status='SUCCESSFUL';
+  signals.read=url=>{
+    reads.push(url.pathname);
+    if(url.pathname.endsWith('/pipelines/')){
+      assert.equal(url.searchParams.get('target.commit.hash'),source);
+      return Response.json({values:[
+        {build_number:7,target:{commit:{hash:different}},state:{result:{name:'SUCCESSFUL'}}},
+        {build_number:3,target:{commit:{hash:source}},state:{result:{name:'STOPPED'}}},
+      ]});
+    }
+    assert.equal(url.pathname,'/2.0/repositories/team/site/commit/'+source+'/statuses');
+    return Response.json({values:[
+      {key:'ci',state:'FAILED',updated_on:'2026-06-01',url:'https://private.invalid'},
+      {key:'ci',state:status,updated_on:'2026-07-02'},
+    ]});
+  };
+  await call('/'+setup.id,'PATCH',{revision:3,signals:{reviews:true,checks:true},signalApproval:true});
+  await drain();
+  const read=async()=>(await pulls()).pulls[0].signals;
+  assert.equal((await read()).reviews.approvals,1);
+  assert.equal((await read()).reviews.changes,1);
+  assert.equal((await read()).checks.total,1);
+  assert.equal((await read()).checks.state,'passed');
+  assert.equal((await read()).checks.url,'https://bitbucket.org/team/site/commits/'+source);
+  assert.equal(reads.length,1);
+  const update=async(type,payload,valid=true)=>{
+    const raw=JSON.stringify({repository:repo,...payload});
+    await hook('bitbucket/'+setup.id,{'x-event-key':type,'x-hub-signature':sign(setup.secret,raw),
+      'x-request-uuid':crypto.randomUUID()},valid?raw:raw+' ',valid?202:401);
+    await drain();
+  };
+  pr.participants=[];
+  await update('pullrequest:unapproved',event);
+  assert.equal((await read()).reviews.approvals,0);
+  const trigger=sha=>({commit_status:{links:{commit:{href:'https://ignore.invalid/commit/'+sha}}}});
+  await update('repo:commit_status_updated',trigger(source),false);
+  await update('repo:commit_status_updated',trigger(different));
+  await update('repo:commit_status_updated',{...trigger(source),repository:{uuid:'elsewhere'}});
+  assert.equal(reads.length,1);
+  status='INPROGRESS';
+  await update('repo:commit_status_created',trigger(source));
+  assert.equal((await read()).checks.state,'pending');
+  status='SUCCESSFUL';
+  env.SCM_BITBUCKET_PIPELINES='true';
+  await update('repo:commit_status_updated',trigger(source));
+  assert.equal((await read()).checks.state,'cancelled');
+  assert.equal((await read()).checks.total,2);
 });

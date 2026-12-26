@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash,createHmac,randomBytes} from 'node:crypto';
+import {createHash,createHmac,randomBytes,generateKeyPairSync} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readdir,readFile} from 'node:fs/promises';
 import {api} from '../server/api.mjs';
@@ -7,10 +7,10 @@ import {api} from '../server/api.mjs';
 export const sign=(secret,data)=>'sha256='+createHmac('sha256',secret).update(data).digest('hex');
 export const sha=data=>createHash('sha256').update(data).digest('hex');
 
-export async function fixture(t){
+export async function fixture(t,through=Infinity){
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  for(const name of (await readdir('drizzle')).filter(n=>n.endsWith('.sql')).sort())
+  for(const name of (await readdir('drizzle')).filter(n=>n.endsWith('.sql')&&parseInt(n,10)<=through).sort())
     db.exec((await readFile('drizzle/'+name,'utf8')).replaceAll('--> statement-breakpoint',''));
   const prepare=(query,params=[])=>{
     const stmt=db.prepare(query);
@@ -63,4 +63,52 @@ export async function fixture(t){
     assert.equal(res.status,status,path+' '+res.status+' '+await res.text());
   }
   return {env,db,call,pulls,hook,tokens,ctx,drain,clearLimits:()=>db.exec('DELETE FROM attempts')};
+}
+
+export async function githubFixture(t){
+  const f=await fixture(t);
+  Object.assign(f.env,{GITHUB_APP_ID:'1234',GITHUB_APP_CLIENT_ID:'client',GITHUB_WEBHOOK_SECRET:'example',
+    GITHUB_APP_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'})});
+  const repo={id:9,full_name:'Team/Mobile',permissions:{admin:true}};
+  const pr={number:41,title:'Fix APP-007 and WEB-007',state:'open',base:{repo},head:{ref:'app-8'},user:{login:'dev'},
+    updated_at:new Date().toISOString()};
+  const state={repo,pr,reads:0};
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(options.redirect,'manual');
+    const u=new URL(url);
+    if(u.hostname==='github.com'){
+      if(u.pathname==='/login/device/code')return Response.json({device_code:'private_code',user_code:'AAAA-BBBB',expires_in:900});
+      assert.equal(JSON.parse(options.body).device_code,'private_code');
+      return Response.json({access_token:'user-token'});
+    }
+    assert.equal(u.hostname,'api.github.com');
+    if(u.pathname==='/repos/team/mobile'){
+      assert.equal(options.headers.Authorization,'Bearer user-token');
+      return Response.json(repo);
+    }
+    if(u.pathname==='/repos/team/mobile/installation')return Response.json({id:102});
+    if(u.pathname==='/app/installations/102/access_tokens'){
+      if(state.signal&&JSON.parse(options.body).permissions.checks){
+        assert.deepEqual(JSON.parse(options.body),{repository_ids:[9],permissions:{checks:'read',statuses:'read'}});
+        return Response.json({token:'checks-token'});
+      }
+      assert.deepEqual(JSON.parse(options.body),{repository_ids:[9],permissions:{pull_requests:'read'}});
+      return Response.json({token:'installation-token'});
+    }
+    if(state.signal&&/\/(reviews|commits)\b/.test(u.pathname)){
+      assert.equal(options.headers.Authorization,u.pathname.endsWith('/reviews')?'Bearer installation-token':'Bearer checks-token');
+      return state.signal(u);
+    }
+    assert.equal(options.headers.Authorization,'Bearer installation-token');
+    if(u.pathname.endsWith('/pulls/41')){state.reads++;return Response.json(pr);}
+    assert.ok(u.pathname.endsWith('/pulls'));
+    return Response.json([pr]);
+  });
+  const start=async()=>f.call('','POST',{path:'team/mobile',provider:'github',approved:true});
+  const activate=async c=>{
+    const verified=await f.call('/'+c.id+'/verify','POST',{revision:c.revision});
+    await f.drain();
+    return verified;
+  };
+  return {...f,start,activate,state};
 }
