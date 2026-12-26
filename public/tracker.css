@@ -651,6 +651,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 }
 .attachment-preview:focus { outline: 2px solid var(--purple); outline-offset: 3px; }
 dialog.attachment-viewer[open] {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   width: 96vw;
