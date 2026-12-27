@@ -4531,6 +4531,9 @@ function issueDetailContents(i){
 }
 async function decideWorkflow(i,epoch,decision){
   const dialog=root.querySelector('#modal');
+  // Comment and triage reuse the dialog and issue. A late response may
+  // update the cached issue, but only the original view can be replaced.
+  const sameView=currentDialog(dialog),current=()=>sameView()&&detail===i;
   const hasOtherDraft=()=>[...dialog.querySelectorAll('[data-wf-apply] textarea')].some(field=>
     field.value&&field.closest('[data-wf-key]').dataset.wfKey!==decision.token)||
     assignmentChanged(dialog.querySelector('form[data-form="assignment"]'))||
@@ -4540,7 +4543,6 @@ async function decideWorkflow(i,epoch,decision){
   const result=await send('issues/'+i.id+'/workflows',decision);
   if(epoch!==accountEpoch||decision.operation==='dismiss')return;
   workspaceLoad?.details?.delete(i.id);
-  const current=()=>epoch===accountEpoch&&detail===i&&dialog.open;
   const updated=normalizeIssue(await api('issues/'+i.id+'?workflow=1',{isCurrent:current}));
   if(epoch!==accountEpoch||updated.version<result.version)return;
   await applyIssueChange(updated);

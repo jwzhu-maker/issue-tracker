@@ -9912,6 +9912,56 @@ test('Workflow suggestions retain a matching note, guard other drafts and refres
   assert.equal(find('form[data-form=update]').dataset.currentStatus,'Fixed');
 });
 
+for(const editor of ['comment','triage']){
+  test('late workflow completion preserves the new '+editor+' editor and its attachments',async t=>{
+    const wait=deferred(),undo=editor==='triage';
+    const issue={...ticket,status:undo?'Fixed':'Open',files:[],history:[]};
+    const row={rule:1,revision:1,version:1,token:'reviewed',name:'Release',from:issue.status,target:'Fixed',
+      trigger:'merged',state:undo?'applied':'eligible',reason:undo?'applied':'ready',canApply:!undo,
+      canUndo:undo,undoTarget:'Open',count:1};
+    let posted=false,reading=false;
+    const {find,action,window,drag,calls}=await app(t,'/?workspace=mobile',tester,async route=>{
+      if(route==='issues')return [issue];
+      if(route==='issues/1'){
+        if(posted){
+          reading=true;
+          if(undo)await wait.promise;
+        }
+        return {...issue};
+      }
+      if(route==='issues/1/pull-requests')return {enabled:true,pulls:[],workflows:[row]};
+      if(route==='issues/1/workflows'){
+        posted=true;
+        if(!undo)await wait.promise;
+        Object.assign(issue,{status:undo?'Open':'Fixed',version:2});
+        return {version:2};
+      }
+    });
+    window.confirm=()=>true;
+    Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+    await action('nav-issues');await action('issue-1');await settle();
+    if(undo)find('[data-wf-action=undo]').click();
+    else{
+      const note=find('[data-wf-apply] textarea');
+      note.closest('details').open=true;note.value='Verified';note.form.requestSubmit();
+    }
+    await settle();
+    assert.ok(posted);
+    assert.equal(reading,undo);
+    await action(editor);await settle();
+    const selector='dialog form[data-form='+editor+']';
+    const form=find(selector),field=undo?form.elements.title:form.elements.comment;
+    field.value='Do not replace my edit';
+    drag(find('.attachment-drop'),'drop',[new window.File(['trace'],'trace.log')]);
+    const activity=calls.filter(c=>c.route==='activity').length;
+    wait.resolve();await settle();await settle();
+    assert.equal(calls.filter(c=>c.route==='activity').length,activity+1);
+    assert.ok(find(selector)===form);
+    assert.equal(field.value,'Do not replace my edit');
+    assert.match(form.textContent,/trace\.log/);
+  });
+}
+
 test('Development updates are opt-in, group rows on Overview and clear the private summary when hidden',async t=>{
   const settings={checks:false,deployments:false,reviews:false,mine:true,start:0,end:0,zone:'UTC'};
   const items=['one','two'].map(key=>({key,topic:'checks',outcome:'failed',number:1,at:Date.now()}));
