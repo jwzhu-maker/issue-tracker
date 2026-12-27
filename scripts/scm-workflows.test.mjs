@@ -318,3 +318,19 @@ test('undoing a resolution uses the ordinary assignee alert once and keeps priva
   assert.equal(deliveries[0].key,'issue-alert/app7/3');
   assert.doesNotMatch(JSON.stringify(deliveries),/private-group|private title|Release to QA|aaaaaaa|gitlab/);
 });
+
+test('disconnect removes the whole dependent rule without narrowing it or trapping the project at its rule limit',async t=>{
+  const {connect,call,pull,config,save,settings,writes,top,ticket}=await setup(t);
+  const a=await connect(),b=await connect('bitbucket');
+  pull(a);pull(b);
+  await writes();
+  const independent=await save(config([a.id]));
+  for(let i=1;i<8;i++)await save(config([a.id,b.id],{name:'Both '+i}));
+  assert.equal((await settings()).rules.length,8);
+  await call('/'+b.id,'DELETE',{revision:2});
+  assert.deepEqual((await settings()).rules.map(row=>row.id),[independent.id]);
+  assert.equal((await top()).rule,independent.id);
+  const next=await save(config([a.id],{name:'Staging',trigger:'staging'}));
+  assert.ok(next.id>8);
+  assert.equal(ticket().version,1);
+});

@@ -272,6 +272,7 @@ export function bindRepositories(details,api,esc,current){
     if(cmd==='refresh')return void run(async()=>'');
     if(cmd==='remove'){
       editor.innerHTML=`<p>Remove all cached pull requests and reader grants? Also remove the webhook or relay at the provider.</p>
+        <p class="scm-warning">This also removes all workflow rules that require this connection.</p>
         <div class="scm-actions">${button('cancel','Cancel')}${button('disconnect','Confirm disconnect','primary')}</div>`;
       translateTree(editor);
       editor.querySelector('button').focus();
