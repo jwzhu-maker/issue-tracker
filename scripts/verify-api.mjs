@@ -2594,10 +2594,25 @@ try {
     {kind:'status',status:'In progress',count:1,lastAt:1003},
     {kind:'report',status:null,count:1,lastAt:1001},
   ]);
+  // The issue was reopened by someone else, and the member commented again later.
+  const fixes=await memberRead('issue-worked?action=fixed');
+  assert.deepEqual(fixes.items.map(i=>[i.id,i.status,i.workedAt]),[[11,'Open',1006]]);
+  assert.deepEqual(fixes.items[0].workActions,[{kind:'status',status:'Fixed',count:1,lastAt:1006}]);
+  assert.deepEqual((await memberRead('issue-worked?action=fixed&start=1007&end=1010')).items,[]);
+  assert.deepEqual((await bulkRead('issue-worked?action=fixed')).items,[]);
+  const comments='issue-worked?action=comment&start=1000&end=1008';
+  const firstComments=await memberRead(comments);
+  assert.equal(firstComments.items[0].workedAt,1005);
+  assert.deepEqual(firstComments.items[0].workActions,[{kind:'comment',status:null,count:3,lastAt:1005}]);
+  const lastComments=await memberRead(comments+'&after='+encodeURIComponent(firstComments.next));
+  assert.deepEqual(lastComments.items.map(i=>[i.id,i.workedAt]),[[13,1000],[12,1000],[10,1000]]);
+  assert.equal(lastComments.next,null);
+  assert.deepEqual((await memberRead('issue-worked?action=status')).items[0].workActions.map(a=>a.status).sort(),['Fixed','In progress']);
+  assert.deepEqual((await memberRead('issue-worked?action=report')).items.map(i=>[i.id,i.workedAt]),[[11,1001]]);
   assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
   await bulkRead('issue-worked?workspace=uat',403);
   await json('GET','issue-worked',undefined,undefined,401);
-  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]'])
+  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]','action=bogus','action=comment&action=fixed'])
     await bulkRead('issue-worked?'+invalid,400);
   // The project administrator created the bulk issues. A regular member can filter by that creator.
   const participants=await memberRead('issue-search?people=1');
