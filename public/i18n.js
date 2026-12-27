@@ -4748,6 +4748,25 @@ for(const [code,values] of Object.entries(outcomeTranslations))
   for(const [index,key] of outcomeKeys.entries())dictionaries[code][key]=values[index];
 requiredTranslationKeys.push(...outcomeKeys);
 
+const workFilterKeys=['Filter by action','All actions','Changed status','Last matching action','No matching activity.'];
+const workFilterTranslations={
+  'zh-CN':['按操作筛选','全部操作','更改了状态','最近匹配的操作','没有匹配的活动。'],
+  'zh-TW':['依操作篩選','所有操作','變更了狀態','最近符合的操作','沒有符合的活動。'],
+  de:['Nach Aktion filtern','Alle Aktionen','Status geändert','Letzte passende Aktion','Keine passende Aktivität.'],
+  fr:['Filtrer par action','Toutes les actions','Statut modifié','Dernière action correspondante','Aucune activité correspondante.'],
+  es:['Filtrar por acción','Todas las acciones','Estado cambiado','Última acción coincidente','No hay actividad que coincida.'],
+  ms:['Tapis mengikut tindakan','Semua tindakan','Menukar status','Tindakan sepadan terakhir','Tiada aktiviti yang sepadan.'],
+  ja:['操作で絞り込む','すべての操作','ステータスを変更','該当する最後の操作','該当する活動はありません。'],
+  ko:['작업별 필터','모든 작업','상태 변경','마지막으로 일치하는 작업','일치하는 활동이 없습니다.'],
+  pt:['Filtrar por ação','Todas as ações','Status alterado','Última ação correspondente','Nenhuma atividade correspondente.'],
+  ar:['تصفية حسب الإجراء','كل الإجراءات','غيّرت الحالة','آخر إجراء مطابق','لا يوجد نشاط مطابق.'],
+  hi:['कार्रवाई के अनुसार फ़िल्टर करें','सभी कार्रवाइयाँ','स्थिति बदली','पिछली मेल खाती कार्रवाई','कोई मेल खाती गतिविधि नहीं मिली।'],
+};
+for(const [code,values] of Object.entries(workFilterTranslations)){
+  Object.assign(dictionaries[code],Object.fromEntries(workFilterKeys.map((key,index)=>[key,values[index]])));
+}
+requiredTranslationKeys.push(...workFilterKeys);
+
 const workActionKeys=['Reported the issue','Added a comment','Edited a comment','Deleted a comment','Updated issue details',
   'Deleted the issue','Added evidence','Changed the fix build','Fixed the issue','Completed the issue','Changed status to {status}'];
 const workActionTranslations={
