@@ -132,9 +132,9 @@ WHEN NEW.delete_at IS NOT NULL AND OLD.delete_at IS NULL BEGIN
   UPDATE scm_rules SET mode='paused',revision=revision+1 WHERE workspace=NEW.workspace;
   DELETE FROM scm_queue WHERE workspace=NEW.workspace;
 END;
+--> statement-breakpoint
 -- Only opted-in automatic projects enqueue work. Coalesce related events without
 -- replacing the issue revision captured before a member made an intervening edit.
---> statement-breakpoint
 CREATE TRIGGER scm_on_pull AFTER UPDATE OF snapshot ON scm_pulls
 WHEN EXISTS (SELECT 1 FROM scm_pulls p JOIN scm_policies b ON b.connection=p.binding
   JOIN scm_projects s ON s.workspace=p.workspace AND s.writes=1
