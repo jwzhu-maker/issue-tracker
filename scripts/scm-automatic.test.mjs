@@ -130,3 +130,72 @@ test('a database error after the update rolls back the event and status, leaving
   assert.equal(ticket().version,2);
   assert.equal(events().length,1);
 });
+
+test('automatic transitions wait for unknown PRs, discovery, all checks and current review decisions',async t=>{
+  const {ticket,deliver,tick,db,log,rule,q,settings,proposal,save}=await pilot(t);
+  const id=proposal.repositories[0];
+  db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
+    SELECT workspace,lifecycle,id,'99',0 FROM scm_connections WHERE id=?`).run(id);
+  deliver();await tick();
+  assert.equal(ticket().version,1);
+  assert.equal(log().at(-1).reason,'refresh');
+  const queued=()=>db.prepare('SELECT * FROM scm_queue').get();
+  assert.ok(queued().due>Date.now());
+  db.exec("DELETE FROM scm_pulls WHERE external='99'; UPDATE scm_connections SET cursor='{}'; UPDATE scm_queue SET due=0");
+  await tick();
+  assert.equal(ticket().version,1);
+  assert.equal(log().length,1,'identical skips are coalesced');
+  db.exec("UPDATE scm_connections SET cursor=NULL; UPDATE scm_queue SET due=0");
+  await tick();
+  assert.equal(ticket().version,2);
+  assert.equal(queued(),undefined);
+  await settings({operation:'pause',...rule});
+  const issue=db.prepare("SELECT id FROM issues WHERE workspace='app' AND number=8").get().id;
+  db.prepare('INSERT INTO scm_links(issue,pull,code) VALUES(?,?,?)').run(issue,q,'app');
+  const c=db.prepare('SELECT binding FROM scm_pulls WHERE id=?').get(q);
+  const config={...proposal,approvals:0,repositories:[c.binding]};
+  await save(config,'automatic');
+  db.exec("UPDATE scm_rules SET changed=changed-500");
+  const testIssue=()=>db.prepare('SELECT status FROM issues WHERE id=?').get(issue).status;
+  const signal=(kind,summary)=>db.prepare('UPDATE scm_signals SET summary=? WHERE pull=? AND kind=?')
+    .run(JSON.stringify(summary),q,kind);
+  signal('checks',{total:2,passed:1,skipped:1,state:'passed'});
+  deliver();await tick();
+  assert.equal(testIssue(),'Open');
+  signal('reviews',{state:'changes_requested',changes:1,approvals:0});
+  signal('checks',{total:2,passed:2,state:'passed'});
+  await tick();
+  assert.equal(testIssue(),'Open');
+  signal('reviews',{state:'approved',changes:0,approvals:1});
+  await tick();
+  assert.equal(testIssue(),'Fixed');
+});
+
+test('a burst for many issues is bounded per invocation and never logs unrelated private rules',async t=>{
+  const {db,deliver,tick,p,q,connect,pull,config,save}=await pilot(t);
+  const other=await connect('gitlab',[1,4]);
+  const unrelated=pull(other,7);
+  db.prepare('DELETE FROM scm_links WHERE pull=?').run(unrelated);
+  await save(config([other.id]),'automatic');
+  for(let number=8;number<28;number++){
+    if(number>8)db.prepare(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
+      VALUES('app',?,?,'Test','','High','General','Open',1,1,1,1)`).run(number,'burst-'+number);
+    for(const key of [p,q])db.prepare(`INSERT INTO scm_links(issue,pull,code)
+      SELECT id,?,'app' FROM issues WHERE workspace='app' AND number=?`).run(key,number);
+  }
+  const queued=()=>db.prepare('SELECT count(*) AS n FROM scm_queue').get().n;
+  const events=()=>db.prepare('SELECT count(*) AS n FROM events').get().n;
+  for(let i=0;i<100;i++)deliver();
+  assert.equal(queued(),21);
+  await tick();
+  assert.equal(queued(),18);
+  assert.equal(events(),3);
+  for(let i=0;i<6;i++)await tick();
+  assert.equal(queued(),0);
+  assert.equal(events(),21);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM scm_actions WHERE issue IS NOT NULL").get().n,21);
+  const extra=await connect();
+  pull(extra,3);
+  db.prepare("UPDATE scm_pulls SET snapshot=snapshot WHERE binding=?").run(extra.id);
+  assert.equal(queued(),0);
+});

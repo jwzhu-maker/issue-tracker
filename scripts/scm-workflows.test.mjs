@@ -221,3 +221,19 @@ test('a verified release may suggest Fixed, then rollback prompts review without
   assert.equal(ticket().status,'Fixed');
   assert.equal(events().length,1);
 });
+
+test('a rollback invalidates a merge suggestion and asks for human review after application',async t=>{
+  const {connect,deliver,config,pull,save,top,writes,action,ticket,events}=await setup(t);
+  const c=await connect();
+  pull(c);await save(config([c.id]));await writes();
+  const before=await top(),now=Date.now();
+  await deliver(c,{outcome:'rolled_back',occurred:now});
+  assert.equal((await top()).reason,'rollback');
+  await action({...before,operation:'apply',comment:'Saved earlier'},2,409);
+  await deliver(c,{occurred:now+10});
+  await action({...await top(),operation:'apply',comment:'Retested on staging'});
+  await deliver(c,{outcome:'rolled_back',occurred:now+20});
+  assert.equal((await top()).state,'review');
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(events().length,1);
+});

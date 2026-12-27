@@ -1,4 +1,4 @@
-import {evaluate} from './evaluate.mjs';
+import {evaluate,evaluateAll} from './evaluate.mjs';
 import {workflowContext,databaseTime,workflowRoles} from './workflow-access.mjs';
 import {unseal} from './security.mjs';
 import {publicNumber} from '../issue-reads.mjs';
@@ -11,14 +11,9 @@ export async function suggestions(ctx,number){
   if(!ctx.active)return [];
   const {results}=await ctx.sql(`SELECT * FROM scm_rules WHERE workspace=? AND ${ctx.access} ORDER BY id`,
     ctx.workspace,...ctx.args).all();
-  const rows=[];
-  for(const row of results){
-    const evaluation=await evaluate(ctx,parse(row),number);
-    if(!evaluation)continue;
-    const {result}=evaluation;
-    if(row.mode!=='paused'||result.canUndo)rows.push(result);
-  }
-  return rows;
+  const evaluations=await evaluateAll(results.map(row=>({ctx,rule:parse(row),number})));
+  return evaluations.flatMap((evaluation,i)=>evaluation&&(results[i].mode!=='paused'||evaluation.result.canUndo)?
+    [evaluation.result]:[]);
 }
 
 // Stop writes when the Worker can no longer open the repository credential.
@@ -44,7 +39,7 @@ function deadline(ctx,rule,issue){
     const age=ctx.scheduled?3600000:86400000;
     deadlines.push(r.verified+3600000,r.confirmed+age,r.due);
     if(rule.config.checks)deadlines.push(r.ci.verified+age);
-    if(rule.config.approvals)deadlines.push(r.votes.verified+age);
+    if(rule.config.approvals||(rule.mode==='automatic'&&r.reviews))deadlines.push(r.votes.verified+age);
   }
   return Math.min(...deadlines);
 }
@@ -116,57 +111,79 @@ export async function decide(ctx,number,body){
   return {ok:true,version:version+Number(operation!=='dismiss')};
 }
 
-async function skipped(ctx,job,rule,reason,evidence){
+function skipped(ctx,job,rule,reason,evidence){
   // Keep one explanation per run of identical decisions. Reconciliation
   // timestamps alone must not generate an unbounded audit history.
-  await ctx.sql(`INSERT INTO scm_actions(workspace,rule,revision,actor,scope,issue,evidence,action,reason,created,version)
+  return ctx.sql(`INSERT INTO scm_actions(workspace,rule,revision,actor,scope,issue,evidence,action,reason,created,version)
     SELECT ?,?,?,?,?,?,?,'skip',?,${databaseTime},?
     WHERE EXISTS (SELECT 1 FROM scm_queue WHERE issue=? AND stamp=?)
     AND EXISTS (SELECT 1 FROM scm_rules WHERE id=? AND revision=? AND mode='automatic')
+    AND EXISTS (SELECT 1 FROM scm_links x JOIN scm_pulls p ON x.pull=p.id
+      WHERE x.issue=? AND p.binding IN (SELECT value FROM json_each(?)))
     AND NOT EXISTS (SELECT 1 FROM scm_actions WHERE id=(SELECT max(id) FROM scm_actions WHERE issue=? AND rule=?)
       AND action='skip' AND reason=? AND revision=? AND evidence IS ? AND version=?)`,
     ctx.workspace,rule.id,rule.revision,rule.actor,JSON.stringify(rule.config.repositories),job.issue,evidence,reason,job.version,
-    job.issue,job.stamp,rule.id,rule.revision,job.issue,rule.id,reason,rule.revision,evidence,job.version).run();
+    job.issue,job.stamp,rule.id,rule.revision,job.issue,JSON.stringify(rule.config.repositories),
+    job.issue,rule.id,reason,rule.revision,evidence,job.version);
 }
 
 export async function runWorkflows(env){
   const workspace=env.SCM_AUTOMATION_WORKSPACE;
   if(!workspace||env.SCM_WORKFLOWS==='false'||env.SCM_WORKFLOW_WRITES==='false')return;
   const db=env.DB;
-  const job=await db.prepare(`SELECT q.*,${publicNumber} AS number,i.version AS currentVersion,
+  // Bound work in the five-minute SCM slot. Batch all rule snapshots per
+  // issue, then all skipped decisions together with the queue acknowledgement.
+  const [queue,rules]=await db.batch([
+    db.prepare(`SELECT q.*,${publicNumber} AS number,i.version AS currentVersion,
     w.id AS lifecycleId FROM scm_queue q JOIN issues i ON i.id=q.issue AND i.workspace=q.workspace
     JOIN scm_projects s ON s.workspace=q.workspace AND s.writes=1
     LEFT JOIN workspace_lifecycle w ON w.workspace=q.workspace
     WHERE q.workspace=? AND (w.id IS NOT NULL OR q.workspace='uat') AND w.delete_at IS NULL AND q.due<=?
-    ORDER BY q.due,q.issue LIMIT 1`).bind(workspace,Date.now()).first();
-  if(!job)return;
-  const {results}=await db.prepare(`SELECT r.*,u.role FROM scm_rules r LEFT JOIN users u ON r.actor=u.id
+    ORDER BY q.due,q.issue LIMIT 3`).bind(workspace,Date.now()),
+    db.prepare(`SELECT r.*,u.role FROM scm_rules r LEFT JOIN users u ON r.actor=u.id
     AND u.workspace=r.workspace AND u.blocked=0 AND u.pending=0 AND u.role IN ${workflowRoles}
-    WHERE r.workspace=? AND r.mode='automatic' ORDER BY r.id`).bind(workspace).all();
-  job.rules=results.map(r=>r.id+'.'+r.revision).join(',');
-  const ready=[];
-  for(const row of results){
-    const rule=parse(row);
-    const ctx=workflowContext(env,{id:row.actor,role:row.role,workspace,lifecycleId:job.lifecycleId},null);
-    if(!ctx.pilot)return;
-    if(!row.role){
-      await skipped(ctx,job,rule,'authority',null);
+    WHERE r.workspace=? AND r.mode='automatic' ORDER BY r.id`).bind(workspace),
+  ]);
+  for(const job of queue.results)await processJob(env,job,rules.results.map(parse));
+}
+
+async function processJob(env,job,rules){
+  const {workspace}=job,db=env.DB;
+  job.rules=rules.map(r=>r.id+'.'+r.revision).join(',');
+  const ready=[],statements=[];
+  const inputs=rules.map(rule=>({rule,number:job.number,
+    ctx:workflowContext(env,{id:rule.actor,role:rule.role,workspace,lifecycleId:job.lifecycleId},null)}));
+  if(inputs.some(({ctx})=>!ctx.pilot))return;
+  const evaluations=await evaluateAll(inputs);
+  let retry=false;
+  for(const [index,{ctx,rule}] of inputs.entries()){
+    const evaluation=evaluations[index];
+    if(!evaluation){
+      statements.push(skipped(ctx,job,rule,rule.role?'permissions':'authority',null));
       continue;
     }
-    const evaluation=await evaluate(ctx,rule,job.number);
-    if(!evaluation)continue;
     const {result,evidence}=evaluation;
     if(['applied','dismissed','undone'].includes(result.state))continue;
     if(job.currentVersion!==job.version||!result.canApply){
-      await skipped(ctx,job,rule,job.currentVersion!==job.version?'superseded':result.reason,evidence);
+      const reason=job.currentVersion!==job.version?'superseded':result.reason;
+      statements.push(skipped(ctx,job,rule,reason,evidence));
+      // Classification or a scan can finish without sending another event
+      // for this particular issue. Retry only during a recent trigger window.
+      if(reason==='refresh'&&evaluation.issue.changes.some(r=>{
+        const at=rule.config.trigger==='merged'?r.mergedAt:r.releases[rule.config.trigger]?.occurred;
+        return at>Math.max(Date.now()-3600000,rule.changed,evaluation.issue.updated);
+      }))retry=true;
       continue;
     }
     ready.push({ctx,rule,evaluation});
   }
   for(const {ctx,rule,evaluation} of ready){
-    if(ready.length>1)await skipped(ctx,job,rule,'conflict',evaluation.evidence);
+    if(ready.length>1)statements.push(skipped(ctx,job,rule,'conflict',evaluation.evidence));
     else if(!await commit(ctx,rule,evaluation,'automatic',rule.config.note,job))
-      await skipped(ctx,job,rule,'changed',evaluation.evidence);
+      statements.push(skipped(ctx,job,rule,'changed',evaluation.evidence));
   }
-  await db.prepare('DELETE FROM scm_queue WHERE issue=? AND stamp=?').bind(job.issue,job.stamp).run();
+  statements.push(retry&&!ready.length?
+    db.prepare('UPDATE scm_queue SET due=? WHERE issue=? AND stamp=?').bind(Date.now()+240000,job.issue,job.stamp):
+    db.prepare('DELETE FROM scm_queue WHERE issue=? AND stamp=?').bind(job.issue,job.stamp));
+  await db.batch(statements);
 }

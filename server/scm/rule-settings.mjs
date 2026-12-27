@@ -1,5 +1,5 @@
 import {statuses} from '../issue-reads.mjs';
-import {evaluate,fingerprint,moveAllowed} from './evaluate.mjs';
+import {evaluateAll,fingerprint,moveAllowed} from './evaluate.mjs';
 import {callbackOrigin,randomSecret,seal} from './security.mjs';
 import {canRead,databaseTime} from './workflow-access.mjs';
 
@@ -137,12 +137,8 @@ async function preview(ctx,b){
     WHERE i.workspace=? AND p.binding IN (SELECT value FROM json_each(?)) AND ${ctx.access} AND ${granted.sql}
     GROUP BY i.id ORDER BY max(p.verified) DESC,i.id DESC LIMIT 10`,
     workspace,JSON.stringify(record.config.repositories),...ctx.args,...granted.args).all()).results;
-  const results=[];
-  for(const issue of issues){
-    const item=await evaluate(ctx,record,issue.number,true);
-    if(item)results.push(item);
-  }
-  return {token,results};
+  const results=await evaluateAll(issues.map(({number})=>({ctx,rule:record,number})),true);
+  return {token,results:results.filter(Boolean)};
 }
 
 async function saveRule(ctx,b){
