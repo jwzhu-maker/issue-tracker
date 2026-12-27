@@ -6,6 +6,7 @@ import {publicNumber} from '../issue-reads.mjs';
 const outdated='The issue, rule or repository evidence changed. Refresh and try again.';
 const parse=row=>({...row,config:JSON.parse(row.config)});
 const decisions="action IN ('apply','automatic','dismiss','undo')";
+const hour=3600000;
 
 export async function suggestions(ctx,number){
   if(!ctx.active)return [];
@@ -36,8 +37,8 @@ async function credentialsAvailable(ctx,ids){
 function deadline(ctx,rule,issue){
   const deadlines=[];
   for(const r of issue.changes){
-    const age=ctx.scheduled?3600000:86400000;
-    deadlines.push(r.verified+3600000,r.confirmed+age,r.due);
+    const age=ctx.scheduled?hour:24*hour;
+    deadlines.push(r.verified+hour,r.confirmed+age,r.due);
     if(rule.config.checks)deadlines.push(r.ci.verified+age);
     if(rule.config.approvals||(rule.mode==='automatic'&&r.reviews))deadlines.push(r.votes.verified+age);
   }
@@ -152,6 +153,20 @@ export async function runWorkflows(env){
   for(const job of queue.results)await processJob(env,job,rules.results.map(parse));
 }
 
+// Merged PRs normally wait twelve hours between reads. A fresh trigger
+// needs the older changes in the same rule rechecked within the hour.
+// A normal PR read also queues its enabled signals (or the relay supplies
+// them together). Leave provider calls to the bounded scheduler.
+function requestRefresh(db,job,ids,now){
+  return db.prepare(`UPDATE scm_pulls SET due=? WHERE workspace=? AND lease IS NULL AND attempts=0 AND due>?
+    AND id IN (SELECT value FROM json_each(?))
+    AND NOT EXISTS (SELECT 1 FROM scm_signals s WHERE s.pull=scm_pulls.id AND s.lease IS NOT NULL)
+    AND EXISTS (SELECT 1 FROM scm_queue q JOIN issues i ON i.id=q.issue AND i.version=q.version
+      WHERE q.issue=? AND q.stamp=?)
+    AND (${automaticSet})=?`)
+    .bind(now,job.workspace,now,JSON.stringify([...ids]),job.issue,job.stamp,job.workspace,job.rules);
+}
+
 async function processJob(env,job,rules){
   const {workspace}=job,db=env.DB;
   job.rules=rules.map(r=>r.id+'.'+r.revision).join(',');
@@ -160,6 +175,8 @@ async function processJob(env,job,rules){
     ctx:workflowContext(env,{id:rule.actor,role:rule.role,workspace,lifecycleId:job.lifecycleId},null)}));
   if(inputs.some(({ctx})=>!ctx.pilot))return;
   const evaluations=await evaluateAll(inputs);
+  const now=Date.now(),refresh=new Set();
+  const stale=slot=>slot.due===null&&!slot.error&&now-slot.verified>hour;
   let retry=false;
   for(const [index,{ctx,rule}] of inputs.entries()){
     const evaluation=evaluations[index];
@@ -176,8 +193,13 @@ async function processJob(env,job,rules){
       // for this particular issue. Retry only during a recent trigger window.
       if(reason==='refresh'&&evaluation.issue.changes.some(r=>{
         const at=rule.config.trigger==='merged'?r.mergedAt:r.releases[rule.config.trigger]?.occurred;
-        return at>Math.max(Date.now()-3600000,rule.changed,evaluation.issue.updated);
-      }))retry=true;
+        return at>Math.max(now-hour,rule.changed,evaluation.issue.updated,evaluation.issue.enabledAt);
+      })){
+        retry=true;
+        for(const r of evaluation.issue.changes){
+          if(now-r.confirmed>hour||stale(r.ci)||(r.reviews&&stale(r.votes)))refresh.add(r.pull);
+        }
+      }
       continue;
     }
     ready.push({ctx,rule,evaluation});
@@ -187,8 +209,9 @@ async function processJob(env,job,rules){
     else if(!await commit(ctx,rule,evaluation,'automatic',rule.config.note,job))
       statements.push(skipped(ctx,job,rule,'changed',evaluation.evidence));
   }
+  if(refresh.size&&!ready.length)statements.push(requestRefresh(db,job,refresh,now));
   statements.push(retry&&!ready.length?
-    db.prepare('UPDATE scm_queue SET due=? WHERE issue=? AND stamp=?').bind(Date.now()+240000,job.issue,job.stamp):
+    db.prepare('UPDATE scm_queue SET due=? WHERE issue=? AND stamp=?').bind(now+240000,job.issue,job.stamp):
     db.prepare('DELETE FROM scm_queue WHERE issue=? AND stamp=?').bind(job.issue,job.stamp));
   await db.batch(statements);
 }
