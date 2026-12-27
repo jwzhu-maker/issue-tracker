@@ -3736,6 +3736,7 @@ function openAttachmentPreview(trigger){
   viewer.setAttribute('aria-labelledby','attachment-viewer-title');
   viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
     <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
+  const closeButton=viewer.querySelector('[autofocus]');
   const media=document.createElement(thumbnail.localName);
   if(demo && trigger.closest('[data-issue-files]'))media.setAttribute('aria-describedby','demo-description');
   if(media.localName==='video'){
@@ -3753,12 +3754,29 @@ function openAttachmentPreview(trigger){
     const viewport=document.createElement('div');
     viewport.className='attachment-scroll';
     viewer.append(viewport);
+    const rotate=document.createElement('button');
+    rotate.type='button';
+    rotate.className='iconbtn';
+    const rotateLabel=t('Rotate 90° clockwise');
+    rotate.title=rotateLabel+' (R)';
+    rotate.setAttribute('aria-label',rotateLabel);
+    rotate.setAttribute('aria-keyshortcuts','r');
+    rotate.innerHTML=ic('rotate',20);
+    closeButton.before(rotate);
     let images=imageButtons(),index=images.indexOf(current);
     const title=viewer.querySelector('h2');
     function showImage(){
       // Each request owns its status so a late load or error cannot affect a newer selection.
       const source=current.querySelector('img');
       const image=media.cloneNode();
+      viewport.classList.remove('sideways');
+      let angle=0;
+      rotate.onclick=()=>{
+        angle=(angle+90)%360;
+        viewport.classList.toggle('sideways',angle%180!==0);
+        image.style.transform=angle ? `rotate(${angle}deg)` : '';
+        viewport.scrollTop=0;
+      };
       image.alt=filename(current);
       title.textContent=image.alt;
       image.hidden=true;
@@ -3788,7 +3806,7 @@ function openAttachmentPreview(trigger){
     // Navigation stops at the first and last image instead of wrapping around.
     function sync(){
       if(images.length<2){
-        if(controls.contains(document.activeElement))viewer.querySelector('button').focus();
+        if(controls.contains(document.activeElement))closeButton.focus();
         controls.remove();
         return;
       }
@@ -3837,7 +3855,7 @@ function openAttachmentPreview(trigger){
     target.focus({preventScroll:true});
     if(target!==trigger)target.scrollIntoView({block:'nearest',inline:'nearest'});
   }
-  viewer.querySelector('button').addEventListener('click',close);
+  closeButton.addEventListener('click',close);
   viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
   (trigger.closest('dialog')||root).append(viewer);
   viewer.showModal();
@@ -5542,6 +5560,7 @@ document.addEventListener('keydown',event=>{
   event.preventDefault();
   if(event.repeat)return;
   if(dialog.id==='modal')dismissDialog(dialog);
+  else if(dialog.matches('.attachment-viewer'))dialog.querySelector('[autofocus]').click();
   else dialog.querySelector('.dialog-head button').click();
 });
 root.addEventListener('keydown', event => {

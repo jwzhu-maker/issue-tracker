@@ -881,6 +881,7 @@ dialog.attachment-viewer[open] {
   overflow: hidden;
 }
 .attachment-viewer h2 {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -920,6 +921,20 @@ dialog.attachment-viewer[open] {
   height: auto;
   min-height: 100%;
   object-fit: contain;
+}
+/* Swap the image box dimensions before turning it around its center. */
+.attachment-scroll.sideways {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  grid-template: 100% / 100%;
+  overflow: clip;
+}
+.attachment-scroll.sideways img:not([hidden]) {
+  width: 100cqh;
+  height: 100cqw;
+  min-height: 0;
+  direction: ltr;
 }
 .attachment-viewer > video {
   width: 100%;
