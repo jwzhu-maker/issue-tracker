@@ -3491,8 +3491,10 @@ function openAttachmentPreview(trigger){
     const rotate=document.createElement('button');
     rotate.type='button';
     rotate.className='iconbtn';
-    rotate.title=t('Rotate 90° clockwise');
-    rotate.setAttribute('aria-label',rotate.title);
+    const rotateLabel=t('Rotate 90° clockwise');
+    rotate.title=rotateLabel+' (R)';
+    rotate.setAttribute('aria-label',rotateLabel);
+    rotate.setAttribute('aria-keyshortcuts','r');
     rotate.innerHTML=ic('rotate',20);
     closeButton.before(rotate);
     let images=imageButtons(),index=images.indexOf(current);

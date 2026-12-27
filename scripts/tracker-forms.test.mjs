@@ -3590,6 +3590,15 @@ test('Vim keys move and scroll images without moving the issue underneath',async
   await action('preview-attachment');
   const viewer=find('.attachment-viewer'),viewport=viewer.querySelector('.attachment-scroll');
   const key=(value,options={})=>press(value,options,viewer.querySelector('.iconbtn'));
+  const image=viewport.querySelector('img');
+  assert.equal(await key('r'),true);
+  assert.equal(image.style.transform,'rotate(90deg)');
+  await key('r',{repeat:true});
+  assert.equal(await key('r',{ctrlKey:true}),false);
+  assert.equal(await key('r',{metaKey:true}),false);
+  assert.equal(image.style.transform,'rotate(90deg)');
+  for(let i=0;i<3;i++)await key('r');
+  assert.equal(image.style.transform,'');
   const position=()=>viewer.querySelector('.attachment-position').textContent;
   assert.equal(position(),'1 / 2');
   await key('h');
@@ -3612,7 +3621,8 @@ test('Vim keys move and scroll images without moving the issue underneath',async
   await key('?',{shiftKey:true});
   assert.equal(find('.shortcut-help h3').textContent,'Image preview');
   const help=find('.shortcut-help section');
-  assert.deepEqual([...help.querySelectorAll('kbd')].map(el=>el.textContent),['H / ←','L / →','J / ↓','K / ↑']);
+  assert.deepEqual([...help.querySelectorAll('kbd')].map(el=>el.textContent),['H / ←','L / →','J / ↓','K / ↑','R']);
+  assert.match(help.textContent,/Rotate 90° clockwise/);
   await press('Escape',{},find('.shortcut-help button'));
   assert.ok(viewer.open);
   await key('l');
