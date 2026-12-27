@@ -154,7 +154,7 @@ async function saveRule(ctx,b){
   if(automatic&&(!ctx.pilot||b.confirmAutomatic!==true||!config.checks||(config.target==='Fixed'&&!config.note)||
     rows.some(r=>!r.disclose||!r.checks||!ctx.signals.includes('checks')||
       (config.approvals&&(!r.reviews||!ctx.signals.includes('reviews')))||(config.trigger!=='merged'&&!r[config.trigger]))))
-    fail(400,'Automatic rules require an approved project, disclosure, build checks and a resolution note for Fixed.');
+    fail(400,'Automatic rules require project approval, disclosure, passing checks and a note for resolutions.');
   const guard=`${ctx.access} AND ${granted.sql} AND coalesce((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?
     AND NOT EXISTS (SELECT 1 FROM json_each(?) m WHERE NOT EXISTS
       (SELECT 1 FROM scm_policies WHERE connection=m.key AND consent=m.value))

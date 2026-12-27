@@ -1,6 +1,7 @@
 import {assignmentRoleChoices} from './assignment-roles.js';
 import {issueToolLabels} from './issue-tool-translations.js';
 import {repositoryLabels} from './repository-translations.js';
+import {workflowLabels} from './workflow-translations.js';
 export const languages = [
   ['en','English'],['zh-CN','简体中文'],['zh-TW','繁體中文'],['de','Deutsch'],
   ['fr','Français'],['es','Español'],['ms','Bahasa Melayu'],['ja','日本語'],
@@ -4879,7 +4880,7 @@ for(const [code,values] of Object.entries(developmentTranslations)){
 }
 requiredTranslationKeys.push(...developmentKeys);
 
-for(const row of [...repositoryLabels,...issueToolLabels]){
+for(const row of [...repositoryLabels,...issueToolLabels,...workflowLabels]){
   const key=row[0];
   for(let index=1;index<languages.length;index++){
     const code=languages[index][0];

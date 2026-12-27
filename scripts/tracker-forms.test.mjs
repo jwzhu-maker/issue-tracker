@@ -9786,3 +9786,163 @@ test('the token form allows no date the server counts as too late, and a malform
   assert.match(bad.find('h1').textContent,/bad_code.*not found/);
   assert.equal(bad.find('[data-action="retry"]'),null);
 });
+
+test('Repository workflows require preview, discard stale previews and keep project form edits separate',async t=>{
+  const connection={id:'one',path:'team/<site>',approved:false,available:true,readable:true,revision:3};
+  const records=[],data={connections:[connection],rules:[],log:[],active:true,pilot:true,writesAllowed:true,writes:true,
+    statuses:['Open','In progress','Fixed','Closed'],resolutionLabel:'Completed'};
+  const {action,find,window,change}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route!=='scm/workflows')return;
+    if(method==='GET')return data;
+    const msg=JSON.parse(body);
+    records.push(msg);
+    if(msg.operation==='policy'){
+      Object.assign(connection,msg,{revision:4});
+      return {revision:4,url:'https://worker.test/hook',signingKey:'once'};
+    }
+    if(msg.operation==='preview')return {token:'approved-'+records.length,results:[{
+      number:1,count:1,trigger:'production',from:'Open',target:'Fixed',state:'blocked',reason:'release'}]};
+    if(msg.operation==='save')data.rules.push({...msg,id:2,revision:1});
+    if(msg.operation==='pause')data.rules[0].mode='paused';
+    return {};
+  });
+  window.confirm=()=>true;
+  await action('workspace-settings');
+  find('[name=minLength]').value='16';
+  const section=find('.wf-settings');
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  const owner=find('[data-wf-form=policy]');
+  assert.match(section.textContent,/team\/<site>/);
+  assert.equal(section.querySelector('site'),null);
+  owner.elements.approved.click();
+  change(owner.elements.production,'prod');
+  owner.elements.disclose.click();
+  owner.elements.signed.click();
+  assert.equal(owner.elements.approved.checked,false);
+  owner.requestSubmit();
+  assert.equal(records.length,0);
+  owner.elements.approved.click();
+  owner.requestSubmit();
+  await settle();
+  assert.equal(records[0].confirmDisclosure,true);
+  assert.equal(records[0].revision,3);
+  assert.equal(find('.wf-secret input[autocomplete=off]').value,'once');
+  section.open=false;section.dispatchEvent(new window.Event('toggle'));
+  assert.equal(find('.wf-secret'),null);
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));
+  find('[data-wf=create]').click();
+  const form=find('[data-wf-form=rule]');
+  assert.equal(form.elements.target.value,'Fixed');
+  assert.equal(form.elements.target.selectedOptions[0].textContent,'Completed');
+  assert.equal(form.elements.mode.value,'suggest');
+  form.elements.name.value='Ship release';
+  form.elements.repositories.click();
+  change(form.elements.trigger,'production');
+  form.requestSubmit();
+  await settle();
+  assert.match(find('[data-wf-preview]').textContent,/Waiting for verified deployment/);
+  change(form.elements.mode,'automatic');
+  assert.equal(find('[value=save]'),null);
+  assert.ok(form.elements.note.required);
+  form.elements.note.value='Release verified';
+  form.requestSubmit();
+  await settle();
+  find('[data-wf-preview] [value=save]').click();
+  assert.equal(records.length,3);
+  form.elements.confirmAutomatic.click();
+  find('[data-wf-preview] [value=save]').click();
+  await settle();
+  assert.equal(records[3].operation,'save');
+  assert.deepEqual(records[3].config,records[2].config);
+  assert.equal(records[3].token,'approved-3');
+  assert.equal(records[3].confirmAutomatic,true);
+  find('[data-wf=pause]').click();
+  await settle();
+  assert.deepEqual(records[4],{operation:'pause',id:2,revision:1});
+  assert.equal(find('[name=minLength]').value,'16');
+  assert.match(section.textContent,/Paused/);
+});
+
+test('Workflow suggestions retain a matching note, guard other drafts and refresh after a confirmed transition',async t=>{
+  const now=Date.now(),pr={provider:'GitHub',state:'Merged',title:'MOBILE-001',repository:'team/site',number:'4',
+    author:'Dev',verified:now,url:'https://github.com/team/site/pull/4',
+    deployments:[{stage:'production',source:'b'.repeat(40),outcome:'deployed',occurred:now}]};
+  const row={name:'Release <one>',rule:3,revision:4,version:1,token:'first',from:'Open',target:'Fixed',count:1,
+    state:'eligible',reason:'ready',canApply:true,canDismiss:true,trigger:'production'};
+  const issue={...ticket,files:[],history:[]},requests=[];
+  const {find,action,window}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues')return [issue];
+    if(route==='issues/1')return {...issue};
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[pr],workflows:[{...row}]};
+    if(route==='issues/1/workflows'){
+      requests.push(JSON.parse(body));
+      Object.assign(issue,{version:2,status:'Fixed'});
+      Object.assign(row,{canApply:false,canUndo:true,token:'updated',version:2,undoTarget:'Open',state:'applied',reason:'applied'});
+      return {version:2};
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');await action('issue-1');await settle();
+  assert.match(find('.scm-deployments').textContent,/Production\s*Deployed/);
+  assert.equal(find('.wf-card one'),null);
+  const note=()=>find('[data-wf-apply] textarea');
+  note().closest('details').open=true;
+  note().value='My draft';note().focus();
+  pr.title+=' updated';
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(note().value,'My draft');
+  assert.equal(window.document.activeElement,note());
+  row.token='second';
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(note().value,'');
+  note().closest('details').open=true;
+  note().value='Checked in production';
+  const other=find('form[data-form=update] [name=comment]');
+  other.value='Other draft';
+  note().form.requestSubmit();await settle();
+  assert.equal(requests.length,0);
+  assert.match(find('.wf-card [role=alert]').textContent,/other issue edits/);
+  other.value='';
+  note().form.requestSubmit();await settle();
+  assert.deepEqual(requests,[{rule:3,revision:4,token:'second',version:1,comment:'Checked in production',operation:'apply'}]);
+  assert.equal(find('[data-wf-apply]'),null);
+  assert.ok(find('[data-wf-action=undo]'));
+  assert.equal(find('form[data-form=update]').dataset.currentStatus,'Fixed');
+});
+
+test('Development updates are opt-in, group rows on Overview and clear the private summary when hidden',async t=>{
+  const settings={checks:false,deployments:false,reviews:false,mine:true,start:0,end:0,zone:'UTC'};
+  const items=['one','two'].map(key=>({key,topic:'checks',outcome:'failed',number:1,at:Date.now()}));
+  const records=[];
+  const {window,find,action,change}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route!=='scm/updates')return;
+    const input=body?JSON.parse(body):{};
+    records.push(input);
+    if(input.operation==='subscribe')Object.assign(settings,input);
+    if(input.operation==='seen')items.length=0;
+    return {settings,subscribed:settings.checks,items};
+  });
+  const hidden=value=>Object.defineProperty(window.document,'hidden',{value,configurable:true});
+  hidden(false);
+  assert.equal(records.length,0);
+  await action('settings');
+  const section=find('.wf-updates');
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));await settle();
+  const form=section.querySelector('form');
+  form.elements.checks.click();
+  change(form.elements.start,'22');
+  change(form.elements.end,'6');
+  form.requestSubmit();await settle();
+  assert.deepEqual(records[1],{operation:'subscribe',checks:true,deployments:false,reviews:false,mine:true,start:22,end:6,zone:'UTC'});
+  assert.match(find('.wf-inbox').textContent,/MOBILE-001\s+Failed checks\s+×2/);
+  hidden(true);window.document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(find('.wf-inbox').textContent,'');
+  hidden(false);window.document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  find('[data-wf-seen]').click();await settle();
+  assert.deepEqual(records.at(-1),{operation:'seen',keys:['one','two']});
+  assert.ok(find('.wf-inbox').hidden);
+  await action('dismiss');
+  await action('nav-issues');
+});
