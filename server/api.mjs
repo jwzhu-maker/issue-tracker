@@ -4,6 +4,8 @@ import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
 import {connections,development,webhook} from './scm/index.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
+import {changeIssueLink,linksPayload,readLinks} from './issue-links.mjs';
+import {issueViews} from './issue-views.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
@@ -603,7 +605,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
@@ -2046,6 +2048,11 @@ ${link.href}`
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
     ${limitRequest?"AND u.role IN ('admin','project-admin','sub-admin')":''}
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
+  const savedView=p.match(/^\/api\/issue-views(?:\/([1-9]\d{0,15}))?$/);
+  if(savedView){
+    return json(await issueViews({sql,fail,limit,user,method,id:savedView[1],guard:{sql:activeCredential,args:[key,user.id]},
+      readBody:()=>readJSON(req)}),method==='POST'?201:200);
+  }
   function notifyAssignment(ref,version,assignee,reopened=false){
     // People don't need an alert about their own assignment or reopen.
     if(assignee===user?.id)return;
@@ -2291,6 +2298,21 @@ ${link.href}`
       if(status!==undefined && typeof status!=='string')fail(400,'Choose an active project status.');
       return createIssue(scope,user.id,{title,description,priority,area,status,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
     });
+  }
+  const link=p.match(/^\/api\/issues\/([1-9]\d{0,15})\/links(?:\/([1-9]\d{0,15}))?$/);
+  if(link){
+    if(method!==(link[2]?'DELETE':'POST'))fail(405,'Unsupported issue operation.');
+    await limit('issue-write:'+user.id,120,600000);
+    const number=Number(link[1]), projectCode=(await projectRecord(scope))?.code??scope;
+    const {id,version}=await changeIssueLink({sql,db,fail,user,now,number,other:link[2]?Number(link[2]):null,body:await readJSON(req),
+      find:target=>sql(issueForUpdate,scope,target).first(),guard:{sql:activeCredential,args:[key,user.id]},
+      issueKey:target=>projectCode.toUpperCase()+'-'+String(target).padStart(3,'0')});
+    // Read the saved result together, so the summary, links and history line belong to one moment.
+    const [saved,links,entry]=await db.batch([sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id),
+      sql('SELECT '+linksPayload('?1')+' AS links',id),
+      sql('SELECT status,comment,created FROM events WHERE issue_id=? AND version=?',id,version)]);
+    return json({...saved.results[0],links:readLinks(JSON.parse(links.results[0].links)),historyEntry:{issue_id:number,actor_id:user.id,kind:'triage',
+      fixed_in_build_version:null,version,actor:user.name,...entry.results[0]}});
   }
   const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete)(?:\/(\d+))?)?$/);
   if(ticket){
