@@ -1,16 +1,23 @@
 // A fix is a status change to the stored Fixed stage, even in projects that call it Completed.
 export const workActionFilters=['fixed','comment','status','report','triage','evidence','build','comment-edit','comment-delete','deletion'];
 
+function calendarDate(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith('0000'))return false;
+  const date=new Date(value+'T00:00:00Z');
+  return Number.isFinite(+date)&&date.toISOString().slice(0,10)===value;
+}
+
 // Construct both local midnights independently. A calendar day can be 23 or 25 hours.
 export function workPeriod({period,from,to},now=new Date()){
   if(period==='all')return {};
   if(period==='custom'){
-    if(!from||!to||from>to)return null;
+    if(!calendarDate(from)||!calendarDate(to)||from>to)return null;
     const start=new Date(from+'T00:00:00'), end=new Date(to+'T00:00:00');
     end.setDate(end.getDate()+1);
     end.setHours(0,0,0,0);
     return start<end?{start:+start,end:+end}:null;
   }
+  if(!['1','yesterday','3','7'].includes(period))return null;
   const midnight=offset=>+new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset);
   return period==='yesterday'?{start:midnight(-1),end:midnight(0)}:{start:midnight(1-Number(period)),end:midnight(1)};
 }

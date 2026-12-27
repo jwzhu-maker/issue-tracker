@@ -1125,6 +1125,87 @@ test('My work combines actions and dates across pages, drops stale results and c
   assert.equal(find('#results .issue-link b').textContent,ticket.title);
 });
 
+test('My work restores relative dates and actions on return, recalculating the range before loading',async t=>{
+  const now=new Date(2026,2,10,15), queries=[];
+  t.mock.method(Date,'now',()=>now.getTime());
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='issue-worked'){
+      queries.push(url.searchParams);
+      return {items:[],next:null,total:0};
+    }
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'7');
+  find('#actions-filter').click();
+  find('#actions-options input[value=fixed]').click();
+  find('#actions-options input[value=comment]').click();
+  await action('nav-issues');
+  now.setDate(12);
+  const reads=queries.length;
+  await action('nav-mine');
+  assert.equal(find('.work-panel').open,false);
+  assert.equal(queries.length,reads);
+  assert.equal(find('#work-period').value,'7');
+  assert.equal(find('#actions-filter').textContent,'Fixed the issue, Added a comment');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(queries.length,reads+1);
+  assert.equal(Number(queries.at(-1).get('start')),+new Date(2026,2,6));
+  assert.equal(Number(queries.at(-1).get('end')),+new Date(2026,2,13));
+  assert.deepEqual(queries.at(-1).getAll('action'),['fixed','comment']);
+  find('#actions-filter').click();
+  find('#actions-options input[value=""]').click();
+  await action('nav-overview');await action('nav-mine');
+  assert.equal(find('#work-period').value,'7');
+  assert.equal(find('#actions-filter').textContent,'All actions');
+});
+
+test('My work restores custom dates across reloads only for the same account and project',async t=>{
+  const request=route=>route==='issue-worked'?{items:[],next:null,total:0}:undefined;
+  const {action,find,change,window}=await app(t,'/?workspace=mobile',tester,request);
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'custom');
+  change(find('#work-from'),'2026-02-12');
+  change(find('#work-to'),'2026-02-14');
+  change(find('#work-to'),'2026-02-11');
+  find('#actions-filter').click();
+  find('#actions-options input[value=comment]').click();
+  await settle();
+  const saved={...window.localStorage};
+  for(const user of [tester,{...tester,id:2},{...tester,workspace:'other'}]){
+    const ui=await app(t,'/?workspace='+user.workspace,user,request,{prepare:w=>Object.assign(w.localStorage,saved)});
+    await ui.action('nav-mine');
+    const same=user===tester;
+    assert.equal(ui.find('#work-period').value,same?'custom':'1');
+    assert.equal(ui.find('#actions-options input[value=comment]').checked,same);
+    if(same){
+      assert.equal(ui.find('#work-from').value,'2026-02-12');
+      assert.equal(ui.find('#work-to').value,'2026-02-14');
+    }
+  }
+});
+
+test('My work handles malformed preferences and keeps choices in memory if storage is blocked',async t=>{
+  const {action,find,change,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issue-worked')return {items:[],next:null,total:0};
+  });
+  const key='tracker:work-filter:mobile:1';
+  window.localStorage.setItem(key,'{broken');
+  await action('nav-mine');
+  assert.equal(find('#work-period').value,'1');
+  window.localStorage.setItem(key,JSON.stringify({period:'custom',from:'2026-02-31',to:'2026-03-06',actions:['unknown','fixed','fixed']}));
+  await action('nav-mine');
+  assert.equal(find('#work-period').value,'1');
+  assert.equal(find('#actions-filter').textContent,'Fixed the issue');
+  Object.defineProperty(window,'localStorage',{get(){throw Error('Storage disabled');}});
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'yesterday');
+  await action('nav-issues');await action('nav-mine');
+  assert.equal(find('#work-period').value,'yesterday');
+  assert.equal(find('#actions-filter').textContent,'Fixed the issue');
+});
+
 test('renaming the resolved stage keeps the active My work action and updates its label',async t=>{
   const {action,find,change}=await app(t,'/',null);
   await action('nav-mine');

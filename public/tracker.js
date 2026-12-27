@@ -1488,6 +1488,29 @@ function refreshAreaChoices(){
   }
 }
 let workFilter={}, workedList=null;
+const unsavedWorkFilters=new Map();
+const workFilterKey=()=>'tracker:work-filter:'+workspaceCode+':'+(me?.id??'guest');
+function readWorkFilter(){
+  const key=workFilterKey(), today=localDateValue(Date.now());
+  let saved=unsavedWorkFilters.get(key);
+  if(!saved){
+    try{saved=JSON.parse(window.localStorage.getItem(key));}catch{ /* Unavailable or invalid storage. */ }
+  }
+  const actions=Array.isArray(saved?.actions)?workActionFilters.filter(action=>saved.actions.includes(action)):[];
+  const period=saved&&workPeriod(saved)?saved.period:'1';
+  return {period,actions,open:false,from:period==='custom'?saved.from:today,to:period==='custom'?saved.to:today};
+}
+function rememberWorkFilter(){
+  // Keep the last complete range while either custom date is still being edited.
+  const {period,from,to}=workPeriod(workFilter)?workFilter:readWorkFilter();
+  const saved={period,actions:workFilter.actions};
+  if(period==='custom')Object.assign(saved,{from,to});
+  const key=workFilterKey();
+  try{
+    window.localStorage.setItem(key,JSON.stringify(saved));
+    unsavedWorkFilters.delete(key);
+  }catch{unsavedWorkFilters.set(key,saved);}
+}
 function workPanel(){
   const {period,from,to,open}=workFilter;
   const choices=[['1','Today'],['yesterday','Yesterday'],...['3','7'].map(days=>[days,tf('Last {days} days',{days})]),
@@ -1624,6 +1647,7 @@ root.addEventListener('change',event=>{
   dates.hidden=workFilter.period!=='custom';
   workFilter.from=dates.querySelector('#work-from').value;
   workFilter.to=dates.querySelector('#work-to').value;
+  rememberWorkFilter();
   refreshWorkedIssues();
 });
 
@@ -4326,10 +4350,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   rosterProject=project;
   filters={...emptyFilters(),...initialFilters};
   workedList=null;
-  if(target==='mine'){
-    const today=localDateValue(Date.now());
-    workFilter={period:'1',actions:[],from:today,to:today,open:false};
-  }
+  if(target==='mine')workFilter=readWorkFilter();
   page=project?'workspaces':target;q='';excludeReporters=false;ordering='newest';visibleRows=50;
   if(target!=='workspaces'){
     storageRequest++;storageUsage=null;storageState='loading';
