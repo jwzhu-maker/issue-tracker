@@ -2,11 +2,11 @@
 
 An issue’s **Development** panel can show the review count and build results for each linked pull request or merge request. For example, one change might have two approvals and a failed check while a second change is still waiting for review. Each has its own short commit ID and last verification time. Follow the review or build link for provider details.
 
-These summaries are read-only. A failed build, a merge and a new approval all leave issue status, ownership, history, version and notifications unchanged.
+These summaries are read-only by default. Project administrators can separately configure [repository workflows](repository-workflows.md) to suggest a status change, check deployments or pilot automatic updates.
 
 ## Enable a pilot
 
-1. Set up a [managed repository connection](repository-connections.md) with a private test repository. Apply migration `0053_scm_signals.sql` after `0052_scm_connections.sql` before deploying the Worker, then release the frontend. Existing grants continue to cover basic PR information. Both new capabilities start off. Legacy `SCM_REPOSITORIES` entries support basic links only.
+1. Set up a [managed repository connection](repository-connections.md) with a private test repository. Apply migrations through `0055_scm_workflows.sql` in order before deploying the Worker, then release the frontend. Existing grants continue to cover basic PR information. Both new capabilities start off. Legacy `SCM_REPOSITORIES` entries support basic links only.
 2. The site owner can set `SCM_SIGNALS` to `reviews`, `checks`, `reviews,checks` or the empty string. Omitting the setting allows both options. An empty string hides both summaries and stops their new reads. Use `SCM_WORKSPACES` and `SCM_PROVIDERS` to restrict the pilot. Site limits apply on every issue read.
 3. Grant the provider read permissions and select the events in the table below. Deploy the Worker before upgrading a CodeCommit stack. Use separate apps, keys and test projects for staging.
 4. In **Project settings → Repository connections**, review **Readers** with the repository owner. Include permission to copy source commit IDs, vote counts, review decisions and CI results into the tracker. Anyone selected may read that copy even if the provider denies them access to its own site.
