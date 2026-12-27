@@ -1060,6 +1060,62 @@ test('My work loads personal activity independently, ignores stale responses and
   assert.equal(find('#results .issue-link b').textContent,ticket.title);
 });
 
+test('My work combines actions and dates across pages, drops stale results and clears only the action',async t=>{
+  const now=new Date(2026,2,10,15);
+  t.mock.method(Date,'now',()=>now.getTime());
+  const pending=deferred(), queries=[];
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route!=='issue-worked')return;
+    const params=url.searchParams;
+    queries.push(params);
+    if(params.get('action')==='fixed')return pending.promise;
+    if(params.get('action')!=='comment')return {items:[],next:null};
+    const after=params.get('after');
+    return {items:[{...ticket,id:after?2:1,workedAt:+now,workActions:[{kind:'comment',count:1,lastAt:+now}]}],
+      next:after?null:'[100,1]'};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  const selector=find('#work-action');
+  assert.equal(selector.value,'');
+  assert.equal(queries.at(-1).has('action'),false);
+  change(selector,'fixed');
+  assert.equal(queries.at(-1).get('action'),'fixed');
+  assert.equal(Number(queries.at(-1).get('start')),+new Date(2026,2,10));
+  change(selector,'comment');
+  change(find('#work-period'),'7');await settle();
+  pending.resolve({items:[],next:null});await settle();
+  assert.equal(find('.work-actions').textContent,'Added a comment');
+  assert.match(find('.work-results').textContent,/Last matching action/);
+  await action('more-work');
+  const last=queries.at(-1);
+  assert.equal(last.get('action'),'comment');
+  assert.equal(last.get('after'),'[100,1]');
+  assert.equal(Number(last.get('start')),+new Date(2026,2,4));
+  assert.equal(Number(last.get('end')),+new Date(2026,2,11));
+  change(selector,'triage');await settle();
+  assert.equal(queries.at(-1).has('after'),false);
+  assert.match(find('.work-notice').textContent,/No matching activity/);
+  change(selector,'');await settle();
+  assert.equal(queries.at(-1).has('action'),false);
+  assert.equal(queries.at(-1).get('start'),last.get('start'));
+  assert.equal(find('#results .issue-link b').textContent,ticket.title);
+});
+
+test('renaming the resolved stage keeps the active My work action and updates its label',async t=>{
+  const {action,find,change}=await app(t,'/',null);
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-action'),'fixed');
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]');
+  change(form.elements.resolutionLabel,'Completed');
+  form.requestSubmit();await settle();await settle();
+  await action('dismiss');
+  assert.equal(find('#work-action').value,'fixed');
+  assert.equal(find('#work-action option[value=fixed]').textContent,'Completed the issue');
+});
+
 test('work actions follow resolution terminology and show custom status names as text',async t=>{
   const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {user:tester,workspace:{code:'mobile',resolutionLabel:'Completed'}};
@@ -1070,6 +1126,7 @@ test('work actions follow resolution terminology and show custom status names as
   });
   await action('nav-mine');
   find('.work-panel summary').click();await delay(5);
+  assert.equal(find('#work-action option[value=fixed]').textContent,'Completed the issue');
   assert.equal(find('.work-actions').textContent,'Completed the issue · Changed status to <b>Testing</b>');
   assert.equal(find('.work-actions b'),null);
 });

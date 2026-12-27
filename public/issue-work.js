@@ -1,3 +1,6 @@
+// A fix is a status change to the stored Fixed stage, even in projects that call it Completed.
+export const workActionFilters=['fixed','comment','status','report','triage','evidence','build','comment-edit','comment-delete','deletion'];
+
 // Construct both local midnights independently. A calendar day can be 23 or 25 hours.
 export function workPeriod({period,from,to},now=new Date()){
   if(period==='all')return {};
@@ -20,12 +23,15 @@ export function commentEditTimes(event){
   return [...(event.revisions??[]).slice(1).map(r=>r.created),event.edited_at];
 }
 
-export function demoWork(issues,actorId,{start=-Infinity,end=Infinity}){
+export function demoWork(issues,actorId,{start=-Infinity,end=Infinity},filter=''){
   const rows=[];
   for(const issue of issues){
     const actions=new Map();
     function include(time,kind,status=null){
       if(time<start||time>=end)return;
+      if(filter==='fixed'){
+        if(kind!=='status'||status!=='Fixed')return;
+      }else if(filter&&kind!==filter)return;
       const key=kind==='status'?'status:'+status:kind;
       const action=actions.get(key)??{kind,status,count:0,lastAt:time};
       action.count++;

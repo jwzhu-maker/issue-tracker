@@ -1,3 +1,4 @@
+import {workActionFilters} from '../public/issue-work.js';
 import {canApproximateName,nameRank} from '../public/issue-people.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
@@ -49,6 +50,15 @@ export async function workedIssuePage(sql,user,params,fail){
     period=' AND created>=? AND created<?';
     args.push(start,end);
   }
+  // Match the user's action before computing the last activity, order and page cursor.
+  const action=params.get('action');
+  if(params.getAll('action').length>1||(action&&!workActionFilters.includes(action)))fail(400,'Invalid work action.');
+  let actionFilter='';
+  if(action==='fixed')actionFilter="WHERE actionKind='status' AND target='Fixed'";
+  else if(action){
+    actionFilter='WHERE actionKind=?';
+    args.push(action);
+  }
   // Filter before grouping so a later edit (by anyone) cannot hide work in an earlier period.
   const order='work.workedAt DESC,'+publicNumber+' DESC';
   // A comment also stores the issue's status. Only status events actually changed it.
@@ -62,7 +72,7 @@ export async function workedIssuePage(sql,user,params,fail){
     ), work AS (
       SELECT issue_id,max(lastAt) AS workedAt,
         json_group_array(json_object('kind',actionKind,'status',target,'count',n,'lastAt',lastAt)) AS workActions
-      FROM actions GROUP BY issue_id
+      FROM actions ${actionFilter} GROUP BY issue_id
     )
     SELECT ${summaryColumns},work.workedAt,work.workActions ${issueJoins} JOIN work ON work.issue_id=i.id
     WHERE i.workspace=? ${after?'AND (work.workedAt,'+publicNumber+')<(?,?)':''}

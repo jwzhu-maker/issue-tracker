@@ -36,3 +36,26 @@ test('demo work includes local comment revisions and moderation, once per issue'
   ]);
   assert.deepEqual(moderated.workActions,[{kind:'comment-delete',status:null,count:1,lastAt:25}]);
 });
+
+test('demo filters use only matching actions by this user in the period, even after reopening',()=>{
+  const issues=[
+    {id:1,status:'Open',history:[
+      {actor_id:1,version:1,created:1,status:'Open'},
+      {actor_id:1,version:2,created:2,kind:'status',status:'Fixed'},
+      {actor_id:2,version:3,created:3,kind:'status',status:'Open'},
+      {actor_id:1,version:4,created:4,kind:'comment',edited_at:6},
+    ]},
+    {id:2,status:'Fixed',history:[
+      {actor_id:2,version:2,created:2,kind:'status',status:'Fixed'},
+      {actor_id:1,version:3,created:5,kind:'comment',status:'Fixed'},
+    ]},
+  ];
+  const matches=(filter,start=1)=>demoWork(issues,1,{start,end:7},filter).map(i=>[i.id,i.workedAt]);
+  assert.deepEqual(matches('fixed'),[[1,2]]);
+  assert.deepEqual(matches('fixed',3),[]);
+  assert.deepEqual(matches('status'),[[1,2]]);
+  assert.deepEqual(matches('report'),[[1,1]]);
+  assert.deepEqual(matches('comment'),[[2,5],[1,4]]);
+  assert.deepEqual(matches('comment-edit'),[[1,6]]);
+  assert.deepEqual(matches(''),[[1,6],[2,5]]);
+});

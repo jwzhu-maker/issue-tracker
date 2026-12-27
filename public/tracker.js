@@ -1,4 +1,4 @@
-import {demoWork,workPeriod} from './issue-work.js';
+import {demoWork,workActionFilters,workPeriod} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
@@ -45,6 +45,13 @@ function syncStatuses(choices=choicesForStatus,workflow=activeWorkflow){
   const next=[...new Set([...choices,...used])];
   if(!typeChanged&&next.length===states.length&&next.every((s,i)=>s===states[i]))return;
   states=next;
+  if(typeChanged){
+    const option=root.querySelector('#work-action option[value=fixed]');
+    if(option){
+      option.textContent=workActionLabel('fixed');
+      if(!demo)refreshWorkedIssues(true);
+    }
+  }
   const picker=root.querySelector('[data-filter="status"]');
   if(picker){
     const template=document.createElement('template');
@@ -1476,7 +1483,7 @@ function refreshAreaChoices(){
 }
 let workFilter={}, workedList=null;
 function workPanel(){
-  const {period,from,to,open}=workFilter;
+  const {period,from,to,open,action}=workFilter;
   const choices=[['1','Today'],['yesterday','Yesterday'],...['3','7'].map(days=>[days,tf('Last {days} days',{days})]),
     ['all','All time'],['custom','Custom range']];
   return `<details class="panel work-panel"${open?' open':''}>
@@ -1484,6 +1491,10 @@ function workPanel(){
     <div class="work-controls">
       <select id="work-period" aria-label="Activity period">${choices.map(([value,label])=>
         `<option value="${value}"${value===period?' selected':''}>${esc(label)}</option>`).join('')}</select>
+      <select id="work-action" aria-label="Filter by action">
+        <option value="">All actions</option>${workActionFilters.map(value=>
+          `<option value="${value}"${value===action?' selected':''}>${esc(workActionLabel(value))}</option>`).join('')}
+      </select>
       <div class="work-dates"${period==='custom'?'':' hidden'}>
         <label>Start date<input type="date" id="work-from" value="${esc(from)}" min="0001-01-01" max="9999-12-31" required></label>
         <label>End date<input type="date" id="work-to" value="${esc(to)}" min="0001-01-01" max="9999-12-31" required></label>
@@ -1493,15 +1504,18 @@ function workPanel(){
   </details><div class="panel-head reports-heading"><h2>My reports</h2></div>`;
 }
 const workActionLabels={
-  report:'Reported the issue',comment:'Added a comment','comment-edit':'Edited a comment',
+  status:'Changed status',report:'Reported the issue',comment:'Added a comment','comment-edit':'Edited a comment',
   'comment-delete':'Deleted a comment',triage:'Updated issue details',deletion:'Deleted the issue',
   evidence:'Added evidence',build:'Changed the fix build',
 };
+function workActionLabel(kind){
+  if(kind==='fixed')return t(usesFixed()?'Fixed the issue':'Completed the issue');
+  return t(workActionLabels[kind]??'Updated issue details');
+}
 function workActionSummary(actions){
   if(!actions?.length)return '';
   const labels=[...actions].sort((a,b)=>b.lastAt-a.lastAt).map(({kind,status,count})=>{
-    const label=kind!=='status'?t(workActionLabels[kind]??'Updated issue details'):
-      status==='Fixed'?t(usesFixed()?'Fixed the issue':'Completed the issue'):
+    const label=kind!=='status'?workActionLabel(kind):status==='Fixed'?workActionLabel('fixed'):
       tf('Changed status to {status}',{status:statusLabel(status)});
     return esc(label)+(count>1?' ×'+count.toLocaleString(locale()):'');
   });
@@ -1515,13 +1529,13 @@ function showWorkedIssues(){
   const shown=list.children.length;
   const {items,next,loading,failed,period}=workedList;
   const notice=!period?'Choose a valid date range.':loading?'Loading…':failed?'Could not load all issues.':
-    !items.length?'No activity in this period.':'';
+    !items.length?(workedList.action?'No matching activity.':'No activity in this period.'):'';
   const rows=items.slice(shown).map(issue=>`<li class="due-row">
     <div class="work-issue">
       <button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">${issueLabel(issue)}</button>
       ${workActionSummary(issue.workActions)}
     </div>
-    <div class="due-meta">${status(issue.status)}<span>${esc(t('My last activity'))}</span>
+    <div class="due-meta">${status(issue.status)}<span>${esc(t(workedList.action?'Last matching action':'My last activity'))}</span>
       <time data-no-i18n datetime="${new Date(issue.workedAt).toISOString()}">${date(issue.workedAt,{dateStyle:'medium'})} · ${shortTime(issue.workedAt)}</time>
     </div></li>`).join('');
   if(rows)list.insertAdjacentHTML('beforeend',rows);
@@ -1536,7 +1550,7 @@ function refreshWorkedIssues(afterEdit=false){
   const period=workPeriod(workFilter,new Date(Date.now()));
   const target=afterEdit?rows.children.length:0;
   const focused=rows.contains(document.activeElement)?document.activeElement:null;
-  workedList={period,items:[],next:null,target,scroll:afterEdit?rows.scrollTop:0,focused,load:workspaceLoad};
+  workedList={period,action:workFilter.action,items:[],next:null,target,scroll:afterEdit?rows.scrollTop:0,focused,load:workspaceLoad};
   rows.replaceChildren();
   if(period)void loadWorkedIssues(workedList);
   else showWorkedIssues();
@@ -1547,10 +1561,11 @@ async function loadWorkedIssues(list){
   const isCurrent=()=>list===workedList&&workspaceLoad===load&&page==='mine';
   list.loading=true;list.failed=false;
   if(demo){
-    list.items=demoWork(issues,guest.id,list.period);
+    list.items=demoWork(issues,guest.id,list.period,list.action);
   }else{
     showWorkedIssues();
     const params=new URLSearchParams(list.period);
+    if(list.action)params.set('action',list.action);
     try{
       // After an edit, keep the reader's place even when they had loaded more than one page.
       const seen=new Set(list.items.map(i=>i.id));
@@ -1597,6 +1612,7 @@ root.addEventListener('change',event=>{
   const panel=event.target.closest('.work-panel');
   if(!panel)return;
   workFilter.period=panel.querySelector('#work-period').value;
+  workFilter.action=panel.querySelector('#work-action').value;
   const dates=panel.querySelector('.work-dates');
   dates.hidden=workFilter.period!=='custom';
   workFilter.from=dates.querySelector('#work-from').value;
@@ -4305,7 +4321,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   workedList=null;
   if(target==='mine'){
     const today=localDateValue(Date.now());
-    workFilter={period:'1',from:today,to:today,open:false};
+    workFilter={period:'1',action:'',from:today,to:today,open:false};
   }
   page=project?'workspaces':target;q='';excludeReporters=false;ordering='newest';visibleRows=50;
   if(target!=='workspaces'){
