@@ -48,7 +48,7 @@ export async function fixture(t,through=Infinity){
   async function drain(){while(tasks.length)await tasks.shift();}
   async function call(path='',method='GET',body,as=1,status=200){
     const workspace=as===3?'web':'app';
-    const url='https://tracker.test/api/v2/as/'+as+'/'+(path.startsWith('issues/')?path:'scm/connections'+path);
+    const url='https://tracker.test/api/v2/as/'+as+'/'+(/^(issues|scm)\//.test(path)?path:'scm/connections'+path);
     const req=new Request(url+(url.includes('?')?'&':'?')+'workspace='+workspace,
       {method,body:JSON.stringify(body),headers:{origin:'https://tracker.test',cookie:'it_account_'+as+'='+tokens[as]}});
     const response=await api(req,env,ctx);

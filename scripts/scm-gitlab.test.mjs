@@ -16,7 +16,7 @@ async function gitlab(t){
     assert.equal(options.headers['PRIVATE-TOKEN'],input.token);
     const u=new URL(url);
     assert.equal(u.origin,'https://gitlab.com');
-    if(state.signal&&/\/(approvals|approval_state|pipelines|jobs)\b/.test(u.pathname))return state.signal(u);
+    if(state.signal&&/\/(approvals|approval_state|pipelines|jobs|deployments)\b/.test(u.pathname))return state.signal(u);
     if(u.pathname==='/api/v4/projects/acme%2Fweb%2Fmobile')return Response.json(project);
     if(u.pathname==='/api/v4/projects/89/merge_requests'){
       if(u.searchParams.get('per_page')==='1')return Response.json([]);
@@ -378,4 +378,28 @@ test('GitLab discards unpinned approvals if the MR moves during the provider rea
   assert.equal(row.signals.reviews.state,'unavailable');
   assert.equal(db.prepare('SELECT summary FROM scm_signals').get().summary,null);
   assert.ok(db.prepare('SELECT due FROM scm_pulls').get().due<=Date.now());
+});
+
+test('GitLab resolves a deployment ID against the bound project and never uses the hook’s short SHA',async t=>{
+  const {setup,call,mr,event,deliver,drain,state,project,pulls,db}=await gitlab(t);
+  const source='d'.repeat(40);
+  Object.assign(mr,{target_branch:'stable',state:'merged',draft:false,sha:source,merged_at:new Date().toISOString()});
+  await call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
+  await deliver();await drain();
+  await call('scm/workflows','POST',{operation:'policy',connection:setup.id,revision:3,enable:true,approved:true,staging:'uat'});
+  await deliver({...event,key:'updated'});await drain();
+  assert.equal(db.prepare('SELECT destination FROM scm_pulls').get().destination,'stable');
+  const deploy={object_kind:'deployment',project,deployment_id:56,short_sha:source.slice(0,8),status:'success'};
+  let sha='f'.repeat(40);
+  state.signal=u=>{
+    assert.equal(u.pathname,'/api/v4/projects/89/deployments/56');
+    return Response.json({id:56,sha,environment:{name:'uat'},status:'success',updated_at:new Date().toISOString()});
+  };
+  await deliver(deploy);
+  assert.equal((await pulls()).pulls[0].deployments,undefined);
+  sha=source;
+  await deliver(deploy);
+  const evidence=(await pulls()).pulls[0].deployments[0];
+  assert.equal(evidence.stage,'staging');
+  assert.equal(evidence.source,source);
 });

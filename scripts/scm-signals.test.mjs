@@ -375,3 +375,33 @@ test('pilot measurements are optional and exclude request paths, reviewer identi
   assert.ok(records.some(r=>r.lagMs>=60000));
   assert.doesNotMatch(JSON.stringify(records),/mobile|private|APP-007|token|review content|aaaaaa/i);
 });
+
+test('GitHub stores private merge evidence only after consent and authenticates deployment statuses',async t=>{
+  const {settings,call,path,state,read,db,deliver,drain,hook,env}=await enabled(t);
+  state.pr.base.ref='main';
+  state.pr.merged_at=new Date().toISOString();
+  state.pr.merge_commit_sha=second;
+  await settings();
+  assert.equal(db.prepare('SELECT head FROM scm_pulls').get().head,null);
+  await call('scm/workflows','POST',{operation:'policy',connection:path.slice(1),revision:4,enable:true,approved:true,
+    staging:'smoke',production:'Live'});
+  await deliver('pull_request',{pull_request:state.pr,action:'closed'});await drain();
+  const pr=await read();
+  assert.equal(pr.state,'Merged');
+  assert.equal(pr.workflow,undefined);
+  assert.equal(pr.deployments,undefined);
+  assert.deepEqual({...db.prepare('SELECT head,merged_commit,destination FROM scm_pulls').get()},
+    {head:first,merged_commit:second,destination:'main'});
+  const event={action:'created',deployment:{id:101,sha:second,environment:'Live'},
+    deployment_status:{id:301,state:'success',environment:'Live',updated_at:new Date().toISOString()}};
+  await hook('github',{'x-github-event':'deployment_status','x-hub-signature-256':sign('other',JSON.stringify(event))},
+    JSON.stringify(event),401);
+  await deliver('deployment_status',{...event,repository:{id:10}});
+  assert.equal((await read()).deployments,undefined);
+  await deliver('deployment_status',event);
+  assert.equal((await read()).deployments[0].outcome,'deployed');
+  assert.equal((await read()).deployments[0].stage,'production');
+  env.SCM_WORKFLOWS='false';
+  assert.equal((await read()).deployments,undefined);
+  assert.equal((await read()).signals.checks.state,'passed');
+});

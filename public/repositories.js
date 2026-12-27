@@ -98,7 +98,8 @@ export function bindRepositories(details,api,esc,current){
       <p class="help">Readers can see copied PR details even without repository access. Remove them here to revoke access.</p>
       <div class="scm-readers">${data.members.map(member=>`<label><input type="checkbox" name="reader" value="${member.id}"
         ${row.readers.includes(member.id)?'checked':''}><span data-no-i18n>${esc(member.name)}</span></label>`).join('')}</div>
-    </fieldset>${grants(row)?'<label class="scm-consent"><input type="checkbox" name="approved" required><span>'+extraConsent+'</span></label>':consent}
+    </fieldset>${row.workflow||grants(row)?'<label class="scm-consent"><input type="checkbox" name="approved" required><span>'+
+      (row.workflow?'The owner approves PR, workflow, review and deployment details for these readers.':extraConsent)+'</span></label>':consent}
       <button class="primary">Save readers</button></form>`;
   function card(row){
     const pending=row.state==='pending',available=data.providers.includes(row.provider);
@@ -227,6 +228,7 @@ export function bindRepositories(details,api,esc,current){
     if(mode==='share'){
       body.readers=fields.getAll('reader').map(Number);
       if(grants(row))body.signalApproval=body.approved;
+      if(row.workflow)body.workflowApproval=body.approved;
     }
     if(form.elements.token)form.elements.token.value='';
     void run(async()=>{

@@ -104,9 +104,20 @@ export const gitlab={
   async receive(req,bytes,env,[repo]){
     if(!await tokenMatches(req.headers.get('x-gitlab-token'),repo.secret))return null;
     const type=req.headers.get('x-gitlab-event');
-    if(type&&!['Merge Request Hook','Pipeline Hook','Job Hook'].includes(type))return [];
+    if(type&&!['Merge Request Hook','Pipeline Hook','Job Hook','Deployment Hook'].includes(type))return [];
     const body=JSON.parse(new TextDecoder().decode(bytes));
     const mr=body?.object_attributes;
+    if(body?.object_kind==='deployment'){
+      if(String(body.project?.id)!==repo.repository||!positive(body.deployment_id))return [];
+      return [{repo,release:async()=>{
+        const deployment=await api(repo.repository+'/deployments/'+body.deployment_id,repo.token);
+        if(deployment.id!==body.deployment_id||deployment.status!==body.status)return null;
+        const results=new Map([['success','deployed'],['failed','failed'],['canceled','inactive'],
+          ['running','pending'],['created','pending'],['blocked','pending']]);
+        return {source:deployment.sha,environment:deployment.environment?.name,outcome:results.get(deployment.status),
+          occurred:Date.parse(deployment.updated_at||deployment.finished_at||body.status_changed_at)};
+      }}];
+    }
     if(body?.object_kind==='pipeline'||body?.object_kind==='build'){
       const source=sourceHash(body.object_kind==='pipeline'?mr?.sha:body.sha);
       if(!source||String(body.project?.id??body.project_id)!==repo.repository)return [];
