@@ -4531,7 +4531,9 @@ function issueDetailContents(i){
 }
 async function decideWorkflow(i,epoch,decision){
   const dialog=root.querySelector('#modal');
-  const hasOtherDraft=()=>assignmentChanged(dialog.querySelector('form[data-form="assignment"]'))||
+  const hasOtherDraft=()=>[...dialog.querySelectorAll('[data-wf-apply] textarea')].some(field=>
+    field.value&&field.closest('[data-wf-key]').dataset.wfKey!==decision.token)||
+    assignmentChanged(dialog.querySelector('form[data-form="assignment"]'))||
     statusDraftChanged(dialog.querySelector('form[data-form="update"]'));
   if(decision.operation!=='dismiss'&&hasOtherDraft())throw Error('Save or discard the other issue edits first.');
   if(i.version!==decision.version)throw Error('This issue changed. Reopen it to get the latest version.');

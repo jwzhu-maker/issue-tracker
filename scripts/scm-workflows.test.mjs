@@ -1,6 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setup,source,next,merge} from './scm-workflow-fixture.mjs';
+import {reportDeployment} from './report-scm-deployment.mjs';
+
+test('the deployment job example signs the exact bytes accepted by the tracker and keeps retries stable',async t=>{
+  const {connect,pull,hook,pulls,db}=await setup(t);
+  const c=await connect('bitbucket');
+  pull(c);
+  const env={SCM_RELEASE_URL:c.url,SCM_RELEASE_SIGNING_KEY:c.signingKey,SCM_RELEASE_SOURCE:source,
+    SCM_RELEASE_OUTCOME:'deployed',SCM_RELEASE_OCCURRED:String(Date.now()),SCM_RELEASE_ENVIRONMENT:'QA',
+    SCM_RELEASE_ID:'project-21/stage/attempt-1/success'};
+  let sent=0;
+  const post=async(url,options)=>{
+    assert.equal(url.href,c.url);
+    assert.equal(options.redirect,'error');
+    assert.ok(!options.body.includes(c.signingKey));
+    await hook('release/'+c.id,options.headers,options.body);
+    sent++;
+    return {status:202};
+  };
+  await reportDeployment(env,post);
+  await reportDeployment(env,post);
+  assert.equal((await pulls()).pulls[0].deployments[0].outcome,'deployed');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_receipts').get().n,1);
+  for(const [name,value] of [['ID',''],['URL',c.url.replace('https','http')],['URL',c.url+'?a=b'],
+    ['SOURCE','abc123'],['OCCURRED','1700000000'],['OUTCOME','unconfirmed'],['SIGNING_KEY','']]){
+    await assert.rejects(reportDeployment({...env,['SCM_RELEASE_'+name]:value},post),/SCM_RELEASE/);
+  }
+  assert.equal(sent,2);
+  await assert.rejects(reportDeployment(env,async()=>({status:503})),/HTTP 503/);
+});
 
 test('preview uses every selected repository, excludes private metadata and has no workflow side effects',async t=>{
   const {settings,connect,pull,config,preview,db,events,ticket,log}=await setup(t);
@@ -236,4 +265,30 @@ test('a rollback invalidates a merge suggestion and asks for human review after 
   assert.equal((await top()).state,'review');
   assert.equal(ticket().status,'Fixed');
   assert.equal(events().length,1);
+});
+
+test('deployment approvals require an active approver and signing keys survive site key rollover',async t=>{
+  const {connect,pull,deliver,env,db,pulls}=await setup(t);
+  const c=await connect();
+  pull(c);
+  const envelope=()=>db.prepare('SELECT secret FROM scm_policies').get().secret;
+  const first=envelope();
+  env.SCM_PREVIOUS_CONNECTION_KEY=env.SCM_CONNECTION_KEY;
+  env.SCM_CONNECTION_KEY='12'.repeat(32);
+  await deliver(c,{},401,'incorrect');
+  assert.equal(envelope(),first);
+  await deliver(c);
+  assert.notEqual(envelope(),first);
+  assert.ok(!envelope().includes(c.signingKey));
+  delete env.SCM_PREVIOUS_CONNECTION_KEY;
+  await deliver(c,{environment:'Live'});
+  assert.equal((await pulls()).pulls[0].deployments.length,2);
+  db.exec("UPDATE users SET role='reporter' WHERE id=1");
+  await deliver(c,{outcome:'rolled_back'},401);
+  assert.equal((await pulls()).pulls[0].deployments,undefined);
+  db.exec("UPDATE users SET role='admin' WHERE id=1");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM scm_releases").get().n,0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM scm_policies").get().n,0);
+  assert.equal(db.prepare("SELECT reason FROM scm_actions WHERE action='revoke'").get().reason,'authority');
+  await deliver(c,{},401);
 });
