@@ -51,14 +51,14 @@ export async function workedIssuePage(sql,user,params,fail){
     args.push(start,end);
   }
   // Match the user's action before computing the last activity, order and page cursor.
-  const action=params.get('action');
-  if(params.getAll('action').length>1||(action&&!workActionFilters.includes(action)))fail(400,'Invalid work action.');
-  let actionFilter='';
-  if(action==='fixed')actionFilter="WHERE actionKind='status' AND target='Fixed'";
-  else if(action){
-    actionFilter='WHERE actionKind=?';
+  const actions=[...new Set(params.getAll('action').filter(Boolean))];
+  if(actions.some(action=>!workActionFilters.includes(action)))fail(400,'Invalid work action.');
+  const matches=actions.map(action=>{
+    if(action==='fixed')return "(actionKind='status' AND target='Fixed')";
     args.push(action);
-  }
+    return 'actionKind=?';
+  });
+  const actionFilter=matches.length?'WHERE '+matches.join(' OR '):'';
   // Filter before grouping so a later edit (by anyone) cannot hide work in an earlier period.
   const order='work.workedAt DESC,'+publicNumber+' DESC';
   // A comment also stores the issue's status. Only status events actually changed it.

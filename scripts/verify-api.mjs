@@ -2612,12 +2612,26 @@ try {
   const lastComments=await memberRead(comments+'&after='+encodeURIComponent(firstComments.next));
   assert.deepEqual(lastComments.items.map(i=>[i.id,i.workedAt]),[[13,1000],[12,1000],[10,1000]]);
   assert.equal(lastComments.next,null);
+  const eitherAction=comments+'&action=fixed';
+  const combinedWork=await memberRead(eitherAction);
+  assert.equal(combinedWork.total,53);
+  assert.equal(combinedWork.items[0].workedAt,1006);
+  assert.deepEqual(combinedWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'status',status:'Fixed',count:1,lastAt:1006},
+    {kind:'comment',status:null,count:3,lastAt:1005},
+  ]);
+  const combinedTail=await memberRead(eitherAction+'&after='+encodeURIComponent(combinedWork.next));
+  assert.deepEqual(combinedTail.items,lastComments.items);
+  const overlappingWork=await memberRead('issue-worked?action=status&action=fixed&start=1006&end=1008');
+  assert.deepEqual(overlappingWork,fixes);
+  const disjointWork=await memberRead('issue-worked?action=fixed&action=triage&start=1000&end=2000');
+  assert.deepEqual(disjointWork.items.map(i=>[i.id,i.workedAt]),[[10,1999],[11,1006]]);
   assert.deepEqual((await memberRead('issue-worked?action=status')).items[0].workActions.map(a=>a.status).sort(),['Fixed','In progress']);
   assert.deepEqual((await memberRead('issue-worked?action=report')).items.map(i=>[i.id,i.workedAt]),[[11,1001]]);
   assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
   await bulkRead('issue-worked?workspace=uat',403);
   await json('GET','issue-worked',undefined,undefined,401);
-  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]','action=bogus','action=comment&action=fixed'])
+  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]','action=bogus','action=comment&action=bogus'])
     await bulkRead('issue-worked?'+invalid,400);
   // The project administrator created the bulk issues. A regular member can filter by that creator.
   const participants=await memberRead('issue-search?people=1');
