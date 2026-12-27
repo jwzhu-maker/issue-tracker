@@ -183,4 +183,11 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   await digest(morning+86400000);
   assert.equal(alerts().length,2);
   assert.equal(daily().length,1);
+  // A fix count for an address the provider refuses is not sent again every ten minutes.
+  const {id:refused}=await db.prepare(`INSERT INTO users(workspace,name,email,role,password,salt,created)
+    VALUES(?,'Refused reporter','rejected-digest@example.invalid','reporter','','',1) RETURNING id`).bind(project).first();
+  await db.prepare("INSERT INTO reporter_fix_days(reporter_id,day,fixed_count,retry_at) VALUES(?,'2025-06-01',2,0)").bind(refused).run();
+  await tick(morning+86400000);
+  assert.deepEqual(await db.prepare('SELECT retry_at,fixed_count,seen_count FROM reporter_fix_days WHERE reporter_id=?').bind(refused).first(),
+    {retry_at:null,fixed_count:2,seen_count:0});
 }

@@ -3,7 +3,8 @@ import {readArchive,tables} from './project-archive.mjs';
 import {projectArchiveFields} from './project-export.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
 import {uploadMetadata} from './attachment-recovery.mjs';
-import {MiB} from '../public/upload-limits.js';
+import {maxVideoMiB,MiB} from '../public/upload-limits.js';
+import {priorities} from '../public/issue-options.js';
 import {mailModes,supportedZone,validDigestHour} from './issue-mail.mjs';
 
 function check(condition){
@@ -36,6 +37,10 @@ function parsed(text,valid){
 }
 const stringList=value=>Array.isArray(value) && value.every(item=>typeof item==='string');
 const object=value=>value!==null && typeof value==='object';
+const label=value=>typeof value==='string' && value.trim()!=='' && value.length<=60;
+const whole=(value,least,most=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(value) && value>=least && value<=most;
+const calendarDate=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  !Number.isNaN(Date.parse(value+'T00:00:00Z')) && new Date(value+'T00:00:00Z').toISOString().startsWith(value);
 
 // Restored rows go straight into the shared database, so hold them to the rules the
 // write paths apply. One bad time zone, for example, used to stop every digest on the site.
@@ -44,7 +49,16 @@ function validRecord(section,row){
     (row.issue_mail===null || mailModes.includes(row.issue_mail)) && validDigestHour(row.digest_hour) &&
     supportedZone(row.digest_zone) && (row.digest_day===null || /^\d{4}-\d{2}-\d{2}$/.test(row.digest_day)) &&
     Number.isSafeInteger(row.digest_retry);
-  if(section==='workAreas')return !row.work_areas || parsed(row.work_areas,stringList);
+  if(section==='workAreas')return label(row.project_type) && (!row.work_areas || parsed(row.work_areas,stringList));
+  // A status that the project has since retired stays valid for the issues and history that use it.
+  if(section==='issues')return priorities.includes(row.priority) && label(row.status);
+  if(section==='events')return label(row.status);
+  if(section==='settings')return whole(row.unresolved_days,1,36500) && whole(row.reporter_digest_hour,-1,23) &&
+    whole(row.video_mib,1,maxVideoMiB) && whole(row.password_min_length,1,128) &&
+    (row.storage_mib===null || whole(row.storage_mib,1,Number.MAX_SAFE_INTEGER/MiB)) &&
+    (row.issue_limit===null || whole(row.issue_limit,1)) && (row.deadline===null || calendarDate(row.deadline)) &&
+    ['password_require_upper','password_require_lower','password_require_number','password_require_symbol',
+      'require_reporter_verification'].every(name=>whole(row[name],0,1));
   // A review being generated when the archive was made has no report yet.
   if(section==='reviews')return parsed(row.snapshot,object) && (row.report===null || parsed(row.report,object));
   return true;
@@ -74,6 +88,7 @@ function validateLinks(rows,project){
     const versions=issues.get(row.id);
     check(validId(row.version) && versions.has(row.version) && !Array.from(versions).some(v=>v>row.version));
   }
+  for(const row of rows.links)check(issues.has(row.source) && issues.has(row.target));
   for(const row of rows.files)check(issues.get(row.issue_id)?.has(row.event_version));
   for(const row of rows.fixDays)check(members.has(row.reporter_id));
   for(const row of rows.deadlineEmails)check(members.has(row.user_id));
@@ -106,7 +121,7 @@ function publish(db,project,rows,currentCredential,actorArgs){
       now,threeMonthsAfter(now)-14*86400000,workspace),
   ];
   // Apply quotas last, since historical usage can exceed today's limits.
-  for(const section of ['aliases','members','workAreas','reviews','issues','events','files','fixDays','deadlineEmails','settings']){
+  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','files','fixDays','deadlineEmails','settings']){
     if(section==='fixDays'){
       // Event triggers reconstructed counts. Replace them with the saved acknowledgements.
       commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));
