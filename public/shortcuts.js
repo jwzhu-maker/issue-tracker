@@ -26,6 +26,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     nextImage:['Next image','L / →'],
     imageDown:['Scroll image down','J / ↓'],
     imageUp:['Scroll image up','K / ↑'],
+    rotateImage:['Rotate 90° clockwise','R'],
   };
   const navigation={
     down:['Scroll down','J / ↓'],
@@ -176,7 +177,15 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol)||isBusy()||
       root.querySelector('.shortcut-help[open],#workspace-navigation.shown'))return;
     const viewer=root.querySelector('.attachment-viewer[open]');
-    if(viewer&&(key!=='?'||!viewer.querySelector('img')))return;
+    if(viewer){
+      if(!viewer.querySelector('img'))return;
+      if(key==='r'&&!event.ctrlKey&&!event.metaKey&&!event.target.closest?.(nativeControls)){
+        event.preventDefault();
+        if(!event.repeat)viewer.querySelector('[aria-keyshortcuts="r"]')?.click();
+        return;
+      }
+      if(key!=='?')return;
+    }
     const dialog=root.querySelector('#modal[open]');
     const modified=event.ctrlKey||event.metaKey;
     if(modified&&key==='enter'){

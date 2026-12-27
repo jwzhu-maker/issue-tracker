@@ -1,5 +1,6 @@
 // Line icons and dashboard artwork.
 const paths={
+ rotate:'<path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6"/>',
  rows:'<path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>',
  columns:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>',
  move:'<path d="M4 8h16l-4-4M20 16H4l4 4"/>',
