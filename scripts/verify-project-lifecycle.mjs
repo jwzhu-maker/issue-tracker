@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {maintainProjects,threeMonthsAfter} from '../server/project-lifecycle.mjs';
 
 export function readTar(buffer){
@@ -129,9 +130,17 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET','session',undefined,archivedAdmin)).user.email,lead.email);
   assert.equal((await row()).delete_at,threeMonthsAfter(now+14*day));
   assert.equal((await json('GET','issues/'+issue.id,undefined,archivedAdmin)).title,'Backup ticket');
+  // A review still being generated has no report yet; its archive must still restore.
+  await db.prepare(`INSERT INTO project_reviews(workspace,fingerprint,created,author,context,snapshot) VALUES(?,?,?,?,?,?)`)
+    .bind(project,'pending-claim',now,'Lifecycle lead','','{"total":1}').run();
+  // A fix count still pending delivery when the project is archived.
+  await db.prepare(`INSERT INTO reporter_fix_days(reporter_id,day,fixed_count,retry_at) SELECT id,'2020-01-01',1,1 FROM users WHERE workspace=? LIMIT 1`).bind(project).run();
   const exportResponse=await exported(archivedAdmin);
   assert.equal(exportResponse.status,200);
-  const files=readTar(Buffer.from(await exportResponse.arrayBuffer()));
+  const savedTar=Buffer.from(await exportResponse.arrayBuffer());
+  const files=readTar(savedTar);
+  const restore=(body,actor=owner)=>call('workspaces/restore',{method:'POST',headers:{Authorization:'Bearer '+actor},body});
+  assert.equal((await restore(savedTar,archivedAdmin)).status,403);
   for(const [path,bytes] of files){
     if(path.endsWith('.json')){
       const content=bytes.toString('utf8');
@@ -154,6 +163,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('PATCH',path+'/lifecycle',{status:'Active'},admin,400)).error,
     'Provide the lifecycleId from the project settings or workspace list.');
   assert.equal((await row()).delete_at,archivedRow.delete_at);
+  // An unanswered handover request goes with the project.
+  await db.prepare('INSERT INTO admin_handovers(workspace,from_user,to_user,created) SELECT workspace,min(id),max(id),? FROM users WHERE workspace=? GROUP BY workspace').bind(now,project).run();
   await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
   await json('GET','issues/'+issue.id,undefined,archivedAdmin,401);
   await mode('Active',admin,401);
@@ -164,12 +175,53 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await tick(now+3600000);await tick(now+3600000);
   assert.equal(await row(),null);
   assert.equal(await bucket.head(file),null);
-  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas']){
+  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE workspace=?').bind(project).first(),null);
   }
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
   assert.equal((await json('GET','issues/17?workspace=uat',undefined,owner)).title,'Existing UAT ticket');
   assert.equal(await db.prepare("SELECT 1 FROM workspace_lifecycle WHERE workspace='uat'").first(),null);
+  const damaged=Buffer.from(savedTar);
+  damaged[damaged.indexOf(bytes)]^=1;
+  assert.equal((await restore(damaged)).status,400);
+  assert.equal(await row(),null);
+  // The checksum is self-attested, so an edited archive can pass it. Restore still refuses values
+  // the write paths would reject, and IDs beyond what this site has issued.
+  const resign=(tar,from,to)=>{
+    const copy=Buffer.from(tar), at=copy.indexOf(from);
+    assert.ok(at>=0);assert.equal(from.length,to.length);
+    copy.write(to,at);
+    const integrity=JSON.parse(readTar(copy).get('integrity.json'));
+    copy.write(createHash('sha256').update(copy.subarray(0,integrity.length)).digest('hex'),copy.indexOf(integrity.sha256));
+    return copy;
+  };
+  assert.equal((await restore(resign(savedTar,'"digest_zone": "UTC"','"digest_zone": "Mar"'))).status,400);
+  // Assignment roles must be a JSON list, as the write path requires.
+  assert.equal((await restore(resign(savedTar,'"assignment_roles": "[]"','"assignment_roles": "{}"'))).status,400);
+  assert.equal((await restore(resign(savedTar,'"first_admin": 1','"first_admin": 2'))).status,400);
+  assert.equal(await row(),null);
+  const eventSequence=await db.prepare("SELECT seq FROM sqlite_sequence WHERE name='events'").first('seq');
+  await db.prepare("UPDATE sqlite_sequence SET seq=1 WHERE name='events'").run();
+  assert.equal((await restore(savedTar)).status,400);
+  await db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='events'").bind(eventSequence).run();
+  assert.equal(await row(),null);
+  const recovered=await restore(savedTar);
+  assert.equal(recovered.status,201,await recovered.text());
+  assert.deepEqual((await db.prepare('SELECT id FROM users WHERE workspace=? AND first_admin=1').bind(project).all()).results,
+    [{id:JSON.parse(files.get('members/members-1.json')).find(member=>member.first_admin===1).id}]);
+  assert.equal(await db.prepare("SELECT report FROM project_reviews WHERE workspace=? AND fingerprint='pending-claim'").bind(project).first('report'),null);
+  // Restored fix counts keep their numbers but are not mailed long after the fact.
+  assert.deepEqual(await db.prepare(`SELECT fixed_count,retry_at FROM reporter_fix_days WHERE day='2020-01-01'
+    AND reporter_id IN (SELECT id FROM users WHERE workspace=?)`).bind(project).first(),{fixed_count:1,retry_at:null});
+  assert.equal((await row()).delete_at,null);
+  assert.equal((await restore(savedTar)).status,409);
+  assert.equal((await json('GET',path+'/issues',undefined,owner)).items[0].title,'Backup ticket');
+  const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
+  assert.equal(await (await bucket.get(restoredFile)).text(),bytes);
+  await login(lead,401);
+  await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
+  await tick(now+3600000);await tick(now+3600000);
+  assert.equal(await row(),null);
   const createAgain=()=>json('POST','workspaces',{code:project,name:'Reuse test',admin:lead},owner,201);
   await createAgain();
   const newId=(await row()).id;
@@ -192,7 +244,16 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await json('POST',path+'/members',member,owner,201);
   await erase(stale,owner,409);
   await mode('Archive',owner);
-  await erase(await getReceipt(),owner,200);
+  // A milestone email that is being sent leaves its lease out of the download.
+  const milestone=days=>db.prepare(`INSERT INTO deadline_emails(user_id,deadline,days,retry_at)
+    SELECT id,'2030-02-01',?,? FROM users WHERE workspace=? ORDER BY id LIMIT 1`).bind(days,Date.now()+600000,project).run();
+  await milestone(7);
+  const receipt=await getReceipt();
+  await db.prepare('UPDATE deadline_emails SET retry_at=NULL WHERE user_id IN (SELECT id FROM users WHERE workspace=?)').bind(project).run();
+  await milestone(1);
+  // A scheduled digest run updating its delivery records doesn't invalidate the download.
+  await db.prepare("UPDATE users SET digest_day='2030-01-01',digest_retry=1 WHERE workspace=?").bind(project).run();
+  await erase(receipt,owner,200);
   assert.equal(await row(),null);
   await createAgain();
   await erase(stale,owner,409);

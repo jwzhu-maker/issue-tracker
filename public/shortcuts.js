@@ -39,7 +39,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     new:['Report issue','R / N'],
     'nav-overview':['Overview','G → O'],
     'nav-issues':['All issues','G → I'],
-    'nav-mine':['My reports','G → M'],
+    'nav-mine':['My work','G → M'],
   };
   const forms={
     submit:['Submit issue or feedback form',`${mod}+Enter`],
@@ -49,7 +49,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
   const shortcuts={...list,...issue,...workspace,...forms};
   function hint(action){
     if(action==='share-issue')return ' title="Y" aria-keyshortcuts="y"';
-    if(action==='triage')return ' title="E · A · P" aria-keyshortcuts="e a p"';
+    if(action==='triage')return ' title="E · P" aria-keyshortcuts="e p"';
     const keys=shortcuts[action]?.[1];
     if(!keys)return '';
     // ARIA cannot represent sequential chords.
@@ -92,7 +92,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     dialog.showModal();
   }
 
-  const nativeControls='input,textarea,select,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]';
+  const nativeControls='input,textarea,select,#preview-panel,[contenteditable],audio,video,.filter-options,.filter-toggle[aria-expanded="true"]';
   function issueLinks(){
     return [...root.querySelectorAll('main .issue-link:enabled')].filter(link=>!link.closest('[hidden]'));
   }
@@ -107,8 +107,9 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
       event.ctrlKey||event.metaKey||event.shiftKey||
       target.closest?.(nativeControls))return;
+    // A dialog opened over another one, such as the issue-limit request over Project settings, is the surface.
     const dialog=root.querySelector('.shortcut-help[open]')||root.querySelector('.attachment-viewer[open]')||
-      root.querySelector('#modal[open]');
+      root.querySelector('#modal[open] dialog[open]')||root.querySelector('#modal[open]');
     if(dialog?.matches('.attachment-viewer')&&dialog.querySelector('video'))return;
     const inside=dialog&&!dialog.contains(target)?dialog:target;
     const sidebar=!dialog&&(root.querySelector('#workspace-navigation.shown')||inside.closest?.('.sidebar'));
@@ -131,7 +132,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
         if(!event.repeat)controls.querySelector(`button[aria-keyshortcuts~="${arrow}"]:enabled`)?.click();
         return;
       }
-      const table=inside.closest?.('.table-scroll');
+      const table=inside.closest?.('.table-scroll,.issue-board');
       if(table&&table.scrollWidth>table.clientWidth){
         event.preventDefault();
         table.scrollLeft+=step*40;
@@ -179,7 +180,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const dialog=root.querySelector('#modal[open]');
     const modified=event.ctrlKey||event.metaKey;
     if(modified&&key==='enter'){
-      const form=event.target.closest?.('form')||dialog?.querySelector('form');
+      const form=event.target.closest?.('form')||dialog?.querySelector('form[data-form=update]')||dialog?.querySelector('form');
       const button=form?.querySelector('button[data-shortcut-submit]:enabled');
       if(button&&root.contains(form)&&(!dialog||dialog.contains(form))){
         event.preventDefault();
@@ -201,17 +202,17 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
         return;
       }
       if(!dialog.matches('.issue-detail-modal'))return;
-      if(key==='s'){
-        const status=dialog.querySelector('select[name="status"]:enabled');
-        if(status){event.preventDefault();status.focus();}
+      if(key==='s'||key==='a'){
+        const field=dialog.querySelector(key==='s'?'select[name="status"]:enabled':'select[name="assignee_id"]:enabled');
+        if(field){event.preventDefault();field.focus();}
         return;
       }
-      const action={e:'triage',a:'triage',p:'triage',c:'comment',y:'share-issue'}[key];
+      const action={e:'triage',p:'triage',c:'comment',y:'share-issue'}[key];
       if(!action)return;
       const button=dialog.querySelector(`[data-action="${action}"]:enabled`);
       if(button){
         event.preventDefault();
-        void runAction(button,{a:'assignee_id',p:'priority',y:'copy',c:'comment'}[key]);
+        void runAction(button,{p:'priority',y:'copy',c:'comment'}[key]);
       }
       return;
     }
@@ -241,7 +242,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const current=links.indexOf(document.activeElement);
     if(key==='enter'&&current<0)return;
     event.preventDefault();
-    (links[current]||links.find(link=>link.closest('tr:hover,.due-row:hover'))||links[0]).click();
+    (links[current]||links.find(link=>link.closest('tr:hover,.due-row:hover,.issue-card:hover'))||links[0]).click();
   });
   return {hint,help};
 }

@@ -1,4 +1,4 @@
-import {issueStatus, publicNumber} from './issue-reads.mjs';
+import {statusName} from '../public/issue-workflow.js';
 import writeExcelFile from 'write-excel-file/universal';
 import {Zip,ZipDeflate} from 'fflate';
 import {getCellAddress, getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings} from 'write-excel-file/utility';
@@ -32,7 +32,7 @@ function workbookFeatures(issueCount) {
 
 // One row per status with its priority counts, plus a total row. Both formats share it.
 function countTable(counts, priorities) {
-  const statuses = Object.entries(counts).map(([status, group]) => {
+  const statuses = counts.map(([status, group]) => {
     const values = priorities.map(priority => group[priority]);
     return {status, values, subtotal: values.reduce((sum, value) => sum + value, 0)};
   });
@@ -102,59 +102,7 @@ function csvCell(value) {
 const issueHeaders = ['Issue number','Title','Status','Priority','Module','Description'];
 const reviewHeaders = ['Reviewed (UTC)','Requested by','Project context','Issues at review','Project health','Progress','Recommended actions'];
 
-// Capture detail rows in the same D1 batch as the summary. A private run key
-// keeps these short-lived snapshots independent of the project's TAR lease.
-// Records are packed into JSON arrays of about 900 KB, below D1's 2 MB value
-// limit, so a large project writes a few rows per export instead of one per issue.
-const chunkBytes=900_000;
-function packed(sql,id,section,records,order,...args){
-  // Each record starts a new chunk once the bytes before it fill the current one.
-  return sql(`INSERT INTO project_export_rows(run_id,section,sequence,payload)
-    SELECT ?,'${section}',chunk+1,json_group_array(json(record)) FROM (
-      SELECT record,(SUM(length(CAST(record AS BLOB))) OVER (ORDER BY ${order} ROWS UNBOUNDED PRECEDING)
-        -length(CAST(record AS BLOB)))/${chunkBytes} AS chunk FROM (${records})
-    ) GROUP BY chunk`,id,...args);
-}
-export function statisticsRecords(sql,workspace,now) {
-  const id=crypto.randomUUID(), lease=15*60_000;
-  const statements=[
-    sql('INSERT INTO project_export_runs(id,workspace,expires) VALUES(?,?,?)',id,':statistics:'+id,now+lease),
-    packed(sql,id,'issues',`SELECT i.id AS position,json_object('position',i.id,
-      'number',${publicNumber},'title',i.title,'status',${issueStatus},'priority',i.priority,'area',i.area,'description',i.description) AS record
-      FROM issues i WHERE i.workspace=?`,'position',workspace),
-    packed(sql,id,'reviews',`SELECT -id AS position,json_object('position',-id,
-      'created',created,'author',author,'context',context,'snapshot',json(snapshot),'report',json(report)) AS record
-      FROM project_reviews WHERE workspace=? AND report IS NOT NULL`,'position',workspace),
-  ];
-  let renewed=now;
-  async function* rows(section){
-    let after=0;
-    for(;;){
-      const time=Date.now();
-      if(time-renewed>=lease/3){
-        const result=await sql('UPDATE project_export_runs SET expires=? WHERE id=? AND expires>?',time+lease,id,time).run();
-        if(!result.meta.changes)throw Error('Statistics export expired during download');
-        renewed=time;
-      }
-      const row=await sql(`SELECT sequence,payload FROM project_export_rows
-        WHERE run_id=? AND section=? AND sequence>? ORDER BY sequence LIMIT 1`,id,section,after).first();
-      if(!row)return;
-      // json_group_array does not promise an order within a chunk.
-      for(const record of JSON.parse(row.payload).sort((a,b)=>a.position-b.position)){
-        delete record.position;
-        yield record;
-      }
-      after=row.sequence;
-    }
-  }
-  async function release(){
-    try{await sql('DELETE FROM project_export_runs WHERE id=?',id).run();}
-    catch{console.error('Statistics export snapshot will expire');}
-  }
-  return {statements,issues:rows('issues'),reviews:rows('reviews'),release};
-}
-
-const issueRow=i=>[i.number,i.title,i.status,i.priority,i.area,i.description??''];
+const issueRow=project=>i=>[i.number,i.title,statusName(i.status,project),i.priority,i.area,i.description??''];
 const reviewRow=r=>[new Date(r.created),r.author,r.context,r.snapshot.total,r.report.health,r.report.progress,r.report.recommendations];
 
 // The CSV download is a ZIP with one table per file, so each file has a single header row
@@ -178,7 +126,7 @@ async function* recordRows(headers,records,convert){
 }
 function csvFiles(project,snapshot,counts,priorities,metrics,records){
   const files=[['statistics.csv',countRows(counts,priorities)],['outlook.csv',outlookRows(project,snapshot,metrics)]];
-  if(records)files.push(['issues.csv',recordRows(issueHeaders,records.issues,issueRow)],
+  if(records)files.push(['issues.csv',recordRows(issueHeaders,records.issues,issueRow(project))],
     ['reviews.csv',recordRows(reviewHeaders,records.reviews,reviewRow)]);
   return files;
 }
@@ -227,7 +175,9 @@ function zipStream(files,time,release){
   });
 }
 
-export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records}={}) {
+export async function statisticsDownload(format, project, snapshot, counts, priorities, {metrics={}, records, statuses=[]}={}) {
+  // Objects list names such as 10 before all others, so the caller passes the workflow order.
+  counts=[...new Set([...statuses,...Object.keys(counts)])].map(key=>[statusName(key,project),counts[key]]);
   let body, type;
   if(format==='csv'){
     type='application/zip';
@@ -240,7 +190,7 @@ export async function statisticsDownload(format, project, snapshot, counts, prio
       details={issues:[],reviews:[]};
       let count=0, bytes=0;
       const encoder=new TextEncoder();
-      for(const [name,convert] of [['issues',issueRow],['reviews',reviewRow]]){
+      for(const [name,convert] of [['issues',issueRow(project)],['reviews',reviewRow]]){
         for await(const record of records[name]){
           const row=convert(record);
           bytes+=encoder.encode(JSON.stringify(row)).length;

@@ -86,7 +86,7 @@ test('a signed-in project page loads settings and unread fixes in one batch with
   const {raw,calls}=handler({
     read:q=>q.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile-qa',name:'Mobile QA'}:null,
     batch:()=>[{results:[{videoMiB:12,requireReporterVerification:1}]},{results:[{handoff_rule:1}]},
-      {results:[{video_mib:24}]},{results:summary}],
+      {results:[{video_mib:24}]},{results:[{firstAdmin:user.id,request:null}]},{results:summary}],
   });
   const response=await raw('session?workspace=mobile-qa&includeFixSummary=1',{headers:{cookie:'it_session_mobile='+token}});
   const session=await response.json();
@@ -94,10 +94,12 @@ test('a signed-in project page loads settings and unread fixes in one batch with
   assert.equal(session.user.email,user.email);
   assert.deepEqual(session.workspace,{code:'mobile-qa',name:'Mobile QA',videoMiB:12,feedbackVideoMiB:24,handoffRule:true});
   assert.deepEqual(session.fixSummary,summary);
+  assert.equal(session.firstAdmin,true);
+  assert.equal(Object.hasOwn(session,'adminHandover'),false);
   assert.deepEqual(calls.map(c=>c.kind),['first','first','batch']);
   assert.doesNotMatch(calls[1].query,/u\.(?:\*|password|salt|verification_hash)/);
   assert.doesNotMatch(calls[1].query,/api_tokens/);
-  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],['uat'],[user.id]]);
+  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],['uat'],['mobile','mobile',user.id,'mobile'],[user.id]]);
 });
 
 test('one bearer lookup checks both stores without reading email or credential secrets',async()=>{
@@ -200,6 +202,23 @@ test('a password reset racing a valid login prevents the stale credentials from 
   assert.ok(!('access_token' in await response.json()));
 });
 
+test('a tab login issues a secure API-path browser cookie and never returns a bearer token',async()=>{
+  const {request,calls}=signIn(user);
+  const response=await request('browser/login?workspace=mobile',{method:'POST',body:credentials,authenticated:false});
+  assert.equal(response.status,200);
+  const cookies=response.headers.getSetCookie();
+  assert.ok(!cookies.some(v=>v.startsWith('it_session')));
+  const session=cookies.find(v=>v.startsWith('it_account_'));
+  assert.match(session,/^it_account_7=([a-f0-9]{64}); Path=\/api; HttpOnly; SameSite=Lax; Secure; Max-Age=604800$/);
+  const [hash,,kind]=calls.find(c=>c.query?.startsWith('INSERT INTO sessions')).args;
+  assert.equal(kind,'browser');
+  assert.equal(hash,digest(session.split(';')[0].split('=')[1]));
+  const data=await response.json();
+  assert.equal(data.user.id,user.id);
+  assert.equal(data.access_token,undefined);
+  assert.equal((await request('browser/login?workspace=mobile',{method:'POST',body:{...credentials,api:true},authenticated:false})).status,400);
+});
+
 for(const isAPI of [true,false]){
   test(isAPI?'API tokens expire after one day and are returned without a cookie':'browser sessions last seven days and use the project-specific secure cookie',async()=>{
     const {request,calls}=signIn(user);
@@ -292,7 +311,7 @@ test('project administrators reset member passwords with a fresh hash and revoke
   assert.match(update.query,/UPDATE users SET password=\?,salt=\? WHERE id=\? AND workspace=\? AND role IN \('reporter','admin'\).*EXISTS \(SELECT 1 FROM sessions/s);
   assert.match(update.query,/actor\.role='admin'/);
   // A peer administrator can never set the first administrator's password.
-  assert.match(update.query,/AND id != \(SELECT MIN\(id\) FROM users WHERE workspace=\? AND role='admin'\) AND EXISTS/);
+  assert.match(update.query,/AND id != \(SELECT id FROM users WHERE workspace=\? AND role='admin' ORDER BY first_admin DESC,id LIMIT 1\) AND EXISTS/);
   const [hash,salt,id,workspace,firstAdminWorkspace,sessionKey,actorId,,actorWorkspace]=update.args;
   assert.equal(salt.startsWith('v3:'),true);
   assert.equal(hash,v3Hash(replacement,salt));
@@ -341,7 +360,7 @@ test('a password reset stops when the caller session is revoked before the guard
 test('an additional project administrator is told the first administrator manages their own password',async()=>{
   const {request}=handler({
     read:query=>query.startsWith('SELECT 1 FROM sessions s JOIN users actor')?{present:1}
-      :query.startsWith('SELECT (SELECT MIN(id) FROM users')?{id:8}:undefined,
+      :query.startsWith('SELECT (SELECT id FROM users')?{id:8}:undefined,
     batch:commands=>commands.map(()=>({meta:{changes:0}}))});
   const response=await request('users/8',{method:'PATCH',body:{password:'replacement-password'}});
   assert.equal(response.status,403);
@@ -484,8 +503,12 @@ test('workspace provisioning requires valid first-admin details, reserves UAT an
   assert.equal((await create({name:'Mobile',code:'mobile'})).status,400);
   assert.ok(!calls.some(c=>c.kind==='batch'));
   const result=await create({name:'Mobile',code:'mobile',admin:{name:user.name,email:user.email,password}});
-  assert.equal(result.status,409);assert.equal(calls.at(-1).commands.length,3);
-  assert.match(calls.at(-1).commands[2].query,/INSERT INTO workspace_work_areas/);
+  assert.equal(result.status,409);
+  const {commands}=calls.find(c=>c.kind==='batch');
+  assert.equal(commands.length,4);
+  assert.match(commands[3].query,/INSERT INTO workspace_work_areas/);
+  assert.match(calls.at(-1).query,/WITH RECURSIVE suffix/);
+  assert.deepEqual(calls.at(-1).args,['mobile']);
 });
 
 test('a project-admin cannot manage peers through owner routes and owner changes require a real project and valid password',async()=>{
@@ -534,13 +557,23 @@ test('statistics sum groups by both status and priority and retain empty categor
   const groups=[{status:'New',priority:'High',n:2},{status:'Open',priority:'High',n:3},{status:'Open',priority:'Low',n:4}];
   const {request,calls}=handler({rows:()=>groups});
   const data=await (await request('statistics')).json();
-  assert.deepEqual(data,{total:9,by_status:{Open:9,'In progress':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
+  assert.deepEqual(data,{total:9,by_status:{Open:9,'In progress':0,'Needs clarification':0,Fixed:0,Closed:0},by_priority:{High:5,Medium:0,Low:4}});
   assert.deepEqual(calls.find(c=>c.kind==='all').args,['mobile']);
 });
 
 function exportBatch(project, groups) {
   return [{results:[{created:Date.now(),deadline:null,...project}]},{results:groups},{results:[{n:0}]},{results:[]}];
 }
+
+test('statistics list PR Raised in the saved workflow order before Fixed and Closed',async()=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const {request}=handler({
+    read:q=>q.includes('FROM workspace_work_areas')?{statuses:JSON.stringify(statuses)}:undefined,
+    batch:()=>exportBatch({code:'mobile',name:'Mobile'},[{status:'PR Raised',priority:'High',n:1}]),
+  });
+  const csv=await csvZip(await request('statistics?format=csv'));
+  assert.deepEqual(csv['statistics.csv'].split('\r\n').slice(1,6).map(line=>line.split('"')[1]),statuses);
+});
 
 test('CSV quotes multiline project names and keeps formula-like names literal in Excel',async()=>{
   const project = {code:'mobile', name:'=QA, "東京"\r\nTeam'};
@@ -557,15 +590,15 @@ test('CSV quotes multiline project names and keeps formula-like names literal in
   assert.ok(files['statistics.csv'].endsWith('"Closed",0,0,0,0\r\n"All issues",5,0,0,5\r\n'));
 });
 
-test('issue listing checks the status filter before querying and binds the logged-in workspace',async()=>{
-  const {request,calls}=handler({rows:()=>[{accessStatus:200,...ticket}]});
+test('issue listing checks custom status filters and binds the logged-in workspace',async()=>{
+  const {request,calls}=handler({rows:()=>[{accessStatus:200,workspace:'mobile',...ticket}],read:()=>({unknown:1})});
   assert.equal((await request('issues?status=missing')).status,400);
-  assert.equal(calls.length,1);
-  assert.ok(!calls[0].query.includes('FROM issues i'));
+  assert.deepEqual(calls.at(-1).args,['["missing"]','mobile']);
+  calls.length=0;
   assert.deepEqual(await (await request('issues?status=Open')).json(),{items:[ticket],nextBefore:null});
-  assert.equal(calls.length,2);
-  assert.equal(calls[1].kind,'all');
-  assert.deepEqual(calls[1].args.slice(-2),['Open',501]);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].kind,'all');
+  assert.deepEqual(calls[0].args.slice(-2),['Open',501]);
 });
 
 test('the issue list is always one page of at most 500, and its cursor leads to the rest',async()=>{
@@ -696,7 +729,7 @@ test('sign-in does the same hashing work for unknown, current and older accounts
   assert.equal(salt,'v3:fixture');assert.equal(hash,v3Hash(password,salt));
   assert.deepEqual([id,oldHash,oldSalt],[user.id,legacy.password,legacySalt]);
   const insert=calls.find(c=>c.query?.startsWith('INSERT INTO sessions'));
-  assert.match(insert.query,/password IN \(\?,\?\)/);assert.deepEqual(insert.args.slice(4,6),[legacy.password,hash]);
+  assert.match(insert.query,/password IN \(\?,\?\)/);assert.deepEqual(insert.args.slice(8,10),[legacy.password,hash]);
   // A v1 hash is upgraded when the password has no surrounding spaces, which v1 would have trimmed.
   const v1=signIn(user);
   assert.equal((await v1.request('login?workspace=mobile',{method:'POST',body:credentials,authenticated:false})).status,200);
@@ -758,11 +791,11 @@ test('the setup key, and only the site owner workspace, can reset the owner pass
   assert.match(update[1].query,/^DELETE FROM sessions WHERE changes\(\)>0/);
 });
 
-test('statistics skip rows with a status or priority this version does not define',async()=>{
+test('statistics include custom statuses and skip unknown priorities',async()=>{
   const rows=[{status:'Archived',priority:'High',n:5},{status:'Open',priority:'Urgent',n:2},{status:'Open',priority:'Low',n:1}];
   const {request}=handler({batch:()=>exportBatch({code:'mobile',name:'Mobile'},rows),rows:()=>rows});
   assert.deepEqual(await (await request('statistics')).json(),
-    {total:1,by_status:{Open:1,'In progress':0,Fixed:0,Closed:0},by_priority:{High:0,Medium:0,Low:1}});
+    {total:6,by_status:{Open:1,'In progress':0,'Needs clarification':0,Fixed:0,Closed:0,Archived:5},by_priority:{High:5,Medium:0,Low:1}});
   const csv=await request('statistics?format=csv');
   assert.equal(csv.status,200);assert.ok((await csvZip(csv))['statistics.csv'].includes('"Open",0,0,1,1\r\n'));
 });
@@ -835,6 +868,7 @@ test('account creation and outgoing mail require a single mailbox per recipient'
     const message={to:[email],subject:'Project',text:'Update'};
     assert.equal(await deliverTrackerEmail(mail,message),'rejected');
     assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],cc:[email]}),'rejected');
+    assert.equal(await deliverTrackerEmail(mail,{...message,to:[user.email],bcc:[email]}),'rejected');
   }
   assert.equal(send.mock.callCount(),0);
   assert.equal(await deliverTrackerEmail(mail,{to:['qa+notify@example.invalid'],cc:[user.email],subject:'Project',text:'Update'}),'sent');

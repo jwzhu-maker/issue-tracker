@@ -1,16 +1,30 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle, setTimeout as delay} from 'node:timers/promises';
 import {JSDOM} from 'jsdom';
 import {defaultProjectType, projectTemplates, templateAreas} from '../public/issue-options.js';
 import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
-import {handoffMessages} from '../public/issue-workflow.js';
+import {clarificationStatus, handoffMessages} from '../public/issue-workflow.js';
+import {buildMarkdown} from './build-markdown.mjs';
+import {buildDemoExport} from './build-demo-export.mjs';
 
-let serial=0;
+await buildMarkdown('public');
+const {renderMarkdown}=await import('../public/issue-markdown.js');
+const {MarkdownIt}=await import('../public/vendor/markdown.js');
+// Import once. Unique module URLs keep every closed jsdom window in Node's module cache.
+const {mountTracker}=await import('../public/tracker.js');
 const trackerCss=readFileSync(new URL('../public/tracker.css',import.meta.url),'utf8');
+// Node 22 retains completed test hooks until the file finishes. Drop the
+// callback after teardown so its closure can release the window and DOM.
+function afterBrowserTest(t,cleanup){
+  t.after(()=>{
+    try { cleanup(); } finally { cleanup=null; }
+  });
+}
+
 function browser(t,path='/',{build}={}) {
   // A build stamps the page's meta tags, as scripts/build-vercel.mjs and the Worker do.
   const head=build?`<meta name="build-commit" content="${build}"><meta name="build-time" content="2026-12-07T09:00:00.000Z">`:'';
@@ -33,7 +47,7 @@ function browser(t,path='/',{build}={}) {
   const previous={};
   for(const [key,value] of Object.entries(globals)){previous[key]=globalThis[key];globalThis[key]=value;}
   const originalFetch=globalThis.fetch;
-  t.after(()=>{
+  afterBrowserTest(t,()=>{
     dom.window.close();
     globalThis.fetch=originalFetch;
     for(const key of Object.keys(globals)){
@@ -42,10 +56,10 @@ function browser(t,path='/',{build}={}) {
   });
   const find=selector=>document.querySelector(selector);
   async function action(key){find('[data-action="'+key+'"]').click();await settle();}
-  async function submit(){find('dialog form').requestSubmit();await settle();}
+  async function submit(){find('dialog form:not([data-form=assignment])').requestSubmit();await settle();}
   const change=(el,value)=>{el.value=value;el.dispatchEvent(new window.Event('change',{bubbles:true}));};
   function drag(zone,type,files=[],types=['Files'],relatedTarget=null){
-    const event=Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{dataTransfer:{files,types},relatedTarget});
+    const event=Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{dataTransfer:{files,types,setData(){}},relatedTarget});
     zone.dispatchEvent(event);return event;
   }
   return {window,document,find,action,change,submit,drag,FormData};
@@ -55,12 +69,13 @@ const tester={id:1,name:'Dev',email:'dev@example.invalid',role:'reporter',worksp
 const ticket={id:1,title:'Save failed',description:'Details',reporter:'Dev',reporter_id:1,area:'UI',priority:'High',status:'Open',created:1,updated:1,version:1};
 async function app(t,path,user,onRequest=()=>undefined,page={}) {
   const ui=browser(t,path,page), calls=[];
+  page.prepare?.(ui.window);
   globalThis.fetch=async (path,options={})=>{
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,search:url.search,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
     const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/site-storage':null};
-    const value=await onRequest(route,method,options.body,url) ?? defaults[route];
+    const value=await onRequest(route,method,options.body,url,options.headers) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
     return {ok:!value?.error,status:value?.httpStatus??(value?.error?400:200),json:async()=>value};
@@ -80,7 +95,7 @@ async function app(t,path,user,onRequest=()=>undefined,page={}) {
       } catch {this.onerror();}
     }
   };
-  await import('../public/tracker.js?test='+ ++serial);
+  mountTracker();
   await settle();
   return {...ui,calls,getUpload:()=>sent.at(-1)};
 }
@@ -165,6 +180,50 @@ test('the due reminder says more due issues wait when the server has another pag
   assert.match(find('dialog .due-modal-more').textContent,/More due issues are listed under Due issues/);
 });
 
+test('recent issues uses the full local list when paging is off',async t=>{
+  const rows=Array.from({length:6},(_,k)=>({...ticket,id:6-k}));
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  await action('issue-2');
+  await action('next-issue');
+  assert.equal(find('.issue-navigation').dataset.current,'1');
+  assert.equal(find('.issue-navigation [aria-live]').textContent,'6 / 6');
+});
+
+test('the recent issues preview keeps five rows and pages through older issues on demand',async t=>{
+  const rows=Array.from({length:7},(_,k)=>({...ticket,id:7-k,created:12345}));
+  const searches=[];
+  const {find,action}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:7},recent:rows.slice(0,5),reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      return {items:rows.slice(5),next:null};
+    }
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+  });
+  const position=()=>find('.issue-navigation [aria-live]').textContent;
+  await action('issue-3');
+  assert.equal(position(),'5 / 7');
+  assert.equal(searches.length,0);
+  await action('next-issue');
+  assert.equal(searches[0].get('after'),'[12345,3]');
+  assert.equal(find('.issue-navigation').dataset.current,'2');
+  assert.equal(position(),'6 / 7');
+  await action('previous-issue');
+  assert.equal(position(),'5 / 7');
+  await action('next-issue');
+  await action('next-issue');
+  assert.equal(position(),'7 / 7');
+  assert.ok(find('[data-action="next-issue"]').disabled);
+  assert.equal(searches.length,1);
+  assert.equal(find('[data-recent-issues]').querySelectorAll('.issue-link').length,5);
+});
+
 test('issue navigation counts every match and reads the next page past the loaded rows',async t=>{
   const page=(from,count)=>Array.from({length:count},(_,k)=>({...ticket,id:from-k,title:'Issue '+(from-k)}));
   const searches=[];
@@ -179,6 +238,7 @@ test('issue navigation counts every match and reads the next page past the loade
     if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...ticket,id,title:'Issue '+id,history:[],files:[]};}
   });
   find('[data-action="nav-issues"]').click();await settle();
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 120');
   find('#results [data-action="issue-71"]').click();await settle();
   const nav=()=>find('#modal .issue-navigation');
   assert.equal(nav().querySelector('[aria-live]').textContent,'50 / 120');
@@ -187,6 +247,7 @@ test('issue navigation counts every match and reads the next page past the loade
   find('[data-action="next-issue"]').click();
   await settle();await settle();
   assert.equal(searches.at(-1).get('after'),'[1,71]');
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 120');
   assert.equal(nav().dataset.current,'70');
   assert.equal(nav().querySelector('[aria-live]').textContent,'51 / 120');
   nav().querySelector('[data-action="previous-issue"]').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));
@@ -337,7 +398,7 @@ test('scrolling near Show more issues loads the next page without a click',async
     observe(target){this.target=target;}
     disconnect(){this.target=null;}
   };
-  t.after(()=>{delete globalThis.IntersectionObserver;});
+  afterBrowserTest(t,()=>{delete globalThis.IntersectionObserver;});
   find('[data-action="nav-issues"]').click();await settle();
   const watcher=observers.findLast(o=>o.target);
   assert.equal(watcher.target.dataset.action,'more-issues');
@@ -354,7 +415,7 @@ test('scrolling near Show more issues loads the next page without a click',async
 
 test('issue searches page on demand and discard responses from a previous filter',async t=>{
   const previous=deferred(),requests=[];
-  const {action,find,change,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
     if(route==='dashboard')return {counts:{Closed:105},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-areas')return {areas:['Web'],nextArea:null};
@@ -367,7 +428,7 @@ test('issue searches page on demand and discard responses from a previous filter
   });
   await action('metric-resolved');
   assert.equal(requests[0].get('status'),'Resolved');
-  change(find('#assignment-filter'),'mine');await settle();
+  find('#assignment-options input[value=mine]').click();await settle();
   assert.equal(requests[1].get('assignment'),'mine');
   assert.match(find('#results').textContent,/First match/);
   previous.resolve({error:'Expired',httpStatus:401});await settle();
@@ -479,6 +540,296 @@ test('clicking an issue shows its summary before the detail request settles',asy
   assert.equal(calls.filter(c=>c.route==='issues/1').length,1);
 });
 
+test('the issues beside an open one are read ahead, shown at once and rechecked in the background',async t=>{
+  const rows=[1,2,3].map(id=>({...ticket,id,title:'Issue '+id}));
+  const reads={1:0,2:0,3:0}, rechecks={};
+  const {find,change,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const id=Number(route.match(/^issues\/(\d)$/)?.[1]);
+    if(!id)return;
+    reads[id]++;
+    if(rechecks[id]&&reads[id]>1)return rechecks[id].promise;
+    return {...rows[id-1],description:'Details '+id,files:[],history:[]};
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  // Newest first: 3, 2, 1.
+  find('#results [data-action="issue-2"]').click();await settle();
+  assert.equal(find('.details .body-copy').textContent,'Details 2');
+  assert.deepEqual(reads,{1:1,2:1,3:1});
+  rechecks[1]=deferred();
+  find('[data-action="next-issue"]').click();await settle();
+  // The copy read ahead is complete at once: no loading notice, and the status form is ready.
+  assert.equal(find('#modal .issue-navigation').dataset.current,'1');
+  assert.equal(find('.details .body-copy').textContent,'Details 1');
+  assert.equal(find('.details p[role="status"]'),null);
+  assert.ok(find('.details form[data-form="update"]'));
+  // It is still read again, and a newer version replaces it.
+  assert.equal(reads[1],2);
+  rechecks[1].resolve({...rows[0],title:'Issue 1 changed',description:'Details 1',version:2,status:'In progress',files:[],history:[]});
+  await settle();
+  assert.equal(find('.details h3').textContent,'Issue 1 changed');
+  assert.equal(find('.details [name=status]').value,'In progress');
+  // A status change in progress is never replaced by a recheck.
+  rechecks[2]=deferred();
+  find('[data-action="previous-issue"]').click();await settle();
+  assert.equal(find('.details .body-copy').textContent,'Details 2');
+  change(find('[name=status]'),'Fixed');
+  find('[name=comment]').value='Draft fix note';
+  rechecks[2].resolve({...rows[1],title:'Issue 2 changed',description:'Details 2',version:2,files:[],history:[]});
+  await settle();
+  assert.equal(find('.details h3').textContent,'Issue 2');
+  assert.equal(find('[name=comment]').value,'Draft fix note');
+  assert.ok(!calls.some(call=>call.method!=='GET'));
+});
+
+test('a reopened issue never shows a saved copy older than the list row',async t=>{
+  let version=1;
+  const read=deferred();
+  const {find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return {items:[{...ticket,version}],next:null,total:1,latestNumber:1,issueRevision:version};
+    if(route==='issue-latest')return {latestNumber:1,issueRevision:version};
+    if(route==='issues/1')return version===1?{...ticket,title:'Version 1',files:[],history:[]}:read.promise;
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.equal(find('.details h3').textContent,'Version 1');
+  find('[data-action="dismiss"]').click();await settle();
+  // Another tester changes the issue, and the background check refreshes the list row.
+  version=2;
+  window.dispatchEvent(new window.Event('focus'));await settle();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  // The saved version 1 is not shown while version 2 is read.
+  assert.match(find('.details p[role="status"]').textContent,/Loading/);
+  read.resolve({...ticket,version:2,title:'Version 2',files:[],history:[]});await settle();
+  assert.equal(find('.details h3').textContent,'Version 2');
+});
+
+test('a new search shows matching rows already read until the server answers',async t=>{
+  const login={...ticket,id:2,title:'Login crash',created:2};
+  const checkout={...ticket,id:1,title:'Checkout total'};
+  const email={...ticket,id:3,title:'Receipt email',created:3};
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:3},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      const request=deferred();
+      searches.push({params:url.searchParams,request});
+      return searches.length===1?{items:[login,checkout],next:null,total:2}:request.promise;
+    }
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  assert.match(find('#results').textContent,/Login crash[\s\S]*Checkout total/);
+  const query=find('#query');
+  query.value='checkout';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  // Before the delayed request is even sent, the rows already read are filtered.
+  assert.match(find('#results').textContent,/Checkout total/);
+  assert.doesNotMatch(find('#results').textContent,/Login crash/);
+  assert.match(find('#results [role="status"]').textContent,/Loading/);
+  await delay(220);
+  assert.equal(searches.at(-1).params.get('q'),'checkout');
+  // The server searches every issue, including ones not loaded yet.
+  searches.at(-1).request.resolve({items:[email,checkout],next:null,total:2});await settle();
+  assert.match(find('#results').textContent,/Receipt email[\s\S]*Checkout total/);
+  assert.equal(find('#results [role="status"]'),null);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 2');
+  // A failed search shows no stale preview, only the error and a retry.
+  query.value='login';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.match(find('#results').textContent,/Login crash/);
+  await delay(220);
+  searches.at(-1).request.resolve({error:'Temporarily unavailable',httpStatus:503});await settle();
+  assert.doesNotMatch(find('#results').textContent,/Login crash/);
+  assert.match(find('#results').textContent,/Could not load all issues/);
+});
+
+test('an issue opened from loaded matches gains Next when the search results arrive',async t=>{
+  const login={...ticket,id:2,title:'Login crash',created:2};
+  const checkout={...ticket,id:1,title:'Checkout total'};
+  const email={...ticket,id:3,title:'Checkout email',created:3};
+  const searches=[];
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:3},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      const request=deferred();
+      searches.push(request);
+      return searches.length===1?{items:[login,checkout],next:null,total:2}:request.promise;
+    }
+    if(route.startsWith('issues/')){const id=Number(route.slice(7));return {...[checkout,login,email][id-1],files:[],history:[]};}
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  const query=find('#query');
+  query.value='checkout';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  find('#results [data-action="issue-1"]').click();await settle();
+  const nav=()=>find('#modal .issue-navigation');
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,true);
+  await delay(220);
+  searches.at(-1).resolve({items:[checkout,email],next:null,total:2});await settle();
+  assert.equal(nav().querySelector('[data-action="next-issue"]').disabled,false);
+  assert.equal(nav().querySelector('[aria-live]').textContent,'1 / 2');
+  find('[data-action="next-issue"]').click();await settle();
+  assert.equal(nav().dataset.current,'3');
+  assert.equal(find('.details h3').textContent,'Checkout email');
+});
+
+test('a newer version seen in an earlier list still hides a saved copy after the search changes',async t=>{
+  let version=1;
+  const read=deferred(), searches=[];
+  const {find,window,document}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      // The search typed below waits, so only the rows already seen can be shown.
+      return url.searchParams.has('q')?new Promise(()=>{}):{items:[{...ticket,version}],next:null,total:1,latestNumber:1,issueRevision:version};
+    }
+    if(route==='issue-latest')return {latestNumber:1,issueRevision:version};
+    if(route==='issues/1')return version===1?{...ticket,title:'Version 1',files:[],history:[]}:read.promise;
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  find('[data-action="dismiss"]').click();await settle();
+  version=2;
+  window.dispatchEvent(new window.Event('focus'));await settle();await settle();
+  const query=find('#query');
+  query.value='save';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.match(find('.details p[role="status"]').textContent,/Loading/);
+  read.resolve({...ticket,version:2,title:'Version 2',files:[],history:[]});await settle();
+  assert.equal(find('.details h3').textContent,'Version 2');
+  // Let the delayed search request go out before the page closes.
+  await delay(220);
+  assert.equal(searches.at(-1).get('q'),'save');
+});
+
+test('an older recheck finishing after Reload issue cannot bring back the earlier version',async t=>{
+  const late=deferred();
+  let reads=0;
+  const {find,change,window}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1'&&method==='GET'){
+      reads++;
+      if(reads===2)return late.promise;
+      return reads===1?{...ticket,title:'Version 1',files:[],history:[]}:{...ticket,version:2,title:'Version 2',files:[],history:[]};
+    }
+    if(route==='issues/1'&&method==='PATCH')return {error:'This issue changed. Reload it and try again.',httpStatus:409};
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  find('[data-action="dismiss"]').click();await settle();
+  // Reopening shows the saved copy, and its recheck is slow.
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.equal(reads,2);
+  change(find('[name=status]'),'In progress');
+  find('form[data-form="update"]').requestSubmit();await settle();
+  // Reloading discards the status change after asking.
+  const prompts=[];
+  window.confirm=message=>{prompts.push(message);return true;};
+  find('#modal [data-reload]').click();await settle();
+  assert.equal(prompts.length,1);
+  assert.equal(find('.details h3').textContent,'Version 2');
+  late.resolve({...ticket,title:'Version 1',files:[],history:[]});await settle();
+  find('[data-action="dismiss"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();
+  assert.equal(find('.details h3').textContent,'Version 2');
+  await settle();
+});
+
+test('a read ahead older than a refreshed list row is replaced by a new read before it is shown',async t=>{
+  let version=1;
+  const ahead=deferred(), reads=[];
+  const rows=()=>[{...ticket,id:2,title:'Issue 2',created:2},{...ticket,id:1,title:'Issue 1',version}];
+  const {find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return {items:rows(),next:null,total:2,latestNumber:2,issueRevision:version};
+    if(route==='issue-latest')return {latestNumber:2,issueRevision:version};
+    if(route==='issues/2')return {...rows()[0],files:[],history:[]};
+    if(route==='issues/1'){reads.push(version);return reads.length===1?ahead.promise:{...rows()[1],title:'Version '+version,files:[],history:[]};}
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-2"]').click();await settle();
+  assert.deepEqual(reads,[1]);
+  find('[data-action="dismiss"]').click();await settle();
+  version=2;
+  window.dispatchEvent(new window.Event('focus'));await settle();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  ahead.resolve({...ticket,version:1,title:'Version 1',files:[],history:[]});await settle();await settle();
+  assert.deepEqual(reads,[1,2]);
+  assert.equal(find('.details h3').textContent,'Version 2');
+});
+
+test('a saved issue shows a removed attachment as gone even when the version is unchanged',async t=>{
+  const files=[{id:'shot',name:'screen.png',type:'image/png',event_version:1},{id:'log',name:'run.log',type:'text/plain',event_version:1}];
+  const {find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1')return {...ticket,files:[...files],history:[]};
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  assert.match(find('.media').textContent,/run\.log/);
+  find('[data-action="dismiss"]').click();await settle();
+  // An administrator removes the log in project settings, which keeps the issue version.
+  files.pop();
+  find('#results [data-action="issue-1"]').click();
+  assert.match(find('.media').textContent,/run\.log/);
+  await settle();
+  assert.doesNotMatch(find('.media').textContent,/run\.log/);
+  assert.match(find('.media').textContent,/screen\.png/);
+});
+
+test('an issue opened from search results shows its description at once in a dialog of fixed height',async t=>{
+  const read=deferred();
+  const row={...ticket,description:'Steps: open the cart, then pay.'};
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return {items:[row],next:null,total:1};
+    if(route==='issues/1')return read.promise;
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  find('#results [data-action="issue-1"]').click();await settle();
+  // The search row carries the description, so only history and attachments are still loading.
+  assert.equal(find('.details .body-copy').textContent,row.description);
+  assert.match(find('.details p[role="status"]').textContent,/Loading/);
+  const dialog=find('#modal');
+  assert.equal(window.getComputedStyle(dialog).height,'90dvh');
+  read.resolve({...row,files:[],history:[]});await settle();
+  assert.equal(window.getComputedStyle(dialog).height,'90dvh');
+  // Forms opened from the issue keep fitting their content.
+  find('[data-action="comment"]').click();await settle();
+  assert.notEqual(window.getComputedStyle(dialog).height,'90dvh');
+});
+
+test('loaded search rows are matched on their description while the server searches',async t=>{
+  const rows=[{...ticket,id:2,title:'Login crash',description:'Happens after the token expires.',created:2},
+    {...ticket,id:1,title:'Checkout total',description:'The receipt rounds the tax twice.'}];
+  let searches=0;
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-areas')return {areas:[],nextArea:null};
+    if(route==='issue-search')return ++searches===1?{items:rows,next:null,total:2}:new Promise(()=>{});
+  });
+  find('[data-action="nav-issues"]').click();await settle();
+  const query=find('#query');
+  query.value='rounds the tax';query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.match(find('#results').textContent,/Checkout total/);
+  assert.doesNotMatch(find('#results').textContent,/Login crash/);
+  await delay(220);
+});
+
 test('a failed detail read can be retried and a superseded retry cannot replace another issue',async t=>{
   const retry=deferred(),second={...ticket,id:2,title:'Second issue'};
   let attempts=0;
@@ -519,11 +870,14 @@ test('comment and triage confirmations use the committed event and do not wait f
     }
   });
   await action('comment');find('[name=comment]').value='Checked <b>notes</b>';await submit();
-  assert.match(find('.toast').textContent,/Comment posted/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  assert.ok(find('dialog .toast[data-kind="success"] > svg[aria-hidden="true"]'));
   assert.equal(find('.fix-note').textContent,'Checked <b>notes</b>');
-  assert.equal(find('.fix-note').children.length,0);
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
-  assert.match(find('.toast').textContent,/Issue updated/);
+  assert.equal(find('.fix-note b'),null);
+  await action('triage');
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Comment posted/);
+  find('[name=priority]').value='Low';await submit();
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Issue updated/);
   assert.match(find('.detail-tags').textContent,/Low priority/);
   assert.equal(find('.history').querySelectorAll('.fix-note').length,2);
   assert.equal(reads,1);
@@ -541,7 +895,7 @@ test('a delayed older issue page cannot replace a newer saved version',async t=>
       kind:'triage',actor:'Dev',version:2,created:2,status:'Open',comment:'Priority: High → Low',
     }};
   });
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  await action('triage');find('[name=priority]').value='Low';await submit();
   older.resolve({items:[ticket],nextBefore:null});await settle();
   assert.match(find('[data-action="issue-1"]').closest('tr').querySelector('.pri').textContent,/Low/);
   assert.equal(find('.fix-note').textContent,'Priority: High → Low');
@@ -556,17 +910,21 @@ test('a concurrent attachment appears with its history count without replacing t
       kind:'comment',actor:'Dev',version:4,created:4,status:'Open',comment:'Done',
     }};
     if(route==='issues/1/comments')return {...ticket,version:3,historyEntry:{
-      kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'Checking',
+      kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**',
     }};
   });
-  await action('comment');find('[name=comment]').value='Checking';await submit();
+  await action('comment');find('[name=comment]').value='**Checking**';await submit();
   const draft=find('form[data-form="update"] textarea');
   draft.value='Unsent explanation';
   refresh.resolve({...ticket,version:3,files:[{id:'abc',name:'trace.log',type:'text/plain',event_version:3}],
-    history:[{kind:'triage',actor:'Dev',version:3,created:3,status:'Open'}]});
+    history:[{kind:'triage',actor:'Dev',version:3,created:3,status:'Open'},
+      {kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**'}]});
   await settle();
+  assert.equal(find('.history .fix-note strong').textContent,'Checking');
   assert.equal(find('.media a[download]').textContent,'trace.log');
   assert.equal(find('.history-attachments').textContent,'1 attachment');
+  await action('show-attachments');
+  assert.equal(document.activeElement,find('.media a[download]'));
   assert.equal(find('form[data-form="update"] textarea'),draft);
   assert.equal(draft.value,'Unsent explanation');
   draft.value='';
@@ -643,6 +1001,100 @@ test('assigned searches keep the current assignee across pages and reset on My r
   await action('nav-mine');
   assert.equal(searches.at(-1).has('assignment'),false);
   assert.equal(searches.at(-1).get('mine'),'1');
+});
+
+test('My work loads personal activity independently, ignores stale responses and opens the selected issue',async t=>{
+  const today=deferred(), searches=[];
+  const other={...ticket,id:2,title:'Shared issue',reporter_id:7,workedAt:100,workActions:[
+    {kind:'status',status:'In progress',count:1,lastAt:50},
+    {kind:'status',status:'Fixed',count:1,lastAt:100},
+    {kind:'comment',count:2,lastAt:80},
+  ]};
+  const {action,find,change,submit}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[ticket],total:1,next:null};
+    if(route==='issue-worked'){
+      searches.push(url.searchParams);
+      if(searches.length===1)return today.promise;
+      if(url.searchParams.has('after'))return {items:[{...ticket,workedAt:50}],next:null};
+      return {items:[other],next:'[100,2]'};
+    }
+    if(route==='issues/2/comments'){
+      other.workedAt=200;other.version++;
+      other.workActions[2]={kind:'comment',count:3,lastAt:200};
+      return {...other,historyEntry:{actor:'Dev',kind:'comment',comment:'Checked',version:2,status:'Open',created:200}};
+    }
+    if(route==='issues/2')return {...other,files:[],history:[]};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+  });
+  await action('nav-mine');
+  assert.equal(find('main h1').textContent,'My work');
+  assert.equal(find('.reports-heading h2').textContent,'My reports');
+  assert.equal(searches.length,0);
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('#work-period').value,'1');
+  assert.ok(searches[0].has('start')&&searches[0].has('end'));
+  change(find('#work-period'),'all');await settle();
+  assert.ok(!searches[1].has('start')&&!searches[1].has('end'));
+  today.resolve({items:[],next:null});await settle();
+  assert.match(find('.work-results').textContent,/Shared issue/);
+  assert.equal(find('.work-results .work-actions').textContent,
+    'Fixed the issue · Added a comment ×2 · Changed status to In progress');
+  assert.equal(find('.work-results .pill').textContent,'Open');
+  assert.doesNotMatch(find('#results').textContent,/Shared issue/);
+  await action('more-work');
+  assert.equal(searches[2].get('after'),'[100,2]');
+  assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
+  await action('issue-2');
+  assert.equal(find('dialog h3').textContent,'Shared issue');
+  assert.match(find('.issue-navigation').textContent,/1 \/ 2/);
+  await action('comment');find('[name=comment]').value='Checked';await submit();await settle();
+  await action('dismiss');
+  assert.equal(find('#work-period').value,'all');
+  assert.equal(find('.work-results time').dateTime,new Date(200).toISOString());
+  assert.match(find('.work-results .work-actions').textContent,/^Added a comment ×3 · Fixed the issue/);
+  assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-results .issue-link'),null);
+  assert.equal(find('#results .issue-link b').textContent,ticket.title);
+});
+
+test('work actions follow resolution terminology and show custom status names as text',async t=>{
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',resolutionLabel:'Completed'}};
+    if(route==='issue-worked')return {items:[{...ticket,workedAt:100,workActions:[
+      {kind:'status',status:'Fixed',count:1,lastAt:100},
+      {kind:'status',status:'<b>Testing</b>',count:1,lastAt:80},
+    ]}],next:null};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-actions').textContent,'Completed the issue · Changed status to <b>Testing</b>');
+  assert.equal(find('.work-actions b'),null);
+});
+
+test('custom work dates reject reversed ranges and recover from a failed read',async t=>{
+  const searches=[];
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route!=='issue-worked')return;
+    searches.push(url.searchParams);
+    return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('[data-action=more-work]').textContent,'Retry');
+  await action('more-work');
+  assert.match(find('.work-results').textContent,/No activity/);
+  change(find('#work-period'),'custom');
+  change(find('#work-from'),'2026-02-12');
+  change(find('#work-to'),'2026-02-14');await settle();
+  assert.equal(Number(searches.at(-1).get('start')),+new Date(2026,1,12));
+  assert.equal(Number(searches.at(-1).get('end')),+new Date(2026,1,15));
+  const count=searches.length;
+  change(find('#work-to'),'2026-02-11');await settle();
+  assert.equal(searches.length,count);
+  assert.match(find('.work-results').textContent,/valid date range/);
 });
 
 test('My reports combines reporter, search, priority, work area and status filters, then resets them when navigating',async t=>{
@@ -748,7 +1200,7 @@ test('Open includes legacy New issues in dashboard totals, filters and issue det
   assert.equal(find('#results').querySelectorAll('tbody tr').length,2);
   await action('issue-1');
   assert.equal(find('.detail-tags .pill').textContent,'Open');
-  assert.deepEqual([...find('[name=status]').options].map(o=>o.value),['Open','In progress','Fixed','Closed']);
+  assert.deepEqual([...find('[name=status]').options].map(o=>o.value),['Open','In progress',clarificationStatus,'Fixed','Closed']);
   assert.equal(find('[name=status]').value,'Open');
 });
 
@@ -760,10 +1212,12 @@ test('dashboard summary buttons open All issues with matching rows and reset pre
   const ids=()=>[...find('#results').querySelectorAll('tbody [data-action^="issue-"]')].map(el=>el.dataset.action).sort();
   await action('metric-undated');
   assert.equal(find('h1').textContent,'All issues');
-  assert.equal(find('#status-filter').value,'Open,In progress');
+  assert.equal(find('#status-filter').value,'Open,In progress,'+clarificationStatus);
   assert.equal(find('#undated-filter').checked,true);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 2');
   assert.deepEqual(ids(),['issue-1','issue-2']);
   find('#undated-filter').click();
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 3');
   assert.deepEqual(ids(),['issue-1','issue-2','issue-5']);
   find('#undated-filter').click();
   for(const [priority,expected] of [['High',[1,4,5]],['Medium',[3]],['Low',[2]]]){
@@ -790,7 +1244,8 @@ test('dashboard summary filters reach paged searches and clear on empty results'
     }
   });
   await action('metric-undated');
-  assert.deepEqual(searches.at(-1).getAll('status'),['Open','In progress']);
+  assert.deepEqual(searches.at(-1).getAll('status'),['Open','In progress',clarificationStatus]);
+  assert.equal(find('.issue-filter-summary output').textContent,'Total issues 0');
   assert.equal(searches.at(-1).get('due'),'none');
   await action('clear-filters');
   assert.equal(find('#undated-filter').checked,false);
@@ -808,7 +1263,7 @@ test('dashboard metric counts open matching issue views and graphs expose hover 
   assert.equal(document.querySelectorAll('.metric-count').length,4);
   assert.equal(document.querySelectorAll('.chart-hover').length,7);
   assert.match(find('.chart-hover').getAttribute('aria-label'),/reported, \d+ resolved/);
-  assert.equal(find('.donut').dataset.values,'1,1,1,1');
+  assert.equal(find('.donut').dataset.values,'1,1,0,1,1');
   find('.chart-hover').dispatchEvent(Object.assign(new window.Event('pointermove',{bubbles:true}),{clientX:80,clientY:80}));
   assert.equal(find('.chart-wrap .graph-tooltip').hidden,false);
   assert.match(find('.chart-wrap .graph-tooltip').textContent,/Reported \d+Resolved \d+/);
@@ -845,7 +1300,7 @@ test('dashboard counts re-fixes but does not double-count closing a fixed ticket
   });
   assert.match(find('.chart').getAttribute('aria-label'),/Daily resolutions: 0, 0, 0, 0, 0, 0, 2\./);
   change(find('#range'),'14');assert.equal(find('#range').value,'14');
-  await action('filter-2');assert.equal(find('#status-filter').value,'Fixed');
+  await action('filter-3');assert.equal(find('#status-filter').value,'Fixed');
   assert.match(find('#results').textContent,/Save failed/);
 });
 
@@ -859,6 +1314,39 @@ test('a workspace mismatch loads no private lists; Retry fetches the correct wor
   wrong=false;await action('retry');
   assert.equal(find('.error'),null);assert.match(find('.space').textContent,/Mobile/);
   assert.ok(calls.some(c=>c.route==='issues'));
+});
+
+for(const [mode,path,input,expected] of [
+  ['login','/projects/mobile/login','  New-Team  ','/projects/new-team/login'],
+  ['admin','/projects/mobile/admin','https://tracker.test/projects/team/login?x=1#secret','/projects/team/admin'],
+  ['register','/projects/mobile/login?request=access','/projects/team/login','/projects/team/login?request=access']
+]){
+  test('workspace change keeps the '+mode+' flow and only carries the workspace code',async t=>{
+    const {find,submit,window}=await app(t,path,null,route=>route==='session'?{user:null,workspace:{name:'Mobile <QA>',code:'mobile'}}:undefined);
+    const field=find('dialog form[data-form="'+mode+'"] .auth-workspace');
+    assert.equal(field.querySelector('b').textContent,'Mobile <QA>');
+    assert.equal(field.querySelector('small').textContent,'mobile');
+    const button=field.querySelector('button');
+    assert.equal(button.textContent,'Change');
+    button.click();await settle();
+    let destination;
+    globalThis.location={origin:window.location.origin,assign:url=>{destination=url;}};
+    find('[name=code]').value='https://other.test/projects/team/login';
+    await submit();
+    assert.equal(destination,undefined);
+    assert.match(find('.form-error').textContent,/valid workspace code/);
+    find('[name=code]').value=input;
+    await submit();
+    assert.equal(destination,expected);
+  });
+}
+
+test('failed sign-in reminds users to check the workspace',async t=>{
+  const {find,submit}=await app(t,'/projects/mobile/login',null,route=>route==='login'?{error:'Check your credentials and workspace access.',httpStatus:401}:undefined);
+  find('[name=identity]').value='tester';
+  find('[name=password]').value='wrong';
+  await submit();
+  assert.equal(find('.form-error').textContent,'Check your workspace, name or email, and password.');
 });
 
 for (const path of ['/projects/tess/login', '/projects/tess/admin', '/?workspace=tess&issue=3']) {
@@ -909,6 +1397,86 @@ test('a visitor can request a free workspace from a missing project and resume e
   await submit();
   assert.match(find('[role=alert]').textContent,/invalid or expired/);
   assert.deepEqual(calls.map(c=>c.route),['session','workspace-signup','workspace-signup/verify']);
+});
+
+test('free signup offers three replacement codes and requests new verification if a code is claimed',async t=>{
+  const {action,submit,find,window,calls,change}=await app(t,'/',null,(route,method,body)=>{
+    if(!route.startsWith('workspace-signup'))return;
+    const {code}=JSON.parse(body);
+    if(route==='workspace-signup' && code!=='toa-sit')return {sent:true};
+    return {httpStatus:409,error:'This workspace code is already in use.',suggestions:[1,2,3].map(n=>code+'-'+n)};
+  });
+  await action('free-signup');
+  const fields=find('dialog form').elements;
+  fields.namedItem('name').value='toa sit';
+  fields.namedItem('name').dispatchEvent(new window.Event('input'));
+  fields.email.value='owner@example.org';
+  change(fields.typePreset,'Store opening');
+  await submit();
+  const choices=find('[role=alert]').querySelectorAll('button');
+  assert.deepEqual(Array.from(choices,b=>b.textContent),['toa-sit-1','toa-sit-2','toa-sit-3']);
+  choices[1].click();
+  assert.equal(find('[role=alert]').hidden,true);
+  assert.equal(find('[data-link-preview] output').textContent,'https://tracker.test/projects/toa-sit-2/login');
+  await submit();
+  const draft={name:'toa sit',code:'toa-sit-2',email:'owner@example.org',projectType:'Store opening'};
+  assert.deepEqual(JSON.parse(calls.at(-1).body),draft);
+  find('[name=verificationCode]').value='proof';
+  find('[name=adminName]').value='Visitor';find('[name=password]').value='test-password';
+  await submit();
+  find('[role=alert] button').click();
+  assert.equal(find('dialog form').dataset.form,'free-signup');
+  await submit();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{...draft,code:'toa-sit-2-1'});
+});
+
+test('free signup copies the current sign-in URL and selects it when clipboard access fails',async t=>{
+  const {action,find,window}=await app(t,'/',null);
+  const written=[];
+  const navigator={clipboard:{writeText:async url=>{written.push(url);}}};
+  t.mock.getter(globalThis,'navigator',()=>navigator);
+  await action('free-signup');
+  const preview=find('[data-link-preview]'), button=preview.querySelector('button');
+  const code=find('[data-form="free-signup"]').elements.code;
+  const edit=value=>{code.value=value;code.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  assert.equal(preview.hidden,true);
+  assert.equal(button.type,'button');
+  edit('orchard');
+  button.click();await settle();
+  assert.deepEqual(written,['https://tracker.test/projects/orchard/login']);
+  assert.match(preview.querySelector('[role=status]').textContent,/copied/);
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'success');
+  assert.ok(button.classList.contains('copied'));
+  edit('orchard-store');
+  assert.ok(!button.classList.contains('copied'));
+  assert.equal(preview.querySelector('[role=status]').textContent,'');
+  delete navigator.clipboard;
+  button.click();await settle();
+  assert.equal(window.getSelection().toString(),'https://tracker.test/projects/orchard-store/login');
+  assert.equal(preview.querySelector('[role=status]').dataset.message,'warning');
+  edit('bad code');
+  assert.equal(preview.hidden,true);
+});
+
+test('inline validation focuses the first invalid field, preserves hints and clears corrected errors',async t=>{
+  const {action,find,document,window,submit}=await app(t,'/',null);
+  await action('free-signup');
+  const name=find('dialog [name=name]');
+  name.setAttribute('aria-describedby','existing-hint');
+  await submit();
+  assert.equal(document.activeElement,name);
+  assert.equal(name.getAttribute('aria-invalid'),'true');
+  const error=find('dialog .field-error');
+  assert.equal(error.dataset.message,'error');
+  assert.equal(error.textContent,name.validationMessage);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint '+error.id);
+  await submit();
+  assert.equal(find('dialog .field-error'),error);
+  name.value='Orchard Store';
+  name.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(name.hasAttribute('aria-invalid'),false);
+  assert.equal(name.getAttribute('aria-describedby'),'existing-hint');
+  assert.equal(error.isConnected,false);
 });
 
 test('free signup suggests an editable workspace code, previews its link, and carries the chosen project type',async t=>{
@@ -1016,6 +1584,59 @@ test('a page without a full build commit sends none',async t=>{
   assert.equal(find('.build-label'),null);
 });
 
+test('history highlights full member mentions only and preserves surrounding comment text',async t=>{
+  const comment='@Evan Zhang, ask (@李明) and @Evan.\nDev@Evan.com @Evan.other @Evan_1 @Evans @unknown <img>';
+  const {find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'comment',actor:'Dev',created:1,status:'Open',comment}]};
+    if(route==='assignees')return [{name:'Evan'},{name:'Evan Zhang'},{name:'李明'}];
+  });
+  const note=find('.history .fix-note');
+  assert.deepEqual([...note.querySelectorAll('.history-mention')].map(el=>el.textContent),['Evan Zhang','李明','Evan']);
+  assert.equal(note.textContent,'Evan Zhang, ask (李明) and Evan.\nDev@Evan.com @Evan.other @Evan_1 @Evans @unknown <img>');
+  assert.equal(note.querySelector('img'),null);
+});
+
+test('history highlights mentions inside Markdown without changing links, code or literal status notes',async t=>{
+  const roster=deferred();
+  const comment='- **@Alex <QA>** and @Dev\n- `@Dev` [@Dev](https://example.org/log)\n\n~~~\n@Dev\n~~~';
+  const history=[
+    {kind:'comment',actor:'Dev',created:2,status:'Open',comment},
+    {kind:'status',actor:'Dev',created:1,status:'Open',comment:'**Checked** by @Dev'},
+  ];
+  const {find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history};
+    if(route==='assignees')return roster.promise;
+  });
+  const [post,status]=find('.history').querySelectorAll('.fix-note');
+  assert.equal(post.querySelector('li strong').textContent,'@Alex <QA>');
+  const link=post.querySelector('a'), code=post.querySelector('pre code');
+  roster.resolve([{name:'Dev'},{name:'Alex <QA>'}]);
+  await settle();
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+  assert.equal(post.querySelector('li strong .history-mention').textContent,'Alex <QA>');
+  assert.equal(post.querySelector('li > .history-mention').textContent,'Dev');
+  assert.equal(post.querySelector('qa,code .history-mention,a .history-mention'),null);
+  assert.equal(post.querySelector('li code').textContent,'@Dev');
+  assert.equal(post.querySelector('pre code'),code);
+  assert.equal(code.textContent,'@Dev\n');
+  assert.equal(post.querySelector('a'),link);
+  assert.equal(link.textContent,'@Dev (example.org)');
+  assert.equal(link.href,'https://example.org/log');
+  assert.equal(status.textContent,'**Checked** by Dev');
+  assert.equal(status.querySelector('strong'),null);
+  assert.equal(status.querySelector('.history-mention').textContent,'Dev');
+});
+
+test('mentions in Markdown code, links and email addresses do not need a second directory read',async t=>{
+  const comment='dev@example.org `@Dev` [@Dev](https://example.org)\n\n~~~\n@Dev\n~~~';
+  const {find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'comment',actor:'Dev',created:1,status:'Open',comment}]};
+  });
+  assert.equal(find('.history pre code').textContent,'@Dev\n');
+  assert.equal(find('.history a').textContent,'@Dev (example.org)');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+});
+
 test('comments load active members on @, filter while loading and insert at the caret',async t=>{
   const roster=deferred();
   const {action,find,window,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
@@ -1023,7 +1644,12 @@ test('comments load active members on @, filter while loading and insert at the 
     if(route==='assignees')return roster.promise;
   });
   await action('comment');
+  const initialReads=calls.filter(c=>c.route==='assignees').length;
   const field=find('textarea[name=comment]');
+  assert.ok(find('dialog.comment-modal'));
+  assert.equal(field.rows,8);
+  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
+  assert.equal(find('#comment-mention-help').textContent,'Type @ to mention a team member.');
   field.focus();
   const type=(text,pos=text.length)=>{
     field.value=text;
@@ -1032,7 +1658,7 @@ test('comments load active members on @, filter while loading and insert at the 
   };
   const key=key=>field.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
   type('dev@example.org');
-  assert.equal(calls.filter(c=>c.route==='assignees').length,0);
+  assert.equal(calls.filter(c=>c.route==='assignees').length,initialReads);
   type('Ask @');
   type('Ask @al, please',7);
   roster.resolve([{name:'Dev'},{name:'Alice'},{name:'Alex <QA>'}]);
@@ -1044,27 +1670,669 @@ test('comments load active members on @, filter while loading and insert at the 
   assert.equal(field.value,'Ask @Alex <QA>, please');
   assert.equal(field.selectionStart,14);
   assert.ok(list.hidden);
+  assert.equal(find('.markdown-count').textContent,field.value.length+' / 4000');
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent,field.value);
+  assert.equal(find('#preview-panel qa'),null);
+  find('#write-tab').click();
+  assert.equal(field.selectionStart,14);
   type(field.value+' @');
   assert.equal(list.children.length,3);
   assert.equal(key('Escape'),false);
   assert.ok(list.hidden && find('#modal').open);
-  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+  assert.equal(calls.filter(c=>c.route==='assignees').length,initialReads+1);
 });
 
-test('report description shares the assignment roster and supports clicking a mention without assigning',async t=>{
+test('Add comment previews Markdown locally and posts source that renders identically on save and reopen',async t=>{
+  const source=[
+    '## Retested','- **Save** failed','- Ask @Lee','','```js','if (x < 2) retry();','```','',
+    '| Step | Result |','| --- | --- |','| Login | OK |','',
+    '[Log](https://docs.example.org/run) [unsafe](javascript:void) ![image](https://example.org/pixel)',
+    '<button data-action="dismiss">Close</button>',
+  ].join('\n');
+  let saved;
+  const ui=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,version:saved?2:1,files:[],history:saved?[saved]:[]};
+    if(route==='issues/1/comments'){
+      saved={kind:'comment',actor:'Dev',status:'Open',version:2,created:2,comment:JSON.parse(body).comment};
+      return {...ticket,version:2,historyEntry:saved};
+    }
+  });
+  const {action,find,window,document,calls}=ui,press=keyboard(ui);
+  await action('comment');
+  const field=find('#issue-comment'), panel=find('#preview-panel');
+  assert.equal(field.labels[0].textContent,'Comment');
+  assert.equal(field.maxLength,4000);
+  assert.equal(field.required,true);
+  assert.equal(find('.markdown-count').textContent,'0 / 4000');
+  assert.equal(find('.markdown-footer summary').textContent,'Markdown guide');
+  assert.doesNotMatch(find('.markdown-footer').textContent,/Use attachments/);
+  const before=calls.length;
+  field.value=source;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,source.length+' / 4000');
+  find('#write-tab').focus();
+  assert.equal(await press('ArrowRight'),true);
+  assert.equal(document.activeElement,find('#preview-tab'));
+  assert.equal(panel.querySelector('h2').textContent,'Retested');
+  assert.equal(panel.querySelector('ul strong').textContent,'Save');
+  assert.equal(panel.querySelector('pre code').textContent,'if (x < 2) retry();\n');
+  assert.equal(panel.querySelector('td').textContent,'Login');
+  assert.equal(panel.querySelector('button,[data-action],img,[src]'),null);
+  assert.equal(panel.querySelectorAll('a').length,1);
+  assert.equal(panel.querySelector('a small').textContent,'(docs.example.org)');
+  assert.ok(panel.querySelector('a').relList.contains('noreferrer'));
+  assert.ok(panel.textContent.includes('<button data-action="dismiss">Close</button>'));
+  const html=panel.innerHTML;
+  await press('ArrowLeft');
+  assert.equal(field.value,source);
+  find('#preview-tab').click();
+  assert.equal(calls.length,before);
+  assert.equal(await press('Enter',{ctrlKey:true},panel),true);
+  const posts=calls.filter(c=>c.route==='issues/1/comments');
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].method,'POST');
+  assert.deepEqual(JSON.parse(posts[0].body),{version:1,comment:source});
+  assert.equal(find('.history .fix-note').innerHTML,html);
+  assert.equal(find('.details > .body-copy').textContent,ticket.description);
+  await action('dismiss');await action('issue-1');
+  assert.equal(find('.history .fix-note').innerHTML,html);
+});
+
+test('Markdown comment validation returns to Write and a failed post preserves the draft for retry',async t=>{
+  let attempts=0;
+  const {action,find,window,document,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/comments'){
+      if(++attempts===1)return {error:'Try again',httpStatus:503};
+      return {...ticket,version:2,historyEntry:{kind:'comment',actor:'Dev',status:'Open',version:2,created:2,comment:JSON.parse(body).comment}};
+    }
+  });
+  await action('comment');
+  const field=find('#issue-comment');
+  for(const value of ['','  \n ','**'+'x'.repeat(3997)+'**']){
+    field.value=value;
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    find('#preview-tab').click();
+    const panel=find('#preview-panel');
+    assert.equal(panel.textContent,value.trim()?value:'Nothing to preview yet.');
+    assert.equal(panel.childElementCount,0);
+    await submit();
+    assert.equal(find('#write-panel').hidden,false);
+    assert.equal(document.activeElement,field);
+    assert.equal(field.getAttribute('aria-invalid'),'true');
+    assert.equal(attempts,0);
+  }
+  const source='**'+ 'x'.repeat(3996)+'**';
+  field.value=source;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,'4000 / 4000');
+  assert.equal(field.hasAttribute('aria-invalid'),false);
+  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
+  find('#preview-tab').click();
+  await submit();
+  assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(find('#preview-panel strong').textContent.length,3996);
+  const confirm=t.mock.method(window,'confirm',()=>false);
+  find('#modal [data-action="issue-1"]').click();await settle();
+  assert.equal(confirm.mock.callCount(),1);
+  assert.equal(find('#issue-comment').value,source);
+  await submit();
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1/comments').map(c=>JSON.parse(c.body).comment),[source,source]);
+  assert.equal(find('.history .fix-note strong').textContent.length,3996);
+});
+
+test('long Markdown discussions format older posts on scroll and stop observing after leaving the issue',async t=>{
+  const history=Array.from({length:12},(_,i)=>({
+    kind:'comment',actor:'Dev',status:'Open',version:13-i,created:13-i,
+    comment:'**Post '+(12-i)+'** @Dev <img src="/never.png">',
+  }));
+  const watched=new Set();
+  let notify,observedRoot;
+  const {action,find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],version:13,history};
+    if(route==='assignees')return [{name:'Dev'}];
+  },{prepare(window){
+    window.IntersectionObserver=class {
+      constructor(callback,options){
+        observedRoot=options.root;
+        notify=(target,isIntersecting)=>callback([{target,isIntersecting}],this);
+      }
+      observe(target){watched.add(target);}
+      unobserve(target){watched.delete(target);}
+      disconnect(){watched.clear();}
+    };
+  }});
+  const posts=find('.history').querySelectorAll('.fix-note');
+  const oldest=posts[posts.length-1];
+  assert.equal(observedRoot,find('.history'));
+  assert.equal(posts[0].querySelector('strong').textContent,'Post 12');
+  assert.equal(posts[0].querySelector('.history-mention').textContent,'Dev');
+  assert.ok(watched.has(oldest));
+  notify(oldest,false);
+  assert.equal(oldest.textContent,history.at(-1).comment);
+  assert.equal(oldest.childElementCount,0);
+  notify(oldest,true);
+  await settle();
+  assert.equal(oldest.querySelector('strong').textContent,'Post 1');
+  assert.equal(oldest.querySelector('.history-mention').textContent,'Dev');
+  assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+  assert.equal(find('.history img'),null);
+  assert.ok(!watched.has(oldest));
+  const [pending]=watched;
+  assert.ok(pending);
+  await action('comment');
+  assert.equal(watched.size,0);
+  notify(pending,true);
+  assert.equal(pending.childElementCount,0);
+  assert.ok(find('#issue-comment'));
+});
+
+test('the localized demo previews and reopens Markdown comments without translating or uploading their contents',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {action,find,calls,submit}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  await action('issue-61');
+  await action('comment');
+  assert.equal(find('#comment-label').textContent,'评论');
+  assert.equal(find('#comment-mention-help').textContent,'输入 @ 即可提及团队成员。');
+  assert.equal(find('#preview-tab').textContent,'预览');
+  assert.equal(find('.markdown-footer summary').textContent,'Markdown 指南');
+  find('#issue-comment').value='**Open**\n\n> 复现成功';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Open');
+  await submit();
+  assert.equal(find('.history .fix-note strong').textContent,'Open');
+  await action('dismiss');await action('issue-61');
+  assert.equal(find('.history .fix-note blockquote p').textContent,'复现成功');
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Markdown keeps line breaks, escaped punctuation and pasted logs readable without formatting code',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  const log='\t<error id="42"> **Failed** & [trace](https://logs.example.org)\n\t重试 🧪';
+  renderMarkdown(host,['First line','Second line \\*literal\\* and `**inline**`','','~~~xml',log,'~~~'].join('\n'));
+  assert.equal(host.querySelector('p').textContent,'First line\nSecond line *literal* and **inline**');
+  assert.ok(host.querySelector('p br'));
+  assert.equal(host.querySelector('p code').textContent,'**inline**');
+  assert.equal(host.querySelector('pre code').textContent,log+'\n');
+  assert.equal(host.querySelector('error,em,strong,a,[class]'),null);
+});
+
+test('Markdown preserves nested reproduction steps, quotes and non-default list numbering',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderMarkdown(host,'4. ~~Open~~\n   - **Retry**\n     > Still failing\n5. Done');
+  const steps=host.querySelector('ol');
+  assert.equal(steps.start,4);
+  assert.equal(steps.children.length,2);
+  assert.equal(steps.querySelector('li s').textContent,'Open');
+  assert.equal(steps.querySelector('ul li strong').textContent,'Retry');
+  assert.equal(steps.querySelector('ul li blockquote p').textContent,'Still failing');
+  assert.equal(steps.lastElementChild.textContent,'Done');
+});
+
+test('Markdown reference links and angle autolinks disclose the normalized host and isolate new tabs',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderMarkdown(host,[
+    '[trusted.example][guide] <HTTPS://Support.Example.org/faq> https://plain.example.org',
+    '', '[guide]: https://bücher.example:8443/a?x=1&y=2 "untrusted title"',
+  ].join('\n'));
+  const links=[...host.querySelectorAll('a')];
+  assert.deepEqual(links.map(link=>link.href),['https://xn--bcher-kva.example:8443/a?x=1&y=2','https://support.example.org/faq']);
+  for(const link of links){
+    assert.equal(link.querySelector('small[dir=ltr]').textContent,'('+link.host+')');
+    assert.equal(link.target,'_blank');
+    assert.deepEqual([...link.relList].sort(),['nofollow','noopener','noreferrer','ugc']);
+    assert.equal(link.hasAttribute('title'),false);
+  }
+  assert.ok(host.textContent.includes('https://plain.example.org'));
+});
+
+test('Markdown leaves reference images, malformed URLs and credentials inert beside a valid link',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  renderMarkdown(host,[
+    '![**proof** <b>][image] [bad port](https://example.org:99999) [login](https://user:pass@example.org/)',
+    '[missing host](https:///path) [safe](https://docs.example.org/)',
+    '', '[image]: https://images.example.org/trace.png',
+  ].join('\n'));
+  assert.equal(host.querySelector('img,[src],b,strong'),null);
+  assert.ok(host.textContent.includes('![**proof** <b>](https://images.example.org/trace.png)'));
+  assert.deepEqual([...host.querySelectorAll('a')].map(link=>link.href),['https://docs.example.org/']);
+});
+
+test('Markdown sanitizes parser output independently of the parser’s own HTML and link restrictions',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  // Simulate an extension emitting markup that the default parser would never produce.
+  t.mock.method(MarkdownIt.prototype,'render',()=>`
+    <p id="modal" class="body-copy" data-action="dismiss" aria-label="Close" style="display:none" onclick="noop()">
+      <button>Control</button><img src="https://images.example.org/pixel">
+      <a href="http://example.org"><strong>Plain</strong></a>
+      <a href="https://user@example.org/"><em>Credentials</em></a>
+      <a href="https://docs.example.org/" target="_self" rel="opener" download>Docs</a>
+    </p>`);
+  renderMarkdown(host,'**Report**');
+  assert.equal(host.querySelector('p').attributes.length,0);
+  assert.equal(host.querySelector('button,img,[src],[download]'),null);
+  assert.equal(host.querySelector('p > strong').textContent,'Plain');
+  assert.equal(host.querySelector('p > em').textContent,'Credentials');
+  assert.equal(host.querySelectorAll('a').length,1);
+  const link=host.querySelector('a');
+  assert.equal(link.href,'https://docs.example.org/');
+  assert.equal(link.target,'_blank');
+  assert.ok(link.relList.contains('noopener')&&!link.relList.contains('opener'));
+});
+
+test('Markdown stays plain text when the browser lacks the DOM support required for sanitizing',t=>{
+  const {window,document}=browser(t), host=document.createElement('div');
+  window.DOMImplementation.prototype.createHTMLDocument=undefined;
+  const render=t.mock.method(MarkdownIt.prototype,'render');
+  const source='**Details** [link](https://example.org/) <img src="https://example.org/pixel">';
+  renderMarkdown(host,source);
+  assert.equal(render.mock.callCount(),0);
+  assert.equal(host.textContent,source);
+  assert.equal(host.childElementCount,0);
+  assert.equal(host.classList.contains('markdown'),false);
+});
+
+test('Markdown clears stale formatting and shows literal source when rendering fails or produces no content',t=>{
+  const {document}=browser(t), host=document.createElement('div');
+  function checkFallback(source){
+    renderMarkdown(host,source);
+    assert.equal(host.textContent,source);
+    assert.equal(host.childElementCount,0);
+    assert.equal(host.classList.contains('markdown'),false);
+  }
+  renderMarkdown(host,'[old](https://example.org/)');
+  assert.ok(host.querySelector('a'));
+  checkFallback('[unused]: https://example.org/');
+  checkFallback('');
+  renderMarkdown(host,'**old**');
+  assert.ok(host.querySelector('strong'));
+  t.mock.method(MarkdownIt.prototype,'render',()=>{throw new Error('Parser unavailable');});
+  checkFallback('<button data-action="dismiss">Close</button> **new**');
+});
+
+test('Markdown preview shares the saved renderer, preserves source and supports keyboard tabs',async t=>{
+  const description=[
+    '## Steps','1. Click **Save**','2. Choose *Retry*','','- Check `status`','','> Expected','Next line',
+    '','---','','```json','{"error":"<invalid>"}','```','','| State | Count |','| --- | ---: |','| Failed | 2 |',
+  ].join('\n');
+  const ui=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues' && method==='POST')return {...ticket,description};
+    if(route==='issues/1')return {...ticket,description,history:[],files:[]};
+  });
+  const {action,find,document,window,calls,submit}=ui, press=keyboard(ui);
+  await action('new');
+  const field=find('[name=description]'), write=find('#write-tab'), preview=find('#preview-tab'), panel=find('#preview-panel');
+  assert.equal(field.labels[0].textContent,'Description');
+  assert.equal(field.maxLength,12000);
+  assert.equal(panel.hidden,true);
+  assert.match(find('.markdown-editor details pre').textContent,/\*\*Bold\*\*/);
+  find('dialog [name=title]').value=ticket.title;
+  field.value=description;
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.markdown-count').textContent,description.length+' / 12000');
+  const before=calls.length;
+  write.focus();
+  assert.equal(await press('ArrowRight'),true);
+  assert.equal(document.activeElement,preview);
+  assert.equal(preview.getAttribute('aria-selected'),'true');
+  assert.equal(write.tabIndex,-1);
+  assert.ok(find('#write-panel').hidden&&!panel.hidden);
+  assert.equal(find('#preview-panel h2').textContent,'Steps');
+  assert.equal(find('#preview-panel ol strong').textContent,'Save');
+  assert.equal(find('#preview-panel ol em').textContent,'Retry');
+  assert.equal(find('#preview-panel ul code').textContent,'status');
+  assert.ok(find('#preview-panel blockquote br'));
+  assert.ok(find('#preview-panel hr'));
+  assert.equal(find('#preview-panel pre code').textContent,'{"error":"<invalid>"}\n');
+  assert.equal(find('#preview-panel table td').textContent,'Failed');
+  assert.equal(find('#preview-panel [style],#preview-panel [class]'),null);
+  assert.equal(await press('ArrowDown',{},panel),false);
+  await press('Home');
+  assert.equal(document.activeElement,write);
+  assert.equal(field.value,description);
+  assert.ok(panel.hidden);
+  await press('End');
+  assert.equal(before,calls.length);
+  const html=panel.innerHTML;
+  await submit();
+  assert.equal(calls.find(c=>c.route==='issues'&&c.method==='POST').body.get('description'),description);
+  await action('nav-issues');await action('issue-1');
+  assert.equal(find('.body-copy').innerHTML,html);
+});
+
+test('Markdown tabs refresh the preview after edits and preserve the selection when returning to Write',async t=>{
+  const ui=await app(t,'/?workspace=mobile',tester);
+  const {action,find,window,document}=ui, press=keyboard(ui);
+  await action('new');
+  const field=find('#issue-description'), write=find('#write-tab'), preview=find('#preview-tab');
+  const panel=find('#preview-panel'), input=find('#write-panel');
+  function type(value){
+    field.value=value;
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    assert.equal(find('.markdown-count').textContent,value.length+' / 12000');
+  }
+  function checkTabs(current){
+    for(const [button,section] of [[write,input],[preview,panel]]){
+      assert.equal(button.getAttribute('aria-controls'),section.id);
+      assert.equal(section.getAttribute('aria-labelledby'),button.id);
+      assert.equal(button.getAttribute('aria-selected'),String(button===current));
+      assert.equal(button.tabIndex,button===current?0:-1);
+      assert.equal(section.hidden,button!==current);
+    }
+  }
+  checkTabs(write);
+  type('[old](https://example.org/)');
+  field.setSelectionRange(1,4);
+  write.focus();
+  assert.equal(await press('ArrowLeft',{ctrlKey:true}),false);
+  assert.equal(await press('Tab'),false);
+  checkTabs(write);
+  assert.equal(await press('ArrowLeft'),true);
+  assert.equal(document.activeElement,preview);
+  checkTabs(preview);
+  assert.ok(panel.querySelector('a'));
+  panel.scrollTop=100;
+  find('#description-label').click();
+  checkTabs(write);
+  assert.deepEqual([field.selectionStart,field.selectionEnd],[1,4]);
+  type('**Updated 🐞**');
+  preview.click();
+  assert.equal(panel.scrollTop,0);
+  assert.equal(panel.querySelector('a'),null);
+  assert.equal(panel.querySelector('strong').textContent,'Updated 🐞');
+  assert.equal(await press('ArrowRight',{},preview),true);
+  checkTabs(write);
+  type('  \n ');
+  preview.click();
+  assert.equal(panel.childElementCount,0);
+  assert.equal(panel.textContent,'Nothing to preview yet.');
+});
+
+test('failed Markdown edits keep the draft and attachment for a keyboard retry from Preview',async t=>{
+  const description='## Repro\n\nSee `trace.log` and **retry**.';
+  const added={id:'trace',name:'trace.log',type:'text/plain',event_version:2};
+  let attempts=0;
+  const ui=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      if(++attempts===1)return {error:'Try again',httpStatus:503};
+      return {...ticket,description,version:2,addedFiles:[added],historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+    }
+  });
+  const {action,find,drag,window,submit,calls}=ui, press=keyboard(ui);
+  await action('triage');
+  find('#issue-description').value=description;
+  find('#preview-tab').click();
+  const confirm=t.mock.method(window,'confirm',()=>false);
+  await action('dismiss');
+  assert.equal(confirm.mock.callCount(),1);
+  assert.equal(find('#preview-panel h2').textContent,'Repro');
+  drag(find('.attachment-drop'),'drop',[new window.File(['details'],added.name)]);
+  await submit();
+  assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(find('#issue-description').value,description);
+  assert.equal(find('#preview-panel').hidden,false);
+  assert.equal(await press('Enter',{ctrlKey:true},find('#preview-panel')),true);
+  const saves=calls.filter(c=>c.route==='issues/1/triage');
+  assert.equal(saves.length,2);
+  for(const {method,body} of saves){
+    assert.equal(method,'PATCH');
+    assert.deepEqual(body.getAll('description'),[description]);
+    assert.equal(body.get('version'),'1');
+    assert.deepEqual(body.getAll('files').map(file=>file.name),[added.name]);
+  }
+  assert.equal(find('.body-copy strong').textContent,'retry');
+  assert.match(find('.media').textContent,/trace\.log/);
+});
+
+test('Markdown discussion posts leave titles, status notes and audit entries literal and preserve edit permissions',async t=>{
+  const title='**Title**', comment='[Evidence](https://example.org/) <b>closed</b>';
+  const history=['status','comment','triage','deletion','evidence','build'].map((kind,i)=>({
+    kind,comment,actor:'Dev',status:'Open',version:6-i,created:6-i,
+  }));
+  const {action,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,title,reporter_id:8,description:'**Description**',version:6,files:[],history};
+  });
+  assert.equal(find('.body-copy strong').textContent,'Description');
+  assert.equal(find('.details h3').textContent,title);
+  assert.equal(find('.details h3').childElementCount,0);
+  const notes=find('.history').querySelectorAll('.fix-note');
+  assert.equal(notes.length,history.length);
+  assert.equal(notes[1].querySelector('a').href,'https://example.org/');
+  assert.equal(notes[1].querySelector('b'),null);
+  for(const [index,note] of notes.entries()){
+    if(history[index].kind==='comment')continue;
+    assert.equal(note.textContent,comment);
+    assert.equal(note.childElementCount,0);
+  }
+  await action('triage');
+  assert.ok(find('[data-form=triage]'));
+  assert.equal(find('.markdown-editor,[name=description],#preview-tab'),null);
+});
+
+test('an admin can preview an empty legacy description, save a title edit and then add Markdown',async t=>{
+  let current={...ticket,reporter_id:8,description:''};
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...current,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      current={...current,...JSON.parse(body),version:current.version+1};
+      return {...current,historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:current.version,created:2}};
+    }
+  });
+  await action('triage');
+  assert.equal(find('#issue-description').required,false);
+  find('[name=title]').value='Legacy report';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent,'Nothing to preview yet.');
+  await submit();
+  assert.equal(Object.hasOwn(JSON.parse(calls.find(c=>c.method==='PATCH').body),'description'),false);
+  assert.equal(find('.details h3').textContent,'Legacy report');
+  await action('triage');
+  find('#issue-description').value='**Added by admin**';
+  find('#preview-tab').click();
+  await submit();
+  assert.equal(find('.details h3').textContent,'Legacy report');
+  assert.equal(find('.body-copy strong').textContent,'Added by admin');
+});
+
+test('Markdown renders the cached summary safely and ignores a late response for the previous issue',async t=>{
+  const pending=deferred();
+  const first={...ticket,id:2,description:'**Cached** <img src="https://example.org/pixel">'};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [first,ticket];
+    if(route==='issues/2')return pending.promise;
+    if(route==='issues/1')return {...ticket,description:'## Current',files:[],history:[]};
+  });
+  await action('nav-issues');
+  await action('issue-2');
+  assert.equal(find('.body-copy strong').textContent,'Cached');
+  assert.equal(find('.body-copy img'),null);
+  await action('next-issue');
+  assert.equal(find('.body-copy h2').textContent,'Current');
+  pending.resolve({...first,description:'[Stale](https://example.org/)',files:[],history:[]});
+  await settle();
+  assert.equal(find('.body-copy h2').textContent,'Current');
+  assert.equal(find('.body-copy a'),null);
+});
+
+test('Markdown treats HTML and embeds as text and exposes only isolated HTTPS destinations',async t=>{
+  const description=[
+    '<button data-action="dismiss">Close</button> <img src="https://example.org/track">',
+    '<iframe src="https://example.org"></iframe> <script>text</script>',
+    '![proof](https://example.org/image.png) [plain](http://example.org)',
+    '[relative](/api/issues) [protocol-relative](//example.org) [email](mailto:user@example.org)',
+    '[other](javascript:void) [file](data:text/plain,hello) [credentials](https://user@example.org/)',
+    '[friendly label](https://docs.example.org/guide?x=1&y=2 "title")',
+  ].join('\n');
+  const {find,action}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,description,history:[],files:[]};
+  });
+  function check(host){
+    assert.match(host.textContent,/<button data-action="dismiss">Close<\/button>/);
+    assert.match(host.textContent,/!\[proof\]/);
+    assert.equal(host.querySelector('[data-action],button,iframe,script,img,svg,form,[src],[style],[title]'),null);
+    const links=host.querySelectorAll('a');
+    assert.equal(links.length,1);
+    assert.equal(links[0].href,'https://docs.example.org/guide?x=1&y=2');
+    assert.equal(links[0].target,'_blank');
+    assert.ok(links[0].relList.contains('noreferrer')&&links[0].relList.contains('noopener'));
+    assert.match(links[0].textContent,/docs\.example\.org/);
+  }
+  check(find('.body-copy'));
+  await action('triage');
+  assert.equal(find('[name=description]').value,description);
+  find('#preview-tab').click();
+  check(find('#preview-panel'));
+});
+
+test('Markdown editing sends raw text and renders the saved change without translating issue content',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const previous='**Open**\n</textarea>\nDetails', description='3. **Open**\n4. Save';
+  const {action,find,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,description:previous,history:[],files:[]};
+    if(route==='issues/1/triage')return {...ticket,version:2,description,historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
+  });
+  assert.equal(find('.body-copy strong').textContent,'Open');
+  await action('triage');
+  const field=find('[name=description]');
+  assert.equal(field.defaultValue,previous);
+  assert.equal(find('#preview-tab').textContent,'预览');
+  assert.equal(find('.markdown-editor summary').textContent,'Markdown 指南');
+  field.value=description;
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel ol').start,3);
+  await submit();
+  assert.equal(JSON.parse(calls.find(c=>c.route==='issues/1/triage').body).description,description);
+  assert.equal(find('.body-copy ol strong').textContent,'Open');
+  assert.equal(find('.body-copy ol').start,3);
+});
+
+test('empty Markdown previews return to the editable description for validation and AI prompts',async t=>{
+  const {find,action,submit,document,window,calls}=await app(t,'/?workspace=mobile',tester);
+  window.confirm=()=>true;
+  for(const mode of ['new','feedback']){
+    await action(mode);
+    const field=find('dialog [name=description]');
+    find('dialog [name=title]').value=ticket.title;
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel').textContent,'Nothing to preview yet.');
+    await submit();
+    assert.ok(!find('#write-panel').hidden);
+    assert.equal(document.activeElement,field);
+    assert.equal(field.getAttribute('aria-invalid'),'true');
+    if(mode==='new'){
+      find('#preview-tab').click();
+      find('[data-analyze]').click();
+      assert.ok(!find('#write-panel').hidden);
+      assert.equal(document.activeElement,field);
+    }
+    await action('dismiss');
+  }
+  assert.ok(!calls.some(c=>c.method==='POST'));
+});
+
+test('Markdown bounds sparse tables without losing rows and keeps over-limit descriptions readable',t=>{
+  const {document}=browser(t);
+  const host=document.createElement('div');
+  const rows=Array.from({length:100},(_,i)=>'row'+i);
+  renderMarkdown(host,'|a'.repeat(40)+'|\n'+'|-'.repeat(40)+'|\n'+rows.join('\n'));
+  assert.ok(host.querySelector('table'));
+  assert.ok(host.querySelectorAll('td').length<600);
+  assert.deepEqual(host.textContent.match(/row\d+/g),rows);
+  const source='**'+ 'a'.repeat(11996)+'**';
+  renderMarkdown(host,source);
+  assert.equal(host.querySelector('strong').textContent.length,11996);
+  renderMarkdown(host,source+'<b>more</b>');
+  assert.equal(host.childElementCount,0);
+  assert.equal(host.textContent,source+'<b>more</b>');
+});
+
+test('Markdown in the private demo survives creating, previewing, editing and reopening a report locally',async t=>{
+  const {action,find,submit,calls}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  const original='## خطوات\n\n1. **Save**', edited='> Retry\n\n`<failed>`';
+  await action('new');
+  find('dialog [name=title]').value='Retry in demo';
+  find('#issue-description').value=original;
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel h2').textContent,'خطوات');
+  await submit();
+  await action('issue-62');
+  assert.equal(find('#demo-description ol strong').textContent,'Save');
+  await action('triage');
+  assert.equal(find('#issue-description').value,original);
+  find('#issue-description').value=edited;
+  await submit();
+  await action('dismiss');
+  await action('issue-62');
+  assert.equal(find('#demo-description blockquote p').textContent,'Retry');
+  assert.equal(find('#demo-description code').textContent,'<failed>');
+  await action('triage');
+  assert.equal(find('#issue-description').value,edited);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Markdown report descriptions preview mentions from the assignment roster without assigning',async t=>{
   const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='assignees')return [{id:2,name:'Lee Chen',assignment_roles:['Tester']}];
   });
   await action('new');
   const field=find('textarea[name=description]');
   field.focus();
-  field.value='Check with @che';
+  field.value='**Check** with @che';
   field.dispatchEvent(new window.Event('input',{bubbles:true}));
   await settle();
   find('#mention-options [role=option]').click();
-  assert.equal(field.value,'Check with @Lee Chen ');
+  assert.equal(field.value,'**Check** with @Lee Chen ');
+  assert.equal(find('.markdown-count').textContent,field.value.length+' / 12000');
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Check');
+  assert.equal(find('#preview-panel').textContent,'Check with @Lee Chen');
   assert.equal(field.form.elements.assignee_id.value,'');
   assert.equal(calls.filter(c=>c.route==='assignees').length,1);
+});
+
+test('a tester can request clarification from a BA or PM when reporting under the handoff rule',async t=>{
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='work-areas')return {workAreas:['General'],revision:3,handoffRule:true};
+    if(route==='assignees')return [tester,{id:2,name:'Alex',assignment_roles:['BA (Business Analyzer)']},
+      {id:3,name:'Lee',assignment_roles:['PM (Project Manager)']}];
+    if(route==='issues'&&method==='POST')return {...ticket,status:body.get('status'),assignee_id:Number(body.get('assignee_id'))};
+  });
+  await action('new');
+  const fields=find('dialog form').elements;
+  assert.equal(fields.status.value,'Open');
+  assert.deepEqual(statusChoices(find),['Open','Needs clarification']);
+  change(fields.assignee_id,'1');
+  assert.deepEqual(statusChoices(find),['Open','In progress',clarificationStatus]);
+  change(fields.status,clarificationStatus);
+  change(fields.assignee_id,'2');
+  assert.match(fields.assignee_id.selectedOptions[0].textContent,/BA/);
+  change(fields.assignee_id,'3');
+  assert.match(fields.assignee_id.selectedOptions[0].textContent,/PM/);
+  assert.deepEqual(statusChoices(find),['Open',clarificationStatus]);
+  fields.title.value='Is this expected?';fields.description.value='Discount remains after checkout.';
+  await submit();
+  const {body}=calls.find(c=>c.route==='issues'&&c.method==='POST');
+  assert.equal(body.get('status'),clarificationStatus);
+  assert.equal(body.get('assignee_id'),'3');
+});
+
+test('new reports use the configured default and offer only current active stages',async t=>{
+  const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='work-areas')return {workAreas:['General'],revision:4,statuses:['Queued','QA & review','Fixed','Closed']};
+    if(route==='issues'&&method==='POST')return {...ticket,status:'QA & review'};
+  });
+  await action('new');
+  const fields=find('dialog form').elements;
+  assert.equal(fields.status.value,'Queued');
+  assert.deepEqual(statusChoices(find),['Queued','QA & review']);
+  change(fields.status,'QA & review');
+  fields.title.value='Review';fields.description.value='Check the invoice.';
+  await submit();
+  assert.equal(calls.find(c=>c.route==='issues'&&c.method==='POST').body.get('status'),'QA & review');
 });
 
 test('report form submits preset and custom modules, project assignees and optional deadlines',async t=>{
@@ -1095,7 +2363,7 @@ test('report form submits preset and custom modules, project assignees and optio
   }
 });
 
-test('AI selects editable presets from the draft and leaves issue submission to the reporter',async t=>{
+test('AI receives the Markdown source from Preview and leaves editable presets and submission to the reporter',async t=>{
   const {action,find,change,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
     if(route==='issues/analyze')return {area:'Cache/Redis',priority:'High'};
     if(route==='issues' && method==='POST')return ticket;
@@ -1104,30 +2372,34 @@ test('AI selects editable presets from the draft and leaves issue submission to 
   const button=find('[data-analyze]'), fields=button.form.elements;
   button.click();await settle();
   assert.equal(calls.some(c=>c.route==='issues/analyze'),false);
-  fields.title.value='Stale cart';fields.description.value='Redis returns the old quantity.';
+  const description='**Redis** returns the old quantity.\n\n[Log](https://example.org/cart)';
+  fields.title.value='Stale cart';fields.description.value=description;
   change(fields.area,'');fields.custom_area.value='Cart';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Redis');
   button.click();await settle();
-  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description:fields.description.value});
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{title:fields.title.value,description});
   assert.equal(calls.at(-1).workspace,'mobile');
   assert.equal(fields.area.value,'Cache/Redis');assert.equal(fields.priority.value,'High');
   assert.ok(fields.custom_area.disabled);assert.equal(find('[data-custom-module]').hidden,true);
   assert.equal(calls.some(c=>c.route==='issues' && c.method==='POST'),false);
   change(fields.priority,'Medium');await submit();
   const body=calls.find(c=>c.route==='issues' && c.method==='POST').body;
+  assert.equal(body.get('description'),description);
   assert.equal(body.get('priority'),'Medium');assert.equal(body.get('area'),'Cache/Redis');
 });
 
 test('report dialog opens before its choices load and reuses them while refreshing in the background',async t=>{
   const pending={};
   const later=route=>new Promise(resolve=>{(pending[route]??=[]).push(resolve);});
-  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+  const {action,find,calls,change}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='assignees'||route==='work-areas')return later(route);
   });
   const finish=(route,value)=>pending[route].shift()(value);
   await action('new');
   let fields=find('dialog form[data-form="new"]').elements, submit=find('dialog form .primary');
   assert.ok(find('dialog').open);
-  assert.ok(fields.area.disabled);assert.ok(fields.assignee_id.disabled);assert.ok(submit.disabled);
+  assert.ok(fields.status.disabled);assert.ok(fields.area.disabled);assert.ok(fields.assignee_id.disabled);assert.ok(submit.disabled);
   assert.deepEqual([...fields.area.options].map(o=>o.text),['Loading…']);
   finish('assignees',[{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web']});await settle();
   assert.equal(fields.area.disabled,false);assert.equal(submit.disabled,false);
@@ -1140,8 +2412,12 @@ test('report dialog opens before its choices load and reuses them while refreshi
   assert.equal(calls.filter(c=>c.route==='assignees').length,2,'reopening refreshes the choices');
   assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','Other…']);
   assert.equal(submit.disabled,false);
+  change(fields.status,clarificationStatus);
   fields.area.value='Web';fields.assignee_id.value='2';
-  finish('assignees',[{id:1,name:'Dev'},{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web','iOS']});await settle();
+  finish('assignees',[{id:1,name:'Dev'},{id:2,name:'Lee'}]);finish('work-areas',{workAreas:['General','Web','iOS'],
+    revision:2,statuses:['Queued',clarificationStatus,'Closed']});await settle();
+  assert.deepEqual(statusChoices(find),['Queued',clarificationStatus]);
+  assert.equal(fields.status.value,clarificationStatus);
   assert.deepEqual([...fields.area.options].map(o=>o.text),['General','Web','iOS','Other…']);
   assert.deepEqual([...fields.assignee_id.options].map(o=>o.text),['Not assigned','Dev','Lee']);
   assert.equal(fields.area.value,'Web');assert.equal(fields.assignee_id.value,'2');
@@ -1347,11 +2623,32 @@ test('the reporter overview does not offer administrator statistics exports',asy
   assert.equal(find('[data-action="export-stats"]'),null);
 });
 
+test('project Off pauses daily options, preserves preferences and allows immediate alerts',async t=>{
+  const user={...tester,issueMail:{mode:'daily',hour:7,zone:'Asia/Tokyo'}};
+  const saves=[];
+  const {action,change,submit,find}=await app(t,'/?workspace=mobile',user,(route,method,body)=>{
+    if(route==='session')return {user,workspace:{name:'Mobile',code:'mobile'},dailyDigestsEnabled:false};
+    if(route==='account/settings'){saves.push(JSON.parse(body));return {user};}
+  });
+  await action('settings');
+  assert.match(find('dialog').textContent,/disabled by your project administrator/);
+  for(const mode of ['daily','hybrid'])assert.ok(find(`[name=issueMail] option[value="${mode}"]`).disabled);
+  assert.ok(find('[name=digestHour]').disabled);
+  assert.ok(find('[name=digestZone]').disabled);
+  await submit();
+  assert.equal(saves[0].issueMail,undefined);
+  await action('settings');
+  change(find('[name=issueMail]'),'instant');
+  await submit();
+  assert.deepEqual(saves[1].issueMail,{mode:'instant',hour:7,zone:'Asia/Tokyo'});
+});
+
 test('browser language is detected for guests and a signed-in language preference can be saved',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['fr-CA']}));
   let selected=null;
   const localized={...tester,locale:null};
   const {action,change,submit,find,document,calls}=await app(t,'/?workspace=mobile',localized,(route,method,body)=>{
+    if(route==='session')return {user:localized,workspace:{name:'Mobile',code:'mobile'},dailyDigestsEnabled:true};
     if(route==='issues')return [{...ticket,assignee:'Open'},{...ticket,id:2,assignee:null}];
     if(route==='account/settings'&&method==='PATCH'){
       selected=JSON.parse(body).locale;
@@ -1388,6 +2685,21 @@ test('every core issue-flow label, placeholder and dynamic phrase is translated'
   }
 });
 
+for(const route of ['/','/?workspace=uat']){
+  test('sample descriptions and replies render Markdown on '+route,async t=>{
+    const {action,find}=await app(t,route,null);
+    await action('nav-issues');
+    await action('issue-53');
+    assert.equal(find('.details h3').textContent,'Order total is cut off on mobile');
+    assert.equal(find('.body-copy strong').textContent,'320 px');
+    assert.equal(find('.body-copy ol li:nth-child(2) em').textContent,'Express delivery');
+    assert.equal(find('.body-copy ol code').textContent,'320px');
+    assert.match(find('.body-copy blockquote').textContent,/full total stays visible/);
+    assert.equal(find('.history .fix-note strong').textContent,'Retested on mobile');
+    assert.equal(find('.history ul li:nth-child(2) code:last-child').textContent,'390px');
+  });
+}
+
 test('sample issue titles, descriptions and modules are localized across lists and details',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
   const {action,find}=await app(t,'/?workspace=uat',null);
@@ -1401,7 +2713,10 @@ test('sample issue titles, descriptions and modules are localized across lists a
   assert.match(find('.detail-tags .pri').textContent,/低优先级/);
   assert.match(find('.history').textContent,/报告了问题/);
   assert.equal(find('.details > .help').textContent,'此问题属于示例工作区。');
-  await action('dismiss');await action('new');await action('register');
+  await action('dismiss');await action('new');
+  assert.ok(find('form[data-form="new"]'));
+  assert.match(find('dialog .demo-note').textContent,/3 天/);
+  await action('dismiss');await action('login');await action('register');
   assert.equal(find('[name=password]').placeholder,'至少 10 个字符');
 });
 
@@ -1428,6 +2743,27 @@ test('administrator sign-in copy and API errors use the selected language',async
   find('[name=identity]').value='William J Zhu';find('[name=password]').value='test-only-password';
   await submit();
   assert.equal(find('.form-error').textContent,'禁止跨来源更改。');
+});
+
+test('site management copies the selected workspace and sign-in role, with a manual fallback',async t=>{
+  const {action,find,document}=await app(t,'/?workspace=uat',{...tester,workspace:'uat',role:'admin'},route=>{
+    if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'toa',name:'TOA',issueCount:3}];
+  });
+  const written=[];
+  const navigator={clipboard:{writeText:async url=>{written.push(url);}}};
+  t.mock.getter(globalThis,'navigator',()=>navigator);
+  await action('nav-workspaces');
+  const buttons=[...document.querySelectorAll('.workspace-links button')];
+  assert.equal(buttons.length,4);
+  assert.equal(new Set(buttons.map(button=>button.getAttribute('aria-label'))).size,4);
+  for(const button of buttons){button.click();await settle();}
+  assert.deepEqual(written,['uat/login','uat/admin','toa/login','toa/admin'].map(path=>'https://tracker.test/projects/'+path));
+  assert.ok(buttons.every(button=>button.classList.contains('copied')));
+  assert.match(find('.toast').textContent,/link copied/);
+  delete navigator.clipboard;
+  buttons[3].click();await settle();
+  const field=find('dialog input[readonly]');
+  assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/toa/admin');
 });
 
 test('the built-in UAT workspace and Site management controls use the selected language',async t=>{
@@ -1574,14 +2910,53 @@ for(const user of [tester,null]){
   });
 }
 
+test('reporters can manage other logins from Account security while preserving this session',async t=>{
+  const current={id:'a'.repeat(64),kind:'browser',client:'Safari 27',current:true,online:true};
+  const desktop={id:'b'.repeat(64),kind:'browser',client:'Chrome 158',current:false};
+  let sessions=[desktop,current,{id:'c'.repeat(64),kind:'api',current:false}];
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='account/sessions')return [...sessions];
+    if(method==='DELETE' && route.startsWith('account/sessions/')){
+      const target=route.split('/').pop();
+      sessions=sessions.filter(s=>s.current || (target!=='all' && s.id!==target));
+      return {ok:true};
+    }
+  });
+  await action('account-security');
+  await action('account-sessions');
+  assert.match(find('.member-sessions li').textContent,/Safari 27[\s\S]*This session/);
+  assert.equal(find('.member-sessions li:first-child button'),null);
+  assert.equal(find('[data-terminate="all"]').textContent,'Terminate all other sessions');
+  find('[data-terminate="1"]').click();
+  await action('account-sessions');
+  assert.equal(sessions.length,3);
+  find('[data-terminate="1"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.doesNotMatch(find('.member-sessions').textContent,/Chrome 158/);
+  find('[data-terminate="all"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='DELETE').map(c=>c.route),['account/sessions/'+desktop.id,'account/sessions/all']);
+  assert.deepEqual(sessions,[current]);
+  assert.equal(find('[data-terminate]'),null);
+  assert.match(find('.member-sessions').textContent,/This session/);
+});
+
 test('the owner manages the selected workspace and can return to the directory',async t=>{
   const ownerUser={...tester,id:1,workspace:'uat',role:'admin'};
   const mobileMembers=[{id:4,name:'Mobile lead',role:'admin',email:'lead@example.invalid'},
     {id:7,name:'Mobile tester',role:'reporter',pending:1,email:'tester@example.invalid'}];
+  let logins=[{id:'a'.repeat(64),kind:'browser',client:'Safari 27',os:'iOS',loginIp:'2001:db8::2',online:true,lastSeen:Date.now()},
+    {id:'b'.repeat(64),kind:'api',client:'curl 8'}];
   const base='workspaces/mobile/members';
   const {action,find,calls,window}=await app(t,'/?workspace=uat',ownerUser,(route,method,body)=>{
     if(route==='workspaces')return [{code:'uat',name:'UAT workspace',issueCount:0},{code:'mobile',name:'Mobile app',issueCount:0}];
     if(route===base && method==='GET')return mobileMembers;
+    if(route===base+'/4/sessions')return logins;
+    if(method==='DELETE' && route.startsWith(base+'/4/sessions/')){
+      const id=route.split('/').pop();
+      logins=logins.filter(login=>id!=='all' && id!==login.id);
+      return {ok:true};
+    }
     if(route==='workspaces/mobile/settings')return {minLength:16};
     if(route===base+'/7' && method==='PATCH'){
       assert.deepEqual(JSON.parse(body),{approve:true});
@@ -1600,7 +2975,28 @@ test('the owner manages the selected workspace and can return to the directory',
   assert.equal(find('.crumb [aria-current="page"]').textContent,'Manage members');
   assert.match(find('.page-heading p').textContent,/Mobile app/);
   assert.equal(find('.page-heading a').pathname,'/projects/mobile/login');
+  const copied=[];
+  t.mock.getter(globalThis,'navigator',()=>({clipboard:{writeText:async url=>{copied.push(url);}}}));
+  await action('copy-sign-in-link');
+  assert.deepEqual(copied,['https://tracker.test/projects/mobile/login']);
   assert.match(find('tbody tr').textContent,/project-admin/);
+  assert.equal(find('[data-action="member-sessions-7"]'),null);
+  await action('member-sessions-4');
+  assert.match(find('.member-sessions').textContent,/Mobile lead[\s\S]*Safari 27[\s\S]*Online[\s\S]*Web · iOS[\s\S]*2001:db8::2/);
+  find('[data-terminate="0"]').click();
+  assert.match(find('dialog').textContent,/Terminate session[\s\S]*Safari 27/);
+  assert.doesNotMatch(find('dialog').textContent,/curl 8/);
+  await action('member-sessions-4');
+  assert.equal(logins.length,2);
+  find('[data-terminate="0"]').click();
+  find('[data-confirm-termination]').click();await settle();
+  assert.equal(logins.length,1);
+  assert.match(find('.member-sessions').textContent,/curl 8/);
+  find('[data-terminate="all"]').click();
+  assert.match(find('dialog').textContent,/Terminate all sessions/);
+  find('[data-confirm-termination]').click();await settle();
+  assert.match(find('.member-sessions').textContent,/No active sessions/);
+  await action('dismiss');
   await action('approve-7');
   assert.match(find('tbody tr:nth-child(2)').textContent,/Active/);
   await action('invite-reporters');
@@ -1762,7 +3158,7 @@ test('account security and workspace switching localize every label and explanat
   assert.equal(find('[data-action="confirm-logout-all"]').textContent,'すべての場所からサインアウト');
   await action('dismiss');await action('switch-workspace');
   assert.equal(find('#dialog-title').textContent,'ワークスペースを開く');
-  assert.equal(find('[name=code]').placeholder,'プロジェクトコードを入力');
+  assert.equal(find('[name=code]').closest('label').textContent,'ワークスペースのコードまたはリンク');
   assert.equal(find('dialog button.primary').textContent,'ワークスペースを開く');
 });
 
@@ -1788,6 +3184,8 @@ test('issue tables show assignees and formatted deadlines without inventing miss
   assert.deepEqual([...find('thead tr').children].map(cell=>cell.textContent),
     ['Issue','Status','Priority','Reporter','Assignee','Due by','Reported']);
   const rows=find('tbody').rows;
+  assert.deepEqual([...rows[0].querySelectorAll('[data-label]')].map(cell=>cell.dataset.label),
+    ['Reporter','Assignee','Due by','Reported']);
   assert.equal(rows[0].cells[4].textContent,'Dev');
   assert.equal(rows[0].cells[5].textContent,'Nov 30, 2026 · 5:30 PM');
   assert.equal(rows[1].cells[5].textContent,'—');
@@ -1805,7 +3203,7 @@ test('a signed-out project preserves its display name in the clickable sign-in c
   assert.equal(find('.hero h1').textContent,'UAT workspace का अवलोकन');
   await action('dismiss');await action('login');
   assert.equal(find('dialog form').dataset.form,'login');
-  assert.equal(find('.form-intro b').textContent,'UAT workspace');
+  assert.equal(find('.auth-workspace b').textContent,'UAT workspace');
 });
 
 test('a custom workspace name matching a system label stays verbatim in administrator confirmations',async t=>{
@@ -1842,10 +3240,13 @@ for(const available of [true,false]){
     const field=find('input[aria-label="Project sign-in link"]');
     if(available){
       assert.deepEqual(written,['https://tracker.test/projects/mobile/login']);
-      assert.match(find('.toast').textContent,/link copied/);
+      assert.ok(find('dialog .primary.copied'));
+      assert.match(find('dialog .copy-status').textContent,/link copied/);
+      assert.equal(find('.toast.visible'),null);
     }else{
       assert.equal(field.value.slice(field.selectionStart,field.selectionEnd),'https://tracker.test/projects/mobile/login');
-      assert.match(find('.toast').textContent,/Copy it to share/);
+      assert.equal(find('dialog .copied'),null);
+      assert.match(find('dialog .copy-status').textContent,/Copy it to share/);
     }
   });
 }
@@ -1950,7 +3351,8 @@ test('Project settings opens before its read, ignores a closed dialog reply and 
   const usage=find('[data-project-usage]').textContent;
   assert.match(usage,/3 MiB · 3 attachments/);
   assert.match(usage,/Quota: 100 MiB \(3% used\)/);
-  assert.match(usage,/Screenshots and images 2 MiB · Videos 1 MiB · Other files 0 B/);
+  assert.deepEqual([...find('[data-project-usage]').querySelectorAll('.usage-types .usage-row')].map(row=>row.textContent),
+    ['Screenshots and images 2 MiB','Videos 1 MiB','Other files 0 B']);
   assert.equal(find('[data-project-usage] meter').value,3*1024*1024);
   assert.equal(calls.filter(c=>c.route==='workspaces/mobile/settings'&&c.search.includes('view=editor')).length,3);
 });
@@ -2076,6 +3478,57 @@ test('pasting files into the report dialog queues attachments with removable ima
   assert.deepEqual(new FormData(form).getAll('files').map(file=>file.name),['note.txt','screenshot.png']);
 });
 
+test('pasted comment attachments get distinct names and history jumps to only that event’s files',async t=>{
+  const files=['image.png','image.png','notes.txt'].map((name,i)=>({
+    id:'old-'+i,name,type:i===2?'application/octet-stream':'image/png',event_version:1,
+  }));
+  const history=[{actor:'Other',kind:'status',status:'Open',version:1,created:1}];
+  const {action,submit,window,document,find,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,history,files};
+    if(route==='issues/1/comments'){
+      const addedFiles=body.getAll('files').map(({name,type},i)=>({id:'new-'+i,name,type,event_version:2}));
+      return {...ticket,version:2,files:[...files,...addedFiles],historyEntry:{
+        actor:'Dev',actor_id:tester.id,kind:'comment',status:'Open',version:2,created:Date.now(),comment:body.get('comment'),
+      }};
+    }
+  });
+  await action('comment');
+  const field=find('[name=comment]');
+  field.value='Follow-up';
+  const image=new window.File(['screen'],'image.png',{type:'image/png'});
+  const note=new window.File(['trace'],'notes.txt',{type:'text/plain'});
+  for(const batch of [[image],[image,note]]){
+    const paste=new window.Event('paste',{bubbles:true,cancelable:true});
+    field.dispatchEvent(Object.assign(paste,{clipboardData:{files:batch}}));
+    assert.ok(paste.defaultPrevented);
+  }
+  const expected=['image (2).png','image (3).png','notes (2).txt'];
+  assert.deepEqual([...document.querySelectorAll('.attachment-list li > span')].map(el=>el.textContent),expected);
+  await submit();
+  const request=calls.find(c=>c.route==='issues/1/comments');
+  assert.equal(request.method,'POST');
+  assert.equal(request.body.get('version'),'1');
+  assert.equal(request.body.get('comment'),'Follow-up');
+  assert.deepEqual(request.body.getAll('files').map(f=>f.name),expected);
+  const links=document.querySelectorAll('.history-attachments');
+  assert.equal(links.length,2);
+  assert.equal(links[0].title,expected.join('\n'));
+  const scrolled=[];
+  window.HTMLElement.prototype.scrollIntoView=function(){scrolled.push(this);};
+  for(const [index,prefix] of [[0,'new-'],[1,'old-']]){
+    assert.equal(links[index].textContent,'3 attachments');
+    links[index].click();
+    await settle();
+    const matches=[...document.querySelectorAll('.media .history-match')];
+    assert.deepEqual(matches.map(el=>el.dataset.fileId),[prefix+'0',prefix+'1',prefix+'2']);
+    assert.equal(document.activeElement,matches[0]);
+    assert.equal(scrolled.at(-1),matches[0]);
+  }
+  await action('delete-comment');
+  assert.match(find('[data-message=warning]').textContent,/Attachments will remain visible/);
+  assert.equal(find('.attachment-drop'),null);
+});
+
 test('a saved image whose preview fails to load shows the original once',async t=>{
   const files=[{id:'big',name:'photo.jpg',type:'image/jpeg',event_version:1}];
   const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
@@ -2091,6 +3544,38 @@ test('a saved image whose preview fails to load shows the original once',async t
   assert.match(image.src,/files\/big\?workspace=mobile$/);
   find('.media .attachment-preview').click();
   assert.match(find('.attachment-viewer img').src,/files\/big\?workspace=mobile$/);
+});
+
+test('only the selected original image can finish loading in the viewer',async t=>{
+  const files=['a','b'].map(id=>({id,name:id+'.png',type:'image/png',event_version:1}));
+  const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  find('.media .attachment-preview').click();
+  const viewport=find('.attachment-scroll');
+  const status=()=>viewport.querySelector('[role=status]');
+  const image=()=>viewport.querySelector('img');
+  assert.equal(status().textContent,'Loading…');
+  image().dispatchEvent(new window.Event('load'));
+  assert.equal(status(),null);
+  assert.equal(image().hidden,false);
+
+  find('.attachment-navigation button:last-child').click();
+  const pending=image();
+  assert.equal(pending.hidden,true);
+  assert.equal(status().textContent,'Loading…');
+  find('.attachment-navigation button:first-child').click();
+  pending.dispatchEvent(new window.Event('load'));
+  assert.equal(status().textContent,'Loading…');
+  assert.equal(image().hidden,true);
+  image().dispatchEvent(new window.Event('error'));
+  assert.equal(status().textContent,'File unavailable.');
+  assert.equal(status().classList.contains('loading'),false);
+
+  find('.attachment-navigation button:last-child').click();
+  assert.equal(status().textContent,'Loading…');
+  image().dispatchEvent(new window.Event('load'));
+  assert.equal(status(),null);
+  assert.equal(image().hidden,false);
 });
 
 test('Vim keys move and scroll images without moving the issue underneath',async t=>{
@@ -2161,8 +3646,11 @@ test('saved image previews navigate within the issue with buttons and arrow keys
     assert.equal(image.parentElement.classList.contains('sideways'),angle%180!==0);
   }
   next.focus();next.click();
-  assert.equal(image.style.transform,'');
-  assert.equal(image.parentElement.classList.contains('sideways'),false);
+  const nextImage=viewer.querySelector('img');
+  assert.equal(nextImage.style.transform,'');
+  assert.equal(nextImage.parentElement.classList.contains('sideways'),false);
+  rotate.click();
+  assert.equal(nextImage.style.transform,'rotate(90deg)');
   // The last image disables Next and hands its focus to Previous so arrow keys keep working.
   assert.deepEqual(current(),['e','e','3 / 3',false,true]);
   assert.equal(document.activeElement,previous);
@@ -2273,10 +3761,11 @@ test('a project administrator can set the deadline, password policy and email ve
 });
 
 test('reporters see a limited directory and can send reset links and verified invitations',async t=>{
+  let deliveryUncertain=false;
   const {find,action,submit,calls}=await app(t,'/projects/mobile',tester,(route,method)=>{
     if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},reporterPasswordSetup:true,requireReporterVerification:false};
     if(route==='users')return method==='GET'?[tester,{id:2,name:'Sam',role:'admin'}]:{pending:true};
-    if(route==='users/2/password-reset')return {ok:true};
+    if(route==='users/2/password-reset')return {ok:true,deliveryUncertain};
   });
   await action('nav-users');
   assert.match(find('tbody').textContent,/Sam.*project-admin/s);
@@ -2288,6 +3777,11 @@ test('reporters see a limited directory and can send reset links and verified in
   assert.equal(find('dialog input'),null);
   await submit();
   assert.equal(calls.find(c=>c.route==='users/2/password-reset').body,'{}');
+  assert.ok(find('.toast[data-kind="success"]'));
+  deliveryUncertain=true;
+  await action('email-reset-2');await submit();
+  assert.ok(find('.toast[data-kind="warning"] > svg[aria-hidden="true"]'));
+  assert.equal(find('.toast').textContent,'Email delivery is uncertain.');
   assert.equal(find('[data-action="invite-reporters"]').textContent,'Invite team members');
   await action('invite-reporters');
   assert.equal(find('#dialog-title').textContent,'Invite team members');
@@ -2313,6 +3807,16 @@ test('reset email links hide the secret and require an explicit password submiss
   assert.ok(find('form[data-form="admin"]'));
 });
 
+test('a password reset signs the account out in its other tabs',async t=>{
+  const posted=[];
+  const {find,submit}=await app(t,'/projects/mobile/login#reset-password=2.secret',null,route=>{
+    if(route==='password-reset')return {ok:true,admin:false};
+  },{prepare:window=>{window.BroadcastChannel=function(){return {postMessage:message=>posted.push(message)};};}});
+  find('form[data-form="reset-password"] [name=password]').value='Fresh-password1!';
+  await submit();
+  assert.deepEqual(posted,[2]);
+});
+
 test('adding a reporter with email verification asks only for their name and address',async t=>{
   const admin={...tester,role:'admin'};
   const {find,action,submit,calls}=await app(t,'/projects/mobile',admin,(route,method)=>{
@@ -2334,6 +3838,12 @@ test('reporter creation waits when the active backend cannot send a password set
   await action('nav-users');await action('add-member');
   assert.equal(find('[data-form=add-member]'),null);
   assert.match(find('.toast').textContent,/invitations are temporarily unavailable/);
+  assert.ok(find('.toast[data-kind="error"] > svg[aria-hidden="true"]'));
+  await action('shortcuts');
+  assert.ok(find('.shortcut-help[open] > .toast.visible'));
+  find('.shortcut-help button').click();
+  await settle();
+  assert.ok(find('#tracker > .toast.visible'));
   assert.ok(!calls.some(call=>call.route==='users' && call.method==='POST'));
 });
 
@@ -2474,6 +3984,158 @@ test('admins can switch project templates and save a custom work area for the is
   assert.deepEqual([...find('[name=area]').options].map(o=>o.text),['General','Exhibits','Visitor access','Other…']);
 });
 
+test('non-software projects show Completed for the same resolution in filters, history and updates',async t=>{
+  const user={...tester,role:'project-admin'};
+  const {action,find,change}=await app(t,'/?workspace=mobile',user,route=>{
+    if(route==='session')return {user,workspace:{code:'mobile',name:'Shop',projectType:'Store opening'}};
+    if(route==='issues')return [ticket,{...ticket,id:2,status:'Fixed'}];
+    if(route==='issues/1')return {...ticket,files:[],history:[{kind:'status',version:2,created:1,status:'Fixed',actor:'Dev'}]};
+  });
+  assert.match(find('.break-legend').textContent,/Completed/);
+  assert.equal(find('[data-action="metric-resolved"] strong').textContent,'1');
+  await action('nav-issues');
+  assert.match(find('#status-options').textContent,/Completed and Closed/);
+  await action('issue-1');
+  assert.match(find('.history-action').textContent,/Completed/);
+  const select=find('dialog [name=status]');
+  assert.deepEqual([...select.options].map(o=>o.textContent),['Open','In progress',clarificationStatus,'Completed','Closed']);
+  change(select,'Fixed');
+  assert.equal(select.selectedOptions[0].textContent,'Completed');
+  assert.equal(select.form.elements.comment.required,true);
+  assert.match(select.form.elements.comment.placeholder,/work completed/);
+  assert.ok(find('[data-fix-build]').hidden);
+});
+
+for(const [projectType,initial,override] of [['Module','Completed','Fixed'],[defaultProjectType,'Fixed','Completed'],['Construction','Completed','Fixed']]){
+  test(projectType+' can override the resolution label and restore its default',async t=>{
+    const user={...tester,role:'project-admin'};
+    const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+    let settings={projectType,workAreas:['General'],revision:1,handoffRule:false,statuses};
+    const {action,find,change,calls}=await app(t,'/?workspace=mobile',user,(route,method,body)=>{
+      if(route==='session')return {user,workspace:{code:'mobile',name:'Project',...settings}};
+      if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:settings};
+      if(route==='workspaces/mobile/workflow'){
+        const {resolutionLabel}=JSON.parse(body);
+        settings={...settings,resolutionLabel,revision:settings.revision+1};
+        return settings;
+      }
+      if(route==='issues')return [{...ticket,status:'Fixed'}];
+      if(route==='issues/1')return {...ticket,status:'Fixed',history:[],files:[],workflow:settings};
+    });
+    const workflow=()=>find('[data-form="issue-workflow"]');
+    await action('workspace-settings');
+    const fields=workflow().elements;
+    assert.equal(fields.resolutionLabel.value,'');
+    const lines=label=>['Open','In progress','PR Raised',label,'Closed'];
+    assert.equal(fields.statuses.value,lines(initial).join('\n'));
+    if(projectType==='Module')fields.statuses.value=lines(override).join('\n');
+    else change(fields.resolutionLabel,override);
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,override);
+    assert.equal(fields.statuses.value,lines(override).join('\n'));
+    assert.ok(find('#handoff-rule-help').textContent.includes(override));
+    await action('dismiss');
+    assert.equal(find('[data-action="metric-resolved"] strong').textContent,'1');
+    await action('issue-1');
+    const select=find('dialog [name=status]');
+    assert.equal(select.value,'Fixed');
+    assert.deepEqual([...select.options].map(o=>o.textContent),lines(override));
+    assert.equal(find('[data-fix-build]').hidden,projectType!==defaultProjectType);
+    await action('dismiss');
+    await action('workspace-settings');
+    assert.equal(workflow().elements.resolutionLabel.value,override);
+    change(workflow().elements.resolutionLabel,'');
+    workflow().requestSubmit();await settle();
+    assert.equal(JSON.parse(calls.at(-1).body).resolutionLabel,null);
+    assert.equal(workflow().elements.statuses.value,lines(initial).join('\n'));
+  });
+}
+
+test('switching project type relabels the saved workflow and preserves draft custom stages',async t=>{
+  const {action,find,change,submit}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Project',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};
+    if(route==='workspaces/mobile/work-areas')return {...JSON.parse(body),workAreas:['General'],revision:2};
+  });
+  await action('workspace-settings');
+  const areas=find('[data-form="work-areas"]'), workflow=find('[data-form="issue-workflow"]');
+  const field=workflow.elements.statuses;
+  field.value='Open\nInspection\nFixed\nClosed';
+  change(areas.elements.typePreset,'Construction');
+  await submit(areas);
+  assert.equal(field.value,'Open\nInspection\nCompleted\nClosed');
+  assert.equal(field.defaultValue,'Open\nIn progress\n'+clarificationStatus+'\nCompleted\nClosed');
+  assert.match(find('#handoff-rule-help').textContent,/Completed/);
+  change(areas.elements.typePreset,defaultProjectType);
+  await submit(areas);
+  assert.equal(field.value,'Open\nInspection\nFixed\nClosed');
+});
+
+test('issue editor follows saved status order after another admin changes the workflow',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...ticket,status:'PR Raised',assignee_id:tester.id};
+  let workflow={revision:3,projectType:defaultProjectType,statuses,handoffRule:true};
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Shop',projectType:'Store opening'}};
+    if(route==='issues')return [issue];
+    if(route==='issues/1'){
+      assert.equal(url.searchParams.get('workflow'),'1');
+      return {...issue,workflow,files:[],history:[]};
+    }
+  });
+  const labels=()=>[...find('dialog [name=status]').options].map(o=>o.textContent);
+  await action('issue-1');
+  assert.deepEqual(labels(),statuses);
+  assert.equal(find('dialog [name=status]').value,'PR Raised');
+  assert.ok(find('dialog [name=status] option[value=Closed]').disabled);
+  await action('dismiss');
+  // A settings-only edit changes the order even when the cached issue version is current.
+  workflow={...workflow,revision:4,statuses:['Open','PR Raised','In progress','Fixed','Closed']};
+  await action('issue-1');
+  assert.deepEqual(labels(),workflow.statuses);
+  await action('dismiss');
+  workflow={...workflow,revision:3,statuses};
+  await action('issue-1');
+  assert.deepEqual(labels(),['Open','PR Raised','In progress','Fixed','Closed']);
+});
+
+test('due editor and status breakdown follow configured order when the login predates PR Raised',async t=>{
+  const statuses=['Open','In progress','PR Raised','Fixed','Closed'];
+  const issue={...overdueTicket(1),status:'PR Raised'};
+  const {find,action}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{'PR Raised':1},recent:[issue],reported:[],due:{items:[issue],next:null},
+      workflow:{revision:5,projectType:defaultProjectType,statuses,handoffRule:false}};
+  });
+  await action('go-to-due-issues');
+  await expandDueIssue(find,1);
+  const select=find('[data-due-id="1"] form').elements.status;
+  assert.deepEqual([...select.options].map(o=>o.textContent),statuses);
+  assert.deepEqual([...find('.break-legend').querySelectorAll('button span')].map(el=>el.textContent),statuses);
+});
+
+test('project admins edit status choices without changing existing issues',async t=>{
+  const statuses=['Queued','QA <review>','Closed'];
+  const {action,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile QA',areaSettings:{projectType:defaultProjectType,workAreas:['General'],revision:1}};
+    if(route==='workspaces/mobile/workflow')return {...JSON.parse(body),revision:2};
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues')return [ticket,{...ticket,id:2,status:statuses[1]}];
+  });
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]');
+  assert.equal(form.elements.statuses.value,'Open\nIn progress\n'+clarificationStatus+'\nFixed\nClosed');
+  form.elements.statuses.value=statuses.join('\n');
+  form.requestSubmit();await settle();
+  assert.deepEqual(JSON.parse(calls.at(-1).body),{revision:1,handoffRule:false,statuses});
+  assert.equal(find('[data-action="metric-resolved"] strong').textContent,'0');
+  await action('nav-issues');
+  assert.ok(find('#status-options').textContent.includes('QA <review>'));
+  await action('issue-1');
+  const select=find('dialog [name=status]');
+  assert.equal(select.value,'Open');
+  assert.deepEqual([...select.options].map(o=>o.value),[...statuses,'Open']);
+});
+
 test('admins turn the assignee-fixes, reporter-closes rule on and off in Project settings with the work-area revision',async t=>{
   let settings={projectType:'Store opening',workAreas:['General','Fit-out'],revision:2,handoffRule:false}, conflict=false;
   const {action,find,submit,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
@@ -2494,15 +4156,15 @@ test('admins turn the assignee-fixes, reporter-closes rule on and off in Project
   const form=find('[data-form="issue-workflow"]'), toggle=form.elements.handoffRule;
   assert.equal(form.closest('details').querySelector('summary').textContent,'Issue workflow');
   assert.equal(toggle.type,'checkbox');assert.equal(toggle.checked,false,'the rule is off by default');
-  assert.equal(toggle.closest('label').textContent.trim(),'The assignee fixes, the reporter closes');
-  assert.match(find('#'+toggle.getAttribute('aria-describedby')).textContent,/only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it/);
+  assert.equal(toggle.closest('label').textContent.trim(),'The assignee completes, the reporter closes');
+  assert.match(find('#'+toggle.getAttribute('aria-describedby')).textContent,/only the assignee can move an issue to In progress or Completed, and only the reporter or an administrator can close or reopen it/);
   toggle.checked=true;form.requestSubmit();await settle();
   assert.deepEqual([calls.at(-1).route,calls.at(-1).method],['workspaces/mobile/workflow','PATCH']);
   assert.deepEqual(JSON.parse(calls.at(-1).body),{handoffRule:true,revision:2});
   // Both sections share one revision, so the work areas can still be saved afterwards, and vice versa.
   assert.equal(form.dataset.revision,'3');assert.equal(find('[data-form="work-areas"]').dataset.revision,'3');
   assert.ok(form.closest('dialog').open);assert.equal(toggle.checked,true);
-  assert.match(find('.toast').textContent,/Workflow rule turned on/);
+  assert.match(find('dialog[open] > .toast.visible').textContent,/Workflow rule turned on/);
   await submit();
   assert.deepEqual([calls.at(-1).route,JSON.parse(calls.at(-1).body).revision],['workspaces/mobile/work-areas',3]);
   assert.equal(form.dataset.revision,'4');
@@ -2549,10 +4211,11 @@ test('with the handoff rule on, the status control offers only the statuses each
     const select=find('dialog [name=status]');
     assert.equal(select.getAttribute('aria-describedby'),find('dialog [data-status-rule]').id);
     assert.equal(find('dialog [data-status-rule]').hidden,false);
+    assert.equal(find('dialog [data-status-rule] [data-message]'),null);
     await action('dismiss');
   };
   await expect(1,['Open'],[handoffMessages.assigneeOnly,handoffMessages.closeWithoutFix]);
-  await expect(2,['In progress','Fixed'],[handoffMessages.reporterOnly]);
+  await expect(2,['In progress',clarificationStatus,'Fixed'],[handoffMessages.reporterOnly]);
   await expect(3,['Open','Fixed','Closed'],[handoffMessages.assigneeOnly]);
   await expect(4,['Open'],[handoffMessages.unassigned,handoffMessages.closeWithoutFix]);
   await expect(5,['Fixed'],[handoffMessages.reporterOnly,handoffMessages.assigneeOnly]);
@@ -2566,7 +4229,10 @@ test('with the handoff rule on, an administrator may close or reopen in the repo
   assert.deepEqual(statusReasons(find),[handoffMessages.assigneeOnly]);
   await action('dismiss');await action('issue-4');
   assert.deepEqual(statusChoices(find),['Open']);
-  assert.deepEqual(statusReasons(find),[handoffMessages.unassigned,handoffMessages.closeWithoutFix]);
+  assert.deepEqual(statusReasons(find),[
+    handoffMessages.unassigned,
+    'Once the assignee marks this issue as Fixed, the reporter or an administrator can close it.',
+  ]);
 });
 
 test('with the handoff rule off, every status stays available as before',async t=>{
@@ -2574,7 +4240,7 @@ test('with the handoff rule off, every status stays available as before',async t
   await action('nav-issues');
   for(const id of [1,2,4,5,6]){
     await action('issue-'+id);
-    assert.deepEqual(statusChoices(find),['Open','In progress','Fixed','Closed']);
+    assert.deepEqual(statusChoices(find),['Open','In progress',clarificationStatus,'Fixed','Closed']);
     assert.equal(find('dialog [data-status-rule]').hidden,true);
     assert.equal(find('dialog [name=status]').hasAttribute('aria-describedby'),false);
     await action('dismiss');
@@ -2585,11 +4251,20 @@ test('handoff rule reasons are translated with the status names',async t=>{
   t.mock.getter(globalThis,'navigator',()=>({languages:['de']}));
   const {action,find}=await handoffApp(t,tester,true);
   await action('issue-1');
-  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Behoben','Geschlossen']);
+  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.textContent),['Offen','In Bearbeitung','Klärung nötig','Behoben','Geschlossen']);
   assert.deepEqual(statusReasons(find),[
     'In diesem Projekt kann nur die zuständige Person dieses Issue beginnen, pausieren oder beheben.',
-    'Nur ein behobenes Issue kann geschlossen werden. In diesem Projekt setzt die zuständige Person es auf „Behoben“, danach schließt es die meldende Person.',
+    'Sobald die zuständige Person dieses Issue auf „Behoben“ setzt, kann die meldende Person oder ein Administrator es schließen.',
   ]);
+});
+
+test('handoff help uses the translated Completed label outside software projects',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['de']}));
+  const {action,find}=await handoffApp(t,tester,true,route=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile',projectType:'Construction',handoffRule:true}};
+  });
+  await action('issue-1');
+  assert.ok(statusReasons(find).includes('Sobald die zuständige Person dieses Issue auf „Erledigt“ setzt, kann die meldende Person oder ein Administrator es schließen.'));
 });
 
 test('the server’s handoff refusal is shown in the status form and later forms follow the rule',async t=>{
@@ -2628,7 +4303,7 @@ test('the home-page due editor follows the handoff rule and rebuilds its choices
   const choices=()=>[...form().elements.status.options].filter(o=>!o.disabled).map(o=>o.value);
   const reasons=()=>[...form().querySelectorAll('[data-status-rule] p')].map(p=>p.textContent);
   // The reporter is also the assignee, so only Closed (not yet Fixed) is unavailable.
-  assert.deepEqual(choices(),['Open','In progress','Fixed']);
+  assert.deepEqual(choices(),['Open','In progress',clarificationStatus,'Fixed']);
   assert.deepEqual(reasons(),[handoffMessages.closeWithoutFix]);
   assert.equal(form().elements.status.getAttribute('aria-describedby'),'status-rule-due-7');
   change(form().elements.status,'Open');
@@ -2724,6 +4399,8 @@ test('reporters request access in the named workspace without entering it',async
   await submit();
   assert.match(find('.form-intro').textContent,/approve/);
   assert.match(find('.form-intro').textContent,/already registered/);
+  assert.equal(find('.auth-workspace b').textContent,'mobile');
+  assert.ok(find('.auth-workspace [data-action="switch-workspace"]'));
   assert.equal(find('form').dataset.form,'login');
   assert.ok(calls.every(c=>c.workspace==='mobile'));
   assert.ok(!calls.some(c=>c.route==='issues'));
@@ -2773,7 +4450,7 @@ test('a video upload shows byte progress and saving feedback, and retains the se
   assert.equal(panel.querySelector('[role=status]').textContent,'Saving ticket…');
   assert.equal(bar.hasAttribute('value'),false);
   result.reject(Error('offline'));await settle();
-  assert.ok(panel.hidden);assert.match(find('.form-error').textContent,/Upload interrupted/);
+  assert.ok(panel.hidden);assert.match(find('[data-form=update] .form-error').textContent,/Upload interrupted/);
   assert.equal(find('.attachment-list li span').textContent,'recording.mp4');
   assert.equal(find('.attachment-list button').disabled,false);
   assert.equal(find('form[data-form=update] button.primary').disabled,false);
@@ -2923,8 +4600,9 @@ test('the first project admin can confirm promotions for four active reporters',
   await action('promote-7');await submit();assert.match(find('.admin-seat-count').textContent,/5 of 5/);
   assert.equal(find('[data-action^="promote-"]'),null);
   assert.ok(calls.filter(c=>c.route.endsWith('/promote')).every(c=>c.workspace==='mobile'&&c.method==='POST'));
-  // The first administrator keeps their role.
+  // The first administrator hands over instead, which the other person must accept.
   assert.equal(find('[data-action^="transfer-"]'),null);
+  assert.ok(find('[data-action="handover-8"]'));assert.equal(find('[data-action="handover-1"]'),null);
 });
 
 test('UAT /admin shows the slots and role actions for existing reporters',async t=>{
@@ -2969,6 +4647,7 @@ test('a UAT project-admin can open User management and export statistics without
   for(const selector of ['[data-action="nav-workspaces"]','[data-action^="promote-"]','[data-action^="demote-"]','[data-action="block-9"]'])
     assert.equal(find(selector),null);
   assert.equal(find('[data-action="member-password-2"]'),null);
+  assert.equal(find('[data-action^="member-sessions-"]'),null);
   assert.equal(find('[data-action="member-password-9"]'),null);
   assert.ok(find('[data-action="member-password-10"]'));
   assert.ok(find('[data-action="member-password-11"]'));
@@ -3021,13 +4700,84 @@ test('an additional project admin can transfer their role to an active reporter'
   assert.ok(find('form[data-form="login"]'));
 });
 
-test('a reporter who joined before the first administrator is not offered a transfer',async t=>{
-  const second={...tester,id:20,role:'admin'};
-  const {action,find}=await app(t,'/?workspace=mobile',second,route=>route==='users'
-    ?[second,{id:10,role:'admin',name:'First'},{id:3,role:'reporter',name:'Early reporter'},{id:30,role:'reporter',name:'Later reporter'}]:undefined);
+test('the first administrator asks an active member to take over and can cancel the request',async t=>{
+  const lead={...tester,id:20,role:'admin'};
+  // After an earlier handover the first administrator need not have the lowest ID.
+  const people=[{...lead,firstAdmin:true},{id:3,role:'admin',name:'Original'},{id:6,role:'reporter',name:'Taylor <QA>'},
+    {id:7,role:'reporter',name:'Pending tester',pending:1},{id:8,role:'reporter',name:'Blocked tester',blocked:1}];
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',lead,(route,method)=>{
+    if(route==='users')return people;
+    if(route==='users/6/handover'){
+      if(method==='POST')people[2].handoverExpires=Date.now()+604800000;else delete people[2].handoverExpires;
+      return {ok:true};
+    }
+  });
   await action('nav-users');
-  assert.equal(find('[data-action="transfer-3"]'),null);
-  assert.ok(find('[data-action="transfer-30"]'));
+  assert.match(find('tbody tr td:nth-child(3)').textContent,/First project administrator/);
+  for(const id of [20,7,8])assert.equal(find('[data-action="handover-'+id+'"]'),null);
+  assert.ok(find('[data-action="handover-3"]'));assert.ok(find('[data-action="promote-6"]'));
+  await action('handover-6');
+  assert.match(find('dialog').textContent,/Ask Taylor <QA> to become the first project administrator of Mobile <QA>/);
+  assert.match(find('dialog').textContent,/Nothing changes until they accept/);
+  await action('dismiss');assert.ok(!calls.some(c=>c.route.endsWith('/handover')));
+  await action('handover-6');await submit();
+  assert.ok(calls.some(c=>c.route==='users/6/handover'&&c.method==='POST'&&c.workspace==='mobile'));
+  assert.match(find('.member-list').textContent,/Awaiting handover acceptance/);
+  assert.equal(find('[data-action^="handover-"]'),null);
+  await action('cancel-handover-6');
+  assert.ok(calls.some(c=>c.route==='users/6/handover'&&c.method==='DELETE'));
+  assert.ok(find('[data-action="handover-6"]'));
+});
+
+for(const signInRequired of [true,false])test('a member asked to take over can review and accept the role'+(signInRequired?', then signs in again':' without signing in again'),async t=>{
+  const member={...tester,id:6,role:signInRequired?'reporter':'admin'};
+  let accepted=false;
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',member,(route,method)=>{
+    if(route==='session')return {user:member,workspace:{name:'Mobile',code:'mobile'},...(accepted?{firstAdmin:true}:{adminHandover:{name:'Lead <QA>',expires:Date.now()+60000}})};
+    if(route==='users')return [{...member,firstAdmin:accepted}];
+    if(route==='admin-handover/accept'&&method==='POST'){accepted=true;return {ok:true,signInRequired};}
+  });
+  assert.match(find('.handover-notice').textContent,/take over from Lead <QA>/);
+  await action('review-handover');
+  assert.match(find('dialog').textContent,/Lead <QA> becomes a reporter and you take their place/);
+  assert.equal(/You will need to sign in again/.test(find('dialog').textContent),signInRequired);
+  await submit();
+  assert.equal(calls.filter(c=>c.route==='admin-handover/accept').length,1);
+  assert.equal(find('.handover-notice'),null);
+  assert.match(find('.toast').textContent,/You are now the first project administrator/);
+  assert.equal(Boolean(find('form[data-form="admin"]')),signInRequired);
+  assert.equal(Boolean(find('.member-list')),!signInRequired);
+});
+
+test('a member can decline a handover, and an expired request is not shown',async t=>{
+  const session=expires=>route=>route==='session'?{user:tester,workspace:{name:'Mobile',code:'mobile'},adminHandover:{name:'Lead',expires}}
+    :route==='admin-handover/decline'?{ok:true}:undefined;
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,session(Date.now()+60000));
+  await action('review-handover');await action('decline-handover');
+  assert.ok(calls.some(c=>c.route==='admin-handover/decline'&&c.method==='POST'));
+  assert.equal(find('.handover-notice'),null);assert.equal(find('dialog').open,false);
+  const expired=await app(t,'/?workspace=mobile',tester,session(Date.now()-1));
+  assert.equal(expired.find('.handover-notice'),null);
+});
+
+test('a member leaves a project with their password, and the first administrator must hand over first',async t=>{
+  const {action,submit,find,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>
+    route==='account/leave'&&method==='POST'?{ok:true}:undefined);
+  await action('account-security');await action('leave-project');
+  assert.match(find('dialog').textContent,/Leave Mobile <QA>\?.*cannot rejoin with this email address/s);
+  assert.ok(!calls.some(c=>c.route==='account/leave'));
+  find('[name=currentPassword]').value='member-password';await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.route==='account/leave').body),{currentPassword:'member-password'});
+  assert.ok(find('form[data-form="login"]'));
+  assert.equal(find('.toast').textContent,'You have left the project.');
+  const lead={...tester,role:'admin'};
+  const first=await app(t,'/?workspace=mobile',lead,route=>route==='session'?{user:lead,workspace:{name:'Mobile',code:'mobile'},firstAdmin:true}:undefined);
+  await first.action('account-security');await first.action('leave-project');
+  assert.match(first.find('dialog').textContent,/first hand over the first admin role/);
+  assert.equal(first.find('dialog form'),null);
+  const owner=await app(t,'/',{...tester,role:'admin',workspace:'uat'});
+  await owner.action('account-security');
+  assert.equal(owner.find('[data-action="leave-project"]'),null);
 });
 
 test('the owner can return an additional admin to reporter to free a full slot',async t=>{
@@ -3126,7 +4876,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.ok(panel.hidden);change(select,'Fixed');assert.ok(!panel.hidden && note.required);
   assert.equal(save.disabled,false);
   await submit();assert.equal(calls.filter(c=>c.method==='PATCH').length,0);
-  note.value='   ';await submit();assert.match(find('.form-error').textContent,/Explain/);
+  note.value='   ';await submit();assert.match(find('[data-form=update] .form-error').textContent,/Explain/);
   const fixBuild=find('[name=fixed_in_build_version]');
   assert.ok(!fixBuild.disabled&&!fixBuild.required);
   fixBuild.value='2.1 (25)';
@@ -3139,17 +4889,108 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(request.workspace,'mobile');assert.equal(request.body.get('version'),'1');
   assert.equal(request.body.get('fixed_in_build_version'),'2.1 (25)');
   assert.equal(request.body.get('comment'),'Corrected validation');
-  assert.equal(request.body.get('files').name,'trace.log');assert.match(find('.form-error').textContent,/Try again/);
+  assert.equal(request.body.get('files').name,'trace.log');assert.match(find('[data-form=update] .form-error').textContent,/Try again/);
   saved=true;await submit();assert.match(find('.toast').textContent,/Status saved/);
   assert.equal(find('dialog').open,false);
 });
 
-test('members can edit issues they did not report, reload after conflicts, and post plain-text comments',async t=>{
-  let version=1, note='',assigned=null, conflict=true;
+test('members can reassign and unassign from issue details, refreshing history, list and handoff rules',async t=>{
+  const ui=await handoffApp(t,tester,true,(route,method,body)=>{
+    if(route==='assignees')return [{...tester,assignment_roles:['Backend developer']}];
+    if(route==='issues/4')return {...handoffIssues[3],assignee_id:8,assignee:'Former <QA>',files:[],history:[]};
+    if(route==='issues/4/triage'){
+      const {assignee_id,version}=JSON.parse(body);
+      return {...handoffIssues[3],assignee_id,assignee:assignee_id?tester.name:null,version:version+1,
+        historyEntry:{kind:'triage',actor:'Dev',version:version+1,status:'Open',created:2,comment:'Assignee changed'}};
+    }
+  });
+  const {find,action,change,calls}=ui;
+  await action('nav-issues');await action('issue-4');
+  const picker=()=>find('dialog [name=assignee_id]'), save=()=>find('[data-form=assignment] .primary');
+  const updates=find('dialog .history + .issue-updates');
+  assert.equal(updates.firstElementChild,picker().form);
+  assert.equal(picker().form.nextElementSibling,find('dialog [name=status]').form);
+  assert.equal(save().textContent,'Save assignment');
+  assert.equal(find('dialog .properties select'),null);
+  assert.match(find('dialog .properties').textContent,/Former <QA>/);
+  assert.equal(picker().value,'8');
+  assert.deepEqual([...picker().options].map(o=>o.text),['Not assigned','Dev · Backend developer','Former <QA>']);
+  assert.ok(save().disabled);
+  assert.deepEqual(statusChoices(find),['Open']);
+  change(picker(),'1');
+  assert.equal(save().disabled,false);
+  save().click();await settle();
+  assert.equal(picker().value,'1');
+  assert.equal(find('dialog .properties > div:nth-child(2) span').textContent,'Dev');
+  assert.ok(save().disabled);
+  assert.match(find('.history').textContent,/Assignee changed/);
+  assert.equal(find('main [data-action=issue-4]').closest('tr').cells[4].textContent,'Dev');
+  assert.deepEqual(statusChoices(find),['Open','In progress',clarificationStatus,'Fixed']);
+  change(picker(),'');
+  await keyboard(ui)('Enter',{ctrlKey:true},picker());
+  assert.equal(picker().value,'');
+  assert.deepEqual(statusChoices(find),['Open']);
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[
+    {version:1,assignee_id:1},{version:2,assignee_id:null},
+  ]);
+});
+
+test('an assignment conflict keeps the selection and a retry preserves a separate status draft',async t=>{
+  let conflict=true;
+  const {find,change,window,drag,submit,calls}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method)=>{
+    if(route==='assignees')return [tester];
+    if(route==='issues/1'&&method==='GET')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/triage'){
+      if(conflict)return {error:'Issue changed',httpStatus:409};
+      return {...ticket,assignee_id:1,assignee:'Dev',version:2,historyEntry:{kind:'triage',actor:'Dev',version:2,created:2,status:'Open'}};
+    }
+    if(route==='issues/1'&&method==='PATCH')return {error:'Keep draft'};
+  });
+  change(find('[name=assignee_id]'),'1');
+  const save=find('[data-form=assignment] .primary');
+  save.click();await settle();
+  assert.ok(find('[data-form=assignment] [data-action=issue-1]'));
+  assert.equal(find('[name=assignee_id]').value,'1');
+  assert.equal(save.disabled,false);
+  window.confirm=()=>true;
+  find('[data-form=assignment] [data-action=issue-1]').click();await settle();
+  conflict=false;
+  change(find('[name=status]'),'Fixed');
+  find('[name=comment]').value='Keep this fix';
+  drag(find('.attachment-drop'),'drop',[new window.File(['log'],'log.txt')]);
+  change(find('[name=assignee_id]'),'1');
+  window.confirm=()=>false;
+  await submit();
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+  find('[data-form=assignment] .primary').click();await settle();
+  assert.equal(find('[name=status]').value,'Fixed');
+  assert.equal(find('[name=comment]').value,'Keep this fix');
+  await submit();
+  assert.equal(calls.at(-1).body.get('version'),'2');
+  assert.equal(calls.at(-1).body.get('files').name,'log.txt');
+});
+
+test('a failed roster load leaves the issue usable and can be retried in place',async t=>{
+  let failed=true;
+  const {find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='assignees')return failed?{error:'Try again'}:[tester];
+    if(route==='issues/1')return {...ticket,assignee:'Dev',assignee_id:1,files:[],history:[]};
+  });
+  assert.ok(find('[name=assignee_id]').disabled);
+  assert.equal(find('[name=assignee_id] option').text,'Dev');
+  assert.equal(find('[name=status]').disabled,false);
+  failed=false;
+  find('[data-form=assignment] .form-error button').click();await settle();
+  assert.equal(find('[name=assignee_id]').disabled,false);
+  assert.equal(find('[name=assignee_id]').value,'1');
+});
+
+test('members can edit issues they did not report, reload after conflicts, and post Markdown comments',async t=>{
+  let version=1, note='', conflict=true;
   const eligible={id:9,name:'Alex <QA>'};
   const {action,find,submit,calls,window}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
     if(route==='assignees') return [eligible];
-    if(route==='issues/1') return {...ticket,reporter_id:8,version,assignee_id:assigned,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
+    if(route==='issues/1') return {...ticket,reporter_id:8,version,assignee_id:null,files:[],history:note?[{kind:'comment',comment:note,actor:'Dev',status:'Open',version,created:1}]:[]};
     if(route==='issues/1/triage'){
       const data=JSON.parse(body);
       if(conflict){conflict=false;version++;return {error:'Issue changed',httpStatus:409};}
@@ -3160,18 +5001,18 @@ test('members can edit issues they did not report, reload after conflicts, and p
       assert.equal(data.area,'Custom mobile area');
       assert.equal(data.due_date,'2028-02-29');
       assert.equal(data.priority,'Low');
-      assigned=data.assignee_id;version++;return {ok:true};
+      assert.equal(Object.hasOwn(data,'assignee_id'),false);version++;return {ok:true};
     }
     if(route==='issues/1/comments'){const data=JSON.parse(body);assert.equal(data.version,version);note=data.comment;version++;return {ok:true};}
   });
-  await action('triage');
   assert.deepEqual([...find('[name=assignee_id]').options].map(o=>o.textContent),['Not assigned',eligible.name]);
+  await action('triage');
+  assert.equal(find('[name=assignee_id]'),null);
   await submit();assert.match(find('.form-error').textContent,/Reload issue/);
   find('.form-error button').click();await settle();
   await action('triage');
   assert.equal(find('[name=title]'),null);
   assert.equal(find('[name=description]'),null);
-  find('[name=assignee_id]').value='9';
   find('[name=priority]').value='Low';
   find('[name=due_date]').value='2028-02-29';
   const area=find('[name=area]');
@@ -3180,9 +5021,11 @@ test('members can edit issues they did not report, reload after conflicts, and p
   area.dispatchEvent(new window.Event('change',{bubbles:true}));
   find('[name=custom_area]').value='Custom mobile area';
   await submit();
-  assert.equal(assigned,9);
-  await action('comment');find('[name=comment]').value='See <b>notes</b>';await submit();
-  assert.equal(find('.fix-note').textContent,'See <b>notes</b>');assert.equal(find('.fix-note').children.length,0);
+  assert.equal(find('[name=assignee_id]').value,'');
+  await action('comment');find('[name=comment]').value='**See** <b>notes</b>';await submit();
+  assert.equal(find('.fix-note').textContent,'See <b>notes</b>');
+  assert.equal(find('.fix-note strong').textContent,'See');
+  assert.equal(find('.fix-note b'),null);
   await action('share-issue');
   assert.ok(find('dialog').classList.contains('share-modal'));
   assert.match(find('.share-intro').textContent,/Mobile <QA>/);
@@ -3196,12 +5039,14 @@ test('the reporter can edit the title and description, and only changed text is 
   const sent=[];
   const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
     if(route==='assignees') return [];
-    if(route==='issues/1') return {...ticket,files:[],history:[]};
+    if(route==='issues/1') return {...ticket,description:'**Save**\r\nTry again',files:[],history:[]};
     if(route==='issues/1/triage'){sent.push(JSON.parse(body));return {...ticket,version:ticket.version+1};}
   });
   await action('triage');
   assert.equal(find('[name=title]').value,ticket.title);
-  assert.equal(find('[name=description]').value,ticket.description);
+  assert.equal(find('[name=description]').value,'**Save**\nTry again');
+  find('#preview-tab').click();
+  assert.ok(find('#preview-panel br'));
   find('[name=title]').value='Revised title';
   await submit();
   assert.equal(sent.length,1);
@@ -3217,6 +5062,7 @@ test('adding media to an open issue preserves its existing attachments and shows
     if(route==='issues/1/triage'){
       assert.equal(method,'PATCH');
       assert.equal(body.get('version'),'1');
+      assert.equal(body.has('assignee_id'),false);
       assert.deepEqual(body.getAll('files').map(file=>file.name),[added.name]);
       return {...ticket,version:2,addedFiles:[added],historyEntry:{kind:'triage',actor:'Dev',status:'Open',version:2,created:2}};
     }
@@ -3231,17 +5077,212 @@ test('adding media to an open issue preserves its existing attachments and shows
   assert.equal(calls.filter(call=>call.route==='issues/1').length,1);
 });
 
+test('Created date presets use local days, roll over at midnight and reset to Any time',async t=>{
+  const now=new Date(2026,2,10,15);
+  t.mock.method(Date,'now',()=>now.getTime());
+  const rows=[0,1,6,7,29,30,-1].map((age,index)=>({
+    ...ticket,id:index+1,created:new Date(2026,2,10-age,23,59,59,999).getTime(),
+  }));
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const count=()=>find('.issue-result-count').textContent;
+  const choose=mode=>{
+    find('#created-filter').click();
+    find('[data-date-mode="'+mode+'"]').click();
+  };
+  assert.equal(find('#created-filter').textContent,'Created date');
+  for(const [mode,label,n] of [['week','Last 7 days',3],['month','Last 30 days',5],['yesterday','Yesterday',1],['today','Today',1]]){
+    choose(mode);
+    assert.equal(find('#created-filter').textContent,label);
+    assert.equal(count(),'Total issues '+n);
+    assert.equal(find('#created-options').hidden,true);
+  }
+  assert.ok(find('#results [data-action=issue-1]'));
+  now.setDate(11);
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  window.dispatchEvent(new window.Event('focus'));
+  assert.ok(find('#results [data-action=issue-7]'));
+  choose('any');
+  assert.equal(count(),'Total issues 7');
+  assert.equal(find('#created-filter').textContent,'Created date');
+});
+
+test('custom date range includes both endpoints, validates order and switches to specific dates',async t=>{
+  const rows=[15,16,18,20,21].map((day,index)=>({
+    ...ticket,id:index+1,created:new Date(2026,11,day,day===20?23:0,day===20?59:0,day===20?59:0,day===20?999:0).getTime(),
+  }));
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const count=()=>find('.issue-result-count').textContent;
+  find('#created-filter').click();
+  find('[data-date-mode=range]').click();
+  find('#created-from').value='2026-12-16';
+  find('[data-apply-range]').click();
+  assert.equal(count(),'Total issues 5');
+  find('#created-to').value='2026-12-15';
+  find('[data-apply-range]').click();
+  assert.equal(find('#created-to').validity.rangeUnderflow,true);
+  assert.equal(count(),'Total issues 5');
+  find('#created-to').value='2026-12-20';
+  find('[data-apply-range]').click();
+  assert.equal(count(),'Total issues 3');
+  assert.match(find('#created-filter').textContent,/16.*20/);
+  find('#created-filter').click();
+  find('[data-date-mode=range]').click();
+  assert.equal(find('#created-to').value,'2026-12-20');
+  find('#created-from').value='2026-12-20';
+  find('[data-apply-range]').click();
+  assert.equal(count(),'Total issues 1');
+  find('#created-filter').click();
+  find('[data-date-mode=specific]').click();
+  for(const day of ['2026-12-16','2026-12-20']){
+    find('.date-entry input').value=day;
+    find('[data-add-date]').click();
+  }
+  assert.equal(count(),'Total issues 2');
+  find('[data-date-mode=menu]').click();
+  find('[data-date-mode=any]').click();
+  assert.equal(count(),'Total issues 5');
+});
+
+test('people filters combine with separate local creation days and can be cleared',async t=>{
+  const rows=['Vineet','Nagendra','William','Evan','William'].map((name,index)=>({
+    ...ticket,id:index+1,title:'Ticket '+index,reporter:name,reporter_id:index===4?4:index+2,
+    assignee:index%2?'William':'Evan',assignee_id:index%2?4:5,
+    created:new Date(2026,11,[16,17,20,20,16][index],index===0?0:23,59).getTime(),
+  }));
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const count=()=>find('.issue-result-count').textContent;
+  const check=(group,value)=>find('#'+group+'-options input[value="'+value+'"]').click();
+  assert.equal(find('#reporter-filter').textContent,'Created by');
+  assert.equal(find('#reporter-options label').textContent,'Anyone');
+  for(const id of [2,3,4])check('reporter',id);
+  assert.equal(count(),'Total issues 4');
+  check('reporter','');
+  change(find('#reporter-mode'),'exclude');
+  check('reporter',5);
+  assert.equal(count(),'Total issues 4');
+  check('assignment',5);
+  assert.equal(count(),'Total issues 3');
+  check('assignment',4);
+  assert.equal(count(),'Total issues 4');
+  find('#created-filter').click();
+  find('[data-date-mode=specific]').click();
+  for(const day of ['2026-12-20','2026-12-16','2026-12-16']){
+    find('#created-options input[type=date]').value=day;
+    find('[data-add-date]').click();
+  }
+  assert.equal(count(),'Total issues 3');
+  assert.doesNotMatch(find('#results').textContent,/Ticket [13]/);
+  check('created','2026-12-16');
+  assert.equal(count(),'Total issues 1');
+  assert.match(find('#results').textContent,/Ticket 2/);
+  check('priority','Low');
+  await action('clear-filters');
+  assert.equal(count(),'Total issues 5');
+  assert.equal(find('#reporter-mode').value,'include');
+  assert.equal(find('[data-date-choices] input'),null);
+});
+
+test('name suggestions are live, keyboard accessible and tolerate missing letters only in names',async t=>{
+  const rows=[{...ticket,assignee:'William Lee',assignee_id:2},{...ticket,id:2,title:'William in title'}];
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const field=find('#query');
+  const type=value=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const press=key=>field.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true}));
+  field.focus();
+  type('w');
+  assert.equal(find('#name-suggestions [role=option]').textContent,'William Lee');
+  press('Escape');
+  assert.ok(find('#name-suggestions').hidden);
+  for(const q of ['wilam','WILLAM']){
+    type(q);
+    assert.equal(find('.issue-result-count').textContent,'Total issues 1');
+    assert.equal(field.getAttribute('aria-expanded'),'true');
+  }
+  press('ArrowDown');
+  assert.equal(field.getAttribute('aria-activedescendant'),find('[aria-selected=true]').id);
+  press('Enter');
+  assert.equal(field.value,'William Lee');
+  assert.ok(find('#name-suggestions').hidden);
+  type('william');
+  assert.equal(find('.issue-result-count').textContent,'Total issues 2');
+  find('#name-suggestions [role=option]').click();
+  assert.equal(find('.issue-result-count').textContent,'Total issues 1');
+});
+
+test('a word that an issue contains is not treated as a misspelled name',async t=>{
+  const logan={reporter:'Logan Reyes',reporter_id:4}, rows=[{...ticket,title:'Login button does nothing'},
+    {...ticket,...logan,id:2,title:'Receipt totals'},{...ticket,...logan,id:3,title:'Slow report',status:'Closed'}];
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?rows:undefined);
+  await action('nav-issues');
+  const search=value=>{
+    const field=find('#query');field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    return find('.issue-result-count').textContent;
+  };
+  assert.equal(search('login'),'Total issues 1');
+  assert.match(find('#results').textContent,/Login button/);
+  // The person is still suggested, and a misspelling no issue contains still finds their issues.
+  assert.equal(find('#name-suggestions [role=option]').textContent,'Logan Reyes');
+  assert.equal(search('lofan'),'Total issues 2');
+  // A filter that hides the only literal match does not turn the word into a name.
+  find('#status-options input[value="Closed"]').click();
+  assert.equal(search('login'),'Total issues 0');
+});
+
+test('paged searches preserve person IDs, excluded reporters and local midnight boundaries',async t=>{
+  const requests=[];
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:100},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      requests.push(url.searchParams);
+      const people=[{id:2,name:'Evan',role:'reporter'},{id:3,name:'William',role:'assignment'}];
+      return {items:[ticket],next:'[1,1]',people:url.searchParams.has('people')?people:undefined};
+    }
+  });
+  await action('nav-issues');
+  change(find('#reporter-mode'),'exclude');
+  find('#reporter-options input[value="2"]').click();
+  find('#assignment-options input[value="3"]').click();
+  find('#assignment-options input[value=none]').click();
+  find('#created-filter').click();
+  find('[data-date-mode=specific]').click();
+  find('#created-options input[type=date]').value='2026-03-08';
+  find('[data-add-date]').click();
+  await settle();
+  await action('more-issues');
+  const params=requests.at(-1);
+  assert.equal(params.get('after'),'[1,1]');
+  assert.equal(params.get('excludeReporter'),'2');
+  assert.deepEqual(params.getAll('assignment'),['none','3']);
+  assert.equal(params.get('created'),[new Date(2026,2,8).getTime(),new Date(2026,2,9).getTime()].join(','));
+  find('#created-filter').click();
+  find('[data-date-mode=range]').click();
+  find('#created-from').value='2026-03-06';
+  find('#created-to').value='2026-03-10';
+  find('[data-apply-range]').click();
+  await settle();
+  assert.equal(requests.at(-1).has('after'),false);
+  await action('more-issues');
+  assert.deepEqual(requests.at(-1).getAll('created'),[[new Date(2026,2,6).getTime(),new Date(2026,2,11).getTime()].join(',')]);
+  assert.equal(requests.at(-1).get('excludeReporter'),'2');
+});
+
 test('assignment filtering combines with full-text search and priority sorting',async t=>{
   const {find,action,change,window}=await app(t,'/?workspace=mobile',tester,route=>route==='issues'?[
     {...ticket,title:'Older urgent',assignee_id:tester.id,description:'needle',created:1},
     {...ticket,id:2,title:'Recent minor',priority:'Low',assignee_id:tester.id,description:'needle',created:3},
     {...ticket,id:3,title:'Unowned',assignee_id:null,created:2}
   ]:undefined);
-  await action('nav-issues');change(find('#assignment-filter'),'mine');
+  await action('nav-issues');find('#assignment-options input[value=mine]').click();
   find('#query').value='needle';find('#query').dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.match(find('#results').textContent,/Recent minor.*Older urgent/);
   change(find('#issue-order'),'priority');assert.match(find('#results').textContent,/Older urgent.*Recent minor/);
-  change(find('#assignment-filter'),'none');assert.match(find('#results').textContent,/No issues found/);
+  find('#assignment-options input[value=mine]').click();
+  find('#assignment-options input[value=none]').click();assert.match(find('#results').textContent,/No issues found/);
 });
 
 test('an expired session clears private page data and shows the sign-in form',async t=>{
@@ -3416,7 +5457,7 @@ test('a saved status, triage or comment updates the list row from the response i
   });
   const count=route=>calls.filter(c=>c.route===route && c.method==='GET').length;
   const listReads=count('issues'), sessionReads=count('session'), activityReads=count('activity');
-  await action('triage');find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  await action('triage');find('[name=priority]').value='Low';await submit();
   assert.match(find('.detail-tags').textContent,/Low priority/);
   await action('comment');find('[name=comment]').value='Checked';
   const commentDialog=find('dialog'),nativeClose=commentDialog.close.bind(commentDialog),nativeShow=commentDialog.showModal.bind(commentDialog);
@@ -3590,7 +5631,9 @@ test('members generate a contextual review once and can reopen its saved history
   assert.equal(find('.review-body p').textContent,saved.context);
   assert.equal(find('.review-count').textContent.trim(),'1 个问题');
   assert.equal(find('.review-body script'),null);
+  assert.ok(find('.toast[data-kind="success"]'));
   await action('nav-overview');await action('nav-reviews');await action('new-review');
+  assert.ok(find('.toast[data-kind="info"] > svg[aria-hidden="true"]'));
   assert.equal(find('dialog').open,false);
   assert.match(find('.review-card[open]').textContent,/Verify checkout/);
   assert.equal(calls.filter(c=>c.route==='project-reviews' && c.method==='POST').length,1);
@@ -3972,7 +6015,7 @@ test('a project administrator can export, confirm archiving and explicitly react
   assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{status:'Archive',lifecycleId:82},{status:'Active',lifecycleId:82}]);
 });
 
-const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,status:'Open',title:'Save <failed>',
+const healthFixture={unresolvedDays:30,nextBefore:null,items:[{id:1,attachment_count:2,status:'Open',title:'Save <failed>',
   inactiveReporter:1,inactiveAssignee:1,unresolvedAgeDays:31}]};
 
 function idleClock(t,{window,document},now){
@@ -4006,6 +6049,8 @@ test('health reminder waits for idle, gives the due dialog priority, and opens t
   assert.equal(find('main h1').textContent,'Project health');
   assert.match(find('main').textContent,/assignee cannot sign in/);
   assert.match(find('main').textContent,/reporter cannot sign in/);
+  assert.equal(find('main .health-warnings .file-tally').textContent,'2');
+  assert.equal(ui.document.querySelectorAll('main .health-warnings li[data-message="warning"]').length,3);
   assert.match(find('main').textContent,/Unresolved for 31 days/);
   assert.equal(find('main .issue-link b').textContent,'Save <failed>');
   await action('more-health');assert.match(find('main').textContent,/Second issue/);
@@ -4085,7 +6130,7 @@ test('reporter fix summary waits for due issues, acknowledges displayed counts a
   assert.match(ui.find('dialog').textContent,/3 issues fixed on 2026-11-20/);
   assert.deepEqual(JSON.parse(ui.calls.find(c=>c.route==='reporter-fixes/seen').body),{reporterId:tester.id,days:fixes});
   ui.find('dialog [data-action=nav-mine]').click();await settle();
-  assert.equal(ui.find('main h1').textContent,'My reports');
+  assert.equal(ui.find('main h1').textContent,'My work');
 });
 
 test('feedback submits pasted screenshots and dropped files together',async t=>{
@@ -4095,16 +6140,18 @@ test('feedback submits pasted screenshots and dropped files together',async t=>{
   await action('feedback');
   const {elements}=find('dialog form');
   elements.title.value='Menu';
-  elements.description.value='Tab skips the menu.';
+  elements.description.value='**Tab** skips the menu.';
   const paste=new window.Event('paste',{bubbles:true,cancelable:true});
   paste.clipboardData={files:[new window.File(['image'],'menu.png',{type:'image/png'})]};
   elements.description.dispatchEvent(paste);
   assert.ok(paste.defaultPrevented);
   drag(find('.attachment-drop'),'drop',[new window.File(['log'],'details.txt')]);
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Tab');
   await submit();
   const {body}=calls.find(call=>call.route==='feedback');
   assert.equal(body.get('type'),'Feature request');
-  assert.equal(body.get('description'),'Tab skips the menu.');
+  assert.equal(body.get('description'),'**Tab** skips the menu.');
   assert.deepEqual(body.getAll('files').map(file=>file.name),['menu.png','details.txt']);
   assert.equal(find('dialog h2').textContent,'Thank you for improving the Issue-tracker.');
 });
@@ -4174,7 +6221,7 @@ test('a legacy UAT link opens the renamed workspace and generates links with its
   assert.equal(find('.brand').textContent,'Issue tracker');
   assert.equal(find('.space b').textContent,'Issue tracker');
   assert.equal(find('.hero h1').textContent,'Issue tracker overview');
-  assert.equal(find('.form-intro b').textContent,'Issue tracker');
+  assert.equal(find('.auth-workspace b').textContent,'Issue tracker');
   await action('dismiss');
   await action('free-signup');
   const name=find('dialog input[name=name]');
@@ -4198,6 +6245,64 @@ test('mobile menu exposes its state, focuses navigation and returns focus on Esc
 
 const pagedSession={workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true};
 
+test('signed-in issue lists show accessible paperclip counts without opening issues or fetching files',async t=>{
+  const attached={...ticket,attachment_count:2,assignee_id:tester.id,assignee:tester.name};
+  const empty={...ticket,id:2,attachment_count:0};
+  const older={...ticket,id:3};
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='session')return {...pagedSession,user:tester,browserAccounts:[tester]};
+    if(route==='as/1/dashboard')return {counts:{Open:3},recent:[attached,empty,older],reported:[],due:{items:[],next:null}};
+    if(route==='as/1/activity')return [];
+    if(route==='as/1/issue-search'){
+      if(url.searchParams.has('after'))return {items:[{...older,attachment_count:1}],next:null};
+      return {items:[attached,empty],next:'[1,2]',total:3};
+    }
+    if(route==='as/1/project-health')return {items:[{...attached,unresolvedAgeDays:40}],unresolvedDays:30};
+  });
+  const tally=id=>find('main [data-action="issue-'+id+'"] small .file-tally');
+  assert.equal(tally(1).textContent,'2');
+  assert.ok(tally(1).querySelector('svg'));
+  assert.equal(tally(1).getAttribute('aria-label'),'2 attachments');
+  assert.equal(tally(2),null);
+  assert.equal(tally(3),null);
+  for(const view of ['issues','assigned','mine']){
+    await action('nav-'+view);
+    assert.equal(tally(1).textContent,'2');
+    assert.equal(tally(2),null);
+    await action('more-issues');
+    assert.equal(tally(3).title,'1 attachment');
+    assert.equal(tally(1).textContent,'2');
+  }
+  await action('nav-health');
+  assert.equal(tally(1).textContent,'2');
+  assert.ok(!calls.some(c=>/\b(?:issues|files)\//.test(c.route)));
+});
+
+test('attachment cleanup refreshes recent and due issue counts without changing the version or dropping a draft',async t=>{
+  let count=1;
+  const {action,find,document,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:{...tester,locale:'zh-CN'}};
+    if(route==='dashboard'){
+      const issue={...ticket,due_date:'2020-01-01',attachment_count:count};
+      return {counts:{Open:1},recent:[issue],reported:[],due:{items:[issue],next:null}};
+    }
+  });
+  Object.defineProperty(document,'hidden',{value:false});
+  assert.match(find('dialog .file-tally').title,/1.*附件/);
+  await action('go-to-due-issues');
+  assert.equal(find('.due-panel .file-tally').textContent,'1');
+  assert.equal(find('.recent .file-tally').textContent,'1');
+  const editor=find('[data-due-editor]');
+  editor.open=true;editor.dispatchEvent(new window.Event('toggle'));
+  const draft=editor.querySelector('textarea');
+  draft.value='My work in progress';
+  count=0;
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(find('main .file-tally'),null);
+  assert.equal(find('[data-due-editor] textarea').value,draft.value);
+  assert.ok(draft.isConnected);
+});
+
 test('saving an issue from a later page keeps the loaded pages and the reader in place',async t=>{
   const admin={...tester,role:'admin'}, refreshed=deferred(), searches=[];
   const later={...ticket,id:8,title:'Second match'}, saved={...later,version:2,priority:'Low'};
@@ -4218,7 +6323,7 @@ test('saving an issue from a later page keeps the loaded pages and the reader in
   await action('nav-issues');await action('more-issues');
   assert.equal(rows().length,2);
   await action('issue-8');await action('triage');
-  find('[name=priority]').value='Low';find('[name=assignee_id]').value='';await submit();
+  find('[name=priority]').value='Low';await submit();
   // The saved row changes at once, and the second page stays while the refresh runs.
   assert.equal(rows().length,2);
   assert.match(rows()[1].querySelector('.pri').textContent,/Low/);
@@ -4295,42 +6400,40 @@ test('a refused search explains why instead of offering a retry',async t=>{
   assert.equal(find('#results [data-action="more-issues"]'),null);
 });
 
-test('refresh drops stale rows after twenty pages and reloads using the fresh cursor',async t=>{
-  const pages=22, edited=2000-21*50-3;
+test('refresh revalidates every loaded page and keeps the reader\'s place',async t=>{
+  const pages=22, focused=2000-21*50-3;
   let revision=0;
   const original=Array.from({length:pages*50},(_,k)=>({...ticket,id:2000-k,title:'Row '+(2000-k)}));
   const {action,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route==='session')return {...pagedSession,user:tester};
-    if(route==='dashboard')return {counts:{Open:original.length-revision},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='dashboard')return {counts:{Open:original.length},recent:[],reported:[],due:{items:[],next:null}};
     if(route==='issue-latest')return {latestNumber:2000,issueRevision:revision};
     if(route==='issue-search'){
-      const after=url.searchParams.get('after');
-      if(after)assert.equal(Number(after.split(':')[0]),revision);
-      const offset=Number(after?.split(':')[1]??0);
-      const matching=revision?original.filter(row=>row.id!==edited):original;
-      return {items:matching.slice(offset,offset+50),next:offset+50<matching.length?revision+':'+(offset+50):null,
-        total:matching.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
+      const offset=Number(url.searchParams.get('after')?.split(':')[1]??0);
+      return {items:original.slice(offset,offset+50).map(row=>revision&&[2000,1001].includes(row.id)?{...row,title:'Edited'}:row),
+        next:offset+50<original.length?revision+':'+(offset+50):null,
+        total:original.length,latestNumber:2000,issueRevision:revision,areas:[],nextArea:null};
     }
   });
   Object.defineProperty(document,'hidden',{value:false});
   const rows=()=>find('#results').querySelectorAll('tbody tr');
-  const oldRow=()=>find('[data-action="issue-'+edited+'"]');
   await action('nav-issues');
   for(let n=1;n<pages;n++)await action('more-issues');
   assert.equal(rows().length,pages*50);
-  assert.ok(oldRow());
+  const deep=find('[data-action="issue-'+focused+'"]');
+  deep.focus();
   const searches=()=>calls.filter(c=>c.route==='issue-search').length;
   const before=searches();
+  // Someone edits issues at both ends. The refresh re-reads every loaded page, so the last rows
+  // are current too, and keeps the reader's place.
   revision=1;
   window.dispatchEvent(new window.Event('focus'));
   await delay(120);await settle();
-  assert.equal(searches()-before,20);
-  assert.equal(rows().length,1000);
-  assert.equal(oldRow(),null);
-  await action('more-issues');await action('more-issues');
-  assert.equal(rows().length,pages*50-1);
-  assert.equal(oldRow(),null);
-  assert.equal(find('#results [data-action="more-issues"]'),null);
+  assert.equal(searches()-before,pages);
+  assert.equal(rows().length,pages*50);
+  assert.match(find('[data-action="issue-2000"]').closest('tr').textContent,/Edited/);
+  assert.match(find('[data-action="issue-1001"]').closest('tr').textContent,/Edited/);
+  assert.equal(document.activeElement?.dataset.action,'issue-'+focused);
 });
 
 function keyboard(ui){
@@ -4346,7 +6449,7 @@ test('Escape dismisses reporter sign in and related account dialogs from their f
   const ui=await app(t,'/?workspace=uat',null);
   const {action,find,calls}=ui,press=keyboard(ui);
   for(const [path,field] of [
-    [['new'],'identity'],[['login'],'password'],[['login','register'],'email'],
+    [['new'],'title'],[['login'],'identity'],[['login'],'password'],[['login','register'],'email'],
     [['login','admin'],'identity'],[['login','admin','setup'],'setupKey'],
     [['login','admin','recover'],'password'],[['login','switch-workspace'],'code'],
   ]){
@@ -4576,7 +6679,10 @@ test('issue keys focus permitted fields, protect drafts and submit a valid comme
   const {find,action,document,window}=ui,press=keyboard(ui);
   await action('issue-1');
   const command=key=>press(key,{},find('#modal'));
-  for(const [key,field] of [['a','assignee_id'],['p','priority'],['e',null]]){
+  await command('a');
+  assert.equal(document.activeElement,find('[data-form=assignment] [name=assignee_id]'));
+  assert.equal(find('[data-form=triage]'),null);
+  for(const [key,field] of [['p','priority'],['e',null]]){
     await command(key);
     assert.ok(find('[data-form="triage"]'));
     if(field)assert.equal(document.activeElement.name,field);
@@ -4633,8 +6739,237 @@ test('issue shortcuts ask once only when replacing a status draft',async t=>{
   assert.equal(ui.document.activeElement,find('[data-form="triage"] [name=priority]'));
 });
 
-test('sample visitors cannot invoke issue changes or copy private links',async t=>{
+test('the signed-out default home reports, assigns, edits and resets issues without project access',async t=>{
+  const {action,find,calls,submit,change}=await app(t,'/?workspace=issue-tracker',null,route=>
+    route==='session'?{user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+  assert.ok(find('.demo-hero [data-action="new"]'));
+  assert.ok(find('.demo-hero [data-action="free-signup"]'));
+  assert.equal(find('.recent [data-action="issue-61"] .file-tally').textContent,'2');
+  assert.equal(find('.recent [data-action="issue-57"] .file-tally'),null);
+  // jsdom has no IndexedDB. This also exercises the visible, usable fallback.
+  assert.match(find('main [role=status]').textContent,/Browser storage is unavailable/);
+  await action('new');
+  assert.ok(!find('[name=email]')&&!find('[data-analyze]'));
+  const form=find('form[data-form=new]');
+  form.elements.title.value='Receipt misses shipping';
+  form.elements.description.value='Choose express delivery. Its cost is missing from the final receipt.';
+  const self=[...form.elements.assignee_id.options].find(o=>o.text.includes('Guest user'));
+  form.elements.assignee_id.value=self.value;
+  await submit();
+  assert.equal(find('[data-issue-total]').textContent,'62');
+  for(const filter of ['assigned','mine']){
+    await action('nav-'+filter);
+    assert.ok(find('#results [data-action="issue-62"]'));
+    assert.ok(!find('dialog[open]'));
+  }
+  await action('issue-62');
+  assert.ok(!find('.details .demo-note'));
+  await action('triage');
+  find('[name=title]').value='test';
+  change(find('[name=priority]'),'High');
+  find('[name=due_date]').value='2020-01-01';
+  await submit();
+  assert.match(find('.details .demo-note').textContent,/Removed on/);
+  assert.match(find('.history').textContent,/updated triage/);
+  assert.equal(find('[name=assignee_id]').value,self.value);
+  change(find('[name=assignee_id]'),'');
+  find('[data-form=assignment] .primary').click();await settle();
+  assert.equal(find('[name=assignee_id]').value,'');
+  assert.match(find('.history').textContent,/Unassigned/);
+  await action('dismiss');
+  await action('nav-overview');
+  assert.equal(find('[data-due-issues]').hidden,false);
+  assert.ok(find('[data-due-id="62"]'));
+  await action('workspace-settings');
+  await action('reset-demo');
+  assert.equal(find('[data-issue-total]').textContent,'62');
+  await submit();
+  assert.equal(find('[data-issue-total]').textContent,'61');
+  assert.ok(!find('[data-action="issue-62"]'));
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('the guest can manage a fictional team and try API requests with non-working tokens',async t=>{
+  const {action,find,calls,submit,change}=await app(t,'/',null);
+  await action('nav-users');
+  assert.ok(!find('[data-action="invite-reporters"]'));
+  assert.ok(!find('[data-action^="member-password-"]'));
+  await action('add-member');
+  assert.equal(find('dialog [name=email]').required,false);
+  find('dialog [name=name]').value='Jean <QA>';
+  await submit();
+  assert.match(find('.member-list').textContent,/Jean <QA>/);
+  assert.equal(find('.member-list qa'),null);
+  await action('promote-8');await submit();
+  await action('demote-8');await submit();
+  await action('block-8');await submit();
+  assert.ok(find('[data-action="block-8"]').textContent.includes('Unblock'));
+  await action('new');
+  assert.equal(find('[name=assignee_id] [value="8"]'),null);
+  await action('dismiss');
+  await action('nav-api');
+  await action('create-api-token');
+  find('dialog [name=name]').value='Pretend script';
+  await submit();
+  assert.match(find('.token-created input').value,/^demo_only_/);
+  await action('dismiss');
+  const request=find('[data-form=demo-request]');
+  change(request.elements.endpoint,'assignees');
+  request.requestSubmit();await settle();
+  const names=JSON.parse(find('.demo-response pre').textContent);
+  assert.ok(names.length>0 && names.every(m=>m.id!==8 && !Object.hasOwn(m,'email')));
+  await action('dismiss');
+  await action('revoke-token-2');await submit();
+  assert.doesNotMatch(find('.token-list').textContent,/Pretend script/);
+  await action('nav-health');
+  assert.ok(find('main .health-warnings'));
+  await action('workspace-settings');
+  const settings=find('[data-form=workspace-settings]');
+  settings.elements.name.value='My saved demo';
+  settings.requestSubmit();await settle();
+  await action('nav-overview');
+  assert.match(find('main h1').textContent,/My saved demo/);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('demo covers open the matching evidence, and titles open editable example issues',async t=>{
+  const {action,find,window,calls}=await app(t,'/',null);
+  const play=t.mock.method(window.HTMLMediaElement.prototype,'play',async()=>{});
+  assert.equal(find('.example-list').children.length,3);
+  assert.equal(find('main video'),null);
+  await action('watch-demo');
+  assert.match(find('.tour-modal video').src,/\/demo\/report-issue\.mp4$/);
+  assert.ok(find('.tour-modal video').controls);
+  await action('dismiss');
+  await action('preview-sample-61');
+  assert.match(find('.attachment-viewer video').src,/\/demo\/checkout-taps\.mp4$/);
+  assert.ok(find('.attachment-viewer video').controls);
+  assert.equal(play.mock.callCount(),2);
+  find('.attachment-viewer [autofocus]').click();
+  assert.match(find('.details h3').textContent,/Checkout/);
+  await action('next-issue');
+  assert.match(find('.details h3').textContent,/Dashboard/);
+  await action('dismiss');
+  await action('preview-sample-58');
+  assert.match(find('.attachment-viewer img').src,/\/demo\/report-total\.webp$/);
+  find('.attachment-navigation button:last-child').click();
+  assert.match(find('.attachment-viewer img').src,/\/demo\/corrected-total\.webp$/);
+  find('.attachment-viewer [autofocus]').click();
+  await action('dismiss');
+  await action('issue-59');
+  assert.ok(!find('.attachment-viewer')&&find('[data-action="triage"]'));
+  assert.equal(find('.attachment-preview video').preload,'none');
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('real issue deep links and other workspaces never enter the writable demo',async t=>{
+  for(const path of ['/?issue=61','/?workspace=mobile','/projects/uat/login']){
+    const {action,find,calls}=await app(t,path,null);
+    assert.ok(find('dialog[open] [name=identity]'),path);
+    assert.equal(find('.demo-hero'),null);
+    assert.ok(!find('[data-action="workspace-settings"]'));
+    await action('dismiss');await action('new');
+    assert.ok(find('dialog[open] [name=identity]'));
+    assert.deepEqual(calls.map(c=>c.route),['session']);
+  }
+});
+
+test('signing into the default project isolates live and demo data in both directions',async t=>{
+  let user=null;
+  const {action,find,submit,calls}=await app(t,'/',null,route=>{
+    if(route==='session')return {user,workspace:{code:'uat',name:'Issue tracker',isDefaultWorkspace:true}};
+    if(route==='login'){user={...tester,workspace:'uat'};return {user};}
+    if(route==='logout'){user=null;return {};}
+  });
+  await action('new');
+  find('dialog [name=title]').value='Local report';
+  find('dialog [name=description]').value='This report belongs only to the demo browser.';
+  await submit();
+  assert.ok(find('[data-action="issue-62"]'));
+  await action('login');
+  find('[name=identity]').value='Dev';
+  find('[name=password]').value='sample-password';
+  await submit();
+  assert.equal(find('.demo-hero'),null);
+  assert.match(find('main').textContent,/Save failed/);
+  assert.doesNotMatch(find('main').textContent,/Local report/);
+  assert.ok(!find('[data-action=workspace-settings]'));
+  await action('logout');
+  assert.ok(find('.demo-hero'));
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.route),['login','logout']);
+});
+
+test('the demo supports issue shortcuts without copying private links or writing to a project',async t=>{
   const ui=await app(t,'/?workspace=uat',null);
+  await ui.action('nav-issues');
+  await ui.action('issue-56');
+  const press=keyboard(ui);
+  const command=key=>press(key,{},ui.find('#modal'));
+  assert.equal(await command('y'),false);
+  assert.equal(ui.find('[data-action="share-issue"]'),null);
+  assert.equal(await command('c'),true);
+  ui.find('textarea[name=comment]').value='Tested again in the mobile browser.';
+  await ui.submit();
+  assert.match(ui.find('.history').textContent,/Tested again/);
+  assert.equal(await command('s'),true);
+  ui.change(ui.find('select[name=status]'),'In progress');
+  await ui.submit();
+  assert.equal(ui.find('#modal').open,false);
+  await ui.action('issue-56');
+  assert.equal(ui.find('select[name=status]').value,'In progress');
+  await ui.action('dismiss');
+  await ui.action('nav-mine');
+  ui.find('.work-panel summary').click();await delay(5);
+  const row=ui.find('.work-results [data-action="issue-56"]').closest('li');
+  assert.match(row.textContent,/Added a comment/);
+  assert.match(row.textContent,/Changed status to In progress/);
+  assert.equal(ui.find('#results [data-action="issue-56"]'),null);
+  assert.deepEqual(ui.calls.map(c=>c.route),['session']);
+});
+
+test('a slow demo save never reopens an issue the visitor closed',async t=>{
+  // A browser database whose write finishes only when the test allows it.
+  let gate=null;
+  const store={};
+  const db={close(){},transaction(){
+    const tx={objectStore:()=>({
+      get(){
+        const request={};
+        queueMicrotask(()=>{
+          request.result=store.value;request.onsuccess();
+          const done=()=>tx.oncomplete();
+          if(gate)gate.promise.then(done);else queueMicrotask(done);
+        });
+        return request;
+      },
+      put(value){store.value=value;},
+    })};
+    return tx;
+  }};
+  const ui=await app(t,'/?workspace=uat',null,()=>undefined,{prepare:window=>{
+    window.indexedDB={open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}};
+  }});
+  await ui.action('nav-issues');
+  await ui.action('issue-56');
+  const press=keyboard(ui);
+  await press('c',{},ui.find('#modal'));
+  ui.find('textarea[name=comment]').value='Saved while the dialog closes.';
+  gate=deferred();
+  ui.find('dialog form').requestSubmit();
+  await settle();
+  // The visitor closes the issue while the save is still running.
+  ui.window.confirm=()=>true;
+  await press('Escape',{},ui.find('#modal'));
+  assert.equal(ui.find('#modal').open,false);
+  gate.resolve();
+  await settle();await settle();
+  assert.equal(ui.find('#modal').open,false);
+});
+
+test('a signed-out project login page has no issue changes or private links',async t=>{
+  const ui=await app(t,'/login?workspace=uat',null);
+  await ui.action('dismiss');
   await ui.action('nav-issues');
   await ui.action('issue-56');
   const press=keyboard(ui);
@@ -4863,7 +7198,7 @@ test('closing a report or feedback form asks before discarding typed text or cho
   assert.equal(prompts.length,6);assert.equal(find('#modal').open,true);
 });
 
-test('closing Edit issue asks before discarding a changed work area, priority or assignee',async t=>{
+test('closing Edit issue asks before discarding a changed work area or priority',async t=>{
   const {action,find,window,change}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
     if(route==='assignees')return [{id:9,name:'Alex'}];
     if(route==='issues/1')return {...ticket,reporter_id:8,assignee_id:9,files:[],history:[]};
@@ -4872,9 +7207,8 @@ test('closing Edit issue asks before discarding a changed work area, priority or
   window.confirm=message=>{prompts.push(message);return false;};
   const focus=field=>field.dispatchEvent(new window.FocusEvent('focusin',{bubbles:true}));
   await action('triage');
-  // The form preselects the issue's area and assignee; looking at a list without changing it is not a draft.
-  assert.equal(find('[name=assignee_id]').value,'9');
-  focus(find('[name=assignee_id]'));focus(find('[name=priority]'));focus(find('[name=area]'));
+  // Looking at a list without changing it is not a draft.
+  focus(find('[name=priority]'));focus(find('[name=area]'));
   find('#modal').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
   assert.equal(prompts.length,0);
   assert.equal(find('#modal').open,false);
@@ -5000,6 +7334,7 @@ test('a session that lapses while submitting keeps the form and its draft, and o
 });
 
 for(const [scenario,draft] of [
+  ['assignment',({find,change})=>change(find('[name=assignee_id]'),'1')],
   ['status only',({find,change})=>change(find('[name=status]'),'In progress')],
   ['comment after reverting the status',({find,change})=>{
     change(find('[name=status]'),'Fixed');
@@ -5014,6 +7349,7 @@ for(const [scenario,draft] of [
     const rows=[1,2,3].map(id=>({...ticket,id,title:'Issue '+id,status:scenario.startsWith('evidence')?'Fixed':'Open'}));
     const ui=await app(t,'/?workspace=mobile',tester,route=>{
       if(route==='issues')return rows;
+      if(route==='assignees')return [tester];
       const issue=rows.find(row=>route==='issues/'+row.id);
       if(issue)return {...issue,files:[],history:[]};
     });
@@ -5032,7 +7368,8 @@ for(const [scenario,draft] of [
     assert.equal(find('.details h3').textContent,'Issue 2');
     assert.equal(find('form[data-form=update]'),form);
     assert.deepEqual([form.elements.status.value,form.elements.comment.value,form.dataset.attachmentCount],original);
-    assert.ok(!calls.some(call=>call.route==='issues/3'));
+    // Issue 3 may be read ahead in the background, but the cancelled move never shows it.
+    assert.equal(find('#modal .issue-navigation').dataset.current,'2');
     await keyboard(ui)('ArrowDown',{},find('#modal'));
     assert.equal(prompts.length,1);
     await keyboard(ui)('l',{},find('#modal'));
@@ -5085,6 +7422,40 @@ test('Overview refreshes counts, sidebar and activity without requiring a new is
   assert.equal(find('[data-action="metric-resolved"]').textContent,'1');
 });
 
+test('Overview background refresh keeps focus and the due row being edited',async t=>{
+  let due=[{...ticket,id:7,number:7,title:'Due soon',due_date:'2999-01-01',status:'Open'}];
+  const {find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[ticket],reported:[],due:{items:due,next:null}};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const reads=()=>calls.filter(c=>c.route==='dashboard').length;
+  // Close the sign-in reminder about the due issue; an open dialog pauses background checks.
+  document.querySelector('dialog[open]')?.close();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  // An unchanged panel is not rebuilt, so a keyboard user's focus stays on the same link.
+  const link=find('[data-recent-issues] [data-action]');
+  link.focus();
+  const before=reads();
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads(),before+1);
+  assert.ok(link.isConnected);
+  assert.equal(document.activeElement,link);
+  // A teammate's change drops the issue from the due list while someone is typing in its editor.
+  const editor=find('[data-due-editor]');
+  editor.open=true;editor.dispatchEvent(new window.Event('toggle'));
+  const status=editor.querySelector('select[name=status]');
+  status.focus();
+  status.value='In progress';status.dispatchEvent(new window.Event('change',{bubbles:true}));
+  assert.equal(document.activeElement,status);
+  due=[];
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(reads(),before+2);
+  assert.ok(status.isConnected);
+  assert.equal(document.activeElement,status);
+  assert.equal(status.value,'In progress');
+});
+
 test('All issues checks for new reports every 30 seconds and keeps the selected filters',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let latestNumber=0;
@@ -5092,7 +7463,7 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   const {action,change,find,document,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {...pagedSession,user:tester};
     if(route==='dashboard')return {counts:{Open:latestNumber},recent:[],reported:[],due:{items:[],next:null}};
-    if(route==='issue-search')return {items:latestNumber?[other]:[],latestNumber,next:null};
+    if(route==='issue-search')return {items:latestNumber?[other]:[],total:latestNumber,latestNumber,next:null};
     if(route==='issue-latest')return {latestNumber};
   });
   Object.defineProperty(document,'hidden',{value:false,configurable:true});
@@ -5110,6 +7481,7 @@ test('All issues checks for new reports every 30 seconds and keeps the selected 
   latestNumber=1;
   t.mock.timers.tick(30000);await settle();
   assert.match(find('#results').textContent,/Another tester/);
+  assert.equal(find('.issue-result-count').textContent,'Total issues 1');
   assert.equal(find('[data-issue-total]').textContent,'1');
   const params=new URLSearchParams(calls.filter(c=>c.route==='issue-search').at(-1).search);
   assert.equal(params.get('priority'),'High');
@@ -5232,7 +7604,7 @@ for(const actionName of ['share-issue','comment','triage','delete-issue','reload
     });
     const prompts=[];
     window.confirm=msg=>{prompts.push(msg);return false;};
-    const form=find('dialog form');
+    const form=find('dialog form[data-form=update]');
     change(form.elements.status,'Fixed');
     form.elements.comment.value='Keep this fix explanation';
     drag(form.querySelector('.attachment-drop'),'drop',[new window.File(['result'],'report.txt',{type:'text/plain'})]);
@@ -5245,7 +7617,7 @@ for(const actionName of ['share-issue','comment','triage','delete-issue','reload
     if(actionName==='reload-after-409')await submit();
     await leave();
     assert.deepEqual(prompts,['Discard unsaved changes and close this issue?']);
-    assert.equal(find('dialog form'),form);
+    assert.equal(find('dialog form[data-form=update]'),form);
     assert.equal(form.elements.comment.value,'Keep this fix explanation');
     assert.equal(form.dataset.attachmentCount,'1');
     window.confirm=()=>true;
@@ -5379,7 +7751,7 @@ test('saving one due issue keeps a displaced draft and restores its note and sta
   assert.equal(find('[data-due-drafts] textarea[readonly]').value,'Fix note to preserve');
   find('[data-due-drafts] button').click();
   await settle();
-  const form=find('dialog form');
+  const form=find('dialog form[data-form=update]');
   assert.equal(form.elements.status.value,'Fixed');
   assert.equal(form.elements.comment.value,'Fix note to preserve');
   assert.equal(new FormData(form).get('files').name,'report.txt');
@@ -5402,4 +7774,1318 @@ test('a Fixed issue allows a build correction without another fix comment',async
   assert.equal(save.disabled,false);
   await submit();
   assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{status:'Fixed',version:2,fixed_in_build_version:'v2.1'});
+});
+
+test('sidebar switches to signed-in projects and both brand links go home',async t=>{
+  const {find,action,window}=await app(t,'/projects/mobile/login',tester,route=>route==='session'?{
+    user:tester,workspace:{name:'Mobile',code:'mobile',otherWorkspaces:[
+      {id:22,code:'web',name:'Web <QA>'},{id:23,code:'sales',name:'Sales'}
+    ]}
+  }:undefined);
+  let target;
+  globalThis.location={origin:window.location.origin,assign:url=>{target=url;}};
+  for(const selector of ['.brand','.mobilebrand'])assert.equal(find(selector).getAttribute('href'),'/');
+  find('summary.space').click();
+  const links=find('.workspace-switcher[open]').querySelectorAll('button');
+  assert.deepEqual([...links].map(a=>a.dataset.action),['open-project-22','open-project-23']);
+  assert.equal(links[0].querySelector('b').textContent,'Web <QA>');
+  await action('open-project-22');
+  assert.equal(target,'/?workspace=web');
+  assert.equal(window.sessionStorage.getItem('tracker:account:web'),'22');
+});
+
+test('a reopened issue labels its last fix build as previous',async t=>{
+  const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,status:'Open',version:3,fixed_in_build_version:'v2',files:[],history:[]};
+  });
+  await action('issue-1');
+  const label=[...find('dialog').querySelectorAll('small')].find(el=>/build version/.test(el.textContent));
+  assert.equal(label?.textContent,'Previously fixed in build version');
+});
+
+test('the owner previews the workspace before uploading its TAR and sees the restored workspace',async t=>{
+  const metadata=JSON.stringify({code:'saved',name:'Saved <QA>',formatVersion:9});
+  const archive=new Blob([('project.json'.padEnd(124,'\0')+metadata.length.toString(8)).padEnd(512,'\0'),metadata]);
+  const restored=[];
+  const {action,find,submit}=await app(t,'/',{...tester,role:'admin',workspace:'uat'},(route,method,body)=>{
+    if(route==='workspaces')return restored;
+    if(route==='workspaces/restore'){
+      assert.equal(method,'POST');
+      assert.equal(body,archive);
+      restored.push({code:'saved',name:'Saved <QA>'});
+      return {code:'saved'};
+    }
+  });
+  await action('nav-workspaces');
+  await action('restore-workspace');
+  const input=find('dialog input[type=file]');
+  input.required=false;
+  Object.defineProperty(input,'files',{value:[archive]});
+  await submit();
+  assert.match(find('dialog').textContent,/Saved <QA> \(saved\)/);
+  assert.equal(restored.length,0);
+  await submit();
+  assert.equal(find('.owner-workspace h3').textContent,'Saved <QA>');
+});
+
+test('only the owner edits a project issue limit and can clear it',async t=>{
+  const {find,action,submit,calls}=await app(t,'/?workspace=uat',{...tester,role:'admin',workspace:'uat'},route=>{
+    if(route==='workspaces/uat/settings')return {settingsVersion:2,name:'UAT',issueCount:105,issueLimit:99,videoMiB:20,minLength:10,usedBytes:0};
+  });
+  await action('workspace-settings');
+  assert.equal(find('[data-action=request-issue-limit]'),null);
+  assert.match(find('.issue-limit').textContent,/105 \/ 99 issues.*106%/);
+  assert.match(find('[name=issueLimit]').closest('label').nextElementSibling.textContent,/Fixed and closed issues count toward the limit/);
+  assert.equal(find('.issue-limit meter').value,99);
+  const input=find('[name=issueLimit]');
+  assert.equal(input.value,'99');
+  input.value='';
+  await submit();
+  assert.deepEqual(JSON.parse(calls.find(c=>c.method==='PATCH').body),{issueLimit:null,previous:{issueLimit:99}});
+});
+
+test('admin requests a limit change without losing unsaved settings',async t=>{
+  const {find,action,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
+    if(route==='workspaces/mobile/settings')return {settingsVersion:2,name:'Mobile',issueCount:77,issueLimit:99,minLength:10,usedBytes:0,
+      areaSettings:{projectType:'Operations',workAreas:['General'],revision:4}};
+    if(route==='issue-limit-requests')return {emailed:true};
+  });
+  await action('workspace-settings');
+  assert.equal(find('[name=issueLimit]'),null);
+  assert.match(find('.issue-limit .usage-summary').textContent,/77 \/ 99 issues.*77%/);
+  assert.match(find('.limit-actions').textContent,/Completed and closed issues count toward the limit/);
+  assert.equal(find('.issue-limit meter').value,77);
+  assert.equal(find('.issue-limit meter').max,99);
+  assert.ok(find('[data-project-usage].usage-summary'));
+  find('[name=minLength]').value='12';
+  await action('request-issue-limit');
+  await action('cancel-limit-request');
+  assert.equal(find('.limit-request').open,false);
+  find('.limit-request').dispatchEvent(new window.Event('close'));
+  await action('request-issue-limit');
+  const form=find('[data-form=limit-request]');
+  form.elements.issueLimit.value='250';
+  form.elements.reason.value='More testing';
+  form.elements.contact.value='QA team';
+  form.requestSubmit();await settle();
+  assert.equal(find('[name=minLength]').value,'12');
+  assert.match(find('[data-limit-result]').textContent,/notified/);
+  assert.deepEqual(calls.filter(c=>c.route==='issue-limit-requests').map(c=>JSON.parse(c.body)),
+    [{issueLimit:250,reason:'More testing',contact:'QA team'}]);
+});
+
+const secondAccount={...tester,id:42,name:'Lee <QA>',email:'lee@example.invalid'};
+const mobileWorkspace={code:'mobile',name:'Mobile'};
+const multiSession=user=>({workspace:mobileWorkspace,user,browserAccounts:user?[user]:[tester,secondAccount]});
+
+test('one login enters directly and opens a separate account tab without changing this one',async t=>{
+  const {action,find,calls,document,window}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,_url,headers)=>{
+    if(route==='session'){
+      assert.equal(headers['X-Tracker-Accounts'],'auto');
+      return multiSession(tester);
+    }
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+  });
+  assert.equal(document.title,'Dev · Issue tracker');
+  assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'1');
+  assert.deepEqual(window.history.state.trackerAccount,{workspace:'mobile',id:1});
+  assert.deepEqual(calls.map(r=>r.route),['session','as/1/issues','as/1/activity']);
+  assert.match(find('.account-menu').getAttribute('aria-label'),/dev@example.invalid/);
+  await action('accounts');
+  const link=find('dialog a');
+  assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener');
+  assert.equal(link.getAttribute('href'),'/projects/mobile/login?account=new');
+  assert.equal(find('dialog .account-identity b').textContent,tester.name);
+  link.addEventListener('click',event=>event.preventDefault());
+  link.click();await settle();
+  assert.equal(find('dialog').open,false);
+  await action('accounts');
+  await action('confirm-logout-browser');
+  assert.match(find('dialog p').textContent,/Other browsers and API tokens stay active/);
+  await action('dismiss');
+  assert.equal(calls.length,3);
+});
+
+test('Back followed by Reload cannot switch to an earlier member in the same tab',async t=>{
+  const {action,find,window,document,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+    if(route==='as/1/logout')return {ok:true};
+  });
+  function backToOldEntry(){
+    window.history.replaceState({trackerAccount:{workspace:'mobile',id:42},trackerView:{
+      workspace:'mobile',accountId:42,target:'reports'}},'');
+    window.dispatchEvent(new window.PopStateEvent('popstate',{state:window.history.state}));
+  }
+  backToOldEntry();await settle();
+  assert.equal(window.history.state.trackerAccount.id,tester.id);
+  assert.equal(document.title,'Dev · Issue tracker');
+  await action('logout');
+  backToOldEntry();await settle();
+  assert.equal(window.history.state.trackerAccount.id,null);
+  assert.equal(find('.account-menu'),null);
+  assert.ok(!calls.some(c=>c.route.startsWith('as/42/')));
+});
+
+test('a tab pin is kept under the code it opened with and the canonical code',async t=>{
+  // `/` opens through the permanent 'uat' alias while the session names the current code, so a
+  // later visit through either one must find the same account.
+  const {window}=await app(t,'/?workspace=old-mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+  });
+  assert.equal(window.sessionStorage.getItem('tracker:account:old-mobile'),'1');
+  assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'1');
+});
+
+test('a tab that signed out stays signed out when it opens a new link',async t=>{
+  const discovery=[];
+  await app(t,'/?workspace=mobile&issue=1',null,(route,_method,_body,_url,headers)=>{
+    if(route==='session'){discovery.push(headers['X-Tracker-Accounts']);return multiSession(null);}
+  },{prepare:window=>window.sessionStorage.setItem('tracker:account:mobile','signed-out')});
+  assert.deepEqual(discovery,['new']);
+});
+
+test('signing out all accounts on the home page returns to the interactive demo',async t=>{
+  let user={...tester,workspace:'uat'};
+  const {action,find,submit}=await app(t,'/',null,route=>{
+    if(route==='session'||route==='as/1/session')return {user,workspace:{code:'uat',name:'Issue tracker',isDefaultWorkspace:true},browserAccounts:user?[user]:[]};
+    if(route==='as/1/logout-browser'){user=null;return {ok:true};}
+    if(route==='as/1/issues'||route==='as/1/activity')return [];
+  });
+  assert.equal(find('.demo-hero'),null);
+  await action('accounts');await action('confirm-logout-browser');await submit();
+  assert.ok(find('.demo-hero'));
+});
+
+test('another login overrides an inherited selection only in its new tab, including MFA',async t=>{
+  const {action,find,submit,calls,window,document}=await app(t,'/projects/mobile/login?account=new',null,(route,_method,body,_url,headers)=>{
+    if(route==='session'){
+      assert.equal(headers['X-Tracker-Accounts'],'new');
+      return {...multiSession(null),browserAccounts:[tester]};
+    }
+    if(route==='browser/login')return JSON.parse(body).factor==='123456'?{user:secondAccount}:
+      {error:'Enter an authenticator or recovery code.',httpStatus:401,secondFactorRequired:true};
+    if(route==='as/42/session')return {workspace:mobileWorkspace,user:secondAccount};
+    if(route==='as/42/issues'||route==='as/42/activity')return [];
+    if(route==='as/42/logout-browser')return {ok:true};
+  },{prepare:window=>window.sessionStorage.setItem('tracker:account:mobile','1')});
+  assert.equal(find('dialog h2').textContent,'Sign in with another account');
+  find('[name=identity]').value=secondAccount.email;
+  find('[name=password]').value='local-fixture-only';
+  await submit();
+  assert.equal(find('[data-login-factor]').hidden,false);
+  find('[name=factor]').value='123456';await submit();
+  assert.equal(window.location.search,'');
+  assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'42');
+  assert.equal(document.title,'Lee <QA> · Issue tracker');
+  assert.equal(find('.account-menu b').textContent,secondAccount.name);
+  assert.ok(!calls.some(c=>c.route.startsWith('as/1/')));
+  await action('accounts');await action('confirm-logout-browser');await submit();
+  assert.equal(calls.at(-1).route,'as/42/logout-browser');
+  // The tab remembers that it signed out, so a new link in it does not adopt another login.
+  assert.equal(find('.account-menu'),null);assert.equal(window.sessionStorage.getItem('tracker:account:mobile'),'signed-out');
+  assert.doesNotMatch(document.body.textContent,/lee@example/);
+});
+
+test('a shared issue prompts for the account before loading private data and scopes media to it',async t=>{
+  const {find,calls,action,window}=await app(t,'/?workspace=mobile&issue=1',null,route=>{
+    if(route==='session')return multiSession(null);
+    if(route==='as/42/session')return {workspace:mobileWorkspace,user:secondAccount};
+    if(route==='as/42/issues')return [ticket];
+    if(route==='as/42/activity')return [];
+    if(route==='as/42/issues/1')return {...ticket,history:[],files:[{name:'proof.png',id:'proof',type:'image/png',event_version:1}]};
+  });
+  assert.equal(find('dialog h2').textContent,'Choose an account');
+  assert.equal(calls.length,1);
+  assert.equal(find('[data-action="choose-account-42"] b').textContent,secondAccount.name);
+  await action('choose-account-42');
+  assert.ok(calls.slice(1).every(c=>c.route.startsWith('as/42/')));
+  assert.equal(find('dialog img').getAttribute('src'),'/api/v2/as/42/files/proof/thumbnail?workspace=mobile');
+  assert.equal(find('dialog img').dataset.original,'/api/v2/as/42/files/proof?workspace=mobile');
+  assert.equal(window.location.search,'?workspace=mobile&issue=1');
+});
+
+test('an expired tab keeps its draft and cannot retry under the remaining browser account',async t=>{
+  const {find,action,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return method==='GET'?[ticket]:{httpStatus:401,error:'Expired'};
+    if(route==='as/1/activity'||route==='as/1/assignees')return [];
+    if(route==='as/1/work-areas')return {workAreas:['General']};
+  });
+  await action('new');
+  find('[name=title]').value='Private draft';find('[name=description]').value='Reproduction notes';
+  await submit();await submit();
+  assert.equal(find('[name=title]').value,'Private draft');
+  assert.equal(find('.form-error a').getAttribute('href'),'/projects/mobile/login?account=new');
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.route),['as/1/issues','as/1/issues']);
+});
+
+test('a reload with a stale account ID never discovers or falls back to another session',async t=>{
+  const {find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='as/42/session')return {workspace:mobileWorkspace,user:null};
+  },{prepare:window=>window.sessionStorage.setItem('tracker:account:mobile','42')});
+  assert.deepEqual(calls.map(r=>r.route),['as/42/session']);
+  assert.ok(find('form[data-form="login"]'));
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
+});
+
+test('a tab using history when storage is blocked honors only its own sign-out or browser-wide sign-out',async t=>{
+  const channel={};
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity')return [];
+  },{prepare:window=>{
+    Object.defineProperty(window,'sessionStorage',{get(){throw Error('Unavailable');}});
+    window.BroadcastChannel=function(){return channel;};
+  }});
+  assert.equal(window.history.state.trackerAccount.id,1);
+  channel.onmessage({data:42});
+  assert.equal(find('.account-menu b').textContent,'Dev');
+  channel.onmessage({data:1});
+  assert.equal(find('.account-menu'),null);
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
+  assert.equal(window.history.state.trackerAccount.id,null);
+});
+
+test('browser-wide sign-out removes account choices from a waiting tab',async t=>{
+  const channel={};
+  const {find,document,calls}=await app(t,'/projects/mobile/login',null,route=>route==='session'?multiSession(null):undefined,
+    {prepare:window=>{window.BroadcastChannel=function(){return channel;};}});
+  channel.onmessage({data:1});
+  assert.equal(document.querySelectorAll('dialog .account-choice').length,1);
+  assert.doesNotMatch(document.body.textContent,/dev@example/);
+  channel.onmessage({data:'browser'});
+  assert.doesNotMatch(document.body.textContent,/lee@example/);
+  assert.equal(find('dialog form').dataset.form,'login');
+  assert.equal(calls.length,1);
+});
+
+test('a cached tab rechecks its own login before showing a draft and hides private data after logout',async t=>{
+  let live=true;
+  const {find,action,window,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return multiSession(tester);
+    if(route==='as/1/session')return {workspace:mobileWorkspace,user:live?tester:null};
+    if(route==='as/1/issues')return [ticket];
+    if(route==='as/1/activity'||route==='as/1/assignees')return [];
+    if(route==='as/1/work-areas')return {workAreas:['General']};
+  });
+  const restore=async()=>{
+    window.dispatchEvent(new window.PageTransitionEvent('pagehide',{persisted:true}));
+    assert.equal(find('#tracker').hidden,true);
+    window.dispatchEvent(new window.PageTransitionEvent('pageshow',{persisted:true}));
+    await settle();
+    assert.equal(find('#tracker').hidden,false);
+    assert.equal(calls.at(-1).route,'as/1/session');
+  };
+  await action('new');
+  find('[name=title]').value='Unsubmitted draft';
+  await restore();
+  assert.equal(find('[name=title]').value,'Unsubmitted draft');
+  live=false;
+  await restore();
+  assert.ok(find('dialog [name=identity]'));
+  assert.equal(find('.account-menu'),null);
+  assert.doesNotMatch(find('main').textContent,/Save failed/);
+});
+
+test('Create another issue retains only the assignee after success and keeps failed drafts',async t=>{
+  const posts=[];
+  const {action,find,submit,document}=await app(t,'/?workspace=mobile',{...tester,assignment_roles:['Tester']},(route,method,body)=>{
+    if(route==='assignees')return [{id:2,name:'Lead'}];
+    if(route==='issues'&&method==='POST'){
+      posts.push(body);
+      if(posts.length===1)return {error:'Try again'};
+      return {...ticket,id:posts.length,assignee_id:2};
+    }
+  });
+  await action('new');
+  const first=find('dialog form').elements, checkbox=find('[data-report-another]');
+  assert.equal(checkbox.checked,false);
+  checkbox.click();
+  first.title.value='First';first.description.value='Details';first.priority.value='High';
+  first.status.value=clarificationStatus;first.assignee_id.value='2';first.build_version.value='123';first.due_date.value='2030-01-01';
+  await submit();
+  assert.equal(find('[name=title]').value,'First');
+  assert.equal(first.status.value,clarificationStatus);
+  assert.ok(checkbox.checked);
+  await submit();
+  const next=find('dialog form').elements;
+  assert.equal(document.activeElement,next.title);
+  assert.ok(find('[data-report-another]').checked);
+  assert.equal(next.priority.value,'Medium');
+  assert.equal(next.status.value,'Open');
+  assert.equal(next.assignee_id.value,'2');
+  for(const key of ['title','description','build_version','due_date'])assert.equal(next[key].value,'');
+  next.title.value='Second';next.description.value='**Details**';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'Details');
+  find('#write-tab').click();
+  find('[data-report-another]').click();
+  await submit();
+  assert.equal(find('dialog').open,false);
+  const keys=posts.map(body=>body.get('idempotency_key'));
+  assert.equal(keys[0],keys[1]);
+  assert.notEqual(keys[1],keys[2]);
+});
+
+for(const roles of [['Developer'],['Tester','iOS developer'],['Tester']]){
+  test('Save status follows assignment roles for '+roles.join(', '),async t=>{
+    let issue={...ticket,history:[],files:[]};
+    const {find,action,change,submit,calls}=await app(t,'/?issue=1&workspace=mobile',{...tester,assignment_roles:roles},(route,method)=>{
+      if(route==='issues/1'&&method==='PATCH')issue={...issue,status:'In progress',version:2};
+      if(route==='issues/1/comments')issue={...issue,version:3};
+      if(route.startsWith('issues/1'))return issue;
+    });
+    const dialog=find('dialog');
+    change(find('[name=status]'),'In progress');await submit();
+    if(roles.length===1&&roles[0]==='Tester')return assert.equal(find('dialog').open,false);
+    assert.equal(find('dialog'),dialog);
+    assert.equal(dialog.open,true);
+    assert.equal(find('[name=status]').value,'In progress');
+    await action('comment');find('[name=comment]').value='Working on it';await submit();
+    assert.equal(JSON.parse(calls.find(c=>c.route==='issues/1/comments').body).version,2);
+    await action('triage');
+    assert.ok(find('[data-form=triage]'));
+  });
+}
+
+test('unlimited issue usage shows the count without a percentage or meter',async t=>{
+  const {find,action}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},route=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',issueCount:125,issueLimit:null,minLength:10,usedBytes:0};
+  });
+  await action('workspace-settings');
+  assert.match(find('.issue-limit').textContent,/Total issues 125.*Unlimited/);
+  assert.doesNotMatch(find('.issue-limit').textContent,/%/);
+  assert.equal(find('.issue-limit meter'),null);
+});
+
+test('edit Markdown in place, inspect previous revisions, and confirm deletion',async t=>{
+  const post={actor:tester.name,actor_id:tester.id,created:Date.now(),version:2,kind:'comment',status:'Open',comment:'**First** <img>'};
+  let version=2;
+  const {find,action,submit}=await app(t,'/?issue=1&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],version,history:[post]};
+    if(route==='issues/1/comments/2'){
+      const input=JSON.parse(body);
+      assert.equal(input.version,version++);
+      assert.equal(method,version===3?'PATCH':'DELETE');
+      return {...ticket,version,historyEntry:{...post,version,kind:method==='DELETE'?'comment-delete':'comment-edit',
+        comment_version:2,created:Date.now(),comment:input.comment??null}};
+    }
+  });
+  await action('edit-comment');
+  assert.equal(find('[name=comment]').defaultValue,post.comment);
+  find('[name=comment]').value='**Second**';
+  await submit();
+  assert.equal(find('[data-discussion] strong').textContent,'Second');
+  assert.match(find('.comment-edited').textContent,/Edited/);
+  assert.equal(find('.revisions p').textContent,post.comment);
+  assert.equal(find('.revisions img'),null);
+  await action('delete-comment');
+  assert.equal(find('.comment-preview').textContent,'**Second**');
+  assert.equal(find('[name=reason]'),null);
+  await submit();
+  assert.match(find('.comment-removed').textContent,/Deleted by Dev/);
+  assert.doesNotMatch(find('.history').textContent,/First|Second/);
+  assert.equal(find('.comment-actions'),null);
+});
+
+test('admins can moderate another author with a reason and cannot rewrite any other notes',async t=>{
+  const history=['comment','status','evidence','triage'].map((kind,i)=>({kind,version:4-i,
+    actor:'Alex',actor_id:2,created:1,status:'Fixed',comment:'Text'}));
+  const {find,document,action,submit}=await app(t,'/?issue=1&workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,version:4,files:[],history};
+    if(route==='issues/1/comments/4'){
+      assert.equal(method,'DELETE');
+      assert.deepEqual(JSON.parse(body),{version:4,reason:'Duplicate <img>'});
+      return {...ticket,version:5,historyEntry:{actor:tester.name,kind:'comment-delete',version:5,comment_version:4,
+        created:Date.now(),comment:JSON.parse(body).reason}};
+    }
+  });
+  assert.equal(find('[data-action=edit-comment]'),null);
+  assert.equal(document.querySelectorAll('[data-action=delete-comment]').length,1);
+  await action('delete-comment');
+  assert.ok(find('[name=reason]').required);
+  find('[name=reason]').value='Duplicate <img>';
+  await submit();
+  assert.match(find('.comment-removed').textContent,/Duplicate <img>/);
+  assert.equal(find('.comment-removed img'),null);
+});
+
+test('historical description comparisons use adjacent revisions and keep other triage changes visible',async t=>{
+  const marker='Description changed. Previous description:\n';
+  const history=['Priority: Low → High\n'+marker+'Header\nMiddle\nEnd',marker+'Quoted',marker+'Header\nOriginal <img>\nEnd']
+    .map((comment,i)=>({kind:i===1?'comment':'triage',version:4-i,actor:'Dev',actor_id:1,created:1,status:'Open',comment}));
+  const {document,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:4,files:[],history,description:'Header\nLatest\nEnd'};
+  });
+  assert.equal(find('[data-action=delete-comment]'),null);
+  assert.ok(find('[data-action=edit-comment]'));
+  assert.equal(find('.fix-note').textContent,'Priority: Low → High');
+  const panels=document.querySelectorAll('.description-changes');
+  assert.equal(panels.length,2);
+  for(const panel of panels){
+    assert.match(panel.textContent,/View changes/);
+    assert.equal(panel.open,false);
+    panel.open=true;
+    await new Promise(resolve=>panel.addEventListener('toggle',resolve,{once:true}));
+  }
+  assert.equal(panels[0].querySelector('del').textContent,'- Middle');
+  assert.equal(panels[0].querySelector('ins').textContent,'+ Latest');
+  assert.equal(panels[1].querySelector('del').textContent,'- Original <img>');
+  assert.equal(panels[1].querySelector('ins').textContent,'+ Middle');
+  assert.equal(find('.description-diff img'),null);
+});
+
+test('a racing update never shows the just-deleted post during history reconciliation',async t=>{
+  const refresh=deferred();
+  let reads=0;
+  const post={actor:'Dev',actor_id:1,created:Date.now(),version:2,kind:'comment',status:'Open',comment:'Withdrawn'};
+  const {action,find,submit}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return ++reads===1?{...ticket,version:2,files:[],history:[post]}:refresh.promise;
+    if(route==='issues/1/comments/2')return {...ticket,version:4,historyEntry:{
+      ...post,version:3,kind:'comment-delete',comment_version:2,comment:null,
+    }};
+  });
+  await action('delete-comment');await submit();
+  assert.ok(find('[data-history-pending]'));
+  assert.doesNotMatch(find('.history').textContent,/Withdrawn/);
+  refresh.resolve({...ticket,version:4,files:[],history:[{...post,comment:null,deleted:{actor:'Dev',created:Date.now()}}]});
+  await settle();
+  assert.match(find('.history').textContent,/Deleted by Dev/);
+});
+
+test('All issues board keeps the search, workflow order and loaded pages, then saves a drop once',async t=>{
+  let row={...ticket,status:'Triage',version:7};
+  const statuses=['Open','QA & review','Fixed','Closed'],save=deferred();
+  const {action,find,calls,drag,document}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',statuses,resolutionLabel:'Completed'},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{[row.status]:1,Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return url.searchParams.has('after')?{items:[{...ticket,id:2}],next:null}:{items:[row],total:2,next:'second'};
+    if(route==='issues/1'&&method==='PATCH')return save.promise;
+  });
+  await action('nav-issues');
+  assert.ok(find('.issue-table'));
+  await action('view-board');
+  assert.deepEqual([...document.querySelectorAll('.board-column h2 span')].map(el=>el.textContent),['Open','QA & review','Completed','Closed','Triage']);
+  assert.equal(find('.issue-result-count').textContent,'Showing 1 of 2');
+  await action('more-issues');
+  const card=find('[data-card="1"]'), destination=find('[data-column="QA & review"]');
+  assert.ok(find('[data-column="Open"] [data-card="2"]'));
+  drag(destination,'drop');
+  drag(card,'dragstart');drag(card,'drop');
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  drag(card,'dragstart');
+  assert.equal(drag(destination,'dragover').defaultPrevented,true);
+  assert.ok(destination.classList.contains('drag-over'));
+  drag(destination,'drop');
+  drag(card,'dragstart');drag(destination,'drop');
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH').map(c=>JSON.parse(c.body)),[{version:7,status:'QA & review'}]);
+  row={...row,status:'QA & review',version:8};
+  save.resolve(row);await settle();
+  assert.ok(find('[data-column="QA & review"] [data-card="1"]'));
+  assert.equal(find('[data-column="Triage"]'),null);
+  assert.equal(find('[data-card="1"] select option[value="Fixed"]').textContent,'Completed');
+  await action('view-list');
+  assert.equal(document.querySelectorAll('.issue-table tbody tr').length,2);
+  assert.equal(find('.issue-table .pill').textContent,row.status);
+});
+
+test('board rejects unauthorized transitions and reloads a conflict without repeating the write',async t=>{
+  const {action,find,drag,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',handoffRule:true}};
+    if(route==='issues')return [{...ticket,assignee_id:tester.id}];
+    if(route==='issues/1')return method==='PATCH'?{error:'This issue changed.',httpStatus:409}:{...ticket,version:2,status:'Closed'};
+  });
+  await action('nav-issues');await action('view-board');
+  const card=find('.issue-card');
+  assert.ok(find('.card-move [value="Closed"]').disabled);
+  drag(card,'dragstart');drag(find('[data-column="Closed"]'),'drop');
+  assert.match(find('.toast').textContent,/reporter or an administrator/);
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  change(find('.card-move select'),'In progress');await settle();
+  assert.ok(find('[data-column="Closed"] [data-version="2"]'));
+  assert.match(find('.toast').textContent,/This issue changed/);
+  assert.deepEqual(calls.filter(c=>c.route==='issues/1').map(c=>c.method),['PATCH','GET']);
+});
+
+test('board resolution asks for the required comment, and demo moves stay local',async t=>{
+  const {action,find,change,calls,submit,window,document}=await app(t,'/',null);
+  await action('nav-issues');
+  const query=find('#query');
+  query.value='Checkout';
+  query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await action('view-board');
+  assert.equal(find('#query').value,'Checkout');
+  const move=()=>find('[data-card="61"] select');
+  change(move(),'In progress');await settle();
+  assert.ok(find('[data-column="In progress"] [data-card="61"]'));
+  change(move(),'Fixed');await settle();
+  assert.equal(find('dialog select[name=status]').value,'Fixed');
+  const comment=find('dialog textarea[name=comment]');
+  assert.ok(comment.required);
+  assert.equal(document.activeElement,comment);
+  assert.ok(find('[data-column="In progress"] [data-card="61"]'));
+  comment.value='Handled repeated taps.';
+  await submit();
+  assert.ok(find('[data-column="Fixed"] [data-card="61"]'));
+  await action('issue-61');
+  assert.match(find('dialog .history').textContent,/Handled repeated taps/);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('a failed board save keeps the card in place and a retry respects the active filter',async t=>{
+  let fail=true;
+  const {action,find,change,calls}=await app(t,'/?workspace=mobile',tester,(route,method)=>{
+    if(route==='issues/1'&&method==='PATCH')return fail?{error:'Try again.',httpStatus:500}:{...ticket,status:'In progress',version:2};
+  });
+  await action('nav-issues');
+  find('[data-filter="status"] input[value="Open"]').click();
+  await action('view-board');
+  change(find('.card-move select'),'In progress');await settle();
+  assert.equal(find('[data-column="Open"] select').value,'Open');
+  assert.match(find('.toast[data-kind="error"]').textContent,/Try again/);
+  fail=false;
+  change(find('.card-move select'),'In progress');await settle();
+  assert.equal(find('.issue-card'),null);
+  assert.ok(find('[data-action="clear-filters"]'));
+  await action('clear-filters');
+  assert.ok(find('[data-column="In progress"] [data-card="1"]'));
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,2);
+});
+
+test('Repository connections require an explicit reader grant and preserve the project settings draft',async t=>{
+  const rows=[];
+  const {action,find,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route==='scm/connections'&&method==='GET')return {providers:['github'],connections:rows,
+      members:[{id:1,name:'Dev <img>'}],audit:[]};
+    if(route==='scm/connections'&&method==='POST'){
+      assert.deepEqual(JSON.parse(body),{path:'team/project',provider:'github',approved:true});
+      rows.push({id:'example',path:'team/project',provider:'github',state:'pending',readers:[],revision:1,canVerify:true});
+      return {id:'example',userCode:'AAAA-BBBB',expires:Date.now()+60000};
+    }
+    if(route==='scm/connections/example/verify'){
+      Object.assign(rows[0],{state:'active',revision:2});
+      return {id:'example',revision:2};
+    }
+    if(route==='scm/connections/example'&&method==='PATCH'){
+      const input=JSON.parse(body);
+      assert.equal(input.revision,2);
+      assert.deepEqual(input.readers,[1]);
+      rows[0].readers=input.readers;
+      return {revision:3};
+    }
+  });
+  await action('workspace-settings');
+  find('[name=minLength]').value='15';
+  const section=find('.scm-settings');
+  section.open=true;
+  section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  find('[data-scm=new]').click();
+  const form=find('[data-scm-form=connect]');
+  form.elements.path.value='team/project';
+  assert.equal(form.checkValidity(),false);
+  form.elements.approved.checked=true;
+  form.requestSubmit();
+  await settle();
+  assert.equal(find('.scm-setup code').textContent,'AAAA-BBBB');
+  find('[data-scm=verify]').click();
+  await settle();
+  assert.equal(find('.scm-setup'),null);
+  const share=find('[data-scm-form=share]');
+  assert.equal(share.querySelector('img'),null);
+  assert.equal(share.elements.reader.checked,false);
+  share.elements.reader.checked=true;
+  share.elements.approved.checked=true;
+  share.requestSubmit();
+  await settle();
+  assert.equal(find('[name=reader]').checked,true);
+  assert.equal(find('[name=minLength]').value,'15');
+  assert.equal(find('.scm-message').textContent,'Readers saved');
+});
+
+test('Repository connections localize setup, reset consent, copy the secret and clear it on dialog close',async t=>{
+  const rows=[],secret='one-time-signing-value',hook='https://worker.test/api/scm/hooks/gitlab/example';
+  const {action,find,window,change,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin',locale:'zh-CN'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route==='scm/connections'&&method==='GET')return {providers:['bitbucket','codecommit','gitlab'],members:[],audit:[],connections:rows};
+    if(route==='scm/connections'&&method==='POST'){
+      const input=JSON.parse(body);
+      assert.deepEqual(input,{path:'group/site',provider:'gitlab',approved:true,token:'private-token'});
+      rows.push({id:'example',path:input.path,provider:'gitlab',state:'pending',readers:[],revision:1});
+      return {id:'example',hook,secret,expires:Date.now()+60000};
+    }
+  });
+  await action('workspace-settings');
+  const section=find('.scm-settings');
+  assert.equal(section.querySelector('summary').textContent,'代码仓库连接');
+  section.open=true;
+  section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  find('[data-scm=new]').click();
+  const form=find('[data-scm-form=connect]');
+  assert.equal(form.elements.token.type,'password');
+  form.elements.token.value='discarded-token';
+  form.elements.approved.checked=true;
+  change(form.elements.provider,'codecommit');
+  assert.ok(form.elements.account&&form.elements.region&&form.elements.repository);
+  assert.equal(form.elements.approved.checked,false);
+  assert.equal(form.elements.token,undefined);
+  change(form.elements.provider,'gitlab');
+  assert.equal(form.elements.token.value,'');
+  form.elements.path.value='group/site';
+  form.elements.token.value='private-token';
+  form.elements.approved.checked=true;
+  form.requestSubmit();
+  await settle();
+  assert.equal(form.elements.token.value,'');
+  assert.match(section.textContent,/保存密钥/);
+  assert.doesNotMatch(section.innerHTML,/private-token/);
+  assert.equal(calls.filter(c=>c.method==='POST').length,1);
+  const [urlButton,secretButton]=section.querySelectorAll('[data-scm=copy]');
+  let copied;
+  window.navigator.clipboard={writeText:async value=>{copied=value;}};
+  secretButton.click();
+  await settle();
+  assert.equal(copied,secret);
+  assert.equal(secretButton.textContent,'已复制');
+  window.navigator.clipboard.writeText=async()=>{throw Error('denied');};
+  urlButton.click();
+  await settle();
+  assert.equal(window.document.activeElement.value,hook);
+  assert.equal(window.document.activeElement.selectionEnd,hook.length);
+  const dialog=section.closest('dialog');
+  dialog.close();
+  dialog.dispatchEvent(new window.Event('close'));
+  assert.equal(section.querySelector('.scm-setup'),null);
+  assert.equal(section.innerHTML.includes(secret),false);
+});
+
+test('Repository signal permissions need fresh consent after a selection changes and allow immediate removal',async t=>{
+  const row={id:'example',path:'team/site',provider:'github',state:'active',readers:[1],revision:3,
+    signals:{reviews:false,checks:false},health:{}};
+  const updates=[];
+  const {action,find,window}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route==='scm/connections'&&method==='GET')return {providers:['github'],capabilities:['reviews','checks'],
+      members:[{id:1,name:'Dev'},{id:2,name:'Sam'}],audit:[],connections:[row]};
+    if(route==='scm/connections/example'&&method==='PATCH'){
+      const input=JSON.parse(body);
+      updates.push(input);
+      if(input.signals){
+        row.signals=input.signals;
+        row.health=input.signals.checks?{checks:{error:'access',attempts:8}}:{};
+      }else row.readers=input.readers;
+      return {revision:++row.revision};
+    }
+  });
+  await action('workspace-settings');
+  find('[name=minLength]').value='16';
+  const section=find('.scm-settings');
+  section.open=true;
+  section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  const editor=()=>find('[data-scm-form=signals]');
+  const form=editor();
+  assert.equal(form.querySelector('button').disabled,true);
+  form.elements.reviews.click();
+  assert.equal(form.checkValidity(),false);
+  form.elements.signalApproval.click();
+  form.elements.checks.click();
+  assert.equal(form.elements.signalApproval.checked,false);
+  form.requestSubmit();
+  assert.equal(updates.length,0);
+  form.elements.signalApproval.click();
+  form.requestSubmit();
+  await settle();
+  assert.deepEqual(updates[0],{revision:3,signals:{reviews:true,checks:true},signalApproval:true});
+  assert.match(editor().textContent,/Check read permissions/);
+  assert.match(editor().textContent,/Repeated failures/);
+  const share=find('[data-scm-form=share]');
+  assert.match(share.textContent,/commit IDs/);
+  share.elements.approved.click();
+  share.querySelector('[value="2"]').click();
+  assert.equal(share.elements.approved.checked,false);
+  share.elements.approved.click();
+  share.requestSubmit();
+  await settle();
+  assert.equal(updates[1].signalApproval,true);
+  assert.deepEqual(updates[1].readers,[1,2]);
+  editor().elements.checks.click();
+  assert.equal(editor().elements.signalApproval.required,false);
+  editor().requestSubmit();
+  await settle();
+  assert.deepEqual(updates[2],{revision:5,signals:{reviews:true,checks:false},signalApproval:false});
+  assert.equal(find('[name=minLength]').value,'16');
+});
+
+test('Development localizes review counts and builds, keeps focus on refresh and clears removed signals',async t=>{
+  const verified=Date.now(),source='a'.repeat(40),url='https://github.com/mobile/web/pull/27';
+  const pr={provider:'GitHub',state:'Open',title:'MOBILE-001',repository:'mobile/web',number:'27',url,author:'Alex',verified,
+    signals:{reviews:{approvals:1,changes:0,required:2,state:'pending',url,source,verified},
+      checks:{state:'failed',failed:1,total:3,url:url+'/checks',source,verified}}};
+  const {window,find,action}=await app(t,'/?workspace=mobile',{...tester,locale:'zh-CN'},route=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[pr]};
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  assert.match(find('.scm-signals').textContent,/批准数 1/);
+  assert.match(find('.scm-signals').textContent,/等待评审/);
+  assert.match(find('.scm-signals').textContent,/失败 1\/3/);
+  const link=find('.scm-signal[data-result=failed] a');
+  assert.equal(link.rel,'noopener noreferrer');
+  assert.equal(link.href,url+'/checks');
+  assert.equal(link.getAttribute('aria-label'),'构建检查 · mobile/web #27');
+  link.focus();
+  pr.signals.checks.state='passed';
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.equal(window.document.activeElement,find('.scm-signal[data-result=passed] a'));
+  Object.assign(pr.signals.checks,{state:'cancelled',cancelled:1});
+  pr.signals.reviews={state:'pending'};
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.match(find('.scm-signals').textContent,/已取消 1\/3/);
+  assert.match(find('.scm-signals').textContent,/等待同步/);
+  assert.doesNotMatch(find('.scm-signals').textContent,/等待评审/);
+  pr.signals.reviews.url='https://unexpected.invalid/secret';
+  pr.signals.checks.url='javascript:alert(1)';
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.equal(find('.scm-signal a'),null);
+  delete pr.signals;
+  window.dispatchEvent(new window.Event('focus'));
+  await settle();
+  assert.equal(find('.scm-signals'),null);
+  assert.equal(find('.development a').href,url);
+  await action('comment');
+  assert.ok(find('[name=comment]'));
+});
+
+test('Development copies the public issue key, hides old responses and leaves issue editing available',async t=>{
+  const rows=[ticket,{...ticket,id:2,title:'Another issue'}];
+  const old=deferred();
+  const ui=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return rows;
+    const issue=rows.find(row=>route==='issues/'+row.id);
+    if(issue)return {...issue,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return old.promise;
+    if(route==='issues/2/pull-requests')return {enabled:true,pulls:[]};
+  });
+  const {action,window,find}=ui,press=keyboard(ui);
+  let copied;
+  window.navigator.clipboard={writeText:async value=>{copied=value;}};
+  await action('nav-issues');
+  await action('issue-1');
+  assert.equal(ui.calls.some(call=>call.route.endsWith('/pull-requests')),false);
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(find('.development').getAttribute('aria-busy'),'true');
+  await action('copy-key');
+  assert.equal(copied,'MOBILE-001');
+  assert.equal(find('.issue-actions [role=status]').textContent,'Issue key copied');
+  await press('ArrowLeft',{},find('#modal'));
+  await settle();
+  assert.equal(find('.development code').textContent,'feature/MOBILE-002-fix');
+  old.resolve({enabled:true,pulls:[{title:'Late private PR',provider:'GitHub',repository:'demo/repo',number:'1',
+    author:'Dev',state:'Open',url:'https://github.com/demo/repo/pull/1',verified:Date.now()}]});
+  await settle();
+  assert.doesNotMatch(find('#modal').textContent,/Late private PR/);
+  window.navigator.clipboard.writeText=async()=>{throw Error('denied');};
+  await action('copy-key');
+  assert.equal(window.document.activeElement.value,'MOBILE-002');
+  assert.equal(window.document.activeElement.selectionEnd,'MOBILE-002'.length);
+  await action('comment');
+  assert.ok(find('[name=comment]'));
+});
+
+// A paged workspace backed by one mutable issue, with its version checked as the API does.
+async function editedIssue(t,issue,user=tester,extra=()=>undefined){
+  const server={issue:{...ticket,...issue},workflow:undefined,read:null,refuse:'This issue changed. Reopen it to get the latest version.'};
+  const row=()=>({...server.issue});
+  const full=()=>({...row(),files:[],history:[],...(server.workflow?{workflow:server.workflow}:{})});
+  const ui=await app(t,'/?workspace=mobile',user,async(route,method,body,url)=>{
+    const special=await extra(route,method,body,url,server);
+    if(special!==undefined)return special;
+    if(route==='session')return {...pagedSession,user};
+    if(route==='dashboard')return {counts:{[server.issue.status]:1},recent:[row()],reported:[],due:{items:row().due_date?[row()]:[],next:null}};
+    if(route==='issue-search')return {items:[row()],total:1,next:null};
+    if(!route.startsWith('issues/1'))return;
+    if(method==='GET'){const answer=full();await server.read?.promise;return answer;}
+    const change=JSON.parse(body);
+    if(change.version!==server.issue.version)return {error:server.refuse,httpStatus:409};
+    server.issue={...server.issue,version:change.version+1,...(route==='issues/1'?{status:change.status}:{})};
+    return {...full(),historyEntry:{actor:user.name,actor_id:user.id,created:Date.now(),version:server.issue.version,kind:'comment',status:'Open',comment:change.comment??null}};
+  });
+  return {...ui,server};
+}
+
+test('a comment with an attachment follows the latest version read while composing',async t=>{
+  const {action,find,submit,server,window,drag,calls}=await editedIssue(t,{},tester,(route,method,body)=>{
+    if(route==='issues/1/comments')return {...ticket,version:3,files:[],historyEntry:{
+      kind:'comment',actor:'Dev',version:3,created:3,status:'Open',comment:body.get('comment'),
+    }};
+  });
+  await action('issue-1');await action('dismiss');
+  server.issue.version=2;server.read=deferred();
+  await action('issue-1');await action('comment');
+  find('dialog textarea[name=comment]').value='Attached the log.';
+  drag(find('.attachment-drop'),'drop',[new window.File(['trace'],'trace.log')]);
+  server.read.resolve();server.read=null;await settle();await settle();
+  await submit();
+  const {body}=calls.find(c=>c.route==='issues/1/comments');
+  assert.equal(body.get('version'),'2');
+  assert.equal(body.get('files').name,'trace.log');
+});
+
+test('a comment follows a newer version the page already read, and a draft never starts from an old copy',async t=>{
+  const {action,find,change,submit,calls,server}=await editedIssue(t,{});
+  await action('issue-1');await action('dismiss');
+  server.issue.version=2;server.read=deferred();
+  await action('issue-1');await action('comment');
+  find('dialog textarea[name=comment]').value='Seen on Android too.';
+  server.read.resolve();server.read=null;await settle();await settle();
+  await submit();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>JSON.parse(c.body).version),[2]);
+  assert.equal(find('.form-error')?.textContent.trim()??'','');
+  await action('dismiss');
+  // Marking the card Fixed opens the editor on the version just read, not on the saved copy.
+  server.issue.version=5;
+  await action('nav-issues');await action('view-board');
+  change(find('.card-move select'),'Fixed');
+  await settle();await settle();
+  assert.equal(find('dialog select[name=status]').value,'Fixed');
+  find('dialog textarea[name=comment]').value='Handled the retry.';
+  await submit();await settle();
+  assert.equal(JSON.parse(calls.filter(c=>c.method==='PATCH').at(-1).body).version,5);
+  assert.equal(server.issue.status,'Fixed');
+});
+
+for(const button of ['Edit issue','Copy link'])test(button+' still works when a newer copy replaces the dialog meanwhile',async t=>{
+  const areas=deferred(), copied=deferred();
+  const {action,find,document,window,server}=await editedIssue(t,{},tester,route=>route==='work-areas'?areas.promise:undefined);
+  Object.defineProperty(window.navigator,'clipboard',{value:{writeText:()=>copied.promise},configurable:true});
+  await action('issue-1');await action('dismiss');
+  server.issue={...server.issue,version:2,title:'Renamed meanwhile'};server.read=deferred();
+  await action('issue-1');
+  if(button==='Edit issue')await action('triage');
+  else document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'y',bubbles:true,cancelable:true}));
+  server.read.resolve();server.read=null;await settle();await settle();
+  assert.match(find('dialog').textContent,/Renamed meanwhile/);
+  if(button==='Edit issue'){
+    areas.resolve({workAreas:templateAreas(defaultProjectType)});await settle();await settle();
+    assert.equal(find('dialog form[data-form=triage] input[name=title]').value,'Renamed meanwhile');
+  }else{
+    copied.resolve();await settle();
+    assert.match(find('.issue-actions [role=status]').textContent,/Issue link copied/);
+  }
+});
+
+test('saving a status from Recent issues leaves the due row on the saved version',async t=>{
+  const due_date=new Date().toISOString().slice(0,10);
+  const {action,find,change,submit,calls,document}=await editedIssue(t,{due_date});
+  if(find('dialog[open]'))await action('dismiss');
+  find('[data-recent-issues] [data-action="issue-1"]').click();await settle();await settle();
+  change(find('dialog [data-form=update] select[name=status]'),'In progress');
+  await submit();await settle();await settle();
+  if(find('dialog[open]'))await action('dismiss');
+  const editor=find('[data-due-id="1"] [data-due-editor]');
+  editor.open=true;await delay(5);
+  assert.equal(document.querySelector('[data-due-id="1"] form').dataset.version,'2');
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+});
+
+test('a conflict on a status added elsewhere shows the new status and the real message',async t=>{
+  const {action,find,change,calls,server}=await editedIssue(t,{});
+  await action('nav-issues');await action('view-board');
+  server.issue={...server.issue,status:'In review',version:2};
+  server.workflow={statuses:['Open','In progress','In review','Fixed','Closed'],handoffRule:false,revision:3};
+  change(find('.card-move select'),'In progress');await settle();await settle();
+  assert.match(find('.toast').textContent,/This issue changed/);
+  assert.ok(find('[data-column="In review"] [data-card="1"]'));
+  assert.equal(calls.filter(c=>c.method==='PATCH').length,1);
+});
+
+test('a selected custom status that is retired stays in the filter and no longer fails the search',async t=>{
+  let statuses=['Open','In review','Fixed','Closed'],revision=1;const searches=[];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Mobile',statuses},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null},workflow:{statuses,handoffRule:false,revision}};
+    if(route==='issue-search'){
+      searches.push(url.searchParams);
+      const unknown=url.searchParams.getAll('status').some(s=>!statuses.includes(s));
+      return unknown&&url.searchParams.get('retired')!=='1'?{error:'Unknown status.',httpStatus:400}:{items:[],total:0,next:null};
+    }
+  });
+  await action('nav-issues');
+  find('[data-filter=status] input[value="In review"]').click();await settle();
+  assert.equal(searches.at(-1).get('retired'),'1');
+  statuses=['Open','Fixed','Closed'];revision++;
+  await action('nav-overview');await settle();await settle();
+  find('[data-action="filter-0"]');
+  await action('nav-issues');await settle();
+  assert.doesNotMatch(find('#results').textContent,/Could not load|Unknown status/);
+});
+
+test('counts and cards follow a list that does not start with Open, and describe other active work truthfully',async t=>{
+  const statuses=['Backlog','Doing','Fixed','Closed'], searches=[];
+  const {action,find}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Mobile',statuses},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Backlog:2,Doing:1,Open:4},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){searches.push(url.searchParams.getAll('status'));return {items:[],total:0,next:null};}
+  });
+  const card=label=>[...find('.metrics').children].find(el=>el.querySelector('.metric-top span').textContent===label);
+  assert.equal(card('Open issues').querySelector('strong').textContent,'6');
+  assert.equal(card('Active work').querySelector('strong').textContent,'1');
+  assert.equal(card('Active work').querySelector('small').textContent,'Between open and resolved');
+  card('Open issues').querySelector('button').click();await settle();
+  assert.deepEqual(searches.at(-1),['Backlog','Open']);
+  assert.equal(find('#status-filter').textContent,'Backlog, Open');
+  await action('nav-overview');
+  card('Active work').querySelector('button').click();await settle();
+  assert.deepEqual(searches.at(-1),['Doing']);
+});
+
+test('the Active work card says how many issues need clarification',async t=>{
+  for(const [counts,active,note] of [
+    [{Open:3,'In progress':2,[clarificationStatus]:2},'4','2 need clarification'],
+    [{Open:3,'In progress':2,[clarificationStatus]:1},'3','1 needs clarification'],
+    [{Open:3,'In progress':2},'2','Between open and resolved'],
+  ]){
+    const {find}=await app(t,'/?workspace=mobile',tester,route=>{
+      if(route==='session')return {...pagedSession,user:tester};
+      if(route==='dashboard')return {counts,recent:[],reported:[],due:{items:[],next:null}};
+    });
+    const card=[...find('.metrics').children].find(el=>el.querySelector('.metric-top span').textContent==='Active work');
+    assert.equal(card.querySelector('strong').textContent,active);
+    assert.equal(card.querySelector('small').textContent,note);
+  }
+});
+
+test('a refresh that arrives while a card is held waits for the drop',async t=>{
+  const reads=[];let row={...ticket,version:1};
+  const {action,find,change,drag,window,calls}=await app(t,'/?workspace=mobile',tester,async(route,method)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search'){
+      const read=reads[0];
+      const answer={items:[{...ticket,id:2,version:reads.length?2:1,status:reads.length?'In progress':'Open'},row],total:2,next:null};
+      await read?.promise;return answer;
+    }
+    if(route==='issues/2'&&method==='PATCH')return {...ticket,id:2,version:2,status:'In progress'};
+    if(route==='issues/1'&&method==='PATCH')return row={...row,version:2,status:'Closed'};
+  });
+  await action('nav-issues');await action('view-board');
+  reads.push(deferred());
+  change(find('[data-card="2"] select'),'In progress');await settle();
+  const card=find('[data-card="1"]');
+  drag(card,'dragstart');
+  reads[0].resolve();await settle();await settle();
+  assert.ok(card.isConnected,'the card in hand stays');
+  assert.equal(drag(find('[data-column="Closed"]'),'dragover').defaultPrevented,true);
+  drag(find('[data-column="Closed"]'),'drop');drag(card,'dragend');await settle();await settle();
+  assert.deepEqual(calls.filter(c=>c.method==='PATCH'&&c.route==='issues/1').map(c=>JSON.parse(c.body)),[{status:'Closed',version:1}]);
+  assert.ok(find('[data-column="Closed"] [data-card="1"]'));
+  // Dragging selected text starts on a text node and moves no card.
+  const text=find('.issue-card .issue-link').firstChild, errors=[];
+  window.addEventListener('error',event=>errors.push(event.message));
+  drag(text.nodeType===3?text:text.ownerDocument.createTextNode('x'),'dragstart');
+  assert.deepEqual(errors,[]);
+});
+
+test('arrow keys and letters on a card menu open it instead of saving each status passed',async t=>{
+  let opened=0;
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile',tester,()=>undefined,
+    {prepare:w=>{w.HTMLSelectElement.prototype.showPicker=()=>{opened++;};}});
+  await action('nav-issues');await action('view-board');
+  const select=find('.card-move select');
+  const press=(key,extra={})=>{const event=new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra});select.dispatchEvent(event);return event.defaultPrevented;};
+  assert.deepEqual(['ArrowDown','ArrowUp','End','c'].map(key=>press(key)),[true,true,true,true]);
+  assert.equal(opened,4);
+  assert.deepEqual(['Tab',' ','Enter'].map(key=>press(key)),[false,false,false]);
+  assert.equal(calls.some(c=>c.method==='PATCH'),false);
+  delete window.HTMLSelectElement.prototype.showPicker;
+  assert.equal(press('ArrowDown'),false,'without showPicker the browser opens the menu itself');
+});
+
+test('My work moves to the new day at midnight and keeps chosen dates',async t=>{
+  const now=new Date(2026,2,10,15), worked=[];
+  t.mock.method(Date,'now',()=>now.getTime());
+  const {action,find,change,window,document}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[],total:0,next:null};
+    if(route==='issue-worked'){worked.push(new Date(Number(url.searchParams.get('start'))).getDate());return {items:[],next:null};}
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const focus=async()=>{window.dispatchEvent(new window.Event('focus'));await settle();await settle();};
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'1');await settle();
+  assert.equal(worked.at(-1),10);
+  const reads=worked.length;
+  await focus();assert.equal(worked.length,reads);
+  now.setDate(11);await focus();
+  assert.deepEqual(worked.slice(reads),[11]);
+  change(find('#work-period'),'custom');await settle();
+  const chosen=worked.length;
+  now.setDate(12);await focus();
+  assert.equal(worked.length,chosen);
+});
+
+test('Show more issues on the board moves focus to the first new card',async t=>{
+  const {action,find,document}=await app(t,'/?workspace=mobile',tester,(route,_m,_b,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2,Closed:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return url.searchParams.has('after')
+      ?{items:[{...ticket,id:3},{...ticket,id:2,status:'Closed'}],next:null}:{items:[ticket],total:3,next:'more'};
+  });
+  await action('nav-issues');await action('view-board');
+  find('[data-action="more-issues"]').focus();
+  await action('more-issues');await settle();
+  assert.equal(document.activeElement.dataset.action,'issue-3');
+});
+
+test('the site owner sees another project’s own name for the resolved stage',async t=>{
+  const owner={...tester,role:'admin',workspace:'uat'};
+  let workflow={projectType:defaultProjectType,resolutionLabel:'Completed'};
+  const {action,find}=await app(t,'/?workspace=uat',owner,route=>{
+    if(route==='workspaces')return [{code:'mobile',name:'Mobile',created:1,issueCount:1}];
+    if(route==='workspaces/mobile/issues')return {items:[{number:1,title:'One',status:'Fixed'}],hasMore:false,...(workflow?{workflow}:{})};
+  });
+  await action('nav-workspaces');
+  for(const [value,label] of [[workflow,'Completed'],[{projectType:defaultProjectType,resolutionLabel:null},'Fixed'],[null,'Fixed']]){
+    workflow=value;
+    await action('workspace-issues:mobile:0');await settle();
+    assert.equal(find('dialog .workspace-issue .pill').textContent,label);
+    await action('dismiss');
+  }
+});
+
+test('a tab that signed in again under the current code ignores what an old code remembers',async t=>{
+  const lee={...tester,id:42,name:'Lee',email:'lee@example.invalid'};
+  for(const [store,live,expected] of [
+    [{'old-mobile':'signed-out',mobile:'1'},[tester],['new','as/1/session']],
+    [{'old-mobile':'1',mobile:'42'},[tester,lee],['as/1/session','as/42/session']],
+    [{mobile:'signed-out'},[lee],['auto','new']],
+    [{'old-mobile':'signed-out',mobile:'signed-out'},[lee],['new']],
+  ]){
+    const seen=[];
+    await app(t,'/?workspace=old-mobile',null,(route,_m,_b,_u,headers)=>{
+      if(!/session$/.test(route))return route.endsWith('/issues')||route.endsWith('/activity')||route.endsWith('/assignees')?[]:undefined;
+      const mode=headers?.['X-Tracker-Accounts'];seen.push(mode??route);
+      if(mode)return {workspace:{code:'mobile',name:'Mobile'},user:mode==='auto'&&live.length===1?live[0]:null,browserAccounts:live};
+      return {workspace:{code:'mobile',name:'Mobile'},user:live.find(u=>route==='as/'+u.id+'/session')??null};
+    },{prepare:w=>{for(const [code,value] of Object.entries(store))w.sessionStorage.setItem('tracker:account:'+code,value);}});
+    await settle();await settle();
+    assert.deepEqual(seen,expected,JSON.stringify(store));
+  }
+});
+
+test('demo workflow changes reach an open due editor and the local export',async t=>{
+  const {unzipSync,strFromU8}=await import('fflate');
+  await buildDemoExport('public');
+  const {action,find,change,submit,window,calls}=await app(t,'/',null);
+  await action('issue-61');await action('triage');
+  find('dialog input[name=due_date]').value=new Date().toISOString().slice(0,10);
+  await submit();await settle();
+  if(find('dialog[open]'))await action('dismiss');
+  await action('nav-overview');
+  find('[data-due-id="61"] [data-due-editor]').open=true;await delay(5);
+  const choices=()=>[...find('[data-due-id="61"] form').elements.status.options].map(o=>o.value);
+  assert.ok(choices().includes('In progress'));
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]');
+  form.elements.statuses.value='Open\nIn review\nCompleted\nClosed';
+  change(form.elements.resolutionLabel,'Completed');
+  form.requestSubmit();await settle();await settle();
+  await action('dismiss');
+  assert.ok(choices().includes('In review'));
+  assert.equal(find('[data-due-id="61"] form option[value=Fixed]').textContent,'Completed');
+  let blob;
+  t.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:test';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  await action('export-stats');await action('download-csv');
+  for(let i=0;i<100&&!blob;i++)await delay(10);
+  assert.ok(!calls.some(c=>c.route==='sample/statistics'));
+  const files=unzipSync(new Uint8Array(await blob.arrayBuffer()));
+  assert.match(strFromU8(files['statistics.csv']),/"In review"/);
+  assert.match(strFromU8(files['issues.csv']),/"Completed"/);
+});
+
+test('browser modules avoid syntax that Safari 15.4 to 16.3 refuses to load',()=>{
+  // The page is served untranspiled, and V8 accepts lookbehind, so only the source shows it.
+  for(const name of readdirSync(new URL('../public/',import.meta.url)).filter(name=>name.endsWith('.js'))){
+    const source=readFileSync(new URL('../public/'+name,import.meta.url),'utf8');
+    assert.doesNotMatch(source,/\(\?<[!=]/,name);
+    assert.doesNotMatch(source,/^\s*static\s*\{/m,name);
+  }
+});
+
+test('issue links and project home addresses open their project from the workspace form',async t=>{
+  const {find,action,submit,window}=await app(t,'/projects/mobile/login',null,route=>route==='session'?{user:null,workspace:{name:'Mobile',code:'mobile'}}:undefined);
+  let target;
+  globalThis.location={origin:window.location.origin,assign:url=>{target=url;}};
+  await action('switch-workspace');
+  const enter=async value=>{target=undefined;find('dialog [name=code]').value=value;await submit();return target;};
+  for(const link of ['https://tracker.test/?workspace=web','/?issue=3&workspace=web','/projects/web/login?workspace=mobile'])
+    assert.equal(await enter(link),'/projects/web/login',link);
+  for(const link of ['https://other.test/?workspace=web','//other.test/?workspace=web','/?issue=3','/']){
+    assert.equal(await enter(link),undefined,link);
+    assert.match(find('.form-error').textContent,/valid workspace code/);
+  }
+});
+
+test('saving from an open issue keeps keyboard focus in the dialog',async t=>{
+  const {action,find,submit,document}=await editedIssue(t,{});
+  await action('issue-1');await action('comment');
+  find('dialog textarea[name=comment]').value='Looking into it.';
+  find('dialog form .primary').focus();
+  await submit();await settle();await settle();
+  assert.equal(document.activeElement.id,'activity-history-title');
+  assert.ok(find('dialog[open]').contains(document.activeElement));
+});
+
+test('a closed name list stays closed on a background refresh, and names that arrive late still open it',async t=>{
+  let people=[{role:'assignment',id:2,name:'William Lee'}], issueRevision=1, now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null},issueRevision,latestNumber:1};
+    if(route==='issue-search')return {items:[ticket],total:1,next:null,people,issueRevision,latestNumber:1};
+    if(route==='issue-latest')return {issueRevision,latestNumber:1};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  const field=find('#query'), list=()=>find('#name-suggestions');
+  const type=async value=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));await delay(400);};
+  const refresh=async next=>{people=next;issueRevision++;now+=11*60_000;window.dispatchEvent(new window.Event('focus'));await delay(5);await settle();};
+  field.focus();await type('will');
+  assert.equal(list().hidden,false);
+  field.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  await refresh([...people,{role:'assignment',id:4,name:'Willa Moss'}]);
+  assert.match(find('[data-people-choices]').textContent+find('[data-filter=assignment]').textContent,/Willa Moss/);
+  assert.equal(document.activeElement,field);
+  assert.ok(list().hidden);
+  await type('zoe');assert.ok(list().hidden);
+  await refresh([{role:'assignment',id:3,name:'Zoe Park'}]);
+  assert.equal(list().hidden,false);
+  assert.equal(list().textContent,'Zoe Park');
+});
+
+test('the mention list keeps its space until a press on Post comment ends',async t=>{
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='assignees')return [{id:2,name:'Dana'}];
+  });
+  await action('issue-1');await action('comment');
+  const field=find('dialog textarea[name=comment]'), list=find('#mention-options'), post=find('dialog form .primary');
+  const type=text=>{field.focus();field.value=text;field.setSelectionRange(text.length,text.length);field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  type('Ask @D');await settle();
+  assert.equal(list.hidden,false);
+  post.dispatchEvent(new window.MouseEvent('mousedown',{bubbles:true,cancelable:true}));post.focus();
+  assert.equal(list.hidden,false,'nothing moves while the button is held');
+  assert.equal(list.style.visibility,'hidden');
+  post.dispatchEvent(new window.MouseEvent('mouseup',{bubbles:true}));await delay(5);
+  assert.equal(list.hidden,true);
+  assert.equal(list.style.visibility,'');
+  // Leaving with the keyboard closes the list at once.
+  type('Ask @D');await settle();
+  assert.equal(list.hidden,false);
+  post.focus();
+  assert.equal(list.hidden,true);
+});
+
+test('My work rows keep the description a search already read',async t=>{
+  const row={...ticket,title:'Payment',description:'The kiosk freezes'}, summary=JSON.parse(JSON.stringify({...row,description:undefined}));
+  const held=deferred();
+  const {action,find,window}=await app(t,'/?workspace=mobile',tester,async(route,_m,_b,url)=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-worked')return {items:[{...summary,workedAt:Date.now()}],next:null};
+    if(route==='issue-search'){if(url.searchParams.get('q'))await held.promise;return {items:[row],total:1,next:null};}
+  });
+  await action('nav-issues');await action('nav-mine');
+  find('.work-panel').open=true;await delay(5);await settle();
+  const field=find('#query');field.value='kiosk';field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await delay(5);
+  assert.match(find('#results').textContent,/Payment/);
+  await delay(400);held.resolve();await delay(5);
+});
+
+test('I opens the card under the pointer, and the arrows scroll a wide board',async t=>{
+  const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{Open:2},recent:[],reported:[],due:{items:[],next:null}};
+    if(route==='issue-search')return {items:[{...ticket,id:2},ticket],total:2,next:null};
+    if(/^issues\/\d$/.test(route))return {...ticket,id:Number(route.slice(7)),files:[],history:[]};
+  });
+  await action('nav-issues');await action('view-board');
+  const board=find('.issue-board'), link=find('[data-card="1"] .issue-link');
+  Object.defineProperties(board,{scrollWidth:{value:900},clientWidth:{value:300}});
+  const press=(target,key)=>target.dispatchEvent(new window.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  press(link,'ArrowRight');
+  assert.equal(board.scrollLeft,40);
+  // jsdom has no pointer, so only the hovered card answers :hover.
+  const closest=window.Element.prototype.closest;
+  window.Element.prototype.closest=function(selector){
+    return selector.includes(':hover')?(selector.includes('.issue-card:hover')&&this===link?this:null):closest.call(this,selector);
+  };
+  press(document.body,'i');await settle();
+  window.Element.prototype.closest=closest;
+  assert.match(find('dialog').textContent,/MOBILE-001/);
+});
+
+test('an open board picks up statuses and the rule saved in another tab',async t=>{
+  let workflow={statuses:['Open','In progress','Fixed','Closed'],handoffRule:true,revision:1};
+  const {action,find,window,document,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',name:'Mobile',statuses:workflow.statuses,handoffRule:true},pagedIssueViews:true};
+    if(route==='dashboard')return {counts:{Open:1},recent:[],reported:[],due:{items:[],next:null},workflow,latestNumber:1,issueRevision:0};
+    if(route==='issue-search')return {items:[ticket],total:1,next:null,latestNumber:1,issueRevision:0};
+    if(route==='issue-latest')return {latestNumber:1,issueRevision:0,workflowRevision:workflow.revision};
+  });
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  const focus=async()=>{window.dispatchEvent(new window.Event('focus'));await settle();await settle();await settle();};
+  const reads=()=>calls.filter(c=>c.route==='dashboard').length;
+  await action('nav-issues');await action('view-board');
+  const before=reads();
+  await focus();
+  assert.equal(reads(),before,'nothing changed');
+  workflow={statuses:['Open','In review','Fixed','Closed'],handoffRule:false,revision:2};
+  await focus();
+  assert.ok(find('[data-column="In review"]'));
+  assert.deepEqual([...find('.card-move select').options].map(o=>o.value).filter(Boolean),workflow.statuses);
+  const after=reads();
+  await focus();
+  assert.equal(reads(),after);
+});
+
+test('a refused report keeps its draft and offers the statuses the project uses now',async t=>{
+  let statuses=['Open','Fixed','Closed'];
+  const {action,find,submit,calls}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='work-areas')return {workAreas:templateAreas(defaultProjectType),statuses,revision:statuses.length};
+    if(route==='issues'&&method==='POST'){
+      const status=body.get('status');
+      return statuses.includes(status)?{...ticket,id:9,status}:{error:'Choose an active project status.',httpStatus:400};
+    }
+  });
+  await action('new');await settle();
+  find('dialog [name=title]').value='Totals are wrong';find('dialog [name=description]').value='The sum is off by one.';
+  statuses=['To do','Doing','Fixed','Closed'];
+  await submit();await settle();await settle();
+  assert.equal(find('.form-error').textContent,'Choose an active project status.');
+  assert.deepEqual([...find('dialog [name=status]').options].map(o=>o.value),['To do','Doing']);
+  await submit();await settle();
+  const sent=calls.filter(c=>c.route==='issues'&&c.method==='POST').at(-1).body;
+  assert.deepEqual(['status','title'].map(name=>sent.get(name)),['To do','Totals are wrong']);
 });
