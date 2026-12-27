@@ -25,7 +25,7 @@ const limiter=config.ratelimits.find(v=>v.name==='SCM_HOOK_LIMITER');
 assert.ok(limiter,'Worker build must include the webhook rate limiter');
 assert.ok(config.triggers.crons.includes('1-59/5 * * * *'));
 const githubRepo={id:351,full_name:'test/site',permissions:{admin:true}};
-const gp={number:92,title:'SMOKE-7',state:'open',base:{repo:githubRepo},head:{ref:'feature/branch',sha:source},user:{login:'dev'},updated_at:new Date().toISOString()};
+const gp={number:92,title:'SMOKE-7',state:'open',base:{repo:githubRepo,ref:'main'},head:{ref:'feature/branch',sha:source},user:{login:'dev'},updated_at:new Date().toISOString()};
 let conclusion='failure';
 const ghSecret=randomBytes(32).toString('hex');
 const githubKey=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
@@ -103,6 +103,7 @@ try{
   const root=resolve('dist/.openai/drizzle');
   const journal=JSON.parse(await readFile(root+'/meta/_journal.json','utf8')).entries;
   assert.ok(journal.some(entry=>entry.tag==='0053_scm_signals'));
+  assert.ok(journal.some(entry=>entry.tag==='0055_scm_workflows'));
   for(const entry of journal){
     const sql=await readFile(root+'/'+entry.tag+'.sql','utf8');
     await db.batch(sql.split('--> statement-breakpoint').filter(s=>s.trim()).map(s=>db.prepare(s)));
@@ -147,15 +148,16 @@ try{
     assert.equal(signals?.reviews?.source,source);
     assert.equal(signals?.checks?.source,source);
   };
-  const finish=async(c,provider)=>{
+  const finish=async(c,provider,revision=4)=>{
     const result=await visible();
     assert.equal(result.pulls.length,1);
     assert.equal(result.pulls[0].provider,provider);
     assert.deepEqual(await read(pulls),{enabled:false});
-    await read(route+'/'+c.id,'DELETE',{revision:4});
+    await read(route+'/'+c.id,'DELETE',{revision});
     assert.deepEqual(await visible(),{enabled:false});
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_pulls').first('n'),0);
     assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_signals').first('n'),0);
+    assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_releases').first('n'),0);
     console.log('Verified',provider,'and removed connection');
   };
 
@@ -198,7 +200,46 @@ try{
   await postHook(origin+'/api/scm/hooks/github',rerun,{'x-github-event':'check_run','x-hub-signature-256':sign(ghSecret,rerun),
     'x-github-delivery':'github-rerun'});
   await verifySignals('passed');
-  await finish(gh,'GitHub');
+  assert.deepEqual(await read(pulls),{enabled:false});
+  await read(route+'/'+gh.id,'PATCH',{revision:4,readers:[1,2],approved:true,signalApproval:true});
+  const workflows='scm/workflows';
+  const policy=await read(workflows,'POST',{operation:'policy',connection:gh.id,revision:5,enable:true,
+    disclose:true,approved:true,confirmDisclosure:true,production:'prod',signed:true});
+  assert.ok(policy.signingKey);
+  assert.equal(JSON.stringify(await read(workflows)).includes(policy.signingKey),false);
+  await postHook(origin+'/api/scm/hooks/github',event,{'x-github-event':'pull_request',
+    'x-hub-signature-256':sign(ghSecret,event),'x-github-delivery':'github-workflow'});
+  await verifySignals('passed');
+  await read(workflows,'POST',{operation:'project',revision:0,writes:true,confirmWrites:true});
+  const draft={mode:'suggest',config:{repositories:[gh.id],target:'Fixed',trigger:'production',
+    name:'Ship to production',checks:true,approvals:1,branches:['main']}};
+  const preview=()=>read(workflows,'POST',{...draft,operation:'preview'});
+  assert.equal((await preview()).results[0].reason,'release');
+  const time=String(Math.floor(Date.now()/1000));
+  const body=JSON.stringify({id:'deploy-1',version:1,source,environment:'prod',occurred:Date.now(),outcome:'deployed'});
+  const report=()=>postHook(policy.url,body,{'x-scm-time':time,
+    'x-scm-signature':sign(policy.signingKey,[gh.id,time,body].join('\n'))});
+  await report();
+  await report();
+  const proposed=await preview();
+  assert.equal(proposed.results[0].reason,'ready');
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM events').first('n'),0);
+  await read(workflows,'POST',{...draft,token:proposed.token,operation:'save'});
+  const view=await visible();
+  assert.equal(view.pulls[0].deployments[0].outcome,'deployed');
+  assert.ok(view.workflows[0].canApply);
+  const act=({rule,revision,version,token},operation)=>read('issues/7/workflows','POST',
+    {rule,revision,version,token,operation,comment:'Released'},2);
+  await act(view.workflows[0],'apply');
+  const applied=(await visible()).workflows[0];
+  assert.ok(applied.canUndo);
+  assert.equal(applied.from,'Fixed');
+  await act(applied,'undo');
+  assert.equal((await visible()).workflows[0].state,'undone');
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM scm_actions WHERE action IN ('apply','undo')").first('n'),2);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM events WHERE kind='status'").first('n'),2);
+  await read(route+'/'+gh.id,'PATCH',{revision:6,readers:[2],approved:true,signalApproval:true});
+  await finish(gh,'GitHub',7);
 
   const bb=await read(route,'POST',{provider:'bitbucket',path:'sample/store',approved:true,token});
   await allow(bb,1);
@@ -240,6 +281,6 @@ try{
   await finish(cc,'AWS CodeCommit');
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_connections').first('n'),0);
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_receipts').first('n'),0);
-  assert.equal(await db.prepare("SELECT version FROM issues WHERE workspace='smoke' AND number=7").first('version'),1);
+  assert.deepEqual(await db.prepare("SELECT status,version FROM issues WHERE workspace='smoke' AND number=7").first(),{status:'Open',version:3});
   console.log('Verified packaged Worker',commit,'with',journal.length,'migrations and four simulated providers.');
 }finally{await mf.dispose();}
