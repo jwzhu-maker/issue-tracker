@@ -994,7 +994,7 @@ The project administrator reviews the request after you confirm. If you did not 
   if(decision&&method==='POST'){
     if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
     await limit('issue-write:'+user.id,120,600000);
-    return json(await decide(workflowContext(env,user,key,fail),Number(decision[1]),await readJSON(req)));
+    return json(await decide(workflowContext(env,user,key,fail),Number(decision[1]),await readJSON(req),notifyAssignment));
   }
   if(p==='/api/scm/workflows'&&['GET','POST'].includes(method)){
     admin();

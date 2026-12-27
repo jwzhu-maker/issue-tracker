@@ -90,7 +90,7 @@ async function commit(ctx,rule,evaluation,action,note,job){
   return saved.at(-1).meta.changes===1;
 }
 
-export async function decide(ctx,number,body){
+export async function decide(ctx,number,body,notifyAssignment){
   const {fail,sql,workspace}=ctx;
   const {operation,rule:id,revision,token,version}=body;
   if(!ctx.active||!Number.isSafeInteger(number)||number<1||!Number.isSafeInteger(id)||
@@ -108,6 +108,11 @@ export async function decide(ctx,number,body){
   if(note.length>3800||(operation==='apply'&&rule.config.target==='Fixed'&&!note))
     fail(400,'Explain the resolution in up to 3,800 characters.');
   if(!await commit(ctx,rule,evaluation,operation,note))fail(409,outdated);
+  const {issue}=evaluation;
+  // Undoing a resolution reopens the issue. Use the existing member alert
+  // and delivery preferences only after the versioned status write commits.
+  if(operation==='undo'&&issue.status==='Fixed'&&issue.assignee_id)
+    await notifyAssignment(issue.ref,version+1,issue.assignee_id,true);
   return {ok:true,version:version+Number(operation!=='dismiss')};
 }
 

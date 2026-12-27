@@ -292,3 +292,29 @@ test('deployment approvals require an active approver and signing keys survive s
   assert.equal(db.prepare("SELECT reason FROM scm_actions WHERE action='revoke'").get().reason,'authority');
   await deliver(c,{},401);
 });
+
+test('undoing a resolution uses the ordinary assignee alert once and keeps private evidence out of mail',async t=>{
+  const {db,env,connect,config,pull,save,writes,action,top,issue,drain}=await setup(t);
+  const deliveries=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    deliveries.push({url,body:JSON.parse(options.body),key:options.headers['Idempotency-Key']});
+    return Response.json({id:'mail-test'});
+  });
+  Object.assign(env,{RESEND_API_KEY:'fixture',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'});
+  const c=await connect();
+  pull(c);
+  db.prepare('UPDATE issues SET assignee_id=4 WHERE id=?').run(issue);
+  await save(config([c.id]));await writes();
+  await action({...await top(),operation:'apply',comment:'Release completed.'});
+  await drain();
+  assert.equal(deliveries.length,0);
+  const undo={...await top(),operation:'undo'};
+  await action(undo);
+  await action(undo,2,409);
+  await drain();
+  assert.equal(deliveries.length,1);
+  assert.deepEqual(deliveries[0].body.to,['member4@test.example']);
+  assert.match(deliveries[0].body.subject,/Issue reopened/);
+  assert.equal(deliveries[0].key,'issue-alert/app7/3');
+  assert.doesNotMatch(JSON.stringify(deliveries),/private-group|private title|Release to QA|aaaaaaa|gitlab/);
+});
