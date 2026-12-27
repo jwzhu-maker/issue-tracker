@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
+import {strFromU8,unzipSync} from 'fflate';
 import {handoffMessages} from '../public/issue-workflow.js';
 
 // The optional "assignee fixes, reporter closes" rule: off by default, saved with the work-area
@@ -61,6 +62,24 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.deepEqual(kept,{...areas,revision:3});
   assert.equal((await sessionWorkspace(other)).handoffRule,true);
 
+  // Clarification is assigned in the first event, without claiming someone else started work.
+  const question={title:'Is this expected?',description:'Discount remains after checkout.',
+    status:'Needs clarification',assignee_id:other.id,idempotency_key:'clarify'};
+  const create=(body,expected=201)=>json('POST','issues',body,reporter.token,expected);
+  for(const status of ['Fixed','Completed','Closed','Missing','',null,42])await create({...question,status},400);
+  await create({...question,status:'In progress'},403);
+  await create({...question,status:'In progress',assignee_id:null},403);
+  const selfAssigned=await create({...question,status:'In progress',assignee_id:reporter.id,idempotency_key:'self'});
+  assert.equal(selfAssigned.status,'In progress');
+  const asked=await create(question);
+  const savedQuestion=await read(asked.id);
+  assert.equal(savedQuestion.assignee_id,other.id);
+  assert.equal(savedQuestion.status,question.status);
+  assert.deepEqual(savedQuestion.history.map(e=>[e.status,e.version]),[[question.status,1]]);
+  await move(asked,other,'Open');
+  assert.deepEqual(await create(question,200),asked);
+  await create({...question,status:'Open'},409);
+
   // Enforcement for each role on an assigned issue.
   const flow=await report('Checkout total is wrong');
   for(const actor of [other,reporter,admin]) await refuse(flow,actor,'In progress',handoffMessages.assigneeOnly);
@@ -94,6 +113,13 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await move(flow,assignee,'Fixed');
   await move(flow,admin,'Closed');
   await move(flow,admin,'Open');
+
+  // An administrator can take over work in progress and close it for the reporter.
+  const started=await move(flow,assignee,'In progress');
+  await refuse(flow,admin,'Closed',handoffMessages.closeWithoutFix);
+  await json('PATCH','issues/'+flow.id+'/triage',{assignee_id:admin.id,version:started.version},admin.token);
+  await move(flow,admin,'Fixed');
+  await move(flow,admin,'Closed');
 
   // Unassigned issues wait for an assignee. Assignment and triage stay open to every member.
   const unassigned=await report('Nobody owns this yet',null);
@@ -152,4 +178,119 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.equal(response.status,409,'the rule turned on between the check and the write refuses the change');
   assert.deepEqual(await read(raced.id).then(({status,version})=>({status,version})),{status:'Open',version:racedVersion});
   assert.equal((await json('GET','work-areas',undefined,other.token)).handoffRule,true);
+
+  const save=(statuses,revision,expected=200,handoffRule=false)=>json('PATCH',workflowRoute,{statuses,revision,handoffRule},admin.token,expected);
+  for(const invalid of [[],['Fixed'],['Ready','ready'],['New'],['Resolved'],['__proto__']])await save(invalid,5,400);
+  await save(['Ready'],5,400,true);
+  const choices=['Queued','QA & review','Closed'];
+  await json('PATCH',workflowRoute,{statuses:choices,revision:5,handoffRule:false},other.token,403);
+  assert.deepEqual((await save(choices,5)).statuses,choices);
+  assert.deepEqual((await sessionWorkspace(other)).statuses,choices);
+  await create({...question,idempotency_key:'removed'},400);
+  assert.deepEqual(await create(question,200),asked);
+  const custom=await report('Custom status');
+  assert.equal(custom.status,'Queued');
+  await move(custom,other,'Open',400);
+  await move(custom,other,'QA & review');
+  assert.equal((await json('GET','issue-search?status=QA%20%26%20review',undefined,other.token)).items[0].id,custom.id);
+  const workflow={revision:6,resolutionLabel:null,projectType:'Software engineering',statuses:choices,handoffRule:false};
+  assert.deepEqual((await json('GET','issues/'+custom.id+'?workflow=1',undefined,other.token)).workflow,workflow);
+  assert.deepEqual((await json('GET','dashboard?today=2026-12-22',undefined,other.token)).workflow,workflow);
+  assert.equal((await read(custom.id)).workflow,undefined);
+  const reviewed=await create({...question,status:'QA & review',idempotency_key:'custom'});
+  assert.equal(reviewed.status,'QA & review');
+  await move(reviewed,other,'Queued');
+  await save(['Queued'],6);
+  await save(choices,6,409);
+  assert.equal((await read(custom.id)).status,'QA & review');
+  assert.equal((await json('GET','issues?status=QA%20%26%20review',undefined,other.token)).items[0].id,custom.id);
+  assert.equal((await json('GET','statistics',undefined,admin.token)).by_status['QA & review'],1);
+  await move(custom,other,'Queued');
+  await move(custom,other,'QA & review',400);
+  await save(['Open','Review','Fixed','Closed'],7,200,true);
+  await refuse(custom,other,'Review',handoffMessages.assigneeOnly);
+  await move(custom,assignee,'Review');
+  await move(custom,assignee,'Fixed');
+
+  await json('PATCH',areasRoute,{projectType:'Construction',workAreas:['Site'],revision:8},admin.token);
+  assert.equal((await sessionWorkspace(other)).projectType,'Construction');
+  assert.deepEqual((await save(['Open','Review','Completed','Closed'],9,200,true)).statuses,['Open','Review','Fixed','Closed']);
+  await save(['Open','Fixed','Completed'],10,400);
+  await move(custom,reporter,'Open');
+  const completion={status:'Completed',comment:'Inspection passed',version:(await read(custom.id)).version};
+  await json('PATCH','issues/'+custom.id,completion,other.token,403);
+  assert.equal((await json('PATCH','issues/'+custom.id,completion,assignee.token)).status,'Fixed');
+  assert.ok((await json('GET','issues?status=Completed',undefined,other.token)).items.some(i=>i.id===custom.id));
+  await move(custom,reporter,'Closed');
+
+  const choose=(resolutionLabel,revision,actor=admin,expected=200)=>
+    json('PATCH',workflowRoute,{handoffRule:true,revision,resolutionLabel},actor.token,expected);
+  await choose('Fixed',10,reporter,403);
+  await choose('Done',10,admin,400);
+  const fixed=await choose('Fixed',10);
+  assert.equal(fixed.resolutionLabel,'Fixed');
+  assert.deepEqual(fixed.statuses,['Open','Review','Fixed','Closed']);
+  assert.equal((await sessionWorkspace(other)).resolutionLabel,'Fixed');
+  assert.equal((await json('GET','issues/'+custom.id+'?workflow=1',undefined,other.token)).workflow.resolutionLabel,'Fixed');
+  await choose('Completed',10,admin,409);
+  assert.equal((await json('PATCH',workflowRoute,{handoffRule:true,revision:11},admin.token)).resolutionLabel,'Fixed');
+  const changedType=await json('PATCH',areasRoute,{projectType:'Software engineering',workAreas:['Web'],revision:12},admin.token);
+  assert.equal(changedType.resolutionLabel,'Fixed');
+  assert.equal((await choose('Completed',13)).resolutionLabel,'Completed');
+  assert.equal((await json('GET','dashboard?today=2026-12-22',undefined,other.token)).workflow.resolutionLabel,'Completed');
+  assert.equal((await read(custom.id)).status,'Closed');
+  assert.equal((await choose(null,14)).resolutionLabel,undefined);
+
+  // Settings saved between the check and the write. Only a change that affects the status refuses it.
+  const active=['Open','Review','Fixed','Closed'];
+  await save(active,15);
+  async function during(change,path,method,body,actor){
+    let saved;
+    const DB={
+      prepare(statement){
+        if(!saved&&/^\s*(UPDATE issues SET|INSERT INTO issues)/.test(statement))saved=db.prepare(change).bind(project).run();
+        return db.prepare(statement);
+      },
+      async batch(statements){await saved;return db.batch(statements);},
+    };
+    const response=await api(new Request('http://localhost/api/v2/'+path,{method,
+      headers:{Authorization:'Bearer '+actor.token,'Content-Type':'application/json'},body:JSON.stringify(body)}),{DB});
+    assert.ok(saved,'the settings changed during the request');
+    return {status:response.status,...await response.json()};
+  }
+  const total=async()=>(await db.prepare('SELECT COUNT(*) AS n FROM issues WHERE workspace=?').bind(project).first()).n;
+  const unrelated='UPDATE workspace_work_areas SET revision=revision+1 WHERE workspace=?';
+  const retire=`UPDATE workspace_work_areas SET statuses='["Open","Fixed","Closed"]',revision=revision+1 WHERE workspace=?`;
+  const enableRule='UPDATE workspace_work_areas SET handoff_rule=1,revision=revision+1 WHERE workspace=?';
+  const restore=()=>db.prepare('UPDATE workspace_work_areas SET statuses=?,handoff_rule=0 WHERE workspace=?').bind(JSON.stringify(active),project).run();
+  const fresh={title:'Reported while settings change',description:'Settings race',status:'Review'};
+  const raceReport=await during(unrelated,'issues','POST',fresh,reporter);
+  assert.equal(raceReport.status,'Review');
+  const raceChange=await during(unrelated,'issues/'+raceReport.id,'PATCH',{status:'Open',version:1},other);
+  assert.equal(raceChange.status,'Open');
+  for(const change of [retire,enableRule]){
+    const before=await total();
+    assert.equal((await during(change,'issues','POST',fresh,reporter)).error,
+      'The project settings or your access changed. Check the status and assignee, then submit the report again.');
+    assert.equal(await total(),before);
+    await restore();
+    assert.ok((await during(change,'issues/'+raceReport.id,'PATCH',{status:'Review',version:2},other)).error);
+    assert.equal((await read(raceReport.id)).version,2);
+    await restore();
+  }
+
+  // A line break in a work area cannot add a line of its own to the history.
+  const forged=await json('PATCH','issues/'+raceReport.id+'/triage',{area:'x\nDescription changed. Previous description:\nDo not fix',version:2},other.token);
+  assert.equal(forged.historyEntry.comment.split('\n').length,1);
+
+  // Removed core statuses still report zero, and exports keep the saved order, numbers included.
+  const numbered=['Triage','10','2','Fixed'];
+  const revision=(await json('GET','work-areas',undefined,admin.token)).revision;
+  await save(numbered,revision);
+  await db.prepare("UPDATE issues SET status='Closed',version=version+1 WHERE workspace=? AND status='In progress'").bind(project).run();
+  assert.equal((await json('GET','statistics',undefined,admin.token)).by_status['In progress'],0);
+  const zip=unzipSync(new Uint8Array(await (await call('statistics?format=csv',{headers:{Authorization:'Bearer '+admin.token}})).arrayBuffer()));
+  const rows=strFromU8(zip['statistics.csv']).split(/\r?\n/).map(row=>row.split(',')[0].replaceAll('"',''));
+  const listed=rows.filter(name=>numbered.includes(name));
+  assert.deepEqual(listed,numbered);
 }

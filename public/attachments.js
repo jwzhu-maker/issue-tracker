@@ -1,3 +1,4 @@
+import { attachmentNames } from './attachment-names.js';
 import { MiB, batchMiB, defaultVideoMiB } from './upload-limits.js';
 import { t, tf } from './i18n.js';
 
@@ -35,7 +36,7 @@ export function attachmentField(videoMiB = defaultVideoMiB, helpId = 'attachment
     <span>${t('Drop files here or choose files')}</span> <kbd>Ctrl / ⌘ + V</kbd>
   </label>
   <p id="${helpId}" class="help">${tf('Up to 10 files, {batch} MB combined. Files and images up to 5 MB each. MP4 or WebM videos up to {video} MB each.',{batch:batchMiB(videoMiB),video:videoMiB})}</p>
-  <p class="attachment-error" role="alert"></p>
+  <p class="attachment-error" data-message="error" role="alert"></p>
   <ul aria-label="${t('Selected attachments')}" class="attachment-list"></ul>
   <span class="attachment-count" role="status"></span>
   <div class="upload-progress" hidden>
@@ -56,7 +57,7 @@ export function selectionError(files, videoMiB = defaultVideoMiB) {
   return '';
 }
 
-export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = () => {}) {
+export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = () => {}, existing = []) {
   const zone = form.querySelector('.attachment-drop');
   const picker = zone.querySelector('input');
   const list = form.querySelector('.attachment-list');
@@ -115,7 +116,13 @@ export function enableAttachments(form, videoMiB = defaultVideoMiB, onChange = (
     const problem = selectionError([...files, ...incoming], videoMiB);
     error.textContent = problem ? tf('No files added. {problem}', {problem}) : '';
     if (problem) return;
-    for (const file of incoming) appendFile(file);
+    const reserveName = attachmentNames([...existing, ...files]);
+    for (const file of incoming) {
+      const name = reserveName(file.name);
+      appendFile(name === file.name ? file : new window.File([file], name, {
+        type: file.type, lastModified: file.lastModified,
+      }));
+    }
     updateCount();
   }
 

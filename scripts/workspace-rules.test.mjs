@@ -1,3 +1,4 @@
+import { attachmentNames } from '../public/attachment-names.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { workspaceCode, issueBody, memberName, byteRange, clientBucket } from '../server/api.mjs';
@@ -18,6 +19,16 @@ test('workspace codes canonicalize case and whitespace and reject ambiguous, emp
     assert.equal(workspaceCode(input), expected);
   for (const input of [null,123,'','   ','1test','a--b','a/b','a-','-a','a b','x'.repeat(33)])
     assert.throws(()=>workspaceCode(input),{status:400});
+});
+
+test('attachment names keep extensions and counters within 180 characters',()=>{
+  const reserve=attachmentNames([{name:'photo.PNG'},{name:'photo (2).png'}]);
+  assert.equal(reserve('photo.png'),'photo (3).png');
+  assert.equal(reserve(''),'attachment');
+  assert.equal(reserve('attachment'),'attachment (2)');
+  const long='x'.repeat(185)+'.jpg';
+  assert.equal(reserve(long),'x'.repeat(176)+'.jpg');
+  assert.equal(reserve(long),'x'.repeat(172)+' (2).jpg');
 });
 
 test('file limits apply per batch, allow exact boundaries and count ordinary files with unknown MIME types', () => {

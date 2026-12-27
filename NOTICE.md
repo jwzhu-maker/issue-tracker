@@ -63,6 +63,12 @@ Files from other projects keep their own licenses. These include
 `vendor/shadcn-tailwind-4.13.0.LICENSE.md`) and the npm packages listed in
 `package.json` and `package-lock.json`.
 
+The browser Markdown bundle includes markdown-it, DOMPurify and their runtime
+dependencies. Their license notices are included in the generated module.
+
+The demo statistics export bundles `fflate` and `write-excel-file` on demand.
+The generated browser module includes both MIT licenses.
+
 The browser SHA-256 implementation in `public/vendor/sha256.js` comes from
 `@noble/hashes` 1.8.0 and uses the MIT license in
 `public/vendor/sha256.LICENSE.txt`.

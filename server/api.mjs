@@ -1,8 +1,15 @@
+import {attachmentNames} from '../public/attachment-names.js';
+import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
+import {sessionClient} from './session-client.mjs';
+import {liveRestore} from './live-restore.mjs';
+import {connections,development,webhook} from './scm/index.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
 import {factorAttempt,factorClaim,manageMfa} from './admin-mfa.mjs';
+import {acceptHandover,cancelHandover,declineHandover,firstProjectAdmin,handoverExpiry,handoverStatement,handoverStatus,
+  leaveProject,mailHandover,requestHandover} from './admin-handover.mjs';
 import {cancelPendingUploads,legacyAttachmentInventory,reclaimPendingUploads,uploadLeaseMs,uploadMetadata} from './attachment-recovery.mjs';
 import {deadlineNotice} from './project-deadlines.mjs';
 import {purgeProject, recordProjectActivity, threeMonthsAfter} from './project-lifecycle.mjs';
@@ -10,21 +17,23 @@ import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
-import {handoffRefusal} from '../public/issue-workflow.js';
+import {coreStatuses,handoffRefusal,initialStatuses,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
-import {defaultProjectType, templateAreas, priorities} from '../public/issue-options.js';
+import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
 import {sample} from '../public/sample.js';
 import {sampleAttempts, sampleReviewLog} from '../public/sample-reviews.js';
 import {dailyReview, generateReview, readReviews} from './project-reviews.mjs';
 import {aiProjectComments, projectOutlook, resolutionTransition} from './project-outlook.mjs';
-import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage} from './issue-browser.mjs';
-import {statisticsDownload,statisticsRecords} from './statistics-export.mjs';
+import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIssuePage, workedIssuePage} from './issue-browser.mjs';
+import {statisticsDownload} from './statistics-export.mjs';
+import {statisticsRecords} from './statistics-records.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
+import {accountCookie,browserAccounts,browserCookies,cookieHashes,sessionPath} from './browser-sessions.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
 
-import {canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordTokenUse, statuses} from './issue-reads.mjs';
+import {attachmentCount, canonicalStatus, credentialUserSelect, issueForUpdate, issueStatus, projection, publicNumber, readIssues, recordCredentialUse, statuses} from './issue-reads.mjs';
 export {statuses};
 export {priorities};
 export const locales = ['en','zh-CN','zh-TW','de','fr','es','ms','ja','ko','pt','ar','hi'];
@@ -56,10 +65,10 @@ const passwordSalt = () => 'v3:'+random();
 // one visitor lock out the rest. A proxy may name the real client, but only together with a
 // secret it shares with this Worker (TRUSTED_PROXY_SECRET); otherwise the connecting address stands.
 async function clientAddress(req, env) {
-  const connecting = clientBucket(req.headers.get('cf-connecting-ip') || 'local');
+  const connecting = req.headers.get('cf-connecting-ip') || null;
   const forwarded = req.headers.get('x-client-ip'), supplied = req.headers.get('x-proxy-secret');
   if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
-  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? clientBucket(forwarded) : connecting;
+  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded : connecting;
 }
 // Client limits count networks, not single addresses. An IPv6 host normally controls at
 // least a /64, so each of its 2^64 addresses would otherwise get a separate allowance.
@@ -91,7 +100,7 @@ const defaultPasswordPolicy = Object.freeze({
 });
 // Allowed PATCH keys, their SQLite columns, and defaults for workspaces without a limits row.
 const settingColumns = {
-  storageMiB:['storage_mib',null], videoMiB:['video_mib',defaultVideoMiB], deadline:['deadline',null],
+  issueLimit:['issue_limit',null], storageMiB:['storage_mib',null], videoMiB:['video_mib',defaultVideoMiB], deadline:['deadline',null],
   reporterDigestHour:['reporter_digest_hour',-1], unresolvedDays:['unresolved_days',30],
   requireReporterVerification:['require_reporter_verification',1], minLength:['password_min_length',defaultPasswordPolicy.minLength],
   requireUpper:['password_require_upper',0], requireLower:['password_require_lower',0],
@@ -160,11 +169,19 @@ class RequestError extends Error {
   }
 }
 function fail(status,message,headers) { throw new RequestError(status,message,headers); }
+// Saved previews may be kept by the browser for a week, but not past the session that read them. Every
+// response that ends this browser's own session (sign-out, password change or reset, owner recovery,
+// two-factor change, handing over administration) clears them.
+export const thumbnailCacheControl=seconds=>`private, max-age=${Math.max(0,Math.min(604800,Math.floor(seconds)))}, immutable`;
+const clearCachedFiles={'Clear-Site-Data':'"cache"'};
 const json = (value,status=200,headers={}) => Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 function validCalendarDate(value) {
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
   const parsed=new Date(value+'T00:00:00Z');
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===value;
+}
+function validateIssueLimit(value) {
+  if(!Number.isSafeInteger(value) || value<1) fail(400,'Enter a positive whole number of issues.');
 }
 function field(value,label,max=200) {
   if(typeof value!=='string'||!value.trim()||value.trim().length>max) fail(400,'Enter a valid '+label+' (up to '+max+' characters).');
@@ -193,25 +210,31 @@ const deletedAccess = accessCodes.get('deleted');
 const accessNames = new Map([...accessCodes].map(([name,code])=>[code,name]));
 const withAccess = u => ({...u,blocked:Number(Boolean(u.blocked)),accessStatus:accessNames.get(u.blocked)});
 const projectAdminCount = `(SELECT COUNT(*) FROM users WHERE workspace=? AND blocked!=${deletedAccess} AND (role='admin' OR ${delegatedRoleFilter}))`;
-const firstProjectAdmin = "(SELECT MIN(id) FROM users WHERE workspace=? AND role='admin')";
 const activeMembers = 'FROM users WHERE workspace=? AND blocked=0 AND pending=0';
 const eligibleAssignee = 'SELECT name '+activeMembers+' AND id=?';
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
 const publicUser = (u,code=u.workspace) => ({
   id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:code,
   ...(u.workspace===defaultWorkspace && code!==u.workspace ? {isDefaultWorkspace:true} : {}),
+  ...(u.assignment_roles?{assignment_roles:JSON.parse(u.assignment_roles)}:{}),
   blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null,
   ...(u.digest_zone?{issueMail:{mode:u.issue_mail??'hybrid',hour:u.digest_hour,zone:u.digest_zone}}:{}),
 });
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
+const buildHandoffMessage = 'Only the assignee or an administrator can change the fix build.';
+// History reads each line of a change as its own entry. A line break in a title or work area could
+// otherwise pass for a description change that never happened.
+const oneLine = value => value.replace(/\s*[\r\n\u2028\u2029]+\s*/g,' ');
 // A multipart upload is buffered and then parsed, so one isolate could run out of memory when
 // several large uploads overlap. Admit uploads against a shared budget until each has committed.
 const UPLOAD_BUDGET = 48*MiB;
+// Daily bytes of feedback attachments, stored in the built-in workspace.
+const feedbackBytes = {user:50*MiB, project:200*MiB, site:1024*MiB};
 let uploadBytesInFlight = 0;
-async function withUploadBudget(req, work) {
-  if(!(req.headers.get('content-type')||'').startsWith('multipart/form-data')) return work();
+async function withUploadBudget(req, work, restore=false) {
+  if(!restore && !(req.headers.get('content-type')||'').startsWith('multipart/form-data')) return work();
   const largest = (batchMiB(maxVideoMiB)+1)*MiB;
-  const reserved = Math.min(largest, Number(req.headers.get('content-length')) || largest);
+  const reserved = restore ? UPLOAD_BUDGET : Math.min(largest, Number(req.headers.get('content-length')) || largest);
   // A lone upload is always admitted, whatever limits the project allows. Others wait their turn.
   if(uploadBytesInFlight > 0 && uploadBytesInFlight + reserved > UPLOAD_BUDGET) fail(503,'The server is busy receiving other uploads. Try again in a few seconds.',{'Retry-After':'5'});
   uploadBytesInFlight += reserved;
@@ -303,6 +326,12 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
     fail(400,'Use a valid multipart form.');
   }
   const b=Object.fromEntries(data);
+  // Multipart expands textarea newlines to CRLF. Preserve existing line endings unless
+  // the expansion exceeds the editor limit. Larger bodies cannot fit even after normalization.
+  if(typeof b.description==='string' && b.description.length<=2*descriptionLimit && b.description.trim().length>descriptionLimit)
+    b.description=b.description.replaceAll('\r\n','\n');
+  // A comment sent without attachments arrives as JSON with plain newlines. Keep both the same.
+  if(typeof b.comment==='string') b.comment=b.comment.replaceAll('\r\n','\n');
   if(typeof b.version==='string' && /^\d+$/.test(b.version)) b.version=Number(b.version);
   if(typeof b.assignee_id==='string' && /^\d+$/.test(b.assignee_id)) b.assignee_id=Number(b.assignee_id);
   const files=data.getAll('files').filter(f=>typeof f!=='string' && (f.size||f.name));
@@ -327,7 +356,10 @@ export function workspaceCode(value) {
   return code;
 }
 async function handle(req,env,ctx,renderThumbnail,convertBmp) {
-  const url=new URL(req.url), p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,''), method=req.method;
+  const url=new URL(req.url), method=req.method;
+  let p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,'');
+  const hook=url.pathname.match(/^\/api\/scm\/hooks\/([a-z]+)(?:\/([0-9a-f-]{36}))?$/);
+  if(hook&&method==='POST')return webhook(req,env,ctx,hook[1],hook[2]);
   const origin = req.headers.get('origin');
   const authorization = req.headers.get('authorization');
   if (!['GET','HEAD'].includes(method)) {
@@ -338,6 +370,23 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       fail(403,'Cross-origin changes are restricted.');
     }
   }
+  // A distinct route also fails closed if a tab reaches a pre-upgrade Worker.
+  // Public authentication routes must still pass through the usual rate limiter.
+  let accountId=null;
+  if(p.startsWith('/api/as/')){
+    const match=p.match(/^\/api\/as\/([1-9]\d*)\/(.+)$/);
+    if(!match || !Number.isSafeInteger(Number(match[1])) || authorization!==null ||
+       /^(?:as|browser|login|register|admin\/(?:setup|recover)|password-reset|reporter-verification|workspace-signup|sample|version)(?:\/|$)/.test(match[2])){
+      fail(400,'Invalid browser account request.');
+    }
+    accountId=Number(match[1]);
+    p='/api/'+match[2];
+  }
+  const browserLogin=p==='/api/browser/login';
+  if(browserLogin){
+    if(authorization!==null)fail(400,'Invalid browser account request.');
+    p='/api/login';
+  }
   // Public and storage-free, so a release can confirm which commit is live before anything else works.
   if(p==='/api/version'&&method==='GET') return json(buildInfo);
   const db=env.DB, sql=(q,...args)=>db.prepare(q).bind(...args), now=Date.now();
@@ -345,7 +394,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(method==='GET'){
     const detail=p.match(/^\/api\/issues\/(\d+)$/);
     if(p==='/api/issues'||detail)return json(await readIssues({
-      db,headers:req.headers,requested,defaultWorkspace,now,digest,params:url.searchParams,numberText:detail?.[1],fail,
+      db,headers:req.headers,requested,defaultWorkspace,now,digest,params:url.searchParams,numberText:detail?.[1],fail,accountId,
     }));
   }
   const workspaceRecord=code=>sql(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name,w.created,l.id AS lifecycleId,l.delete_at
@@ -354,27 +403,44 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   const selected=requestedRecord?.workspace??requested??defaultWorkspace;
   const projectRecord=code=>code===requested || code===requestedRecord?.workspace || code===requestedRecord?.code
     ? requestedRecord : workspaceRecord(code);
-  const cookieName=selected===defaultWorkspace?'it_session':'it_session_'+selected;
+  const legacy=selected===defaultWorkspace?'it_session':'it_session_'+selected;
+  const cookies=browserCookies(req.headers);
+  const cookieName=accountId && cookies.has(accountCookie(accountId))?accountCookie(accountId):legacy;
+  const discovery=p==='/api/session' && method==='GET' && !accountId && authorization===null &&
+    req.headers.get('x-tracker-accounts');
+  const accounts=discovery?await browserAccounts({cookies,legacy,workspace:selected,sql,digest,now}):null;
   const token=authorization !== null ? /^Bearer ([a-f0-9]{64})$/i.exec(authorization)?.[1] :
-    (req.headers.get('cookie')||'').match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1];
+    cookies.get(cookieName);
   const key=token?.length===64?await digest(token):'';
   // Routine requests never need password hashes, salts or email verification proofs.
-  const needsPassword=method==='POST' && (p==='/api/account/password'||p.startsWith('/api/account/mfa/'));
+  const needsPassword=method==='POST' && (p==='/api/account/password'||p==='/api/account/leave'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
-    +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.issue_mail,u.digest_hour,u.digest_zone':'')
+    +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
-  let user=key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
+  let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
+    key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
+  // An account whose own cookie is gone falls back to the workspace cookie, which can be someone else's login.
+  const otherLogin=Boolean(accountId && user && user.id!==accountId && cookieName===legacy);
+  if(accountId && user?.id!==accountId)user=null;
+  const pulls=p.match(/^\/api\/issues\/(\d+)\/pull-requests$/);
+  if(pulls&&method==='GET'){
+    if(!user)fail(401,'Sign in to continue.');
+    if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    return json(await development(env,user,Number(pulls[1]),key,url.searchParams.get('cursor'),fail));
+  }
   const credentialTable=user?.namedToken?'api_tokens':'sessions';
   if(user?.delete_at && (user.delete_at<=now || !isWorkspaceAdmin(user)))user=null;
   if (user && (requested || !authorization) && user.workspace!==selected) fail(403,'This session belongs to a different workspace.');
-  if(user?.tokenUseDue)await recordTokenUse(db,key,now);
+  if(user?.useDue)await recordCredentialUse(db,key,now,user.namedToken);
   const scope=user?.workspace||selected;
   const currentCredential=`EXISTS (SELECT 1 FROM ${credentialTable} c JOIN users actor ON actor.id=c.user_id
     WHERE c.token=? AND actor.id=? AND c.expires>unixepoch('subsec')*1000 AND actor.blocked=0 AND actor.pending=0 AND actor.role=?)`;
   const actorArgs=[key,user?.id,user?.role];
   if(user?.lifecycleId && !user.delete_at && user.activityAt<=now-DAY)await recordProjectActivity(db,user.lifecycleId,now);
   const admin=()=>{if(!isWorkspaceAdmin(user)) fail(403,'Administrator access required.');};
-  const cookie='; Path=/; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
+  const cookieFlags='; HttpOnly; SameSite=Lax'+(url.protocol==='https:'?'; Secure':'');
+  const cookie='; Path=/'+cookieFlags;
+  const sessionCookie=(name,raw,seconds)=>name+'='+raw+'; Path='+sessionPath(name)+cookieFlags+'; Max-Age='+seconds;
   async function limit(scopeKey, maximum, duration, cost = 1, message) {
     const bucket = await digest(scopeKey);
     const hit = await sql(`INSERT INTO attempts(bucket,total,expires) VALUES(?,?,?)
@@ -388,6 +454,22 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     }
     return {first:hit.total===cost,bucket};
   }
+  // Byte allowances. One statement checks every bucket and charges all of them or none, so an
+  // upload that does not fit costs nothing and overlapping uploads cannot pass a limit together.
+  async function reserveBytes(limits, duration, bytes, message='Upload allowance reached. Try again later.') {
+    const buckets=JSON.stringify(await Promise.all(limits.map(async([scopeKey,maximum])=>[await digest(scopeKey),maximum])));
+    const args=[bytes,now+duration,buckets,now];
+    const full=`FROM json_each(?3) b LEFT JOIN attempts a ON a.bucket=b.value->>0 AND a.expires>?4
+      WHERE coalesce(a.total,0)+?1>b.value->>1`;
+    const {meta}=await sql(`INSERT INTO attempts(bucket,total,expires)
+      SELECT value->>0,?1,?2 FROM json_each(?3) WHERE NOT EXISTS (SELECT 1 ${full})
+      ON CONFLICT(bucket) DO UPDATE SET
+        total=CASE WHEN attempts.expires<=?4 THEN excluded.total ELSE attempts.total+excluded.total END,
+        expires=CASE WHEN attempts.expires<=?4 THEN excluded.expires ELSE attempts.expires END`,...args).run();
+    if(meta.changes)return;
+    const expires=await sql('SELECT max(a.expires) AS expires '+full,...args).first('expires');
+    fail(429,message,{'Retry-After':String(Math.max(1,Math.ceil((expires-now)/1000)))});
+  }
   // OpenAI requests spend the site's key. Besides each person's allowance, every project and the
   // whole site have daily budgets, so creating more accounts cannot multiply the spend.
   // AI_DAILY_REQUESTS=0 turns AI features off; unset or blank keeps the default of 2000.
@@ -397,7 +479,9 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     await limit('ai-project:'+project,200,DAY,1,'This project has used today’s AI allowance. Try again tomorrow.');
     await limit('ai-site',aiSiteLimit,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
   }
-  const ip = await clientAddress(req, env);
+  const address = await clientAddress(req, env);
+  const ip = clientBucket(address || 'local');
+  const sessionInfo=()=>[...sessionClient(req.headers.get('user-agent')),address,now];
   if (p==='/api/sample/statistics' && method==='GET') {
     // Building a workbook costs CPU, and anyone can ask for one.
     await limit('sample-statistics:'+ip,30,600000,1,'Too many sample downloads. Try again in a few minutes.');
@@ -418,41 +502,58 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     }:undefined;
     return statisticsDownload(format,{code:'sample',name:'Sample workspace'},new Date(now),counts,priorities,{records:details});
   }
-  const clearCookie = {'Set-Cookie':cookieName+'='+cookie+'; Max-Age=0'};
+  const clearCookie = {'Set-Cookie':sessionCookie(cookieName,'',0)};
+  // Only sessions presented by this browser are eligible. In particular, a
+  // previous workspace cookie can belong to a different signed-in account.
+  async function revokePresentedSessions(id) {
+    const hashes=Object.values(await cookieHashes(cookies,digest));
+    await sql("DELETE FROM sessions WHERE kind='browser' AND token IN (SELECT value FROM json_each(?))"+
+      (id?' AND user_id=?':''),JSON.stringify(hashes),...(id?[id]:[])).run();
+  }
   async function session(u,api=false,claim=null,upgradedPassword=null) {
     const raw=random(), ttl=api?1:7;
     // Compare the observed enrollment when issuing a session. Enrollment may have
     // changed after password verification, including while the request body was read.
     const checkMfa=isWorkspaceAdmin(u);
-    const insert=sql(`INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,? FROM users
+    const insert=sql(`INSERT INTO sessions(token,user_id,expires,kind,client,os,login_ip,last_seen) SELECT ?,id,?,?,?,?,?,? FROM users
       WHERE id=? AND password IN (?,?) AND role=? AND blocked=0 AND pending=0
       ${checkMfa?'AND (SELECT secret FROM admin_mfa WHERE user_id=users.id) IS ?':''}
-      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',u.id,u.password,upgradedPassword??u.password,u.role,
+      ${claim?'AND changes()=1':''}`,await digest(raw),now+ttl*DAY,api?'api':'browser',...sessionInfo(),u.id,u.password,upgradedPassword??u.password,u.role,
       ...(checkMfa?[u.mfaSecret??null]:[]));
     const created=claim?(await db.batch([claim,insert]))[1]:await insert.run();
     if(claim && !created.meta.changes)fail(403,'Check your authenticator or recovery code.');
     if(!created.meta.changes) fail(401,'Check your credentials and workspace access.');
     const workspace=await projectRecord(u.workspace);
-    return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':cookieName+'='+raw+cookie+'; Max-Age='+ttl*86400});
+    const name=browserLogin?accountCookie(u.id):cookieName;
+    if(browserLogin && cookies.size)await revokePresentedSessions(u.id);
+    return json({user:publicUser(u,workspace?.code),...(api?{access_token:raw,expires_in:86400}:{})},200,api?{}:{'Set-Cookie':sessionCookie(name,raw,ttl*86400)});
   }
-  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
+  const workAreaStatement=project=>sql('SELECT project_type,work_areas,revision,handoff_rule,statuses,resolution_label FROM workspace_work_areas WHERE workspace=?',project);
   function workAreaSettingsFrom(row) {
     const projectType=row?.project_type??defaultProjectType;
     return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0,
-      handoffRule:row?.handoff_rule===1};
+      ...(row?.resolution_label?{resolutionLabel:row.resolution_label}:{}),
+      ...(row?.statuses?{statuses:JSON.parse(row.statuses)}:{}),handoffRule:row?.handoff_rule===1};
   }
   // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
-  const handoffStatement=project=>sql('SELECT handoff_rule FROM workspace_work_areas WHERE workspace=?',project);
-  const handoffRuleOn=async project=>await handoffStatement(project).first('handoff_rule')===1;
+  const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision,project_type,resolution_label FROM workspace_work_areas WHERE workspace=?',project);
+  // Settings can be saved while attachments are stored. A write depends only on its own choice: the status
+  // is still listed (no saved list means the default one), and a change the rule refuses needs the rule off.
+  const statusListed="EXISTS (SELECT 1 FROM json_each(COALESCE((SELECT statuses FROM workspace_work_areas WHERE workspace=?),?)) WHERE value=?)";
+  const ruleOff='NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)';
+  function workflowGuard(project,status,refused){
+    return {sql:(status===null?'':' AND '+statusListed)+(refused?' AND '+ruleOff:''),
+      args:[...(status===null?[]:[project,JSON.stringify(statuses),status]),...(refused?[project]:[])]};
+  }
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
-  const limitsStatement=project=>sql(`SELECT storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
+  const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
     password_min_length AS passwordMinLength,
     password_require_upper AS passwordRequireUpper,
     password_require_lower AS passwordRequireLower,
     password_require_number AS passwordRequireNumber,
     password_require_symbol AS passwordRequireSymbol
     FROM workspace_limits WHERE workspace=?`,project);
-  const limitsFrom=row=>row||{reporterDigestHour:-1, unresolvedDays:30, storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
+  const limitsFrom=row=>row||{reporterDigestHour:-1, unresolvedDays:30, issueLimit:null, storageMiB:null, videoMiB:defaultVideoMiB, requireReporterVerification:1,
     passwordMinLength:defaultPasswordPolicy.minLength,passwordRequireUpper:0, passwordRequireLower:0,
     passwordRequireNumber:0, passwordRequireSymbol:0};
   const limitsFor=async project=>limitsFrom(await limitsStatement(project).first());
@@ -465,30 +566,64 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
-    let settings,feedbackVideoMiB,handoffRule=false,fixes=[];
+    let settings,feedbackVideoMiB,handoffRule=false,fixes=[],handover={};
     if(user){
       // Load the signed-in page's settings and optional notifications in one D1 round trip.
       const feedback=scope!==defaultWorkspace;
       const summary=!authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1';
+      // Addresses can be unverified. Require a live browser cookie for each
+      // destination, using its stable workspace key even after a code change.
+      const hashes=authorization===null && user.email && !user.delete_at && cookies.size>1
+        ? await cookieHashes(cookies,digest) : null;
       const [limits,rule,...optional]=await db.batch([
         limitsStatement(scope),handoffStatement(scope),
-        ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace)]:[]),
+        ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace),handoverStatement(sql,scope,user.id)]:[]),
         ...(summary?[sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id)]:[]),
+        ...(hashes?[sql(`SELECT u.id,COALESCE(w.current_code,w.code) AS code,w.name
+          FROM json_each(?1) c CROSS JOIN sessions s ON s.token=c.value
+          CROSS JOIN users u ON u.id=s.user_id
+          JOIN workspaces w ON w.code=u.workspace
+          LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+          WHERE s.kind='browser' AND s.expires>? AND u.blocked=0 AND u.pending=0
+            AND l.delete_at IS NULL AND u.email=? COLLATE NOCASE AND u.workspace<>?
+            AND (c.key='it_account_'||u.id OR (
+              c.key=CASE WHEN u.workspace=? THEN 'it_session' ELSE 'it_session_'||u.workspace END
+              AND json_extract(?1,'$.it_account_'||u.id) IS NULL))
+          ORDER BY w.name COLLATE NOCASE,w.code`,JSON.stringify(hashes),now,user.email,scope,defaultWorkspace)]:[]),
       ]);
+      if(hashes)workspace.otherWorkspaces=optional.pop().results;
       settings=limitsFrom(limits.results[0]);
       handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
-      if(feedback)feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
+      if(workspace&&rule.results[0]?.project_type)workspace.projectType=rule.results[0].project_type;
+      if(workspace&&rule.results[0]?.resolution_label)workspace.resolutionLabel=rule.results[0].resolution_label;
+      if(workspace&&rule.results[0]?.statuses)workspace.statuses=JSON.parse(rule.results[0].statuses);
+      if(feedback){
+        feedbackVideoMiB=optional.shift().results[0]?.video_mib??defaultVideoMiB;
+        handover=handoverStatus(optional.shift().results[0],user.id);
+      }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+      ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
       // Public: tells the access-request form whether the password is chosen after email verification.
       requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings),build:buildInfo});
   }
   if(p==='/api/logout'&&method==='POST') {
-    if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
-    return json({ok:true},200,clearCookie);
+    // Signing out always ends this browser's own session for the account, even when it no longer
+    // authenticates (expired, or a reporter of an archived workspace), so it cannot come back later.
+    if(accountId)await revokePresentedSessions(accountId);
+    else if(key) await db.batch([sql('DELETE FROM sessions WHERE token=?',key),sql('DELETE FROM api_tokens WHERE token=?',key)]);
+    return json({ok:true},200,{...(otherLogin?{}:clearCookie),...clearCachedFiles});
+  }
+  if(p==='/api/logout-browser' && method==='POST') {
+    if(!accountId || !user)fail(401,'Use your own signed-in browser session.');
+    await revokePresentedSessions();
+    const result=json({ok:true},200,clearCachedFiles);
+    for(const name of cookies.keys())result.headers.append('Set-Cookie',sessionCookie(name,'',0));
+    result.headers.append('Set-Cookie','it_device=; Path=/api'+cookieFlags+'; Max-Age=0');
+    return result;
   }
   if(['/api/login','/api/register','/api/admin/setup','/api/admin/recover'].includes(p)&&method==='POST') {
     const hit = await limit('auth-ip:'+ip,60,600000);
@@ -503,6 +638,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     }
     const b=await readJSON(req);
     if(p==='/api/login') {
+      if(browserLogin && b.api===true)fail(400,'Invalid browser account request.');
       const identity=field(b.identity,'name or email',254), pw=passwordInput(b.password);
       // Limits count the name or email as typed, whether or not it names an account. Counting by
       // account would let a client learn that an identity exists, or that a name and an email
@@ -511,7 +647,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       // Count attempts by identity and client so one visitor cannot lock out everyone else.
       const clientLimit = await limit('auth-account:'+identityKey+':'+ip,20,600000);
       // Independent lookups use the matching workspace/name and workspace/email indexes.
-      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
+      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.assignment_roles,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
         FROM users u LEFT JOIN admin_mfa m ON m.user_id=u.id WHERE u.id=(
           SELECT id FROM users WHERE workspace=?1 AND name=?2 COLLATE NOCASE
           UNION ALL SELECT id FROM users WHERE workspace=?1 AND email=?2 COLLATE NOCASE LIMIT 1
@@ -583,7 +719,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
         sql('DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE '+target+')',defaultWorkspace,identity,identity),
       ]);
       if(!result[0].meta.changes) fail(404,'Administrator account not found.');
-      return json({ok:true});
+      return json({ok:true},200,clearCachedFiles);
     }
     if(requestedRecord?.delete_at)fail(403,'This project is archived. Only project administrators can sign in.');
     const setup=p==='/api/admin/setup';
@@ -655,9 +791,9 @@ The project administrator reviews the request after you confirm. If you did not 
       }
     }
     const condition=guards.length?' WHERE '+guards.join(' AND '):'';
-    return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending,verification_hash)
-      SELECT ?,?,?,?,?,?,?,?,?${condition} RETURNING *`,
-      name,email,hash,salt,role,now,workspace,Number(pending),verificationHash,...guardArgs);
+    return sql(`INSERT INTO users(name,email,password,salt,role,created,workspace,pending,verification_hash,first_admin)
+      SELECT ?,?,?,?,?,?,?,?,?,?='admin' AND NOT EXISTS (SELECT 1 FROM users WHERE workspace=? AND role='admin')${condition} RETURNING *`,
+      name,email,hash,salt,role,now,workspace,Number(pending),verificationHash,role,workspace,...guardArgs);
   }
   async function createUser(b,role,workspace,pending=false,verificationHash=null,managed=false) {
     try {
@@ -696,7 +832,7 @@ The project administrator reviews the request after you confirm. If you did not 
       sql('DELETE FROM attempts WHERE bucket=?',bucket)
     ]);
     if(!changed.meta.changes)fail(400,invalid);
-    return json({ok:true,admin:isWorkspaceAdmin(account)});
+    return json({ok:true,admin:isWorkspaceAdmin(account)},200,clearCachedFiles);
   }
   if ((p === '/api/reporter-verification' || p === '/api/reporter-verification/set-password') && method === 'POST') {
     await limit('reporter-verification:'+ip,60,600000);
@@ -744,13 +880,21 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!changed.meta.changes) fail(400,invalid);
     return json({ok:true});
   }
+  async function codeTaken(code){
+    const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
+      candidates(code) AS (SELECT rtrim(substr(?1,1,31-length(n)),'-') || '-' || n FROM suffix)
+      SELECT code FROM candidates WHERE NOT EXISTS (
+        SELECT 1 FROM workspace_codes WHERE workspace_codes.code=candidates.code
+      ) LIMIT 3`,code).all();
+    return json({error:'This workspace code is already in use.',suggestions:results.map(row=>row.code)},409);
+  }
   if (p === '/api/workspace-signup' && method === 'POST') {
     if (!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
     await limit('workspace-signup:'+ip,20,600000);
     const b=await readJSON(req), code=workspaceCode(b.code);
     const name=projectLabel(b.name,'workspace name',80), email=field(b.email,'email',254).toLowerCase();
     if (!isMailbox(email)) fail(400,'Enter a valid email address.');
-    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) fail(409,'This workspace code is already in use.');
+    if (code===defaultWorkspace || await sql('SELECT 1 FROM workspace_codes WHERE code=?',code).first()) return codeTaken(code);
     const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
     await limit('workspace-signup-email:'+mailbox(email),3,600000);
     // Each attempt mails an address the requester names. Bound it per mailbox, per client and for the site each day.
@@ -794,13 +938,13 @@ The project administrator reviews the request after you confirm. If you did not 
         firstAdmin,
         sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT workspace,project_type FROM workspace_verifications WHERE token_hash=?',tokenHash),
         sql('INSERT INTO workspace_limits(workspace,storage_mib,issue_limit) VALUES(?,?,?)',code,freeStorageMiB,freeIssueLimit),
-        sql("INSERT INTO sessions(token,user_id,expires,kind) SELECT ?,id,?,'browser' FROM users WHERE workspace=? AND role='admin'",await digest(raw),now+7*DAY,code),
+        sql("INSERT INTO sessions(token,user_id,expires,kind,client,os,login_ip,last_seen) SELECT ?,id,?,'browser',?,?,?,? FROM users WHERE workspace=? AND role='admin'",await digest(raw),now+7*DAY,...sessionInfo(),code),
         sql('DELETE FROM workspace_verifications WHERE token_hash=?',tokenHash)
       ]);
     } catch (error) {
       const reason=String(error.message)+' '+String(error.cause?.message);
       if (reason.includes('workspaces.name')) fail(400,invalid);
-      if (/workspaces\.code|workspace_codes\.code/.test(reason)) fail(409,'This workspace code is already in use.');
+      if (/workspaces\.code|workspace_codes\.code/.test(reason)) return codeTaken(code);
       throw error;
     }
     try {
@@ -808,7 +952,7 @@ The project administrator reviews the request after you confirm. If you did not 
       const adminUrl=new URL('/projects/'+code+'/admin',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
       const confirmation={to:[pending.email],subject:'Your issue tracker workspace is ready',
         text:`The “${code}” workspace has been created. Its first administrator is ${pending.email}. Administrator sign-in: ${adminUrl.href}`};
-      if (isMailbox(ownerEmail) && ownerEmail.toLowerCase() !== pending.email) confirmation.cc=[ownerEmail];
+      if (isMailbox(ownerEmail) && ownerEmail.toLowerCase() !== pending.email) confirmation.bcc=[ownerEmail];
       const sent=await sendTrackerEmail(env,confirmation,'workspace-created/'+code);
       if (!sent) console.error('Workspace creation confirmation could not be delivered',code);
     } catch {
@@ -822,12 +966,21 @@ The project administrator reviews the request after you confirm. If you did not 
   const lifecycleRoute=projectPath && p==='/api/workspaces/'+projectPath[1]+'/lifecycle';
   const apiToken=p.match(/^\/api\/tokens(?:\/(\d+))?$/);
   const mfaPath=p.match(/^\/api\/account\/mfa(?:\/(begin|confirm|remove))?$/);
-  const securingOwnAccount=(method==='POST' && mfaPath) || (method==='DELETE' && apiToken?.[1]) ||
+  const accountSessions=p.match(/^\/api\/account\/sessions(?:\/(all|[a-f0-9]{64}))?$/);
+  const securingOwnAccount=(method==='DELETE' && accountSessions) ||
+    (method==='POST' && mfaPath) || (method==='DELETE' && apiToken?.[1]) ||
     (method==='POST' && (p==='/api/account/password' || p==='/api/account/logout-all'));
   const ownerHousekeeping=projectPath && projectPath[2]==='housekeeping' && isSiteOwner(user) && method==='POST';
   if(method!=='GET' && !lifecycleRoute && !ownerHousekeeping && !securingOwnAccount){
     if(user.delete_at || (projectPath && isSiteOwner(user) && (await projectRecord(projectPath[1]))?.delete_at))
       fail(403,'Reactivate this archived project before making changes.');
+  }
+  const scm=p.match(/^\/api\/scm\/connections(?:\/([0-9a-f-]{36})(?:\/(verify|sync|rotate|resume))?)?$/);
+  if(scm){
+    admin();
+    if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    const body=method==='GET'?{}:await readJSON(req);
+    return json(await connections({env,user,key,method,id:scm[1],action:scm[2],body,fail,limit,ctx}));
   }
   if(p==='/api/reporter-fixes/seen' && method==='POST'){
     const {reporterId,days}=await readJSON(req);
@@ -897,22 +1050,86 @@ The project administrator reviews the request after you confirm. If you did not 
       if(await passwordHash(passwordInput(value,'current password'),user.salt)!==user.password)fail(403,'Check your current password.');
     };
     const result=await manageMfa({env,fail,sql,digest,db,user,key,body,action,limit,verifyPassword});
-    return json(result,200,action==='confirm'||action==='remove'?clearCookie:{});
+    return json(result,200,action==='confirm'||action==='remove'?{...clearCookie,...clearCachedFiles}:{});
   }
   if(p==='/api/account/settings' && method==='PATCH') {
     const b=await readJSON(req);
     const locale=b.locale===null?null:b.locale;
     if(locale!==null && !locales.includes(locale)) fail(400,'Choose a supported display language.');
     const prefs=Object.hasOwn(b,'issueMail')?mailSettings(b.issueMail,fail):null;
-    const changed=await sql('UPDATE users SET locale=?'+(prefs?',issue_mail=?,digest_hour=?,digest_zone=?':'')+
+    const update=sql('UPDATE users SET locale=?'+(prefs?',issue_mail=?,digest_hour=?,digest_zone=?':'')+
       ' WHERE id=? AND workspace=? AND blocked=0 AND pending=0',locale,
-      ...(prefs?[prefs.issue_mail,prefs.digest_hour,prefs.digest_zone]:[]),user.id,scope).run();
+      ...(prefs?[prefs.issue_mail,prefs.digest_hour,prefs.digest_zone]:[]),user.id,scope);
+    // Personal settings replace the project fix-count email, so release fix days already armed for it.
+    const [changed]=prefs?await db.batch([update,sql(`UPDATE reporter_fix_days SET retry_at=NULL
+      WHERE reporter_id=? AND retry_at IS NOT NULL AND EXISTS (SELECT 1 FROM users WHERE id=? AND issue_mail IS NOT NULL)`,user.id,user.id)])
+      :[await update.run()];
     if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
     return json({user:publicUser({...user,locale,...prefs},(await projectRecord(scope))?.code)});
   }
+  if(accountSessions){
+    if(authorization!==null)fail(403,'Use your own signed-in browser session.');
+    return manageSessions(user.id,scope,accountSessions[1]);
+  }
+  async function manageSessions(memberId,memberWorkspace,target){
+    if(method!==(target?'DELETE':'GET'))fail(405,'Method not allowed.');
+    const {results}=await sql(`SELECT s.token,s.kind,s.client,s.os,s.login_ip AS loginIp,s.last_seen AS lastSeen,
+        s.last_seen>=? AS online
+      FROM users u LEFT JOIN sessions s ON s.user_id=u.id AND s.expires>? AND u.blocked=0 AND u.pending=0
+      WHERE u.id=? AND u.workspace=? AND ${currentCredential}
+      ORDER BY s.last_seen DESC`,now-5*60000,now,memberId,memberWorkspace,...actorArgs).all();
+    if(!results.length)fail(404,'Member not found.');
+    // Give the UI a stable handle without disclosing the stored credential or a reusable row ID.
+    const active=results.filter(row=>row.kind);
+    const sessions=await Promise.all(active.map(async ({token,...row})=>({
+      ...row,id:await digest('member-session:'+token),current:token===key,online:Boolean(row.online),
+    })));
+    if(!target)return json(sessions);
+    const all=target==='all';
+    const index=sessions.findIndex(session=>session.id===target);
+    if(!all && (index<0 || sessions[index].current))fail(404,'Session not found.');
+    // Recheck authority and membership at the write, and preserve the caller's login.
+    const result=await sql(`DELETE FROM sessions WHERE user_id IN
+      (SELECT id FROM users WHERE id=? AND workspace=?) AND expires>? AND token<>?
+      ${all?'':'AND token=?'} AND ${currentCredential}`,
+      memberId,memberWorkspace,now,key,...(all?[]:[active[index].token]),...actorArgs).run();
+    if(!result.meta.changes)fail(404,'Session not found.');
+    return json({terminated:result.meta.changes});
+  }
   if(p==='/api/account/logout-all' && method==='POST') {
     await db.batch([sql('DELETE FROM sessions WHERE user_id=?',user.id),sql('DELETE FROM api_tokens WHERE user_id=?',user.id)]);
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
+  }
+  if(p==='/api/account/leave' && method==='POST') {
+    if(isSiteOwner(user)) fail(403,'The site owner cannot leave this workspace.');
+    const b=await readJSON(req);
+    await limit('leave-project:'+user.id,10,600000);
+    if(await passwordHash(passwordInput(b.currentPassword,'current password'),user.salt)!==user.password) fail(403,'Check your current password.');
+    await leaveProject({sql,db,fail,user,workspace:scope,currentCredential,actorArgs});
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
+  }
+  const handoverAnswer=p.match(/^\/api\/admin-handover\/(accept|decline)$/)?.[1];
+  if(handoverAnswer && method==='POST') {
+    const context={sql,db,fail,user,workspace:scope,currentCredential,actorArgs};
+    const name=(await projectRecord(scope)).name;
+    if(handoverAnswer==='decline'){
+      const {email}=await declineHandover(context);
+      await sendHandoverMail(email,'Your handover request was declined',
+        `${user.name} declined to become the first project administrator of “${name}”. You keep the role.`);
+      return json({ok:true});
+    }
+    const {email,signInRequired}=await acceptHandover(context);
+    await sendHandoverMail(email,'You have handed over your project',
+      `${user.name} is now the first project administrator of “${name}”. You are a reporter in this project. Sign in again to continue.`);
+    return json({ok:true,signInRequired},200,signInRequired?{...clearCookie,...clearCachedFiles}:{});
+  }
+  // The change has committed, so its email never delays or fails the response.
+  async function sendHandoverMail(email,subject,text){
+    const delivery=mailHandover(env,email,subject,text).catch(()=>false).then(sent=>{
+      if(!sent)console.error('Administrator handover email could not be delivered',scope);
+    });
+    if(ctx?.waitUntil)ctx.waitUntil(delivery);
+    else await delivery;
   }
   if(p==='/api/account/password' && method==='POST') {
     const b=await readJSON(req);
@@ -928,7 +1145,7 @@ The project administrator reviews the request after you confirm. If you did not 
       sql('DELETE FROM api_tokens WHERE user_id=? AND EXISTS (SELECT 1 FROM users WHERE id=? AND password=?)',user.id,user.id,hash)
     ]);
     if(!result[0].meta.changes) fail(409,'Your account changed. Sign in again.');
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   async function returnToReporter(id, project) {
     const roleFilter = project === defaultWorkspace ? delegatedRoleFilter : "role='admin'";
@@ -1035,19 +1252,29 @@ The project administrator reviews the request after you confirm. If you did not 
       const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision)
         SELECT ?,?,?,1 WHERE ${areaRowWrite}
         ON CONFLICT(workspace) DO UPDATE SET project_type=excluded.project_type,work_areas=excluded.work_areas,revision=revision+1
-        WHERE revision=? RETURNING revision,handoff_rule`,project,projectType,JSON.stringify(workAreas),...areaRowArgs,b.revision).first();
+        WHERE revision=? RETURNING revision,handoff_rule,resolution_label`,project,projectType,JSON.stringify(workAreas),...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Work areas changed. Reopen Project settings to load the latest list.');
-      return json({projectType,workAreas,revision:saved.revision,handoffRule:saved.handoff_rule===1});
+      return json({projectType,workAreas,revision:saved.revision,handoffRule:saved.handoff_rule===1,...(saved.resolution_label?{resolutionLabel:saved.resolution_label}:{})});
     }
     if(section==='workflow' && !fileId && method==='PATCH') {
       const b=await readJSON(req);
       if(typeof b.handoffRule!=='boolean') fail(400,'Turn the assignee-fixes, reporter-closes rule on or off with true or false.');
       if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
+      const current=await workAreaSettings(project);
+      // Omission preserves the preference for older clients. Null restores the project default.
+      const resolutionLabel=b.resolutionLabel===undefined?current.resolutionLabel??null:b.resolutionLabel;
+      if(resolutionLabel!==null&&!resolutionLabels.includes(resolutionLabel))fail(400,'Choose Fixed, Completed or the project default.');
+      const requestedList=b.statuses===undefined?current.statuses??statuses:b.statuses;
+      const list=Array.isArray(requestedList)?requestedList.map(statusKey):requestedList;
+      const error=statusListError(list,b.handoffRule);
+      if(error)fail(400,workflowText(error,{...current,resolutionLabel}));
+      const encoded=JSON.stringify(list);
+      const stored=encoded===JSON.stringify(statuses)?null:encoded;
       // A project without a saved row uses the default type and its template areas, which this keeps.
-      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,revision)
-        SELECT ?,?,?,1 WHERE ${areaRowWrite}
-        ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,revision=revision+1
-        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule`,project,defaultProjectType,Number(b.handoffRule),...areaRowArgs,b.revision).first();
+      const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,statuses,resolution_label,revision)
+        SELECT ?,?,?,?,?,1 WHERE ${areaRowWrite}
+        ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,statuses=excluded.statuses,resolution_label=excluded.resolution_label,revision=revision+1
+        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule,statuses,resolution_label`,project,defaultProjectType,Number(b.handoffRule),stored,resolutionLabel,...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Project settings changed. Reopen Project settings to load the latest workflow.');
       return json(workAreaSettingsFrom(saved));
     }
@@ -1084,15 +1311,16 @@ The project administrator reviews the request after you confirm. If you did not 
         }
         // Keep the original complete response for clients that don't opt in.
         const includeUsage=view!=='editor';
-        const [limits,roster,areas,usage]=await db.batch([
+        const [limits,roster,areas,issues,usage]=await db.batch([
           limitsStatement(project),
           sql('SELECT id,name,assignment_roles FROM users WHERE workspace=? AND blocked!=? ORDER BY name COLLATE NOCASE',project,deletedAccess),
           workAreaStatement(project),
+          sql('SELECT COUNT(*) AS issueCount FROM issues WHERE workspace=?',project),
           ...(includeUsage?[sql('SELECT '+usageTotals+' '+scopedFiles,project)]:[]),
         ]);
         const settings=limitsFrom(limits.results[0]);
-        return json({settingsVersion:2,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
-          deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
+        return json({settingsVersion:2,issueCount:issues.results[0].issueCount,name:workspace.name,code:workspace.code,lifecycle:{id:workspace.lifecycleId,status:workspace.delete_at?'Archive':'Active',deleteAt:workspace.delete_at??null,protected:project===defaultWorkspace},...usage?.results[0],areaSettings:workAreaSettingsFrom(areas.results[0]),members:roster.results.map(withAssignmentRoles),
+          deadline:settings.deadline??null,reporterDigestHour:settings.reporterDigestHour,unresolvedDays:settings.unresolvedDays,issueLimit:settings.issueLimit,storageMiB:settings.storageMiB,videoMiB:settings.videoMiB,
           requireReporterVerification:settings.requireReporterVerification!==0, ...passwordPolicyFromSettings(settings)});
       }
       if(method==='PATCH') {
@@ -1105,21 +1333,17 @@ The project administrator reviews the request after you confirm. If you did not 
         const siteOwner=isSiteOwner(user);
         const name=b.name===undefined ? undefined : projectLabel(b.name,'project name',80);
         const code=b.code===undefined ? undefined : workspaceCode(b.code);
-        const codeTaken=async()=>{
-          const {results}=await sql(`WITH RECURSIVE suffix(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM suffix),
-            candidates(code) AS (SELECT rtrim(substr(?1,1,31-length(n)),'-') || '-' || n FROM suffix)
-            SELECT code FROM candidates WHERE NOT EXISTS (
-              SELECT 1 FROM workspace_codes WHERE workspace_codes.code=candidates.code
-            ) LIMIT 3`,code).all();
-          return json({error:'This workspace code is already in use.',suggestions:results.map(row=>row.code)},409);
-        };
-        if(code && code!==workspace.code && await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace<>?',code,project).first())return codeTaken();
+        if(code && code!==workspace.code && await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace<>?',code,project).first())return codeTaken(code);
         // Earlier codes stay reserved so old links keep working. A project administrator can hold
         // at most maxWorkspaceCodes of them; the site owner can go further and release old codes.
         const capped=Boolean(code) && code!==workspace.code && !siteOwner &&
           !await sql('SELECT 1 FROM workspace_codes WHERE code=? AND workspace=?',code,project).first();
         if(capped && await sql('SELECT count(*) AS n FROM workspace_codes WHERE workspace=?',project).first('n')>=maxWorkspaceCodes)
           fail(400,'This project already has 10 workspace codes. Choose one of its earlier codes, or ask the site owner to release one.');
+        if(Object.hasOwn(b,'issueLimit')){
+          if(!siteOwner)fail(403,'Site owner access required.');
+          if(b.issueLimit!==null)validateIssueLimit(b.issueLimit);
+        }
         if(siteOwner && b.storageMiB!=null && (!Number.isSafeInteger(b.storageMiB) || b.storageMiB<1 || !Number.isSafeInteger(b.storageMiB*MiB))) fail(400,'Enter a positive whole storage quota in MiB or leave it unlimited.');
         if(siteOwner && b.videoMiB!==undefined && (!Number.isInteger(b.videoMiB) || b.videoMiB<1 || b.videoMiB>maxVideoMiB)) fail(400,`Choose a video limit between 1 and ${maxVideoMiB} MiB.`);
         if(b.minLength!==undefined && (!Number.isInteger(b.minLength)||b.minLength<defaultPasswordPolicy.minLength||b.minLength>128)) fail(400,'Choose a minimum password length between 10 and 128 characters.');
@@ -1168,13 +1392,13 @@ The project administrator reviews the request after you confirm. If you did not 
         let result;
         try {result=await db.batch(updates);}
         catch(error){
-          if(code && /UNIQUE constraint failed: workspace_codes\.code/i.test(String(error.message)+' '+error.cause?.message))return codeTaken();
+          if(code && /UNIQUE constraint failed: workspace_codes\.code/i.test(String(error.message)+' '+error.cause?.message))return codeTaken(code);
           throw error;
         }
         if(!result[0].meta.changes)fail(409,'These project settings changed. Reopen Project settings and review the latest values.');
         const saved=limitsFrom(result.at(-1).results[0]);
         return json({ok:true,...result.at(-2).results[0],videoMiB:saved.videoMiB,requireReporterVerification:saved.requireReporterVerification!==0,
-          passwordPolicy:passwordPolicyFromSettings(saved)});
+          dailyDigestsEnabled:saved.reporterDigestHour>=0,passwordPolicy:passwordPolicyFromSettings(saved)});
       }
     }
     if(section==='attachments') {
@@ -1186,10 +1410,15 @@ The project administrator reviews the request after you confirm. If you did not 
         return json({items:results.slice(0,20),hasMore:results.length>20});
       }
       if(method==='DELETE' && fileId) {
-        const removed=await sql(`DELETE FROM files WHERE (id=? OR bmp_source_id=?) AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
-          AND ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
-            WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL) RETURNING id`,
-          fileId,fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null).first('id');
+        // Cleanup changes the count shown in issue lists without editing the issue's version.
+        const [deletion]=await db.batch([
+          sql(`DELETE FROM files WHERE (id=? OR bmp_source_id=?) AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
+            AND ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+              WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL) RETURNING id`,
+            fileId,fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null),
+          sql('UPDATE workspaces SET issue_revision=issue_revision+1 WHERE code=? AND changes()>0',project),
+        ]);
+        const removed=deletion.results[0]?.id;
         if(!removed) fail(404,'Attachment not found in this workspace.');
         // The deletion trigger durably queues R2 cleanup. An active export can
         // finish reading the object before the scheduled job reclaims its bytes.
@@ -1209,7 +1438,8 @@ The project administrator reviews the request after you confirm. If you did not 
     const project=workspace.workspace;
     const uat=project===defaultWorkspace;
     const adminFilter=(uat ? delegatedRoleFilter : "role='admin'")+` AND blocked!=${deletedAccess}`;
-    if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked FROM users WHERE workspace=? AND ${adminFilter} ORDER BY name`,project).all()).results.map(withAccess));
+    if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked,id=${firstProjectAdmin} AS firstAdmin FROM users
+      WHERE workspace=? AND ${adminFilter} ORDER BY name`,project,project).all()).results.map(({firstAdmin,...u})=>({...withAccess(u),...(firstAdmin?{firstAdmin:true}:{})})));
     if(!id && method==='POST' && uat) fail(400,'Promote an existing reporter in User management.');
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project,false,null,true),workspace.code),201);
     if(id && method==='PATCH'){
@@ -1253,7 +1483,13 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!Number.isSafeInteger(offset)||offset<0) fail(400,'Invalid issue list offset.');
     const {results}=await sql(`SELECT ${publicNumber} AS number,i.title,${issueStatus} AS status
       FROM issues i WHERE i.workspace=? ORDER BY number DESC LIMIT ? OFFSET ?`,project,pageSize+1,offset).all();
-    return json({items:results.slice(0,pageSize),hasMore:results.length>pageSize});
+    // The listed project can name its resolved stage differently from the site owner's own project.
+    const {projectType,resolutionLabel=null}=await workAreaSettings(project);
+    return json({items:results.slice(0,pageSize),hasMore:results.length>pageSize,workflow:{projectType,resolutionLabel}});
+  }
+  if(p==='/api/workspaces/restore' && method==='POST'){
+    if(!isSiteOwner(user))fail(403,'Site owner access required.');
+    return withUploadBudget(req,async()=>json(await liveRestore(req,env,currentCredential,actorArgs,fail),201),true);
   }
   if(p==='/api/workspaces'){
     if(!isSiteOwner(user)) fail(403,'Site owner access required.');
@@ -1265,14 +1501,15 @@ The project administrator reviews the request after you confirm. If you did not 
     if(method==='GET') return json((await sql('SELECT COALESCE(current_code,code) AS code,name FROM workspaces WHERE code<>? ORDER BY name',defaultWorkspace).all()).results);
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=projectLabel(b.name,'workspace name',80);
-      if(code===defaultWorkspace) fail(409,'This workspace code is already in use.');
+      if(code===defaultWorkspace) return codeTaken(code);
       const firstAdmin=await userInsert(b.admin||{},'admin',code,false,null,null,false,true);
       const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
       let created;
       try {created=await db.batch([sql(`INSERT INTO workspaces(code,name,created) SELECT ?,?,? WHERE ${currentCredential}`,
         code,name,now,...actorArgs),firstAdmin,
+        sql('INSERT INTO workspace_limits(workspace,issue_limit) SELECT ?,? WHERE changes()=1',code,freeIssueLimit),
         sql('INSERT INTO workspace_work_areas(workspace,project_type) SELECT ?,? WHERE changes()=1',code,projectType)]);}
-      catch(e){if(/unique/i.test(e.message)) fail(409,'This workspace code is already in use.');throw e;}
+      catch(e){if(/unique/i.test(e.message)) return codeTaken(code);throw e;}
       if(!created[0].meta.changes)fail(409,'Your access changed. Sign in again.');
       return json({code,name},201);
     }
@@ -1305,7 +1542,7 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id ${workspaceFilter('i.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}) +
-      (SELECT COALESCE(SUM(length(s.token)+16),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
+      (SELECT COALESCE(SUM(length(s.token)+24+COALESCE(length(s.client),0)+COALESCE(length(s.os),0)+COALESCE(length(s.login_ip),0)),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
@@ -1322,6 +1559,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(p==='/api/dashboard')return json(await dashboardIssues(db,sql,user,today,now));
     return json(await dueIssuePage(sql,user,today,url.searchParams.get('after'),fail));
   }
+  if(method==='GET' && p==='/api/issue-worked')return json(await workedIssuePage(sql,user,url.searchParams,fail));
   if(method==='GET' && p==='/api/issue-latest')return json(await latestIssueQuery(sql,user).first());
   if(method==='GET' && p==='/api/issue-areas')return json(await issueAreaPage(sql,user,url.searchParams));
   if(method==='GET' && p==='/api/issue-search'){
@@ -1339,7 +1577,7 @@ The project administrator reviews the request after you confirm. If you did not 
     // A new unresolved period begins at the first status change after the last fix or closure.
     // Tickets without a previous resolution (including legacy tickets) start at creation.
     const {results}=await sql(`WITH checks AS (
-      SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status,
+      SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status,${attachmentCount} AS attachment_count,
         CASE WHEN i.assignee_id IS NOT NULL AND a.id IS NULL THEN 1 ELSE 0 END AS inactiveAssignee,
         r.id IS NULL AS inactiveReporter,
         CASE WHEN i.status!='Fixed' AND i.created<=?2 THEN COALESCE((
@@ -1391,7 +1629,7 @@ The project administrator reviews the request after you confirm. If you did not 
     const groups=sql('SELECT status,priority,COUNT(*) AS n FROM issues WHERE workspace=? GROUP BY status,priority',scope);
     const priorityCounts = () => Object.fromEntries(priorities.map(priority => [priority, 0]));
     if (format) {
-      const {workAreas}=await workAreaSettings(scope);
+      const {workAreas,projectType,resolutionLabel,statuses:configured=statuses}=await workAreaSettings(scope);
       const deadline='(SELECT deadline FROM workspace_limits WHERE workspace=?1) AS deadline';
       // UAT predates workspace records. Its earliest account or issue marks its recorded start.
       const projectQuery=scope===defaultWorkspace
@@ -1406,17 +1644,20 @@ The project administrator reviews the request after you confirm. If you did not 
         sql(`SELECT COUNT(*) AS n FROM issues i JOIN events e ON e.issue_id=i.id WHERE i.workspace=? AND ${resolutionTransition}`,scope),
         // The configured list can exceed D1's 100 bind parameters. Bind it as one JSON value.
         sql(`SELECT CASE WHEN area IN (SELECT value FROM json_each(?)) THEN area ELSE 'Other' END AS module, COUNT(*) AS n
-          FROM issues WHERE workspace=? AND status IN ('New','Open','In progress') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,JSON.stringify(workAreas),scope),
+          FROM issues WHERE workspace=? AND status NOT IN ('Fixed','Closed') GROUP BY 1 ORDER BY n DESC,module LIMIT 3`,JSON.stringify(workAreas),scope),
         ...(details?.statements??[]),
       ]);
       let streaming=false;
       try{
         const project=metadata.results[0];
         if (!project) fail(404, 'Project not found.');
-        const counts = Object.fromEntries(statuses.map(status => [status, priorityCounts()]));
+        project.projectType=projectType;
+        project.resolutionLabel=resolutionLabel;
+        const counts = Object.fromEntries([...configured,...coreStatuses].map(status => [status, priorityCounts()]));
         for (const row of breakdown.results) {
           const status=canonicalStatus(row.status);
-          if (statuses.includes(status) && priorities.includes(row.priority)) counts[status][row.priority]+=row.n;
+          if(!Object.hasOwn(counts,status))counts[status]=priorityCounts();
+          if(priorities.includes(row.priority))counts[status][row.priority]+=row.n;
         }
         const metrics=projectOutlook(project,now,counts,history.results[0].n,modules.results);
         let analysis=method==='POST' ? 'No issues to analyze.' : 'Not requested.';
@@ -1429,7 +1670,7 @@ The project administrator reviews the request after you confirm. If you did not 
           }
         }
         metrics['AI analysis']=analysis;
-        const response=await statisticsDownload(format,project,new Date(now),counts,priorities,{metrics,records:details});
+        const response=await statisticsDownload(format,project,new Date(now),counts,priorities,{metrics,records:details,statuses:[...configured,...coreStatuses]});
         streaming=format==='csv';
         return response;
       }finally{
@@ -1437,11 +1678,14 @@ The project administrator reviews the request after you confirm. If you did not 
         if(details&&!streaming)await details.release();
       }
     }
-    const rows=(await groups.all()).results;
-    const report={total:0,by_status:Object.fromEntries(statuses.map(s=>[s,0])),by_priority:priorityCounts()};
+    const [groupsResult,workflow]=await Promise.all([groups.all(),handoffStatement(scope).first()]);
+    const rows=groupsResult.results;
+    const configured=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
+    const report={total:0,by_status:Object.fromEntries([...configured,...coreStatuses].map(s=>[s,0])),by_priority:priorityCounts()};
     for(const row of rows){
       const status=canonicalStatus(row.status);
-      if(!statuses.includes(status)||!priorities.includes(row.priority)) continue;
+      if(!priorities.includes(row.priority)) continue;
+      if(!Object.hasOwn(report.by_status,status))report.by_status[status]=0;
       report.total+=row.n;report.by_status[status]+=row.n;report.by_priority[row.priority]+=row.n;
     }
     return json(report);
@@ -1456,10 +1700,17 @@ The project administrator reviews the request after you confirm. If you did not 
     const recipient=await sql(`SELECT id,workspace,email,role,password FROM users
       WHERE id=? AND workspace=? AND blocked=0 AND pending=0`,resetRequest[1],scope).first();
     if(!recipient)fail(404,'Project member not found.');
+    // The site owner's password is reset only with the setup key (owner recovery).
+    if(isSiteOwner(recipient))fail(403,'The site owner resets their password through owner recovery.');
     if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM || !isMailbox(recipient.email))
       fail(503,'Password reset email is unavailable. Please try again later.');
+    // Bound each sender per day, so one member cannot use up the project's allowance, and key the
+    // mailbox allowance by project, so another workspace cannot flood an address or block its resets.
     await limit('reset-sender:'+user.id,10,600000);
-    await limit('reset-mailbox:'+mailbox(recipient.email),3,600000);
+    await limit('reset-sender-day:'+user.id,10,DAY,1,'You have sent several password reset emails today. Try again tomorrow.');
+    const recipientMailbox=scope+':'+mailbox(recipient.email);
+    await limit('reset-mailbox:'+recipientMailbox,3,600000);
+    await limit('reset-mailbox-day:'+recipientMailbox,5,DAY,1,'This member has received several password reset emails today. Try again tomorrow.');
     await limit('reset-project:'+scope,100,DAY,1,'Too many password reset requests. Try again later.');
     const project=await projectRecord(scope);
     const link=new URL('/projects/'+project.code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
@@ -1478,7 +1729,42 @@ If you did not ask for this, ignore this email. Your password will stay the same
     }
     return json({ok:true,deliveryUncertain:outcome==='unknown'});
   }
-  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer))?)?$/);
+  // A reporter's invitation is an access request made for someone else: the invitee confirms the
+  // address and chooses a password, then an administrator approves it, as with any other request.
+  // It has its own allowances, so reporters cannot use up the administrators' invitations, and the
+  // answer is the same whether or not the address already has an account.
+  async function inviteForApproval(b,workspace,code){
+    const {name,email}=memberIdentity(b);
+    // Reporters can see who the active members are, so a name one of them uses is refused openly. Asking
+    // before anything else keeps the answer independent of the address. A pending or blocked account
+    // may hold the name too, but saying so would tell whether an earlier invitation's address was free.
+    if(await sql('SELECT 1 AS taken '+activeMembers+' AND name=? COLLATE NOCASE',workspace,name).first())
+      fail(409,'This name is already in use. Choose another name.');
+    await limit('reporter-invite-sender:'+user.id,10,DAY,1,'You have sent several invitations today. Try again tomorrow.');
+    await limit('reporter-request-mailbox:'+mailbox(email),5,DAY,1,'This address has received several verification emails today. Try again tomorrow.');
+    await limit('reporter-member-invite-project:'+workspace,50,DAY,1,'This project cannot accept more invitations from members today. Try again tomorrow.');
+    const proof=random(), proofHash=await requestProofHash(proof);
+    let invitee;
+    try { invitee=await createUser(b,'reporter',workspace,awaitingRequestEmail,proofHash,true); }
+    catch(e) { if(e instanceof RequestError && e.status===409 && /already in use/.test(e.message)) return json({pending:true,verifyEmail:true},202); throw e; }
+    const link=new URL('/projects/'+code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+    link.hash='verify-request=v1.'+invitee.id+'.'+proof;
+    const deliver=async()=>{
+      const outcome=await deliverTrackerEmail(env,{to:[invitee.email],subject:'Confirm your reporter access request',
+        text:`A member of the “${code}” project invited you to request reporter access with this email address. Open this single-use link within 24 hours to confirm it and choose your password:
+${link.href}
+
+The project administrator reviews the request after you confirm. If you were not expecting this, ignore this email and the request expires.`},
+        'reporter-request/'+proofHash);
+      if(outcome==='rejected'||outcome==='failed')
+        await sql('DELETE FROM users WHERE id=? AND pending=? AND verification_hash=?',invitee.id,awaitingRequestEmail,proofHash).run();
+    };
+    // Answer before mailing, so the response time does not reveal an existing account either.
+    if(ctx?.waitUntil) ctx.waitUntil(deliver().catch(()=>console.error('Member invitation email could not be sent')));
+    else await deliver();
+    return json({pending:true,verifyEmail:true},202);
+  }
+  const memberRoute=p.match(/^\/api\/(?:users|workspaces\/([a-z0-9-]+)\/members)(?:\/(\d+)(?:\/(invitation|approve-invitation|promote|transfer|handover|sessions(?:\/(?:all|[a-f0-9]{64}))?))?)?$/);
   const [,ownerProject,memberId,memberAction]=memberRoute||[];
   let memberWorkspace=scope, memberCode=requestedRecord?.code;
   const reporterDirectory=user.role==='reporter' && p==='/api/users' && (method==='GET'||method==='POST');
@@ -1492,14 +1778,20 @@ If you did not ask for this, ignore this email. Your password will stay the same
       memberCode=project.code;
     }
   }
+  if(memberAction==='sessions' || memberAction?.startsWith('sessions/')){
+    if(!isSiteOwner(user))fail(403,'Site owner access required.');
+    return manageSessions(memberId,memberWorkspace,memberAction.split('/')[1]);
+  }
   if(memberRoute && !memberId){
     if(method==='GET') {
       if(reporterDirectory){
         const {results}=await sql('SELECT id,name,role FROM users WHERE workspace=? AND pending=0 AND blocked=0 ORDER BY name',scope).all();
         return json(results.map(u=>({...u,role:canonicalRole(u.role)})));
       }
-      const {results}=await sql('SELECT id,name,email,role,assignment_roles,blocked,pending,created FROM users WHERE workspace=? ORDER BY pending DESC,created DESC',memberWorkspace).all();
-      return json(results.map(u=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),awaitingVerification:unverifiedEmail(u.pending)})));
+      const {results}=await sql(`SELECT id,name,email,role,assignment_roles,blocked,pending,created,id=${firstProjectAdmin} AS firstAdmin,${handoverExpiry} AS handoverExpires
+        FROM users WHERE workspace=? ORDER BY pending DESC,created DESC`,memberWorkspace,memberWorkspace).all();
+      return json(results.map(({firstAdmin,handoverExpires,...u})=>({...withAssignmentRoles(withAccess(u)),role:canonicalRole(u.role),
+        awaitingVerification:unverifiedEmail(u.pending),...(firstAdmin?{firstAdmin:true}:{}),...(handoverExpires?{handoverExpires}:{})})));
     }
     if(method==='POST') {
       const b=await readJSON(req);
@@ -1507,6 +1799,7 @@ If you did not ask for this, ignore this email. Your password will stay the same
       if(!reporterDirectory && (await limitsFor(memberWorkspace)).requireReporterVerification===0)
         return json(publicUser(await createUser(b,'reporter',memberWorkspace,false,null,true),memberCode),201);
       if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM) fail(503,'Verification email is unavailable. Please try again later.');
+      if(reporterDirectory)return inviteForApproval(b,memberWorkspace,memberCode);
       const email=field(b.email,'email',254);
       if(!isMailbox(email)) fail(400,'Enter a single email address.');
       // Every invitation is mail from the site's sender. Bound it per recipient mailbox and per
@@ -1556,22 +1849,40 @@ Sign in with ${reporter.email} after verification.`},
     if(!r.meta.changes) fail(404,'Pending invitation not found.');
     return json({ok:true});
   }
+  if(memberAction==='handover'){
+    if(!['POST','DELETE'].includes(method)) fail(405,'Method not allowed.');
+    if(memberWorkspace===defaultWorkspace) fail(403,'In this workspace only the site owner can assign project-admin roles.');
+    const context={sql,fail,limit,user,siteOwner:isSiteOwner(user),workspace:memberWorkspace,memberId:Number(memberId),currentCredential,actorArgs};
+    if(method==='DELETE'){
+      await cancelHandover(context);
+      return json({ok:true});
+    }
+    const request=await requestHandover(context);
+    const project=await projectRecord(memberWorkspace);
+    const email=await sql('SELECT email FROM users WHERE id=?',memberId).first('email');
+    const link=new URL('/projects/'+project.code+'/login',env.TRUSTED_FRONTEND_ORIGIN || url.origin);
+    await sendHandoverMail(email,'You have been asked to take over a project',
+      `You have been asked to become the first project administrator of “${project.name}” (${project.code}). Sign in within 7 days to accept or decline:
+${link.href}
+
+Nothing changes until you accept. Then you take over the role and the current first project administrator becomes a reporter.`);
+    return json(request,201);
+  }
   if(memberAction==='transfer' && method==='POST'){
     if(ownerProject || isSiteOwner(user)) fail(403,'Only a project administrator can transfer their own role.');
     // In the built-in workspace only the site owner assigns project-admin roles.
     if(scope===defaultWorkspace) fail(403,'In this workspace only the site owner can assign project-admin roles.');
     const first=await sql(`SELECT ${firstProjectAdmin} AS id`,scope).first('id');
-    if(first===user.id) fail(403,'The first project administrator cannot transfer their role.');
+    if(first===user.id) fail(403,'The first admin role changes hands only when the new holder accepts. Use Hand over first admin role.');
     // The batch holds the write lock across both updates. changes() gates the promotion
     // on the demotion, including when a concurrent transfer already revoked this session.
-    // The first administrator is the lowest-numbered admin account, so the write also refuses an
-    // outgoing first administrator and a recipient who would become the first administrator.
+    // The write also refuses an outgoing first administrator, whose role needs an accepted handover.
     const [outgoing,incoming]=await db.batch([
       sql(`UPDATE users SET role='reporter' WHERE id=? AND workspace=? AND ${currentCredential}
-        AND id<>${firstProjectAdmin} AND ?>${firstProjectAdmin}
+        AND id<>${firstProjectAdmin}
         AND EXISTS (SELECT 1 FROM users WHERE id=? AND workspace=? AND role='reporter' AND blocked=0 AND pending=0)
         AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,
-        user.id,scope,...actorArgs,scope,Number(memberId),scope,memberId,scope,scope),
+        user.id,scope,...actorArgs,scope,memberId,scope,scope),
       sql('UPDATE users SET role=? WHERE id=? AND workspace=? AND changes()=1 RETURNING email',
         scope===defaultWorkspace?'project-admin':'admin',memberId,scope),
     ]);
@@ -1595,7 +1906,7 @@ ${link.href}`
     });
     if(ctx?.waitUntil) ctx.waitUntil(delivery);
     else await delivery;
-    return json({ok:true},200,clearCookie);
+    return json({ok:true},200,{...clearCookie,...clearCachedFiles});
   }
   if(memberAction==='promote' && method==='POST'){
     const first = await sql(`SELECT ${firstProjectAdmin} AS id`,memberWorkspace).first();
@@ -1708,7 +2019,11 @@ ${link.href}`
     const r=await db.batch(writes);
     if(!r[0].meta.changes) fail(404,'Reporter not found.');
     return json({ok:true});}
-  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment,e.fixed_in_build_version,e.created,e.version,u.name AS actor
+  const history=`SELECT ${publicNumber} AS issue_id,e.actor_id,CASE e.status WHEN 'New' THEN 'Open' ELSE e.status END AS status,e.kind,e.comment_version,
+    CASE WHEN e.kind IN ('comment','comment-edit') AND EXISTS (
+      SELECT 1 FROM events d WHERE d.issue_id=e.issue_id AND d.comment_version=coalesce(e.comment_version,e.version)
+        AND d.kind='comment-delete') THEN NULL ELSE e.comment END AS comment,
+    e.fixed_in_build_version,e.created,e.version,u.name AS actor
     FROM events e JOIN issues i ON i.id=e.issue_id JOIN users u ON u.id=e.actor_id WHERE i.workspace=?`;
   if(p==='/api/activity'&&method==='GET'){
     if(url.searchParams.has('days')){
@@ -1726,18 +2041,22 @@ ${link.href}`
     return json((await sql(history+` ORDER BY e.id DESC LIMIT ${HISTORY_LIMIT}`,scope).all()).results);
   }
   // Check again in the write transaction. Uploads may outlive a session or an account block.
+  const limitRequest=p==='/api/issue-limit-requests' && method==='POST';
   const activeCredential = `EXISTS (SELECT 1 FROM ${credentialTable} s JOIN users u ON u.id=s.user_id
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
+    ${limitRequest?"AND u.role IN ('admin','project-admin','sub-admin')":''}
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
   function notifyAssignment(ref,version,assignee,reopened=false){
+    // People don't need an alert about their own assignment or reopen.
+    if(assignee===user?.id)return;
     const delivery=alertAssignee(env,ref,version,assignee,reopened,url.origin)
       .catch(()=>console.error('Issue notification failed',ref,version));
     if(ctx?.waitUntil)ctx.waitUntil(delivery);
     else return delivery;
   }
-  async function commitIssueChange(commands,files,ref,version,project=scope) {
+  async function commitIssueChange(commands,files,ref,version,project=scope,conflict='This issue or your access changed. Reopen it to get the latest version.') {
     const ids=files.map(()=>crypto.randomUUID());
-    if(files.length) await limit('upload:'+user.id,128*1024*1024,3600000,files.reduce((sum,f)=>sum+f.size,0));
+    if(files.length) await reserveBytes([['upload:'+user.id,128*MiB]],3600000,files.reduce((sum,f)=>sum+f.size,0));
     try {
       if(ids.length){
         const reserved=await sql(`INSERT INTO pending_uploads(id,workspace,expires)
@@ -1745,13 +2064,18 @@ ${link.href}`
           project,Date.now()+uploadLeaseMs,JSON.stringify(ids),key,user.id).run();
         if(reserved.meta.changes!==ids.length) fail(409,'Your account or project changed. Reopen the issue.');
       }
+      // The issue version guard prevents a concurrent upload from committing
+      // against the same set of saved names.
+      const existing=files.length && version>1 ? (await sql(`SELECT name FROM files
+        WHERE issue_id=(SELECT id FROM issues WHERE workspace=? AND ref=?)`,project,ref).all()).results : [];
+      const reserveName=attachmentNames(existing);
       for(const [index,file] of files.entries()){
         const id=ids[index];
         // The hosted bucket binding can serialize bytes across Workers, but not a multipart File.
         const bytes=new Uint8Array(await file.arrayBuffer());
         const jpeg=bmpSignature(bytes)?convertBmp(bytes):null;
         await env.BUCKET.put(id,(jpeg??bytes).buffer,{customMetadata:uploadMetadata});
-        const name=jpeg?jpegName(file.name):file.name.slice(0,180);
+        const name=reserveName(jpeg?jpegName(file.name):file.name);
         const type=jpeg?'image/jpeg':previewTypes.has(file.type)?file.type:'application/octet-stream';
         // NULL violates files.id and rolls back the entire batch if a slow
         // request lost its upload lease. A successful insert consumes the lease.
@@ -1761,7 +2085,7 @@ ${link.href}`
           id,name,type,jpeg?.length??file.size,version,project,ref));
       }
       const result=await db.batch(commands);
-      if(!result[0].meta.changes) fail(409,'This issue or your access changed. Reopen it to get the latest version.');
+      if(!result[0].meta.changes) fail(409,conflict);
     }catch(e){
       if(ids.length){
         try { await cancelPendingUploads(env,ids); }
@@ -1777,7 +2101,7 @@ ${link.href}`
   }
   if(p==='/api/issues/analyze' && method==='POST'){
     const draft=await readJSON(req,80000);
-    const title=field(draft.title,'title',160), description=field(draft.description,'description',12000);
+    const title=field(draft.title,'title',160), description=field(draft.description,'description',descriptionLimit);
     if(!env.OPENAI_API_KEY) fail(503,'AI analysis is unavailable. Please try again later.');
     if(!aiSiteLimit) fail(503,'AI features are turned off for this site.');
     await limit('issue-analyze:'+user.id,20,600000);
@@ -1819,20 +2143,20 @@ ${link.href}`
     return {dueDate,dueTime};
   }
   async function createIssue(project,reporterId,fields,files,submissionKey){
-    const {title,description,priority,area,assignee=null,dueDate=null,dueTime=null,webCommit=null,buildVersion=null,feedbackContact=null}=fields;
+    const {title,description,priority,area,status,assignee=null,dueDate=null,dueTime=null,webCommit=null,buildVersion=null,feedbackContact=null}=fields;
     // The tracker build is recorded but left out of requestHash: a retry from a reloaded page is the same report.
     const apiCommit=buildInfo.commit;
     const ref=submissionKey ? await digest(JSON.stringify(['issue',project,reporterId,submissionKey])) : crypto.randomUUID();
     let requestHash=null;
     async function submissionResult(status=200){
-      const row=await sql(`SELECT COALESCE(i.number,i.id) AS id,i.created,i.request_hash,i.web_commit,i.api_commit,u.name AS reporter,a.name AS assignee
+      const row=await sql(`SELECT COALESCE(i.number,i.id) AS id,(SELECT status FROM events WHERE issue_id=i.id AND version=1) AS initialStatus,i.created,i.request_hash,i.web_commit,i.api_commit,u.name AS reporter,a.name AS assignee
         FROM issues i JOIN users u ON u.id=i.reporter_id LEFT JOIN users a ON a.id=? AND a.workspace=i.workspace
         WHERE i.ref=? AND i.workspace=? AND i.reporter_id=? AND ${activeCredential}`,
         assignee,ref,project,reporterId,key,user.id).first();
       if(!row)return null;
       if(row.request_hash!==requestHash)fail(409,'This submission key was used for a different issue. Start a new report.');
       // A retry after later edits still receives the original creation result.
-      return json({id:row.id,title,description,priority,area,status:'Open',reporter_id:reporterId,
+      return json({id:row.id,title,description,priority,area,status:row.initialStatus??'Open',reporter_id:reporterId,attachment_count:files.length,
         created:row.created,updated:row.created,version:1,reporter:row.reporter,assignee_id:assignee,
         assignee:row.assignee,due_date:dueDate,due_time:dueTime,build_version:buildVersion,web_commit:row.web_commit,api_commit:row.api_commit},status);
     }
@@ -1841,25 +2165,36 @@ ${link.href}`
       for(const file of files){
         attachments.push([file.name,file.type,file.size,await attachmentDigest(file)]);
       }
-      // Preserve existing submission hashes for reports without a build version.
+      // Preserve legacy hashes and distinguish the optional status from a build version.
       const payload=[title,description,priority,area,assignee,dueDate,dueTime,attachments];
       if(buildVersion)payload.push(buildVersion);
+      if(status!==undefined)payload.push({status});
       requestHash=await digest(JSON.stringify(payload));
       const existing=await submissionResult();
       if(existing)return existing;
     }
     if(assignee!==null && !await sql(eligibleAssignee,project,assignee).first()) fail(400,'Choose an active workspace member.');
+    // Check after replay lookup so a retry still succeeds if the chosen stage was retired.
+    let guard={sql:'',args:[]};
+    if(status!==undefined){
+      const workflow=await handoffStatement(project).first();
+      const choices=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
+      if(!initialStatuses(choices).includes(status))fail(400,'Choose an active project status.');
+      const refused=!initialStatuses(choices,true,assignee===reporterId).includes(status);
+      if(workflow?.handoff_rule && refused)fail(403,'Only the assignee can start work in this project.');
+      guard=workflowGuard(project,status,refused);
+    }
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
     const commands=[sql(`INSERT INTO issues(workspace,number,ref,request_hash,title,description,priority,area,status,reporter_id,created,updated,version,assigned_at,assignee_id,due_date,due_time,web_commit,api_commit,build_version,feedback_contact)
       SELECT ?,MAX(COALESCE((SELECT MAX(number) FROM issues WHERE workspace=?),0),
-        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,'Open',?,?,?,1,?,?,?,?,?,?,?,?
-      WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))
+        COALESCE((SELECT MAX(id) FROM issues WHERE workspace=? AND number IS NULL),0))+1,?,?,?,?,?,?,COALESCE(?,(SELECT json_extract(statuses,'$[0]') FROM workspace_work_areas WHERE workspace=?),'Open'),?,?,?,1,?,?,?,?,?,?,?,?
+      WHERE ${activeCredential} AND (? IS NULL OR EXISTS (${eligibleAssignee}))${guard.sql}
         AND NOT EXISTS (SELECT 1 FROM issues WHERE ref=?)`,
-      project,project,project,ref,requestHash,title,description,priority,area,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
-      key,user.id,assignee,project,assignee,ref),
-      sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,'Open',?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
-    try { await commitIssueChange(commands,files,ref,1,project); }
+      project,project,project,ref,requestHash,title,description,priority,area,status??null,project,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
+      key,user.id,assignee,project,assignee,...guard.args,ref),
+      sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,status,?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
+    try { await commitIssueChange(commands,files,ref,1,project,'The project settings or your access changed. Check the status and assignee, then submit the report again.'); }
     catch(error){
       if(submissionKey){
         const existing=await submissionResult();
@@ -1876,26 +2211,63 @@ ${link.href}`
     }
     return json(await sql(projection+' WHERE i.workspace=? AND ref=?',project,ref).first(),201);
   }
+  async function feedbackReporter(){
+    await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
+    await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
+    await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
+    let reporterId=user.id;
+    if(scope!==defaultWorkspace){
+      // A source project's users can be purged. Keep external reports under one
+      // blocked identity outside the namespace of valid workspace codes.
+      reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
+        VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
+        ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
+    }
+    return reporterId;
+  }
+  if(limitRequest){
+    admin();
+    if(isSiteOwner(user))fail(403,'Change the issue limit in Project settings.');
+    const b=await readJSON(req);
+    validateIssueLimit(b.issueLimit);
+    const reason=field(b.reason,'reason',4000), contact=field(b.contact,'contact',200);
+    const workspace=await workspaceRecord(scope);
+    const current=(await limitsFor(scope)).issueLimit;
+    if(current===b.issueLimit)fail(400,'Choose a different issue limit.');
+    const title='Issue limit request for '+workspace.code+' — '+b.issueLimit;
+    const description=[
+      'Workspace: '+workspace.code+' ('+workspace.name+')',
+      'Requested by: '+user.name+' (#'+user.id+')',
+      'Current limit: '+(current??'Unlimited'),
+      'Requested limit: '+b.issueLimit,
+      '',reason
+    ].join('\n');
+    const reporterId=await feedbackReporter();
+    const ownerEmail=await sql("SELECT email FROM users WHERE workspace=? AND role='admin' ORDER BY id LIMIT 1",defaultWorkspace).first('email');
+    await createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:'Feature request',feedbackContact:contact},[]);
+    const emailed=await sendTrackerEmail(env,{to:[ownerEmail],subject:title,
+      text:description+'\n\nContact: '+contact},'issue-limit/'+crypto.randomUUID());
+    return json({ok:true,emailed},201);
+  }
   if(p==='/api/feedback' && method==='POST'){
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
       const {b,files}=await readIssueBody(defaultWorkspace);
-      const title=field(b.title,'title',160), description=field(b.description,'description',12000);
+      const title=field(b.title,'title',160), description=field(b.description,'description',descriptionLimit);
       if(!['Feature request','Bug report'].includes(b.type))fail(400,'Choose a feedback type.');
       const webCommit=reportedWebCommit(b.web_commit);
       const feedbackContact=b.contact==null || (typeof b.contact==='string' && !b.contact.trim())
         ? null : field(b.contact,'contact',200);
-      await limit('feedback-user:'+user.id,30,DAY,1,'Your daily feedback limit has been reached. Try again later.');
-      await limit('feedback-project:'+scope,120,DAY,1,'This project has reached its daily feedback limit. Try again later.');
-      await limit('feedback-site',500,DAY,1,'Feedback is temporarily unavailable. Try again later.');
-      let reporterId=user.id;
-      if(scope!==defaultWorkspace){
-        // A source project's users can be purged. Keep external reports under one
-        // blocked identity outside the namespace of valid workspace codes.
-        reporterId=await sql(`INSERT INTO users(workspace,name,email,password,salt,role,blocked,created)
-          VALUES(':feedback','Issue-tracker feedback','','','','reporter',3,?)
-          ON CONFLICT(workspace,email) DO UPDATE SET name=excluded.name RETURNING id`,now).first('id');
+      // Feedback attachments are stored in the built-in workspace, which usually has no storage
+      // quota, and any workspace can send them. Bound their bytes per sender, per source project
+      // and for the whole site.
+      const bytes=files.reduce((total,file)=>total+file.size,0);
+      if(bytes){
+        const full='Today’s feedback attachment allowance has been reached. Send the feedback without files or try again tomorrow.';
+        await reserveBytes([['feedback-bytes-user:'+user.id,feedbackBytes.user],
+          ['feedback-bytes-project:'+scope,feedbackBytes.project],['feedback-bytes-site',feedbackBytes.site]],DAY,bytes,full);
       }
+      const reporterId=await feedbackReporter();
       return createIssue(defaultWorkspace,reporterId,{title,description,priority:'Medium',area:b.type,webCommit,feedbackContact},files);
     });
   }
@@ -1903,7 +2275,7 @@ ${link.href}`
     await limit('issue-write:'+user.id,120,600000);
     return withUploadBudget(req,async()=>{
       const {b,files}=await readIssueBody();
-      const title=field(b.title,'title',160),description=field(b.description,'description',12000),priority=b.priority||'Medium',area=field(b.area||'General','work area',60);
+      const title=field(b.title,'title',160),description=field(b.description,'description',descriptionLimit),priority=b.priority||'Medium',area=field(b.area||'General','work area',60);
       if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
       const assignee=b.assignee_id===''?null:b.assignee_id??null;
       if(assignee!==null && !Number.isSafeInteger(assignee)) {
@@ -1915,12 +2287,16 @@ ${link.href}`
       const submissionKey=req.headers.get('Idempotency-Key')??b.idempotency_key;
       if(submissionKey!==undefined && (typeof submissionKey!=='string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(submissionKey)))
         fail(400,'Use an idempotency key of 1 to 128 letters, digits, dots, colons, underscores or hyphens.');
-      return createIssue(scope,user.id,{title,description,priority,area,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
+      const status=canonicalStatus(b.status);
+      if(status!==undefined && typeof status!=='string')fail(400,'Choose an active project status.');
+      return createIssue(scope,user.id,{title,description,priority,area,status,assignee,dueDate,dueTime,webCommit,buildVersion},files,submissionKey);
     });
   }
-  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete))?$/);
+  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete)(?:\/(\d+))?)?$/);
   if(ticket){
     const number=Number(ticket[1]), operation=ticket[2];
+    const target=ticket[3]===undefined?null:Number(ticket[3]);
+    if(target!==null && (operation!=='comments'||!Number.isSafeInteger(target)||target<1))fail(404,'Comment not found.');
     if(!Number.isSafeInteger(number) || number<1) fail(404,'Issue not found.');
     const row=await sql(issueForUpdate,scope,number).first();
     if(!row) fail(404,'Issue not found.');
@@ -1931,17 +2307,42 @@ ${link.href}`
       // Site cleanup can remove attachments independently of the issue version.
       const currentFiles=()=>sql(`SELECT id,? AS issue_id,name,type,size,event_version FROM files
         WHERE issue_id=? ORDER BY event_version,rowid`,number,id);
-      if(method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
+      if(target!==null ? !['PATCH','DELETE'].includes(method) : method!==(operation==='triage'?'PATCH':'POST')) fail(405,'Unsupported issue operation.');
       await limit('issue-write:'+user.id,120,600000);
       return withUploadBudget(req,async()=>{
-        const {b,files}=operation==='triage'?await readIssueBody():{b:await readJSON(req),files:[]};
+        const acceptsFiles=operation==='triage'||(operation==='comments' && target===null);
+        const {b,files}=acceptsFiles?await readIssueBody():{b:await readJSON(req),files:[]};
         if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
         let update, note, newAssignee;
         const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
         const args=[id,scope,i.version,key,user.id];
-        if(operation==='comments'){
-          note=field(b.comment,'comment',4000);
+        let kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
+        if(target!==null){
+          const post=await sql(`SELECT p.kind,p.actor_id,p.created,
+            coalesce((SELECT r.comment FROM events r WHERE r.issue_id=p.issue_id AND r.comment_version=p.version
+              AND r.kind='comment-edit' ORDER BY r.version DESC LIMIT 1),p.comment) AS comment
+            FROM events p WHERE p.issue_id=? AND p.version=? AND p.kind='comment'
+              AND NOT EXISTS (SELECT 1 FROM events d WHERE d.issue_id=p.issue_id AND d.comment_version=p.version
+                AND d.kind='comment-delete')`,id,target).first();
+          if(!post)fail(404,'Comment not found.');
+          const access=commentAccess(post,user);
+          const removing=method==='DELETE';
+          kind=removing?'comment-delete':'comment-edit';
+          if(removing){
+            if(!access.remove)fail(403,'Authors can delete their comments for 15 minutes. Ask an administrator for help.');
+            note=access.reason?field(b.reason,'deletion reason',500):null;
+          }else{
+            if(!access.edit)fail(403,'Only the author can edit a comment.');
+            note=field(b.comment,'comment',commentLimit);
+            if(note===post.comment)return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
+          }
+          // Recheck the role and the original deadline at commit, including slow requests.
+          const timed=removing&&!access.reason;
+          update=sql(`UPDATE issues SET updated=?,version=version+1 ${guard} AND ${currentCredential}
+            ${timed?"AND unixepoch('subsec')*1000 < ?":''}`,now,...args,...actorArgs,...(timed?[post.created+deleteWindow]:[]));
+        }else if(operation==='comments'){
+          note=field(b.comment,'comment',commentLimit);
           update=sql('UPDATE issues SET updated=?,version=version+1 '+guard,now,...args);
         }else if(operation==='delete'){
           // Name the reason for a repeat request. The update below still guards a concurrent one.
@@ -1957,7 +2358,10 @@ ${link.href}`
               ORDER BY version DESC LIMIT 1) IS NOT 'deletion'`,now,...args);
         }else{
           const title=Object.hasOwn(b,'title')?field(b.title,'title',160):i.title;
-          const description=Object.hasOwn(b,'description')?field(b.description,'description',12000):i.description;
+          const sent=Object.hasOwn(b,'description')?field(b.description,'description',descriptionLimit):i.description;
+          // Multipart turns every newline into CRLF, so the current text can come back with other line endings.
+          const lines=text=>text.replaceAll('\r\n','\n');
+          const description=lines(sent)===lines(i.description)?i.description:sent;
           const priority=Object.hasOwn(b,'priority')?b.priority:i.priority;
           if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
           const area=Object.hasOwn(b,'area')?field(b.area,'work area',60):i.area;
@@ -1975,28 +2379,27 @@ ${link.href}`
           const editsAsAdmin=textEdited && user.id!==i.reporter_id;
           if(editsAsAdmin && !isWorkspaceAdmin(user)) fail(403,'Only an administrator or the person who reported this issue can edit its title or description.');
           const changes=[];
-          if(title!==i.title) changes.push('Title: '+i.title+' → '+title);
+          if(title!==i.title) changes.push('Title: '+oneLine(i.title)+' → '+oneLine(title));
           if(priority!==i.priority) changes.push('Priority: '+i.priority+' → '+priority);
           if(assignmentChanged) changes.push('Assignee: '+(i.assignee||'Unassigned')+' → '+(assignee?.name||'Unassigned'));
-          if(area!==i.area) changes.push('Work area: '+i.area+' → '+area);
+          if(area!==i.area) changes.push('Work area: '+oneLine(i.area)+' → '+oneLine(area));
           if(dueDate!==i.due_date || dueTime!==i.due_time){
             const deadline=(date,time)=>[date,time].filter(Boolean).join(' ')||'None';
             changes.push('Due by: '+deadline(i.due_date,i.due_time)+' → '+deadline(dueDate,dueTime));
           }
           // The history keeps the replaced description, so an edit can be reviewed and undone. It comes last
           // because it can span several lines.
-          if(description!==i.description) changes.push('Description changed. Previous description:\n'+i.description);
+          if(description!==i.description) changes.push(descriptionMarker+i.description);
           if(!changes.length && !files.length) return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
           note=changes.join('\n')||null;
           update=sql(`UPDATE issues SET title=?,description=?,assigned_at=CASE WHEN assignee_id IS NOT ? THEN ? ELSE assigned_at END,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
             AND (?=0 OR EXISTS (${eligibleAssignee}))${editsAsAdmin?' AND '+currentCredential:''}`,title,description,assigneeId,assigneeId?now:null,assigneeId,priority,area,dueDate,dueTime,now,...args,Number(validateAssignee),scope,assigneeId,
             ...(editsAsAdmin?actorArgs:[]));
         }
-        const kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
         const status=operation==='delete'?'Closed':i.status;
         const version=i.version+1;
-        const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind)
-          SELECT ?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind);
+        const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,comment_version)
+          SELECT ?,?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind,target);
         await commitIssueChange([update,event],files,ref,version);
         if(newAssignee)await notifyAssignment(ref,version,newAssignee);
         const summary=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
@@ -2005,7 +2408,7 @@ ${link.href}`
         const stored=saved.results[0];
         const addedFiles=files.length?attachments.filter(file=>file.event_version===version):null;
         return json({...stored,files:attachments,...(addedFiles?{addedFiles}:{}),historyEntry:{
-          issue_id:number,actor_id:user.id,status,kind,comment:note,fixed_in_build_version:null,created:now,version,actor:user.name,
+          issue_id:number,actor_id:user.id,status,kind,...(target===null?{}:{comment_version:target}),comment:note,fixed_in_build_version:null,created:now,version,actor:user.name,
         }});
       });
     }
@@ -2014,7 +2417,9 @@ ${link.href}`
       return withUploadBudget(req,async()=>{
         const {b,files}=await readIssueBody();
         const status=canonicalStatus(b.status);
-        if(!statuses.includes(status)||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
+        const workflow=await handoffStatement(scope).first();
+        const choices=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
+        if((status!==i.status&&!choices.includes(status))||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
         if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
         const sameStatus=status===i.status;
@@ -2030,20 +2435,25 @@ ${link.href}`
           return json(i);
         }
         // The project's optional handoff rule. The version guard below keeps the assignee and reporter
-        // checked here; a change the rule would refuse also requires the rule to still be off when written.
-        const refusal=sameStatus?null:handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
-        if(refusal && await handoffRuleOn(scope)) fail(403,refusal);
-        const ruleGuard=refusal?' AND NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)':'';
+        // checked here. When written, the status must still be listed, and a change the rule would refuse
+        // also requires the rule to still be off.
+        // Under the rule, the fix build belongs to whoever may mark the issue Fixed: the assignee,
+        // or an administrator correcting it.
+        const refusal=sameStatus
+          ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
+          : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
+        if(refusal && workflow?.handoff_rule===1) fail(403,workflowText(refusal,{projectType:workflow.project_type,resolutionLabel:workflow.resolution_label}));
+        const guard=workflowGuard(scope,sameStatus?null:status,refusal);
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;
         const kind=!sameStatus?'status':buildChanged?'build':'evidence';
-        const commands=[sql('UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+ruleGuard,
-            status,build,now,id,scope,b.version,key,user.id,...(refusal?[scope]:[])),
+        const commands=[sql('UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+guard.sql,
+            status,build,now,id,scope,b.version,key,user.id,...guard.args),
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1',
             id,user.id,status,now,b.version+1,comment,kind,status==='Fixed' && kind!=='evidence'?build:null)];
         await commitIssueChange(commands,files,ref,b.version+1);
-        if(['Fixed','Closed'].includes(i.status)&&['Open','In progress'].includes(status)&&i.assignee_id)
+        if(['Fixed','Closed'].includes(i.status)&&!['Fixed','Closed'].includes(status)&&i.assignee_id)
           await notifyAssignment(ref,b.version+1,i.assignee_id,true);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
       });
@@ -2054,7 +2464,9 @@ ${link.href}`
     if(file[2]){
       const body=await thumbnail(env,f.id,renderThumbnail);
       if(!body) fail(404,'Thumbnail unavailable.');
-      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store',
+      // A preview never changes for its file id, so the browser may keep it. Only this browser keeps it
+      // (private), and signing out clears it with the rest of the HTTP cache.
+      return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':thumbnailCacheControl((user.sessionExpires-now)/1000),
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'}});
     }
     // Browsers, and Safari in particular, play and seek video only through byte ranges.

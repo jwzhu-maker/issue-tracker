@@ -90,6 +90,9 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   await prefs('daily','invalid',400);
   const assigned=async (priority,key,expected=201)=>json('POST','issues',{title:'Mail test',description:'Only Bob',
     priority,assignee_id:bob.id,idempotency_key:key},lead.token,expected);
+  // Urgent alerts remain independent of the project digest switch.
+  assert.equal((await configure(-1)).dailyDigestsEnabled,false);
+  assert.equal((await json('GET','session',undefined,bob.token)).dailyDigestsEnabled,false);
   const urgent=await assigned('High','urgent');
   await assigned('High','urgent',200);
   await assigned('Medium','normal');
@@ -97,26 +100,65 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   for(let n=0;n<100&&!alerts().length;n++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(alerts().length,1);
   assert.match(alerts()[0].text,/Mail test/);
+  await configure(8);
+  // Fix days armed for the project email are released once Bob chooses personal emails,
+  // and later fix days are never armed for him, so the delivery job stops rescanning them.
+  const bobBucket=day=>db.prepare('SELECT retry_at FROM reporter_fix_days WHERE reporter_id=? AND day=?').bind(bob.id,day).first();
+  await event(third,50,'Open','status',Date.parse('2025-06-18T12:00Z'));
+  await event(third,51,'Fixed','status',Date.parse('2025-06-18T12:00Z'));
+  assert.notEqual((await bobBucket('2025-06-18')).retry_at,null);
   assert.deepEqual((await prefs('daily')).user.issueMail,{mode:'daily',hour:9,zone:'Asia/Singapore'});
+  assert.equal((await bobBucket('2025-06-18')).retry_at,null);
+  await event(third,52,'Open','status',Date.parse('2025-06-19T12:00Z'));
+  await event(third,53,'Fixed','status',Date.parse('2025-06-19T12:00Z'));
+  assert.equal((await bobBucket('2025-06-19')).retry_at,null);
   await assigned('High','quiet');
   await db.prepare("UPDATE issues SET assigned_at=?,due_date='2025-06-15' WHERE workspace=? AND number=?")
     .bind(noon,project,urgent.id).run();
   await db.prepare("UPDATE issues SET created=?,status='Fixed' WHERE id=?").bind(noon,third).run();
   await db.prepare("UPDATE events SET actor_id=? WHERE issue_id=? AND status='Fixed'").bind(bob.id,third).run();
-  const digest=async time=>{
-    const response=await call('test-maintenance',{headers:{'x-test-job':'issue-mail','x-test-time':String(time)}});
+  const digest=async (time,job='issue-mail')=>{
+    const response=await call('test-maintenance',{headers:{'x-test-job':job,'x-test-time':String(time)}});
     assert.equal(response.status,200,await response.text());
   };
   const daily=()=>outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Daily issue summary'));
+  // A refused digest is not retried for the rest of the day.
+  const conflict=await account('digest-conflict','reporter');
+  await db.prepare("UPDATE users SET digest_zone='Asia/Singapore' WHERE id=?").bind(conflict.id).run();
+  await json('POST','issues',{title:'Conflict digest',description:'Refused by the provider',assignee_id:conflict.id},lead.token,201);
   const morning=Date.parse('2025-06-15T01:00Z');
+  // A zone the runtime rejects, as an edited archive could carry, skips only its own account.
+  await db.prepare(`INSERT INTO users(workspace,name,email,role,password,salt,created,digest_zone)
+    VALUES(?,'digest-mars','mars@example.invalid','reporter','','',?,'Mars/Olympus')`).bind(project,noon).run();
+  await configure(-1);
+  // Both explicit daily and default hybrid accounts are due. Neither can bypass Off.
   await digest(morning-1);
   assert.equal(daily().length,0);
-  await Promise.all([digest(morning),digest(morning)]);
+  await digest(morning);
+  assert.equal(daily().length,0);
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM users WHERE workspace=? AND (digest_day IS NOT NULL OR digest_retry<>0)').bind(project).first('n'),0);
+  assert.equal((await configure(8)).dailyDigestsEnabled,true);
+  assert.deepEqual((await json('GET','session',undefined,bob.token)).user.issueMail,{mode:'daily',hour:9,zone:'Asia/Singapore'});
+  const resumed=morning+300000;
+  await Promise.all([digest(resumed,'api-digest'),digest(resumed)]);
+  const schedule=await db.prepare("SELECT * FROM digest_schedule WHERE job='issue-mail'").first();
+  assert.equal(schedule.slot,resumed);
+  assert.ok(schedule.finished_at);
+  await digest(morning-1);
+  assert.equal((await db.prepare("SELECT slot FROM digest_schedule WHERE job='issue-mail'").first()).slot,resumed);
   await digest(morning+600001);
   assert.equal(daily().length,1);
+  assert.equal(await db.prepare('SELECT digest_day FROM users WHERE id=?').bind(conflict.id).first('digest_day'),'2025-06-15');
   for(const label of ['Outstanding assignments (3)','Due today (1)','Assigned yesterday (1)','Reported yesterday (1)',
     'Fixed by you yesterday (1)','Awaiting your verification (1)','https://tracker.test/?issue='+urgent.id+'&workspace='+project])
     assert.ok(daily()[0].text.includes(label),daily()[0].text);
+  for(const mail of [alerts()[0],daily()[0]]){
+    for(const label of ['Digest project (reporter-digests)','Raised by digest-lead','View issue #'+urgent.id]){
+      assert.ok(mail.text.includes(label),label);
+      assert.ok(mail.html.includes(label),label);
+    }
+    assert.ok(mail.html.includes('?issue='+urgent.id+'&amp;workspace='+project+'"'));
+  }
   assert.equal(alerts().length,1);
   await prefs('hybrid');
   await json('PATCH','issues/'+urgent.id,{version:1,status:'Fixed',comment:'Resolved'},lead.token);
@@ -126,6 +168,13 @@ export async function verifyReporterFixes({db,call,json,outbox,attempts}){
   await json('PATCH','issues/'+plain.id+'/triage',{version:1,assignee_id:bob.id},lead.token);
   await json('PATCH','issues/'+plain.id+'/triage',{version:2,priority:'Low'},lead.token);
   for(let n=0;n<100&&alerts().length<2;n++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(alerts().length,2);
+  assert.equal(outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Issue reopened')).length,1);
+  // Nobody is alerted about an assignment or reopen they made themselves.
+  const own=await json('POST','issues',{title:'My own task',description:'Self assigned',priority:'High',assignee_id:bob.id},bob.token,201);
+  await json('PATCH','issues/'+own.id,{version:1,status:'Fixed',comment:'Done'},bob.token);
+  await json('PATCH','issues/'+own.id,{version:2,status:'In progress'},bob.token);
+  await new Promise(resolve=>setTimeout(resolve,100));
   assert.equal(alerts().length,2);
   assert.equal(outbox.filter(m=>m.to.includes(bob.email)&&m.subject.startsWith('Issue reopened')).length,1);
   await prefs('off');

@@ -19,14 +19,25 @@ export const users = sqliteTable('users', {
   issueMail:text('issue_mail'), digestZone:text('digest_zone').notNull().default('UTC'),
   digestHour:integer('digest_hour').notNull().default(9), digestDay:text('digest_day'),
   digestRetry:integer('digest_retry').notNull().default(0),
-  id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(), assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
+  id:id(), workspace:workspace(), pending:integer('pending').notNull().default(0), verificationHash:text('verification_hash'), name:text('name').notNull(), email:text('email').notNull(), password:text('password').notNull(), salt:text('salt').notNull(), role:text('role').notNull(),
+  // 1 marks the project's first administrator. Only an accepted handover moves it to another account.
+  firstAdmin:integer('first_admin').notNull().default(0),
+  assignmentRoles:text('assignment_roles', {mode:'json'}).$type<string[]>().notNull().default([]), blocked:integer('blocked').notNull().default(0), locale:text('locale'), created:integer('created').notNull()
 },t=>[
   uniqueIndex('workspace_users_name').on(t.workspace,sql`${t.name} COLLATE NOCASE`),
   uniqueIndex('workspace_users_email').on(t.workspace,t.email),
   // Preserve the existing uniqueness rule while indexing case-insensitive sign-ins.
   index('workspace_users_email_nocase').on(t.workspace,sql`${t.email} COLLATE NOCASE`),
   index('pending_request_expiry').on(t.pending,t.created).where(sql`pending=1 OR pending=3`),
+  uniqueIndex('workspace_first_admin').on(t.workspace).where(sql`first_admin=1`),
 ]);
+// A first administrator's unanswered request to hand over the role. Accepting it swaps both roles.
+export const adminHandovers=sqliteTable('admin_handovers',{
+  workspace:text('workspace').primaryKey().notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  fromUser:integer('from_user').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  toUser:integer('to_user').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  created:integer('created').notNull(),
+},t=>[index('admin_handovers_from').on(t.fromUser),index('admin_handovers_to').on(t.toUser)]);
 export const adminMfa=sqliteTable('admin_mfa',{
   userId:integer('user_id').primaryKey().notNull().references(()=>users.id,{onDelete:'cascade'}),
   secret:text('secret').notNull(), lastStep:integer('last_step').notNull(),
@@ -47,7 +58,7 @@ export const reporterFixDays=sqliteTable('reporter_fix_days',{
   day:text('day').notNull(), fixedCount:integer('fixed_count').notNull(),
   seenCount:integer('seen_count').notNull().default(0), retryAt:integer('retry_at'),
 },t=>[primaryKey({columns:[t.reporterId,t.day]}),index('reporter_fix_days_retry').on(t.retryAt)]);
-export const sessions=sqliteTable('sessions',{token:text('token').primaryKey(),user_id:integer('user_id').notNull().references(()=>users.id),expires:integer('expires').notNull(),kind:text('kind').notNull().default('api')},t=>[index('sessions_expiry').on(t.expires),index('sessions_user').on(t.user_id)]);
+export const sessions=sqliteTable('sessions',{token:text('token').primaryKey(),user_id:integer('user_id').notNull().references(()=>users.id),expires:integer('expires').notNull(),kind:text('kind').notNull().default('api'),client:text('client'),os:text('os'),login_ip:text('login_ip'),last_seen:integer('last_seen')},t=>[index('sessions_expiry').on(t.expires),index('sessions_user').on(t.user_id)]);
 export const apiTokens=sqliteTable('api_tokens',{
   id:id(),user_id:integer('user_id').notNull().references(()=>users.id),name:text('name').notNull(),token:text('token').notNull(),created:integer('created').notNull(),expires:integer('expires').notNull(),last_used:integer('last_used')
 },t=>[uniqueIndex('api_tokens_token').on(t.token),index('api_tokens_user').on(t.user_id),index('api_tokens_expiry').on(t.expires)]);
@@ -60,8 +71,8 @@ export const issues=sqliteTable('issues',{id:id(),assignedAt:integer('assigned_a
   // Expiring a pending account checks all user references, including issue history.
   index('issues_reporter').on(t.reporter_id),
   index('issues_assignee').on(t.assignee_id).where(sql`assignee_id IS NOT NULL`)]);
-export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),fixed_in_build_version:text('fixed_in_build_version'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[
-  index('events_issue').on(t.issue_id,t.version),index('events_actor').on(t.actor_id)]);
+export const events=sqliteTable('events',{id:id(),issue_id:integer('issue_id').notNull().references(()=>issues.id),actor_id:integer('actor_id').notNull().references(()=>users.id),kind:text('kind').notNull().default('status'),status:text('status').notNull(),comment:text('comment'),comment_version:integer('comment_version'),fixed_in_build_version:text('fixed_in_build_version'),created:integer('created').notNull(),version:integer('version').notNull()},t=>[
+  index('events_issue').on(t.issue_id,t.version),index('events_comment').on(t.issue_id,t.comment_version,t.version).where(sql`comment_version IS NOT NULL`),index('events_actor').on(t.actor_id)]);
 export const files=sqliteTable('files',{id:text('id').primaryKey(),event_version:integer('event_version').notNull().default(1),issue_id:integer('issue_id').notNull().references(()=>issues.id),name:text('name').notNull(),type:text('type').notNull(),size:integer('size').notNull(),bmp_scan_at:integer('bmp_scan_at').default(0),bmp_source_id:text('bmp_source_id')},t=>[index('files_issue').on(t.issue_id),
   index('files_bmp_scan').on(t.bmp_scan_at).where(sql`bmp_scan_at IS NOT NULL AND type NOT IN ('image/jpeg','image/png','image/webp','video/mp4','video/webm')`),
   uniqueIndex('files_bmp_source').on(t.bmp_source_id).where(sql`bmp_source_id IS NOT NULL`)]);
@@ -116,6 +127,8 @@ export const workspaceWorkAreas = sqliteTable('workspace_work_areas', {
   workAreas: text('work_areas', {mode:'json'}).$type<string[]>(),
   revision: integer('revision').notNull().default(0),
   // 1 turns on "the assignee fixes, the reporter closes" for status changes. Off by default.
+  statuses: text('statuses'),
+  resolutionLabel: text('resolution_label'),
   handoffRule: integer('handoff_rule').notNull().default(0),
 });
 
@@ -143,3 +156,97 @@ export const projectExportRows = sqliteTable('project_export_rows', {
   payload:text('payload').notNull(), objectKey:text('object_key'),
 }, t=>[primaryKey({columns:[t.runId,t.section,t.sequence]}),
   index('project_export_object').on(t.objectKey).where(sql`${t.objectKey} IS NOT NULL`)]);
+
+export const digestSchedule = sqliteTable('digest_schedule', {
+  job:text('job').primaryKey(), slot:integer('slot').notNull(), source:text('source').notNull(),
+  finishedAt:integer('finished_at'),
+});
+// Provider snapshots double as durable refresh jobs. Only matched PRs retain metadata.
+export const scmPulls=sqliteTable('scm_pulls',{
+  id:id(),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  lifecycle:integer('lifecycle').notNull(),
+  binding:text('binding').notNull(),
+  external:text('external').notNull(),
+  snapshot:text('snapshot'),
+  verified:integer('verified'),
+  due:integer('due').notNull(),
+  lease:text('lease'), attempts:integer('attempts').notNull().default(0),
+  sequence:integer('sequence').notNull().default(0),
+},t=>[
+  uniqueIndex('scm_identity').on(t.lifecycle,t.binding,t.external),
+  index('scm_due').on(t.due),
+]);
+export const scmLinks=sqliteTable('scm_links',{
+  issue:integer('issue').notNull().references(()=>issues.id,{onDelete:'cascade'}),
+  pull:integer('pull').notNull().references(()=>scmPulls.id,{onDelete:'cascade'}),
+  code:text('code').notNull(),
+},t=>[
+  primaryKey({columns:[t.issue,t.pull,t.code]}),
+  index('scm_reverse').on(t.pull),
+]);
+
+// Only the current source revision is kept. Each capability has a separate
+// lease and retry window so a checks outage cannot block links or reviews.
+export const scmSignals=sqliteTable('scm_signals',{
+  pull:integer('pull').notNull().references(()=>scmPulls.id,{onDelete:'cascade'}),
+  kind:text('kind').notNull(),
+  source:text('source'),
+  summary:text('summary'),
+  verified:integer('verified'),
+  error:text('error'),
+  attempts:integer('attempts').notNull().default(0),
+  due:integer('due'),
+  lease:text('lease'),
+},t=>[
+  primaryKey({columns:[t.pull,t.kind]}),
+  index('scm_signal_source').on(t.source,t.kind,t.pull),
+  index('scm_signal_due').on(t.due,t.pull),
+]);
+
+// A managed connection binds exactly one destination repository to one workspace.
+// The original GitHub App operator bindings keep their existing scm_pulls identity.
+export const scmConnections=sqliteTable('scm_connections',{
+  id:text('id').primaryKey().notNull(),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  lifecycle:integer('lifecycle').notNull(),
+  provider:text('provider').notNull(),
+  path:text('path').notNull(),
+  repository:text('repository'),
+  installation:integer('installation'),
+  credentials:text('credentials'),
+  readers:text('readers').notNull().default('[]'),
+  reviews:integer('reviews').notNull().default(0),
+  checks:integer('checks').notNull().default(0),
+  state:text('state').notNull(),
+  creator:integer('creator').notNull(),
+  created:integer('created').notNull(),
+  expires:integer('expires'),
+  revision:integer('revision').notNull().default(1),
+  epoch:integer('epoch').notNull().default(1),
+  hookAt:integer('hook_at'),
+  verified:integer('verified'),
+  synced:integer('synced'),
+  cursor:text('cursor'),
+  due:integer('due'),
+  lease:text('lease'),
+  attempts:integer('attempts').notNull().default(0),
+  error:text('error'),
+  sequence:integer('sequence').notNull().default(0),
+},t=>[
+  uniqueIndex('scm_repository').on(t.workspace,t.provider,t.repository),
+  index('scm_destination').on(t.provider,t.installation,t.repository),
+  index('scm_scan').on(t.due),
+  index('scm_pending').on(t.expires),
+]);
+export const scmReceipts=sqliteTable('scm_receipts',{
+  connection:text('connection').notNull().references(()=>scmConnections.id,{onDelete:'cascade'}),
+  delivery:text('delivery').notNull(),
+  expires:integer('expires').notNull(),
+},t=>[primaryKey({columns:[t.connection,t.delivery]}),index('scm_receipt_expiry').on(t.expires)]);
+export const scmAudit=sqliteTable('scm_audit',{
+  id:id(),workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  connection:text('connection').notNull(),actor:integer('actor').notNull(),
+  action:text('action').notNull(),created:integer('created').notNull(),readers:text('readers'),
+  signals:text('signals'),
+},t=>[index('scm_workspace_audit').on(t.workspace,t.id)]);
