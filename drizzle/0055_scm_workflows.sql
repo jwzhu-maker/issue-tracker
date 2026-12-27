@@ -106,6 +106,13 @@ WHEN OLD.epoch<>NEW.epoch BEGIN
   DELETE FROM scm_policies WHERE connection=OLD.id;
 END;
 --> statement-breakpoint
+-- A disconnected binding can never be granted again. Delete the whole
+-- rule, never silently narrow its required set to the remaining bindings.
+CREATE TRIGGER disconnect_scm_rules AFTER DELETE ON scm_connections BEGIN
+  DELETE FROM scm_rules WHERE workspace=OLD.workspace
+    AND OLD.id IN (SELECT value FROM json_each(scm_rules.config,'$.repositories'));
+END;
+--> statement-breakpoint
 CREATE TRIGGER remove_scm_policy AFTER DELETE ON scm_policies BEGIN
   DELETE FROM scm_releases WHERE pull IN (SELECT id FROM scm_pulls WHERE binding=OLD.connection);
   DELETE FROM scm_seen WHERE pull IN (SELECT id FROM scm_pulls WHERE binding=OLD.connection);

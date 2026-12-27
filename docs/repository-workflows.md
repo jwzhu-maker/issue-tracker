@@ -81,6 +81,7 @@ Review requests describe the linked PR. They do not indicate who was asked to re
 | **Pause status changes** | Stop project writes and clear queued automation. Re-enabling starts a fresh trigger window. |
 | **Pause** on a rule | Stop matching this rule. Edit, preview and save to resume it. |
 | **Revoke approval** | Remove the repository's extra workflow metadata, release history and signing key. Keep its basic PR connection. |
+| **Disconnect** | Remove every rule that depends on that connection, including paused rules. Reconnecting requires a fresh rule and approval. Use **Pause** for temporary interruptions. |
 | Connection or provider controls | Pause a connection or use `SCM_PROVIDERS` and `SCM_WORKSPACES` to disable the corresponding integration. Pausing, replacing credentials, losing access or archiving requires fresh workflow approval. |
 
 ### Pilot automatic changes
