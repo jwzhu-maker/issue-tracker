@@ -193,12 +193,15 @@ export async function refreshDue(env){
       AND c.state='active' AND c.provider<>'codecommit'
       AND s.kind IN (SELECT value FROM json_each(?)) AND ${allowed}
     ORDER BY s.due,s.pull,s.kind LIMIT 2`).bind(Date.now(),JSON.stringify(capabilities),...filters).all()).results:[];
+  // With a pilot, reserve one PR slot for the batched rule evaluations
+  // sharing this scheduled invocation. Always leave room for at least one PR.
+  const slots=env.SCM_AUTOMATION_WORKSPACE&&env.SCM_WORKFLOWS!=='false'&&env.SCM_WORKFLOW_WRITES!=='false'?5:6;
   const {results}=await db.prepare(`SELECT p.id AS job,p.due AS pending_since,p.lifecycle AS incarnation,p.binding,c.*
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
     WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR
       (c.state='active' AND c.provider<>'codecommit' AND ${allowed}))
-    ORDER BY p.due,p.id LIMIT ?`).bind(Date.now(),...filters,6-pending.length*2).all();
+    ORDER BY p.due,p.id LIMIT ?`).bind(Date.now(),...filters,slots-pending.length*2).all();
   const oldest=results[0];
   if(oldest?.pending_since&&now-oldest.pending_since>600000)
     console.warn('SCM backlog exceeds ten minutes',oldest.provider||'github',now-oldest.pending_since);

@@ -138,7 +138,8 @@ END;
 CREATE TRIGGER scm_on_pull AFTER UPDATE OF snapshot ON scm_pulls
 WHEN EXISTS (SELECT 1 FROM scm_pulls p JOIN scm_policies b ON b.connection=p.binding
   JOIN scm_projects s ON s.workspace=p.workspace AND s.writes=1
-  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic' WHERE p.id=NEW.id) BEGIN
+  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic'
+  JOIN json_each(r.config,'$.repositories') repo ON repo.value=p.binding WHERE p.id=NEW.id) BEGIN
   INSERT INTO scm_queue(issue,workspace,version,stamp,due)
     SELECT DISTINCT i.id,i.workspace,i.version,hex(randomblob(12)),unixepoch('subsec')*1000
     FROM scm_links l JOIN issues i ON i.id=l.issue WHERE l.pull=NEW.id
@@ -148,7 +149,8 @@ END;
 CREATE TRIGGER scm_on_signal AFTER UPDATE OF summary ON scm_signals
 WHEN EXISTS (SELECT 1 FROM scm_pulls p JOIN scm_policies b ON b.connection=p.binding
   JOIN scm_projects s ON s.workspace=p.workspace AND s.writes=1
-  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic' WHERE p.id=NEW.pull) BEGIN
+  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic'
+  JOIN json_each(r.config,'$.repositories') repo ON repo.value=p.binding WHERE p.id=NEW.pull) BEGIN
   INSERT INTO scm_queue(issue,workspace,version,stamp,due)
     SELECT DISTINCT i.id,i.workspace,i.version,hex(randomblob(12)),unixepoch('subsec')*1000
     FROM scm_links l JOIN issues i ON i.id=l.issue WHERE l.pull=NEW.pull
@@ -158,7 +160,8 @@ END;
 CREATE TRIGGER scm_on_release AFTER INSERT ON scm_releases
 WHEN EXISTS (SELECT 1 FROM scm_pulls p JOIN scm_policies b ON b.connection=p.binding
   JOIN scm_projects s ON s.workspace=p.workspace AND s.writes=1
-  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic' WHERE p.id=NEW.pull) BEGIN
+  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic'
+  JOIN json_each(r.config,'$.repositories') repo ON repo.value=p.binding WHERE p.id=NEW.pull) BEGIN
   INSERT INTO scm_queue(issue,workspace,version,stamp,due)
     SELECT DISTINCT i.id,i.workspace,i.version,hex(randomblob(12)),unixepoch('subsec')*1000
     FROM scm_links l JOIN issues i ON i.id=l.issue WHERE l.pull=NEW.pull
@@ -168,7 +171,8 @@ END;
 CREATE TRIGGER scm_on_release_change AFTER UPDATE ON scm_releases
 WHEN EXISTS (SELECT 1 FROM scm_pulls p JOIN scm_policies b ON b.connection=p.binding
   JOIN scm_projects s ON s.workspace=p.workspace AND s.writes=1
-  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic' WHERE p.id=NEW.pull) BEGIN
+  JOIN scm_rules r ON r.workspace=s.workspace AND r.mode='automatic'
+  JOIN json_each(r.config,'$.repositories') repo ON repo.value=p.binding WHERE p.id=NEW.pull) BEGIN
   INSERT INTO scm_queue(issue,workspace,version,stamp,due)
     SELECT DISTINCT i.id,i.workspace,i.version,hex(randomblob(12)),unixepoch('subsec')*1000
     FROM scm_links l JOIN issues i ON i.id=l.issue WHERE l.pull=NEW.pull

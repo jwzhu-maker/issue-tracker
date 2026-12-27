@@ -37,7 +37,7 @@ const options={
   d1Databases:['DB'],r2Buckets:['BUCKET'],ratelimits:{[limiter.name]:{namespace_id:limiter.namespace_id,simple:limiter.simple}},
   bindings:{SCM_CONNECTION_KEY:randomBytes(32).toString('hex'),SCM_WEBHOOK_ORIGIN:origin,SCM_PROVIDERS:'github,gitlab,bitbucket,codecommit',
     GITHUB_APP_ID:'5001',GITHUB_APP_CLIENT_ID:'testABC',GITHUB_APP_PRIVATE_KEY:githubKey,
-    GITHUB_WEBHOOK_SECRET:ghSecret,SCM_WORKSPACES:'smoke'},
+    GITHUB_WEBHOOK_SECRET:ghSecret,SCM_WORKSPACES:'smoke',SCM_AUTOMATION_WORKSPACE:'smoke'},
   outboundService:async req=>{
     const u=new URL(req.url);
     if(u.hostname==='github.com'){
@@ -238,6 +238,32 @@ try{
   assert.equal((await visible()).workflows[0].state,'undone');
   assert.equal(await db.prepare("SELECT count(*) AS n FROM scm_actions WHERE action IN ('apply','undo')").first('n'),2);
   assert.equal(await db.prepare("SELECT count(*) AS n FROM events WHERE kind='status'").first('n'),2);
+  // Run the built scheduled handler, including the normal discovery cycle.
+  const tick=async()=>{
+    const result=await mf.dispatchFetch(origin+'/cdn-cgi/local/scheduled?cron='+encodeURIComponent('1-59/5 * * * *'));
+    assert.equal(await result.text(),'ok');
+  };
+  await tick();await tick();
+  const pilot={mode:'automatic',config:{...draft.config,note:'Release verified by the project.'}};
+  const dryRun=await read(workflows,'POST',{operation:'preview',...pilot});
+  const rule=await read(workflows,'POST',{operation:'save',...pilot,token:dryRun.token,confirmAutomatic:true});
+  await tick();
+  assert.equal(await db.prepare('SELECT count(*) AS n FROM events').first('n'),2,'no retroactive automation');
+  const deployment=JSON.stringify({action:'created',repository:githubRepo,installation:{id:7001},
+    deployment_status:{id:223,state:'success',updated_at:new Date().toISOString()},
+    deployment:{id:332,sha:source,environment:'prod'}});
+  const notify=()=>postHook(origin+'/api/scm/hooks/github',deployment,{'x-github-event':'deployment_status',
+    'x-hub-signature-256':sign(ghSecret,deployment),'x-github-delivery':'github-deployed'});
+  await notify();await tick();await notify();await tick();
+  const automated=(await read(pulls)).workflows.find(r=>r.rule===rule.id);
+  assert.equal(automated.state,'applied');
+  assert.equal(automated.version,4);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM scm_actions WHERE action='automatic'").first('n'),1);
+  await read(workflows,'POST',{operation:'pause',...rule});
+  const paused=(await read(pulls)).workflows.find(r=>r.rule===rule.id);
+  assert.ok(paused.canUndo);
+  await read('issues/7/workflows','POST',{...paused,operation:'undo'});
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM events WHERE kind='status'").first('n'),4);
   await read(route+'/'+gh.id,'PATCH',{revision:6,readers:[2],approved:true,signalApproval:true});
   await finish(gh,'GitHub',7);
 
@@ -281,6 +307,6 @@ try{
   await finish(cc,'AWS CodeCommit');
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_connections').first('n'),0);
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_receipts').first('n'),0);
-  assert.deepEqual(await db.prepare("SELECT status,version FROM issues WHERE workspace='smoke' AND number=7").first(),{status:'Open',version:3});
+  assert.deepEqual(await db.prepare("SELECT status,version FROM issues WHERE workspace='smoke' AND number=7").first(),{status:'Open',version:5});
   console.log('Verified packaged Worker',commit,'with',journal.length,'migrations and four simulated providers.');
 }finally{await mf.dispose();}
