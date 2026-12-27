@@ -5,7 +5,7 @@ import {defer,hour,refresh,scan} from './jobs.mjs';
 import {publicSignals} from './signal-policy.mjs';
 import {signalDelivery} from './signals.mjs';
 import {recordRelease,releaseDetails,signedRelease} from './releases.mjs';
-import {workflowContext} from './workflow-access.mjs';
+import {activeAdmin,workflowContext} from './workflow-access.mjs';
 import {suggestions} from './transitions.mjs';
 
 export {references} from './links.mjs';
@@ -158,7 +158,8 @@ export async function development(env,user,number,key,cursor,fail){
     )
     SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed,
       page.active,cfg.reviews,cfg.checks,EXISTS (SELECT 1 FROM scm_rules r WHERE r.workspace=target.workspace) AS rules,
-      CASE WHEN p.head IS NOT NULL AND EXISTS (SELECT 1 FROM scm_policies WHERE connection=cfg.id)
+      CASE WHEN p.head IS NOT NULL AND EXISTS (SELECT 1 FROM scm_policies b JOIN scm_connections c
+        ON b.connection=c.id WHERE c.id=cfg.id AND ${activeAdmin('b.actor')})
         THEN (SELECT json_group_array(json_object('stage',stage,'source',source,'outcome',outcome,'occurred',occurred))
           FROM scm_releases WHERE pull=p.id AND (source=p.head OR source=p.merged_commit)) END AS deployments,
       CASE WHEN cfg.reviews=1 THEN (SELECT json_object('source',source,'verified',verified,'summary',summary,'error',error)

@@ -1,6 +1,7 @@
 import {activeProject,enabledProviders} from './providers.mjs';
 import {sourceHash} from './signal-policy.mjs';
-import {authentic,digest,unseal} from './security.mjs';
+import {authentic,digest,seal,unseal} from './security.mjs';
+import {activeAdmin} from './workflow-access.mjs';
 
 const outcomes=['pending','deployed','inactive','failed','rolled_back'];
 const encode=text=>new TextEncoder().encode(text);
@@ -10,7 +11,8 @@ const encode=text=>new TextEncoder().encode(text);
 export async function recordRelease(env,repo,proposal,receipt,consent=null){
   if(!repo.id||repo.state!=='active'||env.SCM_WORKFLOWS==='false')return;
   const db=env.DB,now=Date.now();
-  const mapping=await db.prepare('SELECT consent,staging,production,created FROM scm_policies WHERE connection=?')
+  const mapping=await db.prepare(`SELECT b.consent,b.staging,b.production,b.created FROM scm_policies b
+    JOIN scm_connections c ON c.id=b.connection WHERE c.id=? AND ${activeAdmin('b.actor')}`)
     .bind(repo.id).first();
   if(!mapping||(consent&&mapping.consent!==consent)||(!mapping.staging&&!mapping.production))return;
   // GitLab hooks may contain only a shortened SHA. Fetch the destination
@@ -30,7 +32,8 @@ export async function recordRelease(env,repo,proposal,receipt,consent=null){
   await db.batch([
     db.prepare(`INSERT INTO scm_receipts(connection,delivery,expires)
       SELECT id,?,? FROM scm_connections WHERE id=? AND epoch=? AND state='active' AND ${activeProject}
-        AND EXISTS (SELECT 1 FROM scm_policies WHERE connection=scm_connections.id AND consent=?)
+        AND EXISTS (SELECT 1 FROM scm_policies b JOIN scm_connections c ON b.connection=c.id
+          WHERE b.connection=scm_connections.id AND b.consent=? AND ${activeAdmin('b.actor')})
         AND EXISTS (SELECT 1 FROM scm_pulls p WHERE ${match})
       ON CONFLICT(connection,delivery) DO NOTHING`)
       .bind('release:'+mapping.consent+':'+receipt.key,now+receipt.ttl,repo.id,repo.epoch,mapping.consent,...args),
@@ -52,7 +55,7 @@ export async function signedRelease(req,env,id,bytes){
   const repo=await env.DB.prepare(`SELECT c.id,c.workspace,c.lifecycle,c.provider,c.state,c.epoch,b.secret AS credentials,b.consent
     FROM scm_connections c JOIN scm_policies b ON c.id=b.connection WHERE c.id=? AND c.state='active'`).bind(id).first();
   if(!repo?.credentials||!enabledProviders(env,repo.workspace).includes(repo.provider))return reject();
-  const {value}=await unseal(env,repo);
+  const {value,previous}=await unseal(env,repo);
   const prefix=encode(id+'\n'+time+'\n');
   const content=new Uint8Array(prefix.length+bytes.length);
   content.set(prefix);content.set(bytes,prefix.length);
@@ -61,6 +64,12 @@ export async function signedRelease(req,env,id,bytes){
   if(body?.version!==1||typeof body.id!=='string'||!body.id||body.id.length>200||
     !outcomes.includes(body.outcome)||!sourceHash(body.source)||!Number.isSafeInteger(body.occurred)||
     !body.environment||typeof body.environment!=='string')return new Response(null,{status:400});
+  if(previous){
+    // Rotate the envelope only after authenticating a real deployment job.
+    // A concurrent approval change must never restore the old secret.
+    await env.DB.prepare('UPDATE scm_policies SET secret=? WHERE connection=? AND consent=? AND secret=?')
+      .bind(await seal(env,repo,value),repo.id,repo.consent,repo.credentials).run();
+  }
   await recordRelease(env,repo,body,{key:'job:'+await digest(encode(body.id)),ttl:7*86400000},repo.consent);
   return new Response(null,{status:202});
 }

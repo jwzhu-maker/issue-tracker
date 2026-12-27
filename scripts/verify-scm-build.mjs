@@ -240,8 +240,8 @@ try{
   assert.equal(await db.prepare("SELECT count(*) AS n FROM events WHERE kind='status'").first('n'),2);
   // Run the built scheduled handler, including the normal discovery cycle.
   const tick=async()=>{
-    const result=await mf.dispatchFetch(origin+'/cdn-cgi/local/scheduled?cron='+encodeURIComponent('1-59/5 * * * *'));
-    assert.equal(await result.text(),'ok');
+    const result=await (await mf.getWorker()).scheduled({cron:'1-59/5 * * * *'});
+    assert.equal(result.outcome,'ok');
   };
   await tick();await tick();
   const pilot={mode:'automatic',config:{...draft.config,note:'Release verified by the project.'}};
@@ -258,7 +258,7 @@ try{
   const automated=(await read(pulls)).workflows.find(r=>r.rule===rule.id);
   assert.equal(automated.state,'applied');
   assert.equal(automated.version,4);
-  assert.equal(await db.prepare("SELECT count(*) AS n FROM scm_actions WHERE action='automatic'").first('n'),1);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM scm_actions WHERE issue IS NOT NULL AND action='automatic'").first('n'),1);
   await read(workflows,'POST',{operation:'pause',...rule});
   const paused=(await read(pulls)).workflows.find(r=>r.rule===rule.id);
   assert.ok(paused.canUndo);

@@ -34,6 +34,7 @@ function editor(data,esc,label,rule){
   const approved=data.connections.filter(c=>c.approved&&c.readable);
   if(!approved.length)return '<p class="scm-warning">Select active repositories you can read with owner approval.</p>';
   const target=data.statuses.filter((s,i,list)=>i>0&&!['Open','Closed'].includes(s)&&(!list.includes('Fixed')||i<=list.indexOf('Fixed')));
+  if(!target.length)return `<p class="scm-warning">${reasons.order}</p>`;
   const select=(name,options)=>`<select name="${name}">${options.map(([value,title])=>`
     <option value="${esc(value)}" ${value===config[name]?'selected':''}>${esc(title)}</option>`).join('')}</select>`;
   const input=(name,limit,required=false)=>`<input name="${name}" maxlength="${limit}" ${required?'required':''}
@@ -66,7 +67,8 @@ function editor(data,esc,label,rule){
     ${field('Mode',`<select name="mode"><option value="suggest">Suggestions only</option>
       <option value="automatic" ${data.pilot&&data.writes?'':'disabled'} ${rule?.mode==='automatic'&&data.pilot&&data.writes?'selected':''}>Automatic</option>
     </select>`)}
-    ${!data.pilot?'<p class="help">Automatic mode requires site approval for this project.</p>':''}
+    ${!data.pilot?'<p class="help">Automatic mode requires site approval for this project.</p>':
+      !data.writes?'<p class="help">Status changes are disabled.</p>':''}
     <div data-auto-note>
       ${field('Public resolution note',`<textarea data-no-i18n rows="2" maxlength="500" name="note">${esc(config.note)}</textarea>`)}
       <p class="help">Status changes and notes are visible to all issue readers.</p>
@@ -155,6 +157,7 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
   async function run(body,form){
     if(!active()||busy)return;
     busy=true;host.setAttribute('aria-busy','true');
+    let saved;
     try{
       if(body?.operation==='preview'){
         const payload=readRule(form);
@@ -162,12 +165,12 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
         if(active())showPreview(form,result,payload);
         return;
       }
-      const result=body?await request(body):null;
+      saved=body?await request(body):null;
       if(!active())return;
       data=await request();
       if(!active())return;
       render(body?'Settings saved':'');
-      if(details.open)secret(result);
+      if(details.open)secret(saved);
     }catch(error){
       if(!active())return;
       if(!data||[401,403].includes(error.status)){
@@ -177,6 +180,9 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
       const notice=host.querySelector('.scm-message');
       notice.setAttribute('role','alert');notice.textContent=t(error.message);
       notice.tabIndex=-1;notice.focus();
+      // A settings reload can fail after the one-time key was issued. Never
+      // repeat the mutation or discard the key because a subsequent read failed.
+      if(details.open&&data&&saved?.signingKey){reset();secret(saved);}
     }finally{
       busy=false;host.removeAttribute('aria-busy');
     }

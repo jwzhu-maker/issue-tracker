@@ -96,6 +96,11 @@ test('queued work yields to a member edit, replays stay suppressed and a changed
       assert.equal(ticket().status,'Open');
     }
     if(edit==='archived')assert.equal(db.prepare('SELECT writes FROM scm_projects').get().writes,0);
+    if(edit==='rule owner'){
+      db.exec('UPDATE users SET blocked=0 WHERE id=1');
+      assert.equal(db.prepare('SELECT mode FROM scm_rules').get().mode,'paused');
+      assert.equal(db.prepare("SELECT reason FROM scm_actions WHERE action='pause'").get().reason,'authority');
+    }
   }
 });
 

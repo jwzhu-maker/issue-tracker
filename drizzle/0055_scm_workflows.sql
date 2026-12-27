@@ -116,6 +116,7 @@ END;
 CREATE TRIGGER start_scm_policy AFTER INSERT ON scm_policies BEGIN
   -- INSERT OR REPLACE does not always run DELETE triggers on SQLite.
   DELETE FROM scm_releases WHERE pull IN (SELECT id FROM scm_pulls WHERE binding=NEW.connection);
+  DELETE FROM scm_seen WHERE pull IN (SELECT id FROM scm_pulls WHERE binding=NEW.connection);
   UPDATE scm_pulls SET head=NULL,destination=NULL,merged_commit=NULL,merged_at=NULL,requested=NULL
     WHERE binding=NEW.connection;
   UPDATE scm_pulls SET lease=NULL,due=0 WHERE binding=NEW.connection AND (lease IS NOT NULL OR attempts=0);
@@ -131,6 +132,27 @@ WHEN NEW.delete_at IS NOT NULL AND OLD.delete_at IS NULL BEGIN
   UPDATE scm_projects SET writes=0,revision=revision+1 WHERE workspace=NEW.workspace;
   UPDATE scm_rules SET mode='paused',revision=revision+1 WHERE workspace=NEW.workspace;
   DELETE FROM scm_queue WHERE workspace=NEW.workspace;
+END;
+--> statement-breakpoint
+-- Returning to an administrator role must not silently reinstate old
+-- disclosure approvals or permission to act automatically as that user.
+CREATE TRIGGER revoke_scm_authority AFTER UPDATE OF role,blocked,pending,workspace ON users
+WHEN OLD.role IN ('admin','project-admin','sub-admin') AND OLD.blocked=0 AND OLD.pending=0 AND
+  (NEW.role NOT IN ('admin','project-admin','sub-admin') OR NEW.blocked<>0 OR NEW.pending<>0 OR NEW.workspace<>OLD.workspace)
+BEGIN
+  INSERT INTO scm_actions(workspace,actor,scope,action,reason,revision,created)
+    SELECT c.workspace,OLD.id,json_array(c.id),'revoke','authority',c.revision+1,unixepoch('subsec')*1000
+    FROM scm_connections c JOIN scm_policies b ON b.connection=c.id
+    WHERE b.actor=OLD.id AND c.workspace=OLD.workspace;
+  UPDATE scm_connections SET revision=revision+1 WHERE workspace=OLD.workspace
+    AND id IN (SELECT connection FROM scm_policies WHERE actor=OLD.id);
+  DELETE FROM scm_policies WHERE actor=OLD.id
+    AND connection IN (SELECT id FROM scm_connections WHERE workspace=OLD.workspace);
+  INSERT INTO scm_actions(workspace,actor,scope,action,reason,revision,rule,created)
+    SELECT workspace,OLD.id,json_extract(config,'$.repositories'),'pause','authority',revision+1,id,unixepoch('subsec')*1000
+    FROM scm_rules WHERE workspace=OLD.workspace AND actor=OLD.id AND mode='automatic';
+  UPDATE scm_rules SET mode='paused',revision=revision+1,changed=unixepoch('subsec')*1000
+    WHERE workspace=OLD.workspace AND actor=OLD.id AND mode='automatic';
 END;
 --> statement-breakpoint
 -- Only opted-in automatic projects enqueue work. Coalesce related events without

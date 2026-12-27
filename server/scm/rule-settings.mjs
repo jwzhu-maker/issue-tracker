@@ -37,7 +37,7 @@ async function settings(ctx){
     revision:project.results[0]?.revision||0,writes:!!project.results[0]?.writes,
     statuses:w?.statuses?JSON.parse(w.statuses):statuses,projectType:w?.type,resolutionLabel:w?.label,
     connections:connections.results.map(c=>({...c,readable:readable.has(c.id),
-      available:ctx.providers.includes(c.provider)&&c.state==='active'})),
+      available:ctx.active&&ctx.providers.includes(c.provider)&&c.state==='active'})),
     rules:rules.results.map(({config,...r})=>{
       const parsed=JSON.parse(config);
       return allowed(parsed.repositories)?{...r,config:parsed}:r;
