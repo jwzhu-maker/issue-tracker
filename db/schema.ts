@@ -86,6 +86,19 @@ export const fileThumbnails=sqliteTable('file_thumbnails',{
   failures:integer('failures').notNull().default(0),
 },t=>[index('pending_thumbnails').on(t.retry_at).where(sql`size_bytes IS NULL OR preview IS NOT NULL`)]);
 
+// Links between two issues of one project. The lower ID is always the source, so the primary key
+// allows one link per pair. The kind says how the source relates to the target (public/issue-links.js).
+export const issueLinks=sqliteTable('issue_links',{
+  source:integer('source').notNull().references(()=>issues.id,{onDelete:'cascade'}),
+  target:integer('target').notNull().references(()=>issues.id,{onDelete:'cascade'}),
+  kind:text('kind').notNull(),
+},t=>[primaryKey({columns:[t.source,t.target]}),index('issue_links_target').on(t.target)]);
+// Filters, search text, order and layout a member saved for All issues. Only that member sees them.
+export const issueViews=sqliteTable('issue_views',{
+  id:id(),userId:integer('user_id').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  name:text('name').notNull(),view:text('view').notNull(),
+},t=>[uniqueIndex('issue_views_name').on(t.userId,sql`${t.name} COLLATE NOCASE`)]);
+
 export const pendingUploads = sqliteTable('pending_uploads', {
   id:text('id').primaryKey(), workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'restrict'}),
   expires:integer('expires').notNull(),

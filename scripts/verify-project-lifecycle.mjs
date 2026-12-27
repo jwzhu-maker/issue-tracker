@@ -130,6 +130,18 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET','session',undefined,archivedAdmin)).user.email,lead.email);
   assert.equal((await row()).delete_at,threeMonthsAfter(now+14*day));
   assert.equal((await json('GET','issues/'+issue.id,undefined,archivedAdmin)).title,'Backup ticket');
+  // Two reports with a link between them, as the API would have left them.
+  await db.batch([
+    db.prepare(`INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
+      SELECT workspace,90,'linked-backup','Linked ticket','Blocked by the first','Low','General','Open',reporter_id,created,updated,1 FROM issues WHERE workspace=? AND number=?`).bind(project,issue.id),
+    db.prepare("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,reporter_id,'Open',created,1 FROM issues WHERE ref='linked-backup'"),
+    db.prepare(`INSERT INTO issue_links(source,target,kind) SELECT a.id,b.id,'blocks' FROM issues a,issues b
+      WHERE a.workspace=? AND a.number=? AND b.ref='linked-backup'`).bind(project,issue.id),
+  ]);
+  const savedLinks=async()=>(await db.prepare(`SELECT l.source,l.target,l.kind FROM issue_links l JOIN issues i ON i.id=l.source
+    WHERE i.workspace=?`).bind(project).all()).results;
+  const linksBefore=await savedLinks();
+  assert.equal(linksBefore.length,1);
   // A review still being generated has no report yet; its archive must still restore.
   await db.prepare(`INSERT INTO project_reviews(workspace,fingerprint,created,author,context,snapshot) VALUES(?,?,?,?,?,?)`)
     .bind(project,'pending-claim',now,'Lifecycle lead','','{"total":1}').run();
@@ -199,6 +211,18 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   // Assignment roles must be a JSON list, as the write path requires.
   assert.equal((await restore(resign(savedTar,'"assignment_roles": "[]"','"assignment_roles": "{}"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"first_admin": 1','"first_admin": 2'))).status,400);
+  // Settings and issues follow the ranges their forms enforce.
+  for(const [from,to] of [['"video_mib": 20','"video_mib": 99'],['"unresolved_days": 30','"unresolved_days": -3'],
+    ['"reporter_digest_hour": -1','"reporter_digest_hour": 24'],['"password_min_length": 10','"password_min_length": -1'],
+    ['"password_require_upper": 0','"password_require_upper": 2'],['"priority": "Medium"','"priority": "Urgent"'],
+    ['"status": "Open"','"status": "    "']])
+    assert.equal((await restore(resign(savedTar,from,to))).status,400,to);
+  // A link needs a known kind, one direction and two issues of this archive.
+  assert.equal((await restore(resign(savedTar,'"kind": "blocks"','"kind": "blockz"'))).status,400);
+  const [{source,target}]=linksBefore, pair=(a,b)=>`"source": ${a},\n    "target": ${b}`;
+  assert.equal((await restore(resign(savedTar,pair(source,target),pair(target,source)))).status,400);
+  assert.equal(String(source).length,String(source-1).length);
+  assert.equal((await restore(resign(savedTar,pair(source,target),pair(source-1,target)))).status,400);
   assert.equal(await row(),null);
   const eventSequence=await db.prepare("SELECT seq FROM sqlite_sequence WHERE name='events'").first('seq');
   await db.prepare("UPDATE sqlite_sequence SET seq=1 WHERE name='events'").run();
@@ -215,7 +239,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
     AND reporter_id IN (SELECT id FROM users WHERE workspace=?)`).bind(project).first(),{fixed_count:1,retry_at:null});
   assert.equal((await row()).delete_at,null);
   assert.equal((await restore(savedTar)).status,409);
-  assert.equal((await json('GET',path+'/issues',undefined,owner)).items[0].title,'Backup ticket');
+  assert.deepEqual((await json('GET',path+'/issues',undefined,owner)).items.map(item=>item.title),['Linked ticket','Backup ticket']);
+  assert.deepEqual(await savedLinks(),linksBefore);
   const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
   assert.equal(await (await bucket.get(restoredFile)).text(),bytes);
   await login(lead,401);
