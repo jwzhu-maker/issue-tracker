@@ -1499,6 +1499,7 @@ function workPanel(){
         <label>Start date<input type="date" id="work-from" value="${esc(from)}" min="0001-01-01" max="9999-12-31" required></label>
         <label>End date<input type="date" id="work-to" value="${esc(to)}" min="0001-01-01" max="9999-12-31" required></label>
       </div>
+      <output class="work-result-count" for="work-period work-action work-from work-to"></output>
     </div>
     <div class="work-results"><ul class="due-list"></ul><div class="work-notice"></div></div>
   </details><div class="panel-head reports-heading"><h2>My reports</h2></div>`;
@@ -1527,7 +1528,9 @@ function showWorkedIssues(){
   const list=container.querySelector('ul'), controls=container.querySelector('.work-notice');
   const focused=controls.contains(document.activeElement)?document.activeElement:null;
   const shown=list.children.length;
-  const {items,next,loading,failed,period}=workedList;
+  const {items,next,loading,failed,period,total}=workedList;
+  const count=root.querySelector('.work-result-count'), value=resultCount(total);
+  if(count.textContent!==value)count.textContent=value;
   const notice=!period?'Choose a valid date range.':loading?'Loading…':failed?'Could not load all issues.':
     !items.length?(workedList.action?'No matching activity.':'No activity in this period.'):'';
   const rows=items.slice(shown).map(issue=>`<li class="due-row">
@@ -1562,6 +1565,7 @@ async function loadWorkedIssues(list){
   list.loading=true;list.failed=false;
   if(demo){
     list.items=demoWork(issues,guest.id,list.period,list.action);
+    list.total=list.items.length;
   }else{
     showWorkedIssues();
     const params=new URLSearchParams(list.period);
@@ -1573,6 +1577,7 @@ async function loadWorkedIssues(list){
         if(list.next)params.set('after',list.next);
         const result=await api('issue-worked?'+params,{isCurrent});
         if(!isCurrent())return;
+        if(!list.next)list.total=result.total;
         for(const issue of result.items){
           if(!seen.has(issue.id))list.items.push(issue);
           seen.add(issue.id);

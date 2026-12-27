@@ -2566,6 +2566,8 @@ try {
   const workQuery='issue-worked?start=1000&end=2000';
   const firstWork=await memberRead(workQuery);
   assert.equal(firstWork.items.length,50);
+  assert.equal(firstWork.total,53);
+  assert.equal('workTotal' in firstWork.items[0],false);
   assert.equal(firstWork.items[0].workedAt,1999);
   assert.deepEqual(firstWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
     {kind:'triage',status:null,count:1,lastAt:1999},
@@ -2574,6 +2576,7 @@ try {
   const remainingWork=await memberRead(workQuery+'&after='+encodeURIComponent(firstWork.next));
   assert.deepEqual([...firstWork.items,...remainingWork.items].map(i=>i.id),[10,...Array.from({length:52},(_,i)=>62-i)]);
   assert.equal(remainingWork.next,null);
+  assert.equal(remainingWork.total,undefined);
   assert.equal((await memberRead('issue-worked')).items[0].workedAt,2000);
   assert.deepEqual((await bulkRead('issue-worked')).items.map(i=>i.id),[10]);
   // A later change by another actor and an out-of-range comment must not change this summary.
@@ -2596,12 +2599,14 @@ try {
   ]);
   // The issue was reopened by someone else, and the member commented again later.
   const fixes=await memberRead('issue-worked?action=fixed');
+  assert.equal(fixes.total,1);
   assert.deepEqual(fixes.items.map(i=>[i.id,i.status,i.workedAt]),[[11,'Open',1006]]);
   assert.deepEqual(fixes.items[0].workActions,[{kind:'status',status:'Fixed',count:1,lastAt:1006}]);
-  assert.deepEqual((await memberRead('issue-worked?action=fixed&start=1007&end=1010')).items,[]);
+  assert.deepEqual(await memberRead('issue-worked?action=fixed&start=1007&end=1010'),{items:[],next:null,total:0});
   assert.deepEqual((await bulkRead('issue-worked?action=fixed')).items,[]);
   const comments='issue-worked?action=comment&start=1000&end=1008';
   const firstComments=await memberRead(comments);
+  assert.equal(firstComments.total,53);
   assert.equal(firstComments.items[0].workedAt,1005);
   assert.deepEqual(firstComments.items[0].workActions,[{kind:'comment',status:null,count:3,lastAt:1005}]);
   const lastComments=await memberRead(comments+'&after='+encodeURIComponent(firstComments.next));
