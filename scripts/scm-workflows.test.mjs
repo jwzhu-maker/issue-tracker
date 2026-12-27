@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {setup,source,next,merge} from './scm-workflow-fixture.mjs';
+
+test('preview uses every selected repository, excludes private metadata and has no workflow side effects',async t=>{
+  const {settings,connect,pull,config,preview,db,events,ticket,log}=await setup(t);
+  assert.equal((await settings()).writes,false);
+  const a=await connect(),b=await connect('bitbucket');
+  const rule=config([a.id,b.id]);
+  assert.deepEqual((await preview(rule)).results,[]);
+  const first=pull(a);
+  const check=async reason=>{
+    const {results}=await preview(rule);
+    assert.equal(results[0]?.reason,reason);
+    assert.doesNotMatch(JSON.stringify(results),/private-group|private title|aaaaaaaaa|test-token/);
+  };
+  await check('missing');
+  const second=pull(b,2,source,'Draft');
+  await check('unmerged');
+  db.prepare("UPDATE scm_pulls SET snapshot=json_set(snapshot,'$.state','Merged'),destination='test' WHERE id=?").run(second);
+  await check('branch');
+  db.prepare("UPDATE scm_pulls SET destination='main' WHERE id=?").run(second);
+  await check('writeStop');
+  db.prepare("UPDATE scm_signals SET source=? WHERE pull=? AND kind='checks'").run(next,first);
+  await check('refresh');
+  db.prepare("UPDATE scm_signals SET source=?,summary=json_set(summary,'$.state','failed') WHERE pull=? AND kind='checks'").run(source,first);
+  await check('checks');
+  assert.equal((await preview({...rule,exclude:[7]})).results[0].reason,'excluded');
+  assert.equal((await preview({...rule,areas:['General']})).results[0].reason,'excluded');
+  assert.equal((await settings()).rules.length,0);
+  assert.equal(ticket().version,1);
+  assert.equal(log().length+events().length,0);
+});
+
+test('project and repository opt-in is independent, versioned and audited, and a stale preview cannot save changes',async t=>{
+  const {settings,connect,pull,call,config,preview,save,writes,db}=await setup(t);
+  const c=await connect('gitlab',[1,2],null);
+  const proposal={operation:'policy',enable:true,connection:c.id,revision:1,disclose:true};
+  await settings(proposal,2,403);
+  await settings(proposal,1,400);
+  await settings({...proposal,approved:true},1,400);
+  await settings({...proposal,approved:true,confirmDisclosure:true});
+  await settings({...proposal,approved:true,confirmDisclosure:true},1,409);
+  await call('/'+c.id,'PATCH',{revision:2,readers:[1,2,4],approved:true,signalApproval:true},1,400);
+  const cfg=config([c.id]);
+  pull(c);
+  const {token}=await preview(cfg);
+  await settings({operation:'save',mode:'suggest',config:{...cfg,branches:['other']},token},1,409);
+  await settings({operation:'save',mode:'automatic',config:cfg,token},1,409);
+  const rule=await save(cfg);
+  await writes();
+  await settings({operation:'project',writes:false,revision:0},1,409);
+  assert.equal((await preview(cfg)).results[0].reason,'ready');
+  await settings({operation:'pause',...rule});
+  const current=await settings();
+  assert.equal(current.rules[0].mode,'paused');
+  assert.equal(current.log.find(l=>l.action==='suggest').rule,rule.id);
+  assert.doesNotMatch(JSON.stringify(current),/test-token|test-secret|private title/);
+  db.exec("UPDATE scm_connections SET readers='[2]'");
+  assert.equal((await settings()).rules[0].config,undefined);
+  await settings({operation:'preview',config:cfg,mode:'suggest'},1,403);
+  await settings(null,3,200);
+  assert.deepEqual((await settings(null,3)).rules,[]);
+});
+
+test('signed deployments require a mapped environment and exact revision, reject replay and keep rollback distinct',async t=>{
+  const {connect,pull,deliver,pulls,preview,config,db}=await setup(t);
+  const c=await connect();
+  pull(c);
+  const current=async()=>(await pulls()).pulls[0].deployments;
+  await deliver(c,{},401,'bad key');
+  await deliver(c,{},401,c.signingKey,'1700000000');
+  await deliver(c,{source:next});
+  await deliver(c,{environment:'unknown'});
+  assert.equal(await current(),undefined);
+  const release={id:'event-1',source:merge,occurred:Date.now()};
+  await deliver(c,release);
+  await deliver(c,{...release,outcome:'failed',occurred:release.occurred+100});
+  assert.deepEqual(await current(),[{stage:'staging',source:merge,outcome:'deployed',occurred:release.occurred}]);
+  const rule=config([c.id],{trigger:'staging'});
+  assert.equal((await preview(rule)).results[0].state,'eligible');
+  await deliver(c,{outcome:'rolled_back',occurred:release.occurred+20});
+  await deliver(c,{occurred:release.occurred+10});
+  assert.equal((await current())[0].outcome,'rolled_back');
+  assert.equal((await preview(rule)).results[0].reason,'rollback');
+  await deliver(c,{environment:'Live',outcome:'failed'});
+  assert.equal((await current()).length,2);
+  db.exec("UPDATE scm_connections SET state='paused',epoch=epoch+1");
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_releases').get().n,0);
+  assert.equal(db.prepare('SELECT head FROM scm_pulls').get().head,null);
+  await deliver(c,{},401);
+});
+
+test('no public change before owner disclosure or project opt-in, and decisions are browser-only',async t=>{
+  const {connect,config,pull,save,action,top,settings,writes,ticket,log,events,env,tokens}=await setup(t);
+  const a=await connect('gitlab',[1,2],{disclose:false});
+  pull(a);
+  await save(config([a.id]));
+  await writes();
+  const row=await top();
+  assert.equal(row.reason,'disclosure');
+  await action({...row,operation:'apply',comment:'Done'},2,409);
+  await action({...row,operation:'apply',comment:'Done'},4,403);
+  const {api}=await import('../server/api.mjs');
+  const request=new Request('https://tracker.test/api/v2/issues/7/workflows?workspace=app',{method:'POST',
+    headers:{authorization:'Bearer '+tokens[2],origin:'https://tracker.test'},body:JSON.stringify({...row,operation:'apply'})});
+  assert.ok([401,403].includes((await api(request,env,{})).status));
+  assert.equal(log().length+events().length,0);
+  await action({...row,operation:'dismiss'});
+  assert.equal((await top()).state,'dismissed');
+  assert.equal(ticket().version,1);
+  assert.equal(events().length,0);
+  assert.equal(log()[0].action,'dismiss');
+  assert.equal((await settings()).log[0].actor,'User 2');
+});
+
+test('a member must supply the fix note, one revision wins, undo restores the previous status and build exactly once',async t=>{
+  const {connect,config,pull,save,writes,action,top,ticket,db,events,log}=await setup(t);
+  const c=await connect();
+  pull(c);
+  db.exec("UPDATE issues SET fixed_in_build_version='old-build' WHERE workspace='app'");
+  await writes();await save(config([c.id]));
+  const row=await top();
+  assert.equal(row.canApply,true);
+  await action({...row,operation:'apply'},2,400);
+  const apply={...row,operation:'apply',comment:'Handle a missing contact record.'};
+  await action(apply);
+  await action(apply,2,409);
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(ticket().fixed_in_build_version,null);
+  assert.equal(events().length,1);
+  assert.equal(events()[0].actor_id,2);
+  assert.match(events()[0].comment,/Project workflow #1 v1/);
+  assert.doesNotMatch(events()[0].comment,/private|gitlab|group|aaaaaaaa/i);
+  assert.equal(log()[0].action,'apply');
+  const applied=await top();
+  assert.equal(applied.canUndo,true);
+  assert.equal(applied.undoTarget,'Open');
+  await action({...applied,operation:'undo'});
+  assert.equal(ticket().status,'Open');
+  assert.equal(ticket().fixed_in_build_version,'old-build');
+  assert.equal(ticket().version,3);
+  assert.deepEqual(log().map(a=>a.action),['apply','undo']);
+  assert.equal(events().length,2);
+  assert.equal((await top()).state,'undone');
+  await action({...applied,operation:'undo'},2,409);
+});
+
+test('handoff, workflow order, disabled providers and intervening edits remain authoritative',async t=>{
+  const {env,db,connect,pull,config,save,top,suggestions,action,writes,ticket,issue}=await setup(t);
+  const c=await connect();
+  pull(c);
+  await save(config([c.id]));
+  await writes();
+  db.exec(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule)
+    VALUES('app','Software engineering',1) ON CONFLICT(workspace) DO UPDATE SET handoff_rule=1`);
+  assert.equal((await top()).reason,'handoff');
+  db.prepare("UPDATE issues SET assignee_id=2,version=version+1 WHERE id=?").run(issue);
+  assert.equal((await top()).canApply,true);
+  assert.equal((await top(1)).reason,'handoff');
+  const body={...await top(),operation:'apply',comment:'Done.'};
+  env.SCM_PROVIDERS='github';
+  assert.equal((await suggestions()).length,0);
+  await action(body,2,403);
+  delete env.SCM_PROVIDERS;
+  env.SCM_WORKFLOW_WRITES='false';
+  await action(body,2,409);
+  delete env.SCM_WORKFLOW_WRITES;
+  db.exec(`UPDATE workspace_work_areas SET statuses='["Open","In progress","Closed"]',revision=revision+1 WHERE workspace='app'`);
+  assert.equal((await top()).reason,'order');
+  await action(body,2,409);
+  db.exec("UPDATE workspace_work_areas SET statuses=NULL,revision=revision+1 WHERE workspace='app'");
+  await action({...body,...await top()});
+  const fixed=await top(1);
+  assert.equal(fixed.canUndo,true);
+  db.prepare("UPDATE issues SET priority='Low',version=version+1 WHERE id=?").run(issue);
+  await action({...fixed,operation:'undo'},1,409);
+  assert.equal((await top()).canUndo,false);
+  assert.equal(ticket().status,'Fixed');
+});
+
+test('the write predicate fences a permission loss, an unrelated edit, a new link, a rerun and a rule pause after evaluation',async t=>{
+  for(const change of ['permission','edit','link','rerun','pause','session']){
+    const {env,db,connect,config,pull,save,writes,top,action,ticket,events,log}=await setup(t);
+    const c=await connect();
+    pull(c);
+    await save(config([c.id]));await writes();
+    const request={...await top(),operation:'apply',comment:'Corrected truncation.'};
+    const batch=env.DB.batch;
+    let fired=false;
+    env.DB.batch=queries=>{
+      if(!fired&&queries.length===3){
+        fired=true;
+        if(change==='permission')db.exec("UPDATE scm_connections SET readers='[1]'");
+        if(change==='edit')db.exec("UPDATE issues SET version=version+1 WHERE workspace='app'");
+        if(change==='link')pull(c,2,next,'Draft');
+        if(change==='rerun')db.exec("UPDATE scm_signals SET error='refreshing' WHERE kind='checks'");
+        if(change==='pause')db.exec("UPDATE scm_rules SET mode='paused',revision=revision+1");
+        if(change==='session')db.exec('DELETE FROM sessions WHERE user_id=2');
+      }
+      return batch(queries);
+    };
+    await action(request,2,409);
+    assert.ok(fired,change);
+    assert.equal(ticket().status,'Open');
+    assert.equal(events().length+log().length,0);
+  }
+});
+
+test('a verified release may suggest Fixed, then rollback prompts review without reopening or disclosing release data',async t=>{
+  const {connect,deliver,config,pull,save,top,writes,action,ticket,events}=await setup(t);
+  const c=await connect();
+  pull(c);
+  await save(config([c.id],{trigger:'production'}));await writes();
+  assert.equal((await top()).reason,'release');
+  await deliver(c,{environment:'Live'});
+  const row=await top();
+  await action({...row,operation:'apply',comment:'Fixed the display calculation.'});
+  await deliver(c,{environment:'Live',outcome:'rolled_back',occurred:Date.now()+1});
+  assert.equal((await top()).state,'review');
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(events().length,1);
+});

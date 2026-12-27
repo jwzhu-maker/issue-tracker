@@ -4,6 +4,9 @@ import {digest,readBody} from './security.mjs';
 import {defer,hour,refresh,scan} from './jobs.mjs';
 import {publicSignals} from './signal-policy.mjs';
 import {signalDelivery} from './signals.mjs';
+import {recordRelease,releaseDetails,signedRelease} from './releases.mjs';
+import {workflowContext} from './workflow-access.mjs';
+import {suggestions} from './transitions.mjs';
 
 export {references} from './links.mjs';
 export {refreshDue} from './jobs.mjs';
@@ -35,6 +38,7 @@ async function deliver(env,ctx,event,receipt){
   const {repo,external,revoke}=event;
   const db=env.DB,now=Date.now();
   if(repo.id&&!enabledProviders(env,repo.workspace).includes(repo.provider))return;
+  if(event.release)return recordRelease(env,repo,event.release,receipt);
   if(event.kind)return signalDelivery(env,ctx,event,receipt,defer);
   if(revoke){
     if(repo.id){
@@ -75,7 +79,7 @@ async function deliver(env,ctx,event,receipt){
 
 export async function webhook(req,env,ctx,provider,id){
   const adapter=providers.get(provider);
-  if(!adapter||Boolean(id)!==(provider!=='github'))return reply(404);
+  if((!adapter&&provider!=='release')||Boolean(id)!==(provider!=='github'))return reply(404);
   try{
     if(env.SCM_HOOK_LIMITER){
       const key=provider+':'+(req.headers.get('cf-connecting-ip')||'unknown');
@@ -85,6 +89,7 @@ export async function webhook(req,env,ctx,provider,id){
     if(Number(req.headers.get('content-length'))>1024*1024)return reply(413);
     const bytes=await readBody(req);
     if(!bytes)return reply(413);
+    if(provider==='release')return await signedRelease(req,env,id,bytes);
     let repos;
     if(id){
       const row=await env.DB.prepare('SELECT * FROM scm_connections WHERE id=? AND provider=?').bind(id,provider).first();
@@ -152,7 +157,10 @@ export async function development(env,user,number,key,cursor,fail){
         ORDER BY active DESC,updated DESC,p.id DESC LIMIT 51 OFFSET ?
     )
     SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed,
-      page.active,cfg.reviews,cfg.checks,
+      page.active,cfg.reviews,cfg.checks,EXISTS (SELECT 1 FROM scm_rules r WHERE r.workspace=target.workspace) AS rules,
+      CASE WHEN p.head IS NOT NULL AND EXISTS (SELECT 1 FROM scm_policies WHERE connection=cfg.id)
+        THEN (SELECT json_group_array(json_object('stage',stage,'source',source,'outcome',outcome,'occurred',occurred))
+          FROM scm_releases WHERE pull=p.id AND (source=p.head OR source=p.merged_commit)) END AS deployments,
       CASE WHEN cfg.reviews=1 THEN (SELECT json_object('source',source,'verified',verified,'summary',summary,'error',error)
         FROM scm_signals WHERE pull=p.id AND kind='reviews') END AS reviewsData,
       CASE WHEN cfg.checks=1 THEN (SELECT json_object('source',source,'verified',verified,'summary',summary,'error',error)
@@ -164,7 +172,9 @@ export async function development(env,user,number,key,cursor,fail){
   if(env.SCM_SIGNAL_METRICS==='true')console.info('SCM development read',{durationMs:Date.now()-now});
   if(!results.length)fail(404,'Issue not found.');
   if(!results[0].enabled)return {enabled:false};
+  const workflows=results[0].rules?await suggestions(workflowContext(env,user,key,fail),number):[];
   return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,
+    ...(workflows.length?{workflows}:{}),
     pulls:results.slice(0,50).filter(row=>row.snapshot)
-      .map(row=>({...JSON.parse(row.snapshot),verified:row.verified,...publicSignals(env,row,now)}))};
+      .map(row=>({...JSON.parse(row.snapshot),verified:row.verified,...publicSignals(env,row,now),...releaseDetails(env,row)}))};
 }

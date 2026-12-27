@@ -114,6 +114,10 @@ CREATE TRIGGER remove_scm_policy AFTER DELETE ON scm_policies BEGIN
 END;
 --> statement-breakpoint
 CREATE TRIGGER start_scm_policy AFTER INSERT ON scm_policies BEGIN
+  -- INSERT OR REPLACE does not always run DELETE triggers on SQLite.
+  DELETE FROM scm_releases WHERE pull IN (SELECT id FROM scm_pulls WHERE binding=NEW.connection);
+  UPDATE scm_pulls SET head=NULL,destination=NULL,merged_commit=NULL,merged_at=NULL,requested=NULL
+    WHERE binding=NEW.connection;
   UPDATE scm_pulls SET lease=NULL,due=0 WHERE binding=NEW.connection AND (lease IS NOT NULL OR attempts=0);
 END;
 --> statement-breakpoint
