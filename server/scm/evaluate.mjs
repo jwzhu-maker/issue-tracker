@@ -19,7 +19,7 @@ function proof(ctx,rule,number){
     'approvals',json_extract(${alias}.summary,'$.approvals'),'passed',json_extract(${alias}.summary,'$.passed'),
     'required',json_extract(${alias}.summary,'$.required'),'total',json_extract(${alias}.summary,'$.total'),
     'satisfied',json_extract(${alias}.summary,'$.satisfied'))`;
-  const query=`SELECT json_object('id',i.id,'number',${publicNumber},'version',i.version,'status',${issueStatus},
+  const query=`SELECT json_object('id',i.id,'ref',i.ref,'number',${publicNumber},'version',i.version,'status',${issueStatus},
     'updated',i.updated,'reporter_id',i.reporter_id,'assignee_id',i.assignee_id,'area',i.area,
     'build',i.fixed_in_build_version,'handoff',w.handoff_rule,'statuses',json(w.statuses),
     'settings',w.revision,'writes',s.writes,'projectRevision',s.revision,'enabledAt',s.changed,
