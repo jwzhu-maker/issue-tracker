@@ -1546,6 +1546,13 @@ for(const [code,values] of Object.entries(followUpTranslations)){
   Object.assign(dictionaries[code],Object.fromEntries(followUpKeys.map((key,index)=>[key,values[index]])));
 }
 
+for(const [code,label] of Object.entries({
+  'zh-CN':'顺时针旋转 90°','zh-TW':'順時針旋轉 90°',de:'90° im Uhrzeigersinn drehen',
+  fr:'Pivoter de 90° dans le sens horaire',es:'Girar 90° en sentido horario',ms:'Putar 90° mengikut arah jam',
+  ja:'時計回りに90°回転',ko:'시계 방향으로 90° 회전',pt:'Rodar 90° no sentido dos ponteiros do relógio',
+  ar:'تدوير 90° باتجاه عقارب الساعة',hi:'घड़ी की दिशा में 90° घुमाएँ',
+}))dictionaries[code]['Rotate 90° clockwise']=label;
+
 const issueNavigationKeys=['Previous','Next','Discard unsaved changes and open another issue?'];
 for(const [code,values] of Object.entries({
   'zh-CN':['上一个','下一个','放弃未保存的更改并打开另一个问题吗？'],

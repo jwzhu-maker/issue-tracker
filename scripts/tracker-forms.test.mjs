@@ -2059,7 +2059,7 @@ test('pasting files into the report dialog queues attachments with removable ima
     assert.equal(viewer.querySelector('h2').textContent,image.name);
     if(dismissal==='Escape')viewer.querySelector('button').dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     else if(dismissal==='cancel')viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
-    else viewer.querySelector('button').click();
+    else viewer.querySelector('[autofocus]').click();
     assert.equal(document.activeElement,opener);
     assert.equal(field.value,'Unsaved description');
     assert.ok(form.closest('dialog').open);
@@ -2153,7 +2153,16 @@ test('saved image previews navigate within the issue with buttons and arrow keys
   const current=()=>[viewer.querySelector('h2').textContent,viewer.querySelector('img').alt,
     viewer.querySelector('.attachment-position').textContent,previous.disabled,next.disabled];
   assert.deepEqual(current(),['c','c','2 / 3',false,false]);
+  const rotate=viewer.querySelector('[aria-label="Rotate 90° clockwise"]');
+  const image=viewer.querySelector('img');
+  for(const angle of [90,180,270,0,90]){
+    rotate.click();
+    assert.equal(image.style.transform,angle ? `rotate(${angle}deg)` : '');
+    assert.equal(image.parentElement.classList.contains('sideways'),angle%180!==0);
+  }
   next.focus();next.click();
+  assert.equal(image.style.transform,'');
+  assert.equal(image.parentElement.classList.contains('sideways'),false);
   // The last image disables Next and hands its focus to Previous so arrow keys keep working.
   assert.deepEqual(current(),['e','e','3 / 3',false,true]);
   assert.equal(document.activeElement,previous);
@@ -2166,11 +2175,12 @@ test('saved image previews navigate within the issue with buttons and arrow keys
   arrow('ArrowLeft');assert.deepEqual(current(),['a','a','1 / 3',true,false]);
   arrow('ArrowRight');assert.deepEqual(current(),['c','c','2 / 3',false,false]);
   assert.match(viewer.querySelector('img').src,/files\/c\?/);
-  viewer.querySelector('.iconbtn').click();
+  viewer.querySelector('[autofocus]').click();
   assert.equal(document.activeElement,opener);
   await settle();
   find('.media video').closest('button').click();
   assert.ok(find('.attachment-viewer video'));
+  assert.equal(find('.attachment-viewer [aria-label="Rotate 90° clockwise"]'),null);
   assert.equal(find('.attachment-navigation'),null);
 });
 
@@ -3094,7 +3104,7 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
     const viewer=find('.attachment-viewer[open]');
     assert.equal(viewer.querySelector(tag).src,opener.querySelector(tag).src.replace('/thumbnail?', '?'));
     assert.equal(viewer.querySelector('h2').textContent,opener.textContent);
-    if(tag==='img')viewer.querySelector('button').click();
+    if(tag==='img')viewer.querySelector('[autofocus]').click();
     else viewer.dispatchEvent(new window.Event('cancel',{cancelable:true}));
     assert.ok(find('#modal').open);
     assert.equal(viewer.isConnected,false);
@@ -5286,7 +5296,7 @@ test('an open preview follows refreshed attachments and restores focus to the re
   assert.equal(find('.attachment-navigation [aria-keyshortcuts="l ArrowRight"]').title,'L / →');
   find('.attachment-navigation [aria-keyshortcuts="l ArrowRight"]').click();
   assert.equal(find('.attachment-viewer h2').textContent,'2.png');
-  find('.attachment-viewer .iconbtn').click();
+  find('.attachment-viewer [autofocus]').click();
   assert.equal(document.activeElement,find('.media [data-file-id="img2"]'));
 });
 
