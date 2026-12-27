@@ -1967,6 +1967,7 @@ test('Markdown preview shares the saved renderer, preserves source and supports 
   await action('new');
   const field=find('[name=description]'), write=find('#write-tab'), preview=find('#preview-tab'), panel=find('#preview-panel');
   assert.equal(field.labels[0].textContent,'Description');
+  assert.match(field.placeholder,/Markdown is supported/);
   assert.equal(field.maxLength,12000);
   assert.equal(panel.hidden,true);
   assert.match(find('.markdown-editor details pre').textContent,/\*\*Bold\*\*/);
@@ -3171,7 +3172,7 @@ test('the issue report form localizes its title, placeholders, picker and help t
   await action('new');
   assert.equal(find('#dialog-title').textContent,'Signaler un problème');
   assert.equal(find('[name=title]').placeholder,'Résumez le problème');
-  assert.match(find('[name=description]').placeholder,/Que s’est-il passé/);
+  assert.match(find('[name=description]').placeholder,/Que s’est-il passé.*Vous pouvez utiliser Markdown/);
   assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Domaine');
   assert.equal(find('[name=priority]').closest('label').childNodes[0].textContent,'Priorité');
   assert.equal(find('.attachment-drop span').textContent,'Déposez les fichiers ici ou choisissez des fichiers');
