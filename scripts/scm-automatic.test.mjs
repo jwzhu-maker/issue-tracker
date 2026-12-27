@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {setup,source} from './scm-workflow-fixture.mjs';
+import {setup,source,merge} from './scm-workflow-fixture.mjs';
 import {runWorkflows} from '../server/scm/transitions.mjs';
+import {refreshDue} from '../server/scm/jobs.mjs';
 
 async function pilot(t){
   const f=await setup(t);
@@ -102,6 +103,64 @@ test('queued work yields to a member edit, replays stay suppressed and a changed
       assert.equal(db.prepare("SELECT reason FROM scm_actions WHERE action='pause'").get().reason,'authority');
     }
   }
+});
+
+test('a deployment refreshes an older merge and waits for fresh provider checks before applying',async t=>{
+  const {db,env,connect,config,writes,save,pull,deliver,ticket,events,log}=await setup(t);
+  const c=await connect(),p=pull(c);
+  env.SCM_AUTOMATION_WORKSPACE='app';
+  await writes();
+  await save(config([c.id],{trigger:'production'}),'automatic');
+  db.exec(`UPDATE scm_rules SET changed=changed-500;
+    UPDATE scm_projects SET changed=changed-500;
+    UPDATE scm_connections SET due=NULL;
+    UPDATE scm_pulls SET verified=verified-7200000,merged_at=merged_at-7200000,due=due+32400000;
+    UPDATE scm_signals SET verified=verified-7200000`);
+  const reads=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname.split('/projects/'+c.id+'/')[1];
+    reads.push(path);
+    const data={
+      'merge_requests/1':{iid:1,project_id:c.id,state:'merged',title:'APP-007',source_branch:'work',
+        target_branch:'main',sha:source,merge_commit_sha:merge,merged_at:new Date(Date.now()-7200000).toISOString()},
+      'merge_requests/1/approvals':{iid:1,project_id:c.id,approved_by:[{user:{id:5}}],sha:source},
+      'merge_requests/1/approval_state':{rules:[]},
+      'merge_requests/1/pipelines':[{id:9,status:'success',sha:source}],
+      'pipelines/9/jobs':[{status:'success',commit:{id:source}}],
+    };
+    return Response.json(data[path]);
+  });
+  await deliver(c,{source:merge,environment:'Live'});
+  await runWorkflows(env);
+  assert.equal(log().at(-1).reason,'refresh');
+  assert.ok(db.prepare('SELECT due FROM scm_pulls WHERE id=?').get(p).due<=Date.now());
+  assert.equal(reads.length,0);
+  // The next scheduled refresh fetches the PR, then the following one
+  // reloads the verdicts queued by that read. Neither step is bypassed.
+  await refreshDue(env);await runWorkflows(env);
+  assert.deepEqual(reads,['merge_requests/1']);
+  assert.equal(ticket().status,'Open');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_signals WHERE due IS NOT NULL').get().n,2);
+  await refreshDue(env);await runWorkflows(env);
+  assert.ok(reads.includes('merge_requests/1/approvals')&&reads.includes('pipelines/9/jobs'));
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(events().length,1);
+});
+
+test('a second merge wakes only stale inputs and respects existing leases and backoff',async t=>{
+  const {db,tick,p,q,deliver,proposal,pull,ticket}=await pilot(t);
+  const busy=pull({id:proposal.repositories[0]},3),delayed=pull({id:proposal.repositories[1]},4);
+  const later=Date.now()+1800000;
+  db.prepare("UPDATE scm_signals SET verified=verified-7200000 WHERE pull=? AND kind='reviews'").run(p);
+  db.prepare("UPDATE scm_pulls SET verified=1,due=?,lease='pending' WHERE id=?").run(later,busy);
+  db.prepare('UPDATE scm_pulls SET verified=1,due=?,attempts=1 WHERE id=?').run(later,delayed);
+  deliver();await tick();
+  const due=id=>db.prepare('SELECT due FROM scm_pulls WHERE id=?').get(id).due;
+  assert.ok(due(p)<=Date.now(),'a stale review should prompt a new read');
+  assert.ok(due(q)>Date.now(),'the new merge is already current');
+  assert.equal(due(busy),later);
+  assert.equal(due(delayed),later);
+  assert.equal(ticket().status,'Open');
 });
 
 test('overlapping automatic rules stop for review, and a paused rule cannot compete or consume an undo',async t=>{
