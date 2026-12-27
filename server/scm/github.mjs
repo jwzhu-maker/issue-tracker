@@ -36,6 +36,8 @@ export function normalize(pr,repo,external){
     throw Error('Unexpected pull request');
   const state=pr.merged_at?'Merged':pr.state==='closed'?'Closed':pr.draft?'Draft':'Open';
   return {provider:'GitHub',repository:base.full_name,number:external,title:pr.title,
+    workflow:{destination:pr.base.ref,mergedCommit:pr.merge_commit_sha,mergedAt:Date.parse(pr.merged_at),
+      requested:!!(pr.requested_reviewers?.length||pr.requested_teams?.length)},
     author:pr.user?.login||'Deleted user',branch:pr.head.ref,source:sourceHash(pr.head.sha),state,updated:Date.parse(pr.updated_at)||0,
     url:'https://github.com/'+repo.path+'/pull/'+external};
 }

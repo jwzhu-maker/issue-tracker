@@ -19,6 +19,8 @@ test('upgrading an active Phase 1 repository preserves grants, snapshots and bac
     VALUES ('app',?,?,'7',?,?,?,2) RETURNING id`).get(lifecycle,id,JSON.stringify(old),now,now+1800000);
   db.prepare(`INSERT INTO scm_links(issue,pull,code) SELECT id,?,'app' FROM issues WHERE workspace='app' AND number=7`).run(link.id);
   db.exec(await readFile('drizzle/0053_scm_signals.sql','utf8'));
+  db.exec(await readFile('drizzle/0054_issue_links_and_views.sql','utf8'));
+  db.exec(await readFile('drizzle/0055_scm_workflows.sql','utf8'));
   const list=await call();
   assert.deepEqual(list.connections[0].signals,neither);
   assert.equal(list.audit[0].signals,null);

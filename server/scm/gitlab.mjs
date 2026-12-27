@@ -18,6 +18,8 @@ function normalize(mr,repo,external){
     String(mr.target_project_id??mr.project_id)!==repo.repository||
     (mr.project_id!=null&&String(mr.project_id)!==repo.repository))throw Error('Unexpected merge request');
   return {provider:'GitLab',repository:repo.path,number:external,title:mr.title,branch:mr.source_branch,
+    workflow:{destination:mr.target_branch,mergedCommit:mr.merge_commit_sha||mr.squash_commit_sha,
+      mergedAt:Date.parse(mr.merged_at),requested:!!mr.reviewers?.length},
     author:mr.author?.username||'Deleted user',updated:Date.parse(mr.updated_at)||0,source:sourceHash(mr.sha??mr.diff_refs?.head_sha),
     state:state==='Open'&&(mr.draft||mr.work_in_progress)?'Draft':state,
     url:`https://gitlab.com/${repo.path}/-/merge_requests/${external}`};
