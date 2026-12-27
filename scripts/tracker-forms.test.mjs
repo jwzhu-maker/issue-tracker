@@ -1062,6 +1062,168 @@ test('My work loads personal activity independently, ignores stale responses and
   assert.equal(find('#results .issue-link b').textContent,ticket.title);
 });
 
+test('My work combines actions and dates across pages, drops stale results and clears only the action',async t=>{
+  const now=new Date(2026,2,10,15);
+  t.mock.method(Date,'now',()=>now.getTime());
+  const pending=deferred(), queries=[];
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route!=='issue-worked')return;
+    const params=url.searchParams;
+    queries.push(params);
+    if(params.getAll('action').join(',')==='fixed')return pending.promise;
+    if(!params.getAll('action').includes('comment'))return {items:[],next:null,total:0};
+    const after=params.get('after');
+    return {items:[{...ticket,id:after?2:1,workedAt:+now,workActions:[{kind:'comment',count:1,lastAt:+now}]}],
+      next:after?null:'[100,1]',total:after?undefined:2};
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  const count=()=>find('.work-result-count').textContent;
+  const selector=find('#actions-filter');
+  const option=value=>find(`#actions-options input[value="${value}"]`);
+  selector.click();
+  assert.equal(selector.getAttribute('aria-expanded'),'true');
+  assert.ok(option('').checked);
+  assert.equal(count(),'Total issues 0');
+  assert.equal(selector.value,'');
+  assert.equal(queries.at(-1).has('action'),false);
+  option('fixed').click();
+  assert.equal(count(),'');
+  assert.equal(queries.at(-1).get('action'),'fixed');
+  assert.equal(Number(queries.at(-1).get('start')),+new Date(2026,2,10));
+  option('comment').click();
+  assert.equal(selector.textContent,'Fixed the issue, Added a comment');
+  assert.equal(selector.getAttribute('aria-expanded'),'true');
+  assert.equal(option('').checked,false);
+  assert.deepEqual(queries.at(-1).getAll('action'),['fixed','comment']);
+  change(find('#work-period'),'7');await settle();
+  pending.resolve({items:[],next:null,total:0});await settle();
+  assert.equal(count(),'Total issues 2');
+  assert.equal(find('.issue-result-count').textContent,'Total issues 1');
+  assert.equal(find('.work-actions').textContent,'Added a comment');
+  assert.match(find('.work-results').textContent,/Last matching action/);
+  await action('more-work');
+  assert.equal(count(),'Total issues 2');
+  const last=queries.at(-1);
+  assert.deepEqual(last.getAll('action'),['fixed','comment']);
+  assert.equal(last.get('after'),'[100,1]');
+  assert.equal(Number(last.get('start')),+new Date(2026,2,4));
+  assert.equal(Number(last.get('end')),+new Date(2026,2,11));
+  option('fixed').click();await settle();
+  assert.deepEqual(queries.at(-1).getAll('action'),['comment']);
+  assert.equal(selector.textContent,'Added a comment');
+  option('triage').click();
+  option('comment').click();await settle();
+  assert.equal(queries.at(-1).has('after'),false);
+  assert.equal(count(),'Total issues 0');
+  assert.match(find('.work-notice').textContent,/No matching activity/);
+  option('fixed').click();
+  option('').click();await settle();
+  assert.ok(option('').checked);
+  assert.equal(option('fixed').checked,false);
+  assert.equal(selector.textContent,'All actions');
+  assert.equal(queries.at(-1).has('action'),false);
+  assert.equal(queries.at(-1).get('start'),last.get('start'));
+  assert.equal(find('#results .issue-link b').textContent,ticket.title);
+});
+
+test('My work restores relative dates and actions on return, recalculating the range before loading',async t=>{
+  const now=new Date(2026,2,10,15), queries=[];
+  t.mock.method(Date,'now',()=>now.getTime());
+  const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
+    if(route==='issue-worked'){
+      queries.push(url.searchParams);
+      return {items:[],next:null,total:0};
+    }
+  });
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'7');
+  find('#actions-filter').click();
+  find('#actions-options input[value=fixed]').click();
+  find('#actions-options input[value=comment]').click();
+  await action('nav-issues');
+  now.setDate(12);
+  const reads=queries.length;
+  await action('nav-mine');
+  assert.equal(find('.work-panel').open,false);
+  assert.equal(queries.length,reads);
+  assert.equal(find('#work-period').value,'7');
+  assert.equal(find('#actions-filter').textContent,'Fixed the issue, Added a comment');
+  find('.work-panel summary').click();await delay(5);
+  assert.equal(queries.length,reads+1);
+  assert.equal(Number(queries.at(-1).get('start')),+new Date(2026,2,6));
+  assert.equal(Number(queries.at(-1).get('end')),+new Date(2026,2,13));
+  assert.deepEqual(queries.at(-1).getAll('action'),['fixed','comment']);
+  find('#actions-filter').click();
+  find('#actions-options input[value=""]').click();
+  await action('nav-overview');await action('nav-mine');
+  assert.equal(find('#work-period').value,'7');
+  assert.equal(find('#actions-filter').textContent,'All actions');
+});
+
+test('My work restores custom dates across reloads only for the same account and project',async t=>{
+  const request=route=>route==='issue-worked'?{items:[],next:null,total:0}:undefined;
+  const {action,find,change,window}=await app(t,'/?workspace=mobile',tester,request);
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'custom');
+  change(find('#work-from'),'2026-02-12');
+  change(find('#work-to'),'2026-02-14');
+  change(find('#work-to'),'2026-02-11');
+  find('#actions-filter').click();
+  find('#actions-options input[value=comment]').click();
+  await settle();
+  const saved={...window.localStorage};
+  for(const user of [tester,{...tester,id:2},{...tester,workspace:'other'}]){
+    const ui=await app(t,'/?workspace='+user.workspace,user,request,{prepare:w=>Object.assign(w.localStorage,saved)});
+    await ui.action('nav-mine');
+    const same=user===tester;
+    assert.equal(ui.find('#work-period').value,same?'custom':'1');
+    assert.equal(ui.find('#actions-options input[value=comment]').checked,same);
+    if(same){
+      assert.equal(ui.find('#work-from').value,'2026-02-12');
+      assert.equal(ui.find('#work-to').value,'2026-02-14');
+    }
+  }
+});
+
+test('My work handles malformed preferences and keeps choices in memory if storage is blocked',async t=>{
+  const {action,find,change,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issue-worked')return {items:[],next:null,total:0};
+  });
+  const key='tracker:work-filter:mobile:1';
+  window.localStorage.setItem(key,'{broken');
+  await action('nav-mine');
+  assert.equal(find('#work-period').value,'1');
+  window.localStorage.setItem(key,JSON.stringify({period:'custom',from:'2026-02-31',to:'2026-03-06',actions:['unknown','fixed','fixed']}));
+  await action('nav-mine');
+  assert.equal(find('#work-period').value,'1');
+  assert.equal(find('#actions-filter').textContent,'Fixed the issue');
+  Object.defineProperty(window,'localStorage',{get(){throw Error('Storage disabled');}});
+  find('.work-panel summary').click();await delay(5);
+  change(find('#work-period'),'yesterday');
+  await action('nav-issues');await action('nav-mine');
+  assert.equal(find('#work-period').value,'yesterday');
+  assert.equal(find('#actions-filter').textContent,'Fixed the issue');
+});
+
+test('renaming the resolved stage keeps the active My work action and updates its label',async t=>{
+  const {action,find,change}=await app(t,'/',null);
+  await action('nav-mine');
+  find('.work-panel summary').click();await delay(5);
+  find('#actions-filter').click();
+  find('#actions-options input[value=fixed]').click();
+  await action('workspace-settings');
+  const form=find('[data-form="issue-workflow"]');
+  change(form.elements.resolutionLabel,'Completed');
+  form.requestSubmit();await settle();await settle();
+  await action('dismiss');
+  assert.ok(find('#actions-options input[value=fixed]').checked);
+  assert.equal(find('#actions-filter').textContent,'Completed the issue');
+  assert.equal(find('#actions-options input[value=fixed] + span').textContent,'Completed the issue');
+});
+
 test('work actions follow resolution terminology and show custom status names as text',async t=>{
   const {action,find}=await app(t,'/?workspace=mobile',tester,route=>{
     if(route==='session')return {user:tester,workspace:{code:'mobile',resolutionLabel:'Completed'}};
@@ -1072,6 +1234,7 @@ test('work actions follow resolution terminology and show custom status names as
   });
   await action('nav-mine');
   find('.work-panel summary').click();await delay(5);
+  assert.equal(find('#actions-options input[value=fixed] + span').textContent,'Completed the issue');
   assert.equal(find('.work-actions').textContent,'Completed the issue · Changed status to <b>Testing</b>');
   assert.equal(find('.work-actions b'),null);
 });
@@ -1081,12 +1244,14 @@ test('custom work dates reject reversed ranges and recover from a failed read',a
   const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route!=='issue-worked')return;
     searches.push(url.searchParams);
-    return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null};
+    return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null,total:0};
   });
   await action('nav-mine');
   find('.work-panel summary').click();await delay(5);
   assert.equal(find('[data-action=more-work]').textContent,'Retry');
+  assert.equal(find('.work-result-count').textContent,'');
   await action('more-work');
+  assert.equal(find('.work-result-count').textContent,'Total issues 0');
   assert.match(find('.work-results').textContent,/No activity/);
   change(find('#work-period'),'custom');
   change(find('#work-from'),'2026-02-12');
@@ -1096,6 +1261,7 @@ test('custom work dates reject reversed ranges and recover from a failed read',a
   const count=searches.length;
   change(find('#work-to'),'2026-02-11');await settle();
   assert.equal(searches.length,count);
+  assert.equal(find('.work-result-count').textContent,'');
   assert.match(find('.work-results').textContent,/valid date range/);
 });
 

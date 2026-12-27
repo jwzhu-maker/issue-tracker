@@ -1,3 +1,4 @@
+import {workActionFilters} from '../public/issue-work.js';
 import {canApproximateName,nameRank} from '../public/issue-people.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
@@ -49,10 +50,21 @@ export async function workedIssuePage(sql,user,params,fail){
     period=' AND created>=? AND created<?';
     args.push(start,end);
   }
+  // Match the user's action before computing the last activity, order and page cursor.
+  const actions=[...new Set(params.getAll('action').filter(Boolean))];
+  if(actions.some(action=>!workActionFilters.includes(action)))fail(400,'Invalid work action.');
+  const matches=actions.map(action=>{
+    if(action==='fixed')return "(actionKind='status' AND target='Fixed')";
+    args.push(action);
+    return 'actionKind=?';
+  });
+  const actionFilter=matches.length?'WHERE '+matches.join(' OR '):'';
   // Filter before grouping so a later edit (by anyone) cannot hide work in an earlier period.
   const order='work.workedAt DESC,'+publicNumber+' DESC';
   // A comment also stores the issue's status. Only status events actually changed it.
   // Group repeated actions before returning the page, without reading comment bodies.
+  // Count grouped issues in the first page's snapshot, before LIMIT and without a cursor.
+  const count=after?'':',count(*) OVER () AS workTotal';
   const rows=await sql(`WITH actions AS (
       SELECT issue_id,
         CASE WHEN kind='status' AND version=1 THEN 'report' ELSE kind END AS actionKind,
@@ -62,13 +74,17 @@ export async function workedIssuePage(sql,user,params,fail){
     ), work AS (
       SELECT issue_id,max(lastAt) AS workedAt,
         json_group_array(json_object('kind',actionKind,'status',target,'count',n,'lastAt',lastAt)) AS workActions
-      FROM actions GROUP BY issue_id
+      FROM actions ${actionFilter} GROUP BY issue_id
     )
-    SELECT ${summaryColumns},work.workedAt,work.workActions ${issueJoins} JOIN work ON work.issue_id=i.id
+    SELECT ${summaryColumns},work.workedAt,work.workActions${count} ${issueJoins} JOIN work ON work.issue_id=i.id
     WHERE i.workspace=? ${after?'AND (work.workedAt,'+publicNumber+')<(?,?)':''}
     ORDER BY ${order} LIMIT ?`,...args,user.workspace,...(after??[]),pageSize+1).all();
   const page=issuePage(rows.results,i=>[i.workedAt,i.id]);
-  for(const issue of page.items)issue.workActions=JSON.parse(issue.workActions);
+  if(!after)page.total=page.items[0]?.workTotal??0;
+  for(const issue of page.items){
+    delete issue.workTotal;
+    issue.workActions=JSON.parse(issue.workActions);
+  }
   return page;
 }
 

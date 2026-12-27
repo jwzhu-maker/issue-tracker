@@ -1,4 +1,4 @@
-import {demoWork,workPeriod} from './issue-work.js';
+import {demoWork,workActionFilters,workPeriod} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
@@ -47,6 +47,14 @@ function syncStatuses(choices=choicesForStatus,workflow=activeWorkflow){
   const next=[...new Set([...choices,...used])];
   if(!typeChanged&&next.length===states.length&&next.every((s,i)=>s===states[i]))return;
   states=next;
+  if(typeChanged){
+    const option=root.querySelector('#actions-options input[value=fixed] + span');
+    if(option){
+      option.textContent=workActionLabel('fixed');
+      syncPicker(option.closest('.filter-picker'));
+      if(!demo)refreshWorkedIssues(true);
+    }
+  }
   const picker=root.querySelector('[data-filter="status"]');
   if(picker){
     const template=document.createElement('template');
@@ -1354,6 +1362,7 @@ const resolvedStatuses=['Fixed','Closed'];
 const includesResolved=()=>resolvedStatuses.every(status=>filters.status.includes(status));
 const onlyResolved=()=>filters.status.length===resolvedStatuses.length&&includesResolved();
 const pickerLabels={
+  actions:['Filter by action','All actions'],
   assignment:['Filter by assignment','All assignments'],
   reporter:['Created by','Created by'],
   created:['Created date','Created date'],
@@ -1362,6 +1371,8 @@ const pickerLabels={
   area:['Filter by work area','All work areas'],
 };
 function filterChoices(key){
+  if(key==='actions')return workActionFilters.map(value=>
+    `<label data-no-i18n><input type="checkbox" value="${value}"><span>${esc(workActionLabel(value))}</span></label>`).join('');
   if(key==='area')return `<div data-area-choices>${workAreaFilterOptions()}</div>`;
   if(key==='reporter'||key==='assignment'){
     const controls=key==='reporter'?`<select id="reporter-mode" aria-label="Created by">
@@ -1385,7 +1396,7 @@ function filterPicker(key){
   </div>`;
 }
 function syncPicker(picker){
-  const key=picker.dataset.filter, selected=filters[key];
+  const key=picker.dataset.filter, selected=key==='actions'?workFilter.actions:filters[key];
   if(key==='created')return syncCreationPicker(picker);
   if(key==='views')return syncViewsPicker(picker);
   const button=picker.querySelector('.filter-toggle');
@@ -1442,15 +1453,17 @@ root.addEventListener('change',event=>{
     const days=filters.created.days.filter(day=>day!==box.value);
     return applyCreationFilter(picker,days.length?{mode:'specific',days}:null,true);
   }
-  if(!box.value)filters[key]=[];
+  const selection=key==='actions'?workFilter:filters;
+  if(!box.value)selection[key]=[];
   else if(key==='status'&&box.value==='Resolved'){
     const active=filters.status.filter(s=>!resolvedStatuses.includes(s));
     filters.status=box.checked?[...active,...resolvedStatuses]:active;
   }else{
-    filters[key]=[...picker.querySelectorAll('input:checked')].map(input=>input.value)
+    selection[key]=[...picker.querySelectorAll('input:checked')].map(input=>input.value)
       .filter(value=>value&&!(key==='status'&&value==='Resolved'));
   }
   syncPicker(picker);
+  if(key==='actions')return; // The work panel refreshes independently of My reports.
   visibleRows=50;
   startIssueSearch();
 });
@@ -1502,6 +1515,29 @@ function refreshAreaChoices(){
   }
 }
 let workFilter={}, workedList=null;
+const unsavedWorkFilters=new Map();
+const workFilterKey=()=>'tracker:work-filter:'+workspaceCode+':'+(me?.id??'guest');
+function readWorkFilter(){
+  const key=workFilterKey(), today=localDateValue(Date.now());
+  let saved=unsavedWorkFilters.get(key);
+  if(!saved){
+    try{saved=JSON.parse(window.localStorage.getItem(key));}catch{ /* Unavailable or invalid storage. */ }
+  }
+  const actions=Array.isArray(saved?.actions)?workActionFilters.filter(action=>saved.actions.includes(action)):[];
+  const period=saved&&workPeriod(saved)?saved.period:'1';
+  return {period,actions,open:false,from:period==='custom'?saved.from:today,to:period==='custom'?saved.to:today};
+}
+function rememberWorkFilter(){
+  // Keep the last complete range while either custom date is still being edited.
+  const {period,from,to}=workPeriod(workFilter)?workFilter:readWorkFilter();
+  const saved={period,actions:workFilter.actions};
+  if(period==='custom')Object.assign(saved,{from,to});
+  const key=workFilterKey();
+  try{
+    window.localStorage.setItem(key,JSON.stringify(saved));
+    unsavedWorkFilters.delete(key);
+  }catch{unsavedWorkFilters.set(key,saved);}
+}
 function workPanel(){
   const {period,from,to,open}=workFilter;
   const choices=[['1','Today'],['yesterday','Yesterday'],...['3','7'].map(days=>[days,tf('Last {days} days',{days})]),
@@ -1511,24 +1547,29 @@ function workPanel(){
     <div class="work-controls">
       <select id="work-period" aria-label="Activity period">${choices.map(([value,label])=>
         `<option value="${value}"${value===period?' selected':''}>${esc(label)}</option>`).join('')}</select>
+      ${filterPicker('actions')}
       <div class="work-dates"${period==='custom'?'':' hidden'}>
         <label>Start date<input type="date" id="work-from" value="${esc(from)}" min="0001-01-01" max="9999-12-31" required></label>
         <label>End date<input type="date" id="work-to" value="${esc(to)}" min="0001-01-01" max="9999-12-31" required></label>
       </div>
+      <output class="work-result-count" for="work-period actions-filter work-from work-to"></output>
     </div>
     <div class="work-results"><ul class="due-list"></ul><div class="work-notice"></div></div>
   </details><div class="panel-head reports-heading"><h2>My reports</h2></div>`;
 }
 const workActionLabels={
-  report:'Reported the issue',comment:'Added a comment','comment-edit':'Edited a comment',
+  status:'Changed status',report:'Reported the issue',comment:'Added a comment','comment-edit':'Edited a comment',
   'comment-delete':'Deleted a comment',triage:'Updated issue details',deletion:'Deleted the issue',
   evidence:'Added evidence',build:'Changed the fix build',
 };
+function workActionLabel(kind){
+  if(kind==='fixed')return t(usesFixed()?'Fixed the issue':'Completed the issue');
+  return t(workActionLabels[kind]??'Updated issue details');
+}
 function workActionSummary(actions){
   if(!actions?.length)return '';
   const labels=[...actions].sort((a,b)=>b.lastAt-a.lastAt).map(({kind,status,count})=>{
-    const label=kind!=='status'?t(workActionLabels[kind]??'Updated issue details'):
-      status==='Fixed'?t(usesFixed()?'Fixed the issue':'Completed the issue'):
+    const label=kind!=='status'?workActionLabel(kind):status==='Fixed'?workActionLabel('fixed'):
       tf('Changed status to {status}',{status:statusLabel(status)});
     return esc(label)+(count>1?' ×'+count.toLocaleString(locale()):'');
   });
@@ -1540,15 +1581,17 @@ function showWorkedIssues(){
   const list=container.querySelector('ul'), controls=container.querySelector('.work-notice');
   const focused=controls.contains(document.activeElement)?document.activeElement:null;
   const shown=list.children.length;
-  const {items,next,loading,failed,period}=workedList;
+  const {items,next,loading,failed,period,total}=workedList;
+  const count=root.querySelector('.work-result-count'), value=resultCount(total);
+  if(count.textContent!==value)count.textContent=value;
   const notice=!period?'Choose a valid date range.':loading?'Loading…':failed?'Could not load all issues.':
-    !items.length?'No activity in this period.':'';
+    !items.length?(workedList.actions.length?'No matching activity.':'No activity in this period.'):'';
   const rows=items.slice(shown).map(issue=>`<li class="due-row">
     <div class="work-issue">
       <button type="button" class="issue-link"${openIssueKeys} data-action="issue-${issue.id}">${issueLabel(issue)}</button>
       ${workActionSummary(issue.workActions)}
     </div>
-    <div class="due-meta">${status(issue.status)}<span>${esc(t('My last activity'))}</span>
+    <div class="due-meta">${status(issue.status)}<span>${esc(t(workedList.actions.length?'Last matching action':'My last activity'))}</span>
       <time data-no-i18n datetime="${new Date(issue.workedAt).toISOString()}">${date(issue.workedAt,{dateStyle:'medium'})} · ${shortTime(issue.workedAt)}</time>
     </div></li>`).join('');
   if(rows)list.insertAdjacentHTML('beforeend',rows);
@@ -1563,7 +1606,7 @@ function refreshWorkedIssues(afterEdit=false){
   const period=workPeriod(workFilter,new Date(Date.now()));
   const target=afterEdit?rows.children.length:0;
   const focused=rows.contains(document.activeElement)?document.activeElement:null;
-  workedList={period,items:[],next:null,target,scroll:afterEdit?rows.scrollTop:0,focused,load:workspaceLoad};
+  workedList={period,actions:workFilter.actions,items:[],next:null,target,scroll:afterEdit?rows.scrollTop:0,focused,load:workspaceLoad};
   rows.replaceChildren();
   if(period)void loadWorkedIssues(workedList);
   else showWorkedIssues();
@@ -1574,10 +1617,12 @@ async function loadWorkedIssues(list){
   const isCurrent=()=>list===workedList&&workspaceLoad===load&&page==='mine';
   list.loading=true;list.failed=false;
   if(demo){
-    list.items=demoWork(issues,guest.id,list.period);
+    list.items=demoWork(issues,guest.id,list.period,list.actions);
+    list.total=list.items.length;
   }else{
     showWorkedIssues();
     const params=new URLSearchParams(list.period);
+    for(const action of list.actions)params.append('action',action);
     try{
       // After an edit, keep the reader's place even when they had loaded more than one page.
       const seen=new Set(list.items.map(i=>i.id));
@@ -1585,6 +1630,7 @@ async function loadWorkedIssues(list){
         if(list.next)params.set('after',list.next);
         const result=await api('issue-worked?'+params,{isCurrent});
         if(!isCurrent())return;
+        if(!list.next)list.total=result.total;
         for(const issue of result.items){
           if(!seen.has(issue.id))list.items.push(issue);
           seen.add(issue.id);
@@ -1628,6 +1674,7 @@ root.addEventListener('change',event=>{
   dates.hidden=workFilter.period!=='custom';
   workFilter.from=dates.querySelector('#work-from').value;
   workFilter.to=dates.querySelector('#work-to').value;
+  rememberWorkFilter();
   refreshWorkedIssues();
 });
 
@@ -4675,10 +4722,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   rosterProject=project;
   filters={...emptyFilters(),...initialFilters};
   workedList=null;
-  if(target==='mine'){
-    const today=localDateValue(Date.now());
-    workFilter={period:'1',from:today,to:today,open:false};
-  }
+  if(target==='mine')workFilter=readWorkFilter();
   endSelection();
   page=project?'workspaces':target;q='';excludeReporters=false;ordering='newest';visibleRows=50;
   if(target!=='workspaces'){

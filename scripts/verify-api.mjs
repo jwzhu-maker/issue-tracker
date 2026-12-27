@@ -2596,6 +2596,8 @@ try {
   const workQuery='issue-worked?start=1000&end=2000';
   const firstWork=await memberRead(workQuery);
   assert.equal(firstWork.items.length,50);
+  assert.equal(firstWork.total,53);
+  assert.equal('workTotal' in firstWork.items[0],false);
   assert.equal(firstWork.items[0].workedAt,1999);
   assert.deepEqual(firstWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
     {kind:'triage',status:null,count:1,lastAt:1999},
@@ -2604,6 +2606,7 @@ try {
   const remainingWork=await memberRead(workQuery+'&after='+encodeURIComponent(firstWork.next));
   assert.deepEqual([...firstWork.items,...remainingWork.items].map(i=>i.id),[10,...Array.from({length:52},(_,i)=>62-i)]);
   assert.equal(remainingWork.next,null);
+  assert.equal(remainingWork.total,undefined);
   assert.equal((await memberRead('issue-worked')).items[0].workedAt,2000);
   assert.deepEqual((await bulkRead('issue-worked')).items.map(i=>i.id),[10]);
   // A later change by another actor and an out-of-range comment must not change this summary.
@@ -2624,10 +2627,41 @@ try {
     {kind:'status',status:'In progress',count:1,lastAt:1003},
     {kind:'report',status:null,count:1,lastAt:1001},
   ]);
+  // The issue was reopened by someone else, and the member commented again later.
+  const fixes=await memberRead('issue-worked?action=fixed');
+  assert.equal(fixes.total,1);
+  assert.deepEqual(fixes.items.map(i=>[i.id,i.status,i.workedAt]),[[11,'Open',1006]]);
+  assert.deepEqual(fixes.items[0].workActions,[{kind:'status',status:'Fixed',count:1,lastAt:1006}]);
+  assert.deepEqual(await memberRead('issue-worked?action=fixed&start=1007&end=1010'),{items:[],next:null,total:0});
+  assert.deepEqual((await bulkRead('issue-worked?action=fixed')).items,[]);
+  const comments='issue-worked?action=comment&start=1000&end=1008';
+  const firstComments=await memberRead(comments);
+  assert.equal(firstComments.total,53);
+  assert.equal(firstComments.items[0].workedAt,1005);
+  assert.deepEqual(firstComments.items[0].workActions,[{kind:'comment',status:null,count:3,lastAt:1005}]);
+  const lastComments=await memberRead(comments+'&after='+encodeURIComponent(firstComments.next));
+  assert.deepEqual(lastComments.items.map(i=>[i.id,i.workedAt]),[[13,1000],[12,1000],[10,1000]]);
+  assert.equal(lastComments.next,null);
+  const eitherAction=comments+'&action=fixed';
+  const combinedWork=await memberRead(eitherAction);
+  assert.equal(combinedWork.total,53);
+  assert.equal(combinedWork.items[0].workedAt,1006);
+  assert.deepEqual(combinedWork.items[0].workActions.sort((a,b)=>b.lastAt-a.lastAt),[
+    {kind:'status',status:'Fixed',count:1,lastAt:1006},
+    {kind:'comment',status:null,count:3,lastAt:1005},
+  ]);
+  const combinedTail=await memberRead(eitherAction+'&after='+encodeURIComponent(combinedWork.next));
+  assert.deepEqual(combinedTail.items,lastComments.items);
+  const overlappingWork=await memberRead('issue-worked?action=status&action=fixed&start=1006&end=1008');
+  assert.deepEqual(overlappingWork,fixes);
+  const disjointWork=await memberRead('issue-worked?action=fixed&action=triage&start=1000&end=2000');
+  assert.deepEqual(disjointWork.items.map(i=>[i.id,i.workedAt]),[[10,1999],[11,1006]]);
+  assert.deepEqual((await memberRead('issue-worked?action=status')).items[0].workActions.map(a=>a.status).sort(),['Fixed','In progress']);
+  assert.deepEqual((await memberRead('issue-worked?action=report')).items.map(i=>[i.id,i.workedAt]),[[11,1001]]);
   assert.deepEqual((await memberRead('issue-worked?start=0&end=1000')).items,[]);
   await bulkRead('issue-worked?workspace=uat',403);
   await json('GET','issue-worked',undefined,undefined,401);
-  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]'])
+  for(const invalid of ['start=1','end=2','start=2&end=1','start=bad&end=2','after=[1]','action=bogus','action=comment&action=bogus'])
     await bulkRead('issue-worked?'+invalid,400);
   // The project administrator created the bulk issues. A regular member can filter by that creator.
   const participants=await memberRead('issue-search?people=1');
