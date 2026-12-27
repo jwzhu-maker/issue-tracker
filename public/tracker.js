@@ -2012,6 +2012,7 @@ function openAttachmentPreview(trigger){
   viewer.setAttribute('aria-labelledby','attachment-viewer-title');
   viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
     <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
+  const closeButton=viewer.querySelector('[autofocus]');
   const media=document.createElement(thumbnail.localName);
   media.src=thumbnail.dataset.original || thumbnail.src;
   if(media.localName==='video'){
@@ -2030,6 +2031,21 @@ function openAttachmentPreview(trigger){
     viewport.className='attachment-scroll';
     viewport.append(media);
     viewer.append(viewport);
+    const rotate=document.createElement('button');
+    rotate.type='button';
+    rotate.className='iconbtn';
+    rotate.title=t('Rotate 90° clockwise');
+    rotate.setAttribute('aria-label',rotate.title);
+    rotate.innerHTML=ic('rotate',20);
+    closeButton.before(rotate);
+    let angle=0;
+    function setRotation(degrees){
+      angle=degrees;
+      viewport.classList.toggle('sideways',angle%180!==0);
+      media.style.transform=angle ? `rotate(${angle}deg)` : '';
+      viewport.scrollTop=0;
+    }
+    rotate.addEventListener('click',()=>setRotation((angle+90)%360));
     let images=imageButtons(),index=images.indexOf(current);
     const title=viewer.querySelector('h2');
     const controls=document.createElement('div');
@@ -2041,7 +2057,7 @@ function openAttachmentPreview(trigger){
     // Navigation stops at the first and last image instead of wrapping around.
     function sync(){
       if(images.length<2){
-        if(controls.contains(document.activeElement))viewer.querySelector('button').focus();
+        if(controls.contains(document.activeElement))closeButton.focus();
         controls.remove();
         return;
       }
@@ -2062,7 +2078,7 @@ function openAttachmentPreview(trigger){
       media.src=image.dataset.original || image.src;
       media.alt=filename(current);
       title.textContent=media.alt;
-      viewport.scrollTop=0;
+      setRotation(0);
       sync();
     }
     previous.addEventListener('click',()=>move(-1));
@@ -2094,7 +2110,7 @@ function openAttachmentPreview(trigger){
     target.focus({preventScroll:true});
     if(target!==trigger)target.scrollIntoView({block:'nearest',inline:'nearest'});
   }
-  viewer.querySelector('button').addEventListener('click',close);
+  closeButton.addEventListener('click',close);
   viewer.addEventListener('cancel',event=>{event.preventDefault();close();});
   (trigger.closest('dialog')||root).append(viewer);
   viewer.showModal();
@@ -3135,7 +3151,7 @@ document.addEventListener('keydown',event=>{
   event.preventDefault();
   if(event.repeat)return;
   if(dialog.id==='modal')dismissDialog(dialog);
-  else dialog.querySelector('.dialog-head button').click();
+  else dialog.querySelector('.dialog-head [aria-keyshortcuts~="Escape"]').click();
 });
 root.addEventListener('keydown', event => {
   if(event.key==='Escape' && root.querySelector('#workspace-navigation.shown') && !root.querySelector('dialog[open]')){
