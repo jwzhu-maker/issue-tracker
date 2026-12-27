@@ -143,6 +143,23 @@ test('no public change before owner disclosure or project opt-in, and decisions 
   assert.equal((await settings()).log[0].actor,'User 2');
 });
 
+test('the same change on two issues requires a separate confirmation for each issue',async t=>{
+  const {connect,config,pull,save,writes,top,pulls,call,db}=await setup(t);
+  const c=await connect();
+  db.prepare("INSERT INTO scm_links(issue,pull,code) SELECT id,?,'app' FROM issues WHERE workspace='app' AND number=8")
+    .run(pull(c));
+  await writes();await save(config([c.id]));
+  const first=await top(),second=(await pulls(8)).workflows[0];
+  assert.ok(first.canApply&&second.canApply);
+  assert.equal(first.version,second.version);
+  const apply=(row,status)=>call('issues/8/workflows','POST',{...row,operation:'apply',comment:'Fix for issue 8.'},2,status);
+  await apply(first,409);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM events').get().n,0);
+  await apply(second,200);
+  assert.equal((await top()).state,'eligible');
+  assert.equal((await pulls(8)).workflows[0].state,'applied');
+});
+
 test('a member must supply the fix note, one revision wins, undo restores the previous status and build exactly once',async t=>{
   const {connect,config,pull,save,writes,action,top,ticket,db,events,log}=await setup(t);
   const c=await connect();

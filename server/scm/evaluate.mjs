@@ -142,7 +142,7 @@ async function evaluateRow(ctx,rule,guard,raw,preview){
   const verdict=judge(ctx,rule,issue,now);
   const identity=issue.changes.map(r=>[r.repository,r.external,r.head,r.merged,r.destination]);
   const evidence=await fingerprint(identity);
-  const token=await fingerprint([rule.id,rule.revision,issue.version,issue.projectRevision,issue.settings,evidence,
+  const token=await fingerprint([rule.id,rule.revision,issue.id,issue.version,issue.projectRevision,issue.settings,evidence,
     issue.changes.map(r=>[r.state,r.consent,r.revision,r.ci.state,r.votes.state,r.votes.approvals,r.releases])]);
   const result={rule:rule.id,revision:rule.revision,name:rule.config.name,number:issue.number,version:issue.version,
     from:issue.status,target,trigger,count:issue.changes.filter(r=>r.pull).length,...verdict};
