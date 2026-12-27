@@ -34,6 +34,9 @@ async function enabled(t){
   const {drain,hook,env,state,call,start,activate,pulls}=f;
   state.pr.head.sha=first;
   const {id,revision}=await activate(await start());
+  // Finish the initial recent-changes scan before enabling signals. If the PR
+  // and connection share a timestamp, this scan queues another base PR read.
+  await refreshDue(env);
   const path='/'+id;
   await call(path,'PATCH',{revision,readers:[2],approved:true});
   const read=async()=>(await pulls()).pulls[0];
@@ -240,6 +243,7 @@ test('a status for a shared commit refreshes each linked PR and leaves both revi
 });
 
 test('permission failures and retry delays belong to one capability, recovery works without another delivery',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const {db,env,settings,read,data,call,deliver,drain,state,path}=await enabled(t);
   data.error=403;
   await settings();
@@ -248,16 +252,20 @@ test('permission failures and retry delays belong to one capability, recovery wo
   assert.equal(firstRead.signals.reviews.state,'unavailable');
   assert.equal(firstRead.signals.checks.state,'passed');
   assert.equal((await call()).connections[0].health.reviews.error,'access');
+  const reviewDue=()=>db.prepare("SELECT due FROM scm_signals WHERE kind='reviews'").get().due;
   data.error=429;
-  db.exec("UPDATE scm_signals SET due=0 WHERE kind='reviews'");
+  t.mock.timers.tick(reviewDue()-Date.now());
   await refreshDue(env);
-  const retry=db.prepare("SELECT due FROM scm_signals WHERE kind='reviews'").get().due;
-  assert.ok(retry>Date.now()+390000);
+  const retry=reviewDue();
+  assert.equal(retry,Date.now()+400000);
   await deliver('pull_request_review',{pull_request:state.pr});
   await drain();
-  assert.equal(db.prepare("SELECT due FROM scm_signals WHERE kind='reviews'").get().due,retry);
+  assert.equal(reviewDue(),retry);
   data.error=0;
-  db.exec("UPDATE scm_signals SET due=0 WHERE kind='reviews'");
+  t.mock.timers.tick(retry-Date.now()-1);
+  await refreshDue(env);
+  assert.equal(reviewDue(),retry);
+  t.mock.timers.tick(1);
   await refreshDue(env);
   assert.equal((await read()).signals.reviews.state,'approved');
   db.exec('UPDATE scm_signals SET verified=1');
