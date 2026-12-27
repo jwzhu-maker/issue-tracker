@@ -3,6 +3,7 @@ import {linkStatements,projects} from './links.mjs';
 import {positive} from './http.mjs';
 import {enabledSignals,sourceHash} from './signal-policy.mjs';
 import {checks,count,reviews} from './signal-summary.mjs';
+import {evidenceFields,evidenceValues} from './evidence.mjs';
 
 const encode=new TextEncoder();
 const reply=(status,body={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
@@ -103,13 +104,14 @@ async function relay(req,bytes,env,repo){
   if(body.kind==='heartbeat'){
     const accepted=await db.prepare(`UPDATE scm_connections SET sequence=?,verified=?,hook_at=?,error=NULL,
       revision=revision+(state='pending'),state='active',expires=NULL
-      WHERE ${guard} AND (state='active' OR (state='pending' AND expires>?)) RETURNING id,cursor,revision,reviews,checks`)
+      WHERE ${guard} AND (state='active' OR (state='pending' AND expires>?)) RETURNING id,cursor,revision,reviews,checks,
+      EXISTS(SELECT 1 FROM scm_policies WHERE connection=scm_connections.id) AS workflow`)
       .bind(sequence,now,now,...scope,now).first();
     if(!accepted)return reply(202,{accepted:false});
     const {results}=await db.prepare(`SELECT external FROM scm_pulls WHERE lifecycle=? AND binding=?
       AND due<=? ORDER BY due,id LIMIT 20`).bind(repo.lifecycle,repo.id,now).all();
     return reply(200,{accepted:true,recheck:results.map(r=>r.external),restart:accepted.cursor,since:repo.created,
-      signals:enabledSignals(env,accepted),settingsRevision:accepted.revision});
+      workflow:!!accepted.workflow&&env.SCM_WORKFLOWS!=='false',signals:enabledSignals(env,accepted),settingsRevision:accepted.revision});
   }
   if(body.kind==='complete'){
     await db.prepare(`UPDATE scm_connections SET sequence=?,verified=?,synced=?,hook_at=?,
@@ -127,6 +129,8 @@ async function relay(req,bytes,env,repo){
     links=linkStatements(db,data,where,args);
   }catch{return reply(400);}
   delete data.branch;
+  const proof=body.version===2&&body.settingsRevision===repo.revision?
+    {...data,source:body.pull.source,workflow:{destination:body.pull.destination,mergedCommit:body.pull.mergedCommit}}:data;
   // Never overwrite a newer snapshot. changes() and the fresh per-delivery
   // lease also guard the DELETE when the last issue reference disappears.
   await db.batch([
@@ -140,8 +144,8 @@ async function relay(req,bytes,env,repo){
     db.prepare(`DELETE FROM scm_pulls WHERE ${where} AND NOT EXISTS
       (SELECT 1 FROM scm_links WHERE pull=scm_pulls.id)`).bind(...args),
     ...relayWrites(env,repo,body,data,lease,now),
-    db.prepare(`UPDATE scm_pulls SET snapshot=?,verified=?,lease=NULL WHERE ${where}`)
-      .bind(JSON.stringify(data),now,...args),
+    db.prepare(`UPDATE scm_pulls SET ${evidenceFields},snapshot=?,verified=?,lease=NULL WHERE ${where}`)
+      .bind(...evidenceValues(env,proof,now),JSON.stringify(data),now,...args),
   ]);
   return reply(202);
 }

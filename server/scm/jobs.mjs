@@ -4,6 +4,7 @@ import {denied} from './http.mjs';
 import {linkStatements,matches} from './links.mjs';
 import {enabledSignals,siteSignals} from './signal-policy.mjs';
 import {queueSignals,refreshSignal} from './signals.mjs';
+import {evidenceFields,evidenceValues} from './evidence.mjs';
 
 export const hour=3600000;
 const leaseMs=5*60000;
@@ -67,14 +68,16 @@ export async function refresh(env,repo,id,immediate=false){
   const display={...snapshot};
   delete display.branch;
   delete display.source;
+  delete display.workflow;
   const verified=Date.now();
   const result=await db.batch([
     ...links,
     db.prepare(`DELETE FROM scm_pulls WHERE ${where} AND NOT EXISTS
       (SELECT 1 FROM scm_links WHERE pull=scm_pulls.id)`).bind(...args),
     ...queueSignals(db,env,repo,id,lease,snapshot.source,verified),
-    db.prepare('UPDATE scm_pulls SET snapshot=?,verified=?,due=?,lease=NULL,attempts=0 WHERE '+where)
-      .bind(JSON.stringify(display),verified,verified+(['Open','Draft'].includes(display.state)?hour/4:12*hour),...args),
+    db.prepare(`UPDATE scm_pulls SET ${evidenceFields},snapshot=?,verified=?,due=?,lease=NULL,attempts=0 WHERE ${where}`)
+      .bind(...evidenceValues(env,snapshot,verified),JSON.stringify(display),verified,
+        verified+(['Open','Draft'].includes(display.state)?hour/4:12*hour),...args),
   ]);
   if(repo.id&&result[2].meta.changes)console.info('SCM refresh unmatched',repo.provider);
   if(immediate&&result.at(-1).meta.changes){
