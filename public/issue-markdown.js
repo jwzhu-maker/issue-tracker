@@ -62,7 +62,7 @@ export function markdownField(name){
   const comment=name==='comment';
   const settings=comment
     ? `maxlength="${commentLimit}" rows="8" aria-describedby="comment-mention-help"`
-    : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."`;
+    : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result. Markdown is supported."`;
   return `<div class="markdown-editor">
     <div class="markdown-heading">
       <label id="${name}-label" for="issue-${name}">${comment?'Comment':'Description'}</label>
