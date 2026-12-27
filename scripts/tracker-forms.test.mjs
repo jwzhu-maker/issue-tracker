@@ -1069,25 +1069,31 @@ test('My work combines actions and dates across pages, drops stale results and c
     const params=url.searchParams;
     queries.push(params);
     if(params.get('action')==='fixed')return pending.promise;
-    if(params.get('action')!=='comment')return {items:[],next:null};
+    if(params.get('action')!=='comment')return {items:[],next:null,total:0};
     const after=params.get('after');
     return {items:[{...ticket,id:after?2:1,workedAt:+now,workActions:[{kind:'comment',count:1,lastAt:+now}]}],
-      next:after?null:'[100,1]'};
+      next:after?null:'[100,1]',total:after?undefined:2};
   });
   await action('nav-mine');
   find('.work-panel summary').click();await delay(5);
+  const count=()=>find('.work-result-count').textContent;
   const selector=find('#work-action');
+  assert.equal(count(),'Total issues 0');
   assert.equal(selector.value,'');
   assert.equal(queries.at(-1).has('action'),false);
   change(selector,'fixed');
+  assert.equal(count(),'');
   assert.equal(queries.at(-1).get('action'),'fixed');
   assert.equal(Number(queries.at(-1).get('start')),+new Date(2026,2,10));
   change(selector,'comment');
   change(find('#work-period'),'7');await settle();
-  pending.resolve({items:[],next:null});await settle();
+  pending.resolve({items:[],next:null,total:0});await settle();
+  assert.equal(count(),'Total issues 2');
+  assert.equal(find('.issue-result-count').textContent,'Total issues 1');
   assert.equal(find('.work-actions').textContent,'Added a comment');
   assert.match(find('.work-results').textContent,/Last matching action/);
   await action('more-work');
+  assert.equal(count(),'Total issues 2');
   const last=queries.at(-1);
   assert.equal(last.get('action'),'comment');
   assert.equal(last.get('after'),'[100,1]');
@@ -1095,6 +1101,7 @@ test('My work combines actions and dates across pages, drops stale results and c
   assert.equal(Number(last.get('end')),+new Date(2026,2,11));
   change(selector,'triage');await settle();
   assert.equal(queries.at(-1).has('after'),false);
+  assert.equal(count(),'Total issues 0');
   assert.match(find('.work-notice').textContent,/No matching activity/);
   change(selector,'');await settle();
   assert.equal(queries.at(-1).has('action'),false);
@@ -1136,12 +1143,14 @@ test('custom work dates reject reversed ranges and recover from a failed read',a
   const {action,find,change}=await app(t,'/?workspace=mobile',tester,(route,_method,_body,url)=>{
     if(route!=='issue-worked')return;
     searches.push(url.searchParams);
-    return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null};
+    return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null,total:0};
   });
   await action('nav-mine');
   find('.work-panel summary').click();await delay(5);
   assert.equal(find('[data-action=more-work]').textContent,'Retry');
+  assert.equal(find('.work-result-count').textContent,'');
   await action('more-work');
+  assert.equal(find('.work-result-count').textContent,'Total issues 0');
   assert.match(find('.work-results').textContent,/No activity/);
   change(find('#work-period'),'custom');
   change(find('#work-from'),'2026-02-12');
@@ -1151,6 +1160,7 @@ test('custom work dates reject reversed ranges and recover from a failed read',a
   const count=searches.length;
   change(find('#work-to'),'2026-02-11');await settle();
   assert.equal(searches.length,count);
+  assert.equal(find('.work-result-count').textContent,'');
   assert.match(find('.work-results').textContent,/valid date range/);
 });
 
