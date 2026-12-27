@@ -50,12 +50,15 @@ test('demo filters use only matching actions by this user in the period, even af
       {actor_id:1,version:3,created:5,kind:'comment',status:'Fixed'},
     ]},
   ];
-  const matches=(filter,start=1)=>demoWork(issues,1,{start,end:7},filter).map(i=>[i.id,i.workedAt]);
-  assert.deepEqual(matches('fixed'),[[1,2]]);
-  assert.deepEqual(matches('fixed',3),[]);
-  assert.deepEqual(matches('status'),[[1,2]]);
-  assert.deepEqual(matches('report'),[[1,1]]);
-  assert.deepEqual(matches('comment'),[[2,5],[1,4]]);
-  assert.deepEqual(matches('comment-edit'),[[1,6]]);
-  assert.deepEqual(matches(''),[[1,6],[2,5]]);
+  const matches=(filters,start=1)=>demoWork(issues,1,{start,end:7},filters).map(i=>[i.id,i.workedAt]);
+  assert.deepEqual(matches(['fixed']),[[1,2]]);
+  assert.deepEqual(matches(['fixed'],3),[]);
+  assert.deepEqual(matches(['status']),[[1,2]]);
+  assert.deepEqual(matches(['report']),[[1,1]]);
+  assert.deepEqual(matches(['comment']),[[2,5],[1,4]]);
+  assert.deepEqual(matches(['comment-edit']),[[1,6]]);
+  assert.deepEqual(matches(['fixed','comment']),[[2,5],[1,4]]);
+  assert.deepEqual(demoWork(issues,1,{},['fixed','status'])[0].workActions,
+    [{kind:'status',status:'Fixed',count:1,lastAt:2}]);
+  assert.deepEqual(matches([]),[[1,6],[2,5]]);
 });

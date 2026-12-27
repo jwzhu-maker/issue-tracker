@@ -23,15 +23,14 @@ export function commentEditTimes(event){
   return [...(event.revisions??[]).slice(1).map(r=>r.created),event.edited_at];
 }
 
-export function demoWork(issues,actorId,{start=-Infinity,end=Infinity},filter=''){
+export function demoWork(issues,actorId,{start=-Infinity,end=Infinity},filters=[]){
   const rows=[];
   for(const issue of issues){
     const actions=new Map();
     function include(time,kind,status=null){
       if(time<start||time>=end)return;
-      if(filter==='fixed'){
-        if(kind!=='status'||status!=='Fixed')return;
-      }else if(filter&&kind!==filter)return;
+      const fixed=kind==='status'&&status==='Fixed';
+      if(filters.length&&!filters.includes(kind)&&!(fixed&&filters.includes('fixed')))return;
       const key=kind==='status'?'status:'+status:kind;
       const action=actions.get(key)??{kind,status,count:0,lastAt:time};
       action.count++;
