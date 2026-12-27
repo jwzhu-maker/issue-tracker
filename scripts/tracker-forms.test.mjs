@@ -9946,3 +9946,44 @@ test('Development updates are opt-in, group rows on Overview and clear the priva
   await action('dismiss');
   await action('nav-issues');
 });
+
+test('Development preserves the live resolution draft on transient refresh errors and clears it on revocation',async t=>{
+  const row={rule:1,revision:1,version:1,name:'Release',from:'Open',target:'Fixed',trigger:'merged',
+    state:'eligible',reason:'ready',canApply:true,canDismiss:true,count:1,token:'unchanged'};
+  let failure=0;
+  const {window,action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route!=='issues/1/pull-requests')return;
+    if(failure===1)throw new TypeError('Simulated network error');
+    if(failure)return {error:'Request failed',httpStatus:failure};
+    return {enabled:true,pulls:[],workflows:[row]};
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');await action('issue-1');await settle();
+  const refresh=async status=>{
+    failure=status;
+    window.dispatchEvent(new window.Event('focus'));await settle();
+  };
+  const draft=find('[data-wf-apply] textarea');
+  draft.closest('details').open=true;draft.value='In progress';draft.focus();
+  for(const status of [503,1,502]){
+    await refresh(status);
+    assert.equal(draft,window.document.activeElement);
+    assert.equal(draft.value,'In progress');
+    assert.equal(draft.form.querySelector('button').disabled,true);
+    assert.equal(window.document.querySelectorAll('[data-pr-page=retry]').length,1);
+  }
+  draft.value='Completed while offline';draft.setSelectionRange(3,9);
+  await refresh(0);
+  const restored=find('[data-wf-apply] textarea');
+  assert.equal(restored.value,'Completed while offline');
+  assert.equal(window.document.activeElement,restored);
+  assert.equal(restored.selectionStart,3);
+  assert.equal(restored.selectionEnd,9);
+  assert.equal(restored.form.querySelector('button').disabled,false);
+  assert.equal(find('[data-pr-page=retry]'),null);
+  await refresh(503);await refresh(403);
+  assert.equal(find('.development').textContent,'');
+  assert.equal(find('[data-wf-apply]'),null);
+});
