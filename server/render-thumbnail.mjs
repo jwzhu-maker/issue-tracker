@@ -1,5 +1,8 @@
 import { imageSize } from 'image-size';
 import { PhotonImage, resize, SamplingFilter } from '@cf-wasm/photon/workerd';
+import { decodedPixels } from './image-bounds.mjs';
+
+const maxPixels = 8_500_000;
 
 // Marks a failure that retrying cannot fix, as opposed to a codec fault.
 function unsupported(message) {
@@ -11,13 +14,12 @@ export function renderThumbnail(bytes) {
   let info;
   try { info=imageSize(bytes); }
   catch { throw unsupported('Unrecognized image header'); }
-  const {width,height,type,orientation=1}=info;
-  if (!['png','jpg','webp'].includes(type) || !width || !height || width*height>8_500_000)
-    throw unsupported('Unsupported preview dimensions');
-  const scale=Math.min(1,512/Math.max(width,height));
+  const {type,orientation=1}=info, size=decodedPixels(bytes,type);
+  if (!size || size>maxPixels) throw unsupported('Unsupported preview dimensions');
   const source=PhotonImage.new_from_byteslice(bytes);
   let small,opaque;
   try {
+    const width=source.get_width(), height=source.get_height(), scale=Math.min(1,512/Math.max(width,height));
     small=resize(source,Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale)),SamplingFilter.Triangle);
     // JPEG keeps screenshot previews compact. Composite transparent pixels on white.
     const w=small.get_width(), h=small.get_height();
@@ -55,7 +57,7 @@ export function bmpToJpeg(bytes) {
   if((dib!==12 && dib<40) || dib>bytes.length-14) return null;
   const width=dib===12?header.getUint16(18,true):header.getInt32(18,true);
   const height=dib===12?header.getUint16(20,true):Math.abs(header.getInt32(22,true));
-  if(width<=0 || !height || width>65535 || height>65535 || width*height>8_500_000) return null;
+  if(width<=0 || !height || width>65535 || height>65535 || width*height>maxPixels) return null;
   let image;
   try {
     image=PhotonImage.new_from_byteslice(bytes);
