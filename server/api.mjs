@@ -31,6 +31,7 @@ import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIs
 import {statisticsDownload} from './statistics-export.mjs';
 import {statisticsRecords} from './statistics-records.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
+import {personalHome,projectLinks} from './personal-home.mjs';
 import {accountCookie,browserAccounts,browserCookies,cookieHashes,sessionPath} from './browser-sessions.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
@@ -417,7 +418,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   // Routine requests never need password hashes, salts or email verification proofs.
   const needsPassword=method==='POST' && (p==='/api/account/password'||p==='/api/account/leave'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
-    +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
+    +(p==='/api/session'||p==='/api/account/settings'||p.startsWith('/api/home')?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
   let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
     key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
@@ -605,7 +606,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
@@ -1554,6 +1555,26 @@ The project administrator reviews the request after you confirm. If you did not 
       databaseBytes: Number.isSafeInteger(databaseBytes) && databaseBytes > 0 ? databaseBytes : null,
       ...usage.results[0]
     });
+  }
+  if(p==='/api/home' || p==='/api/home/project-links'){
+    // An API token belongs to one project, so it must not read the others.
+    if(authorization!==null)fail(403,'Use your own signed-in browser session.');
+    if(p==='/api/home' && method==='GET'){
+      const today=url.searchParams.get('today');
+      if(!validCalendarDate(today))fail(400,'Invalid calendar date.');
+      return json(await personalHome({db,sql,user,hashes:await cookieHashes(cookies,digest),today,now,defaultWorkspace}));
+    }
+    if(p==='/api/home/project-links' && method==='POST'){
+      if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM)fail(503,'Email is unavailable. Please try again later.');
+      if(!isMailbox(user.email))fail(400,'Enter a valid email address.');
+      await limit('project-links:'+ip,20,600000);
+      await limit('project-links-email-day:'+mailbox(user.email),5,DAY,1,'This address has received several emails today. Try again tomorrow.');
+      const outcome=await deliverTrackerEmail(env,await projectLinks({sql,email:user.email,origin:env.TRUSTED_FRONTEND_ORIGIN||url.origin}),
+        'project-links/'+random());
+      if(outcome!=='sent' && outcome!=='unknown')fail(503,'Email is unavailable. Please try again later.');
+      return json({deliveryUncertain:outcome==='unknown'},202);
+    }
+    fail(405,'Unsupported operation.');
   }
   if(method==='GET' && (p==='/api/dashboard' || p==='/api/issue-due')){
     const today=url.searchParams.get('today');
