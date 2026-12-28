@@ -4,6 +4,7 @@ import {denied} from './http.mjs';
 import {linkStatements,matches} from './links.mjs';
 import {enabledSignals,siteSignals} from './signal-policy.mjs';
 import {queueSignals,refreshSignal} from './signals.mjs';
+import {evidenceFields,evidenceValues} from './evidence.mjs';
 
 export const hour=3600000;
 const leaseMs=5*60000;
@@ -67,14 +68,16 @@ export async function refresh(env,repo,id,immediate=false){
   const display={...snapshot};
   delete display.branch;
   delete display.source;
+  delete display.workflow;
   const verified=Date.now();
   const result=await db.batch([
     ...links,
     db.prepare(`DELETE FROM scm_pulls WHERE ${where} AND NOT EXISTS
       (SELECT 1 FROM scm_links WHERE pull=scm_pulls.id)`).bind(...args),
     ...queueSignals(db,env,repo,id,lease,snapshot.source,verified),
-    db.prepare('UPDATE scm_pulls SET snapshot=?,verified=?,due=?,lease=NULL,attempts=0 WHERE '+where)
-      .bind(JSON.stringify(display),verified,verified+(['Open','Draft'].includes(display.state)?hour/4:12*hour),...args),
+    db.prepare(`UPDATE scm_pulls SET ${evidenceFields},snapshot=?,verified=?,due=?,lease=NULL,attempts=0 WHERE ${where}`)
+      .bind(...evidenceValues(env,snapshot,verified),JSON.stringify(display),verified,
+        verified+(['Open','Draft'].includes(display.state)?hour/4:12*hour),...args),
   ]);
   if(repo.id&&result[2].meta.changes)console.info('SCM refresh unmatched',repo.provider);
   if(immediate&&result.at(-1).meta.changes){
@@ -190,12 +193,15 @@ export async function refreshDue(env){
       AND c.state='active' AND c.provider<>'codecommit'
       AND s.kind IN (SELECT value FROM json_each(?)) AND ${allowed}
     ORDER BY s.due,s.pull,s.kind LIMIT 2`).bind(Date.now(),JSON.stringify(capabilities),...filters).all()).results:[];
+  // With a pilot, reserve one PR slot for the batched rule evaluations
+  // sharing this scheduled invocation. Always leave room for at least one PR.
+  const slots=env.SCM_AUTOMATION_WORKSPACE&&env.SCM_WORKFLOWS!=='false'&&env.SCM_WORKFLOW_WRITES!=='false'?5:6;
   const {results}=await db.prepare(`SELECT p.id AS job,p.due AS pending_since,p.lifecycle AS incarnation,p.binding,c.*
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
     WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR
       (c.state='active' AND c.provider<>'codecommit' AND ${allowed}))
-    ORDER BY p.due,p.id LIMIT ?`).bind(Date.now(),...filters,6-pending.length*2).all();
+    ORDER BY p.due,p.id LIMIT ?`).bind(Date.now(),...filters,slots-pending.length*2).all();
   const oldest=results[0];
   if(oldest?.pending_since&&now-oldest.pending_since>600000)
     console.warn('SCM backlog exceeds ten minutes',oldest.provider||'github',now-oldest.pending_since);

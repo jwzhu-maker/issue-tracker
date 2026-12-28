@@ -48,7 +48,7 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
   if(!id&&method==='GET'){
     const [list,members,audit,health]=await db.batch([
       sql(`SELECT id,provider,path,readers,reviews,checks,state,revision,expires,hook_at AS hookAt,synced,verified,error,attempts,
-        cursor IS NOT NULL AS scanning,creator,
+        cursor IS NOT NULL AS scanning,creator,EXISTS(SELECT 1 FROM scm_policies WHERE connection=scm_connections.id) AS workflow,
         CASE WHEN provider='codecommit' THEN repository END AS relayRepository FROM scm_connections
         WHERE workspace=? AND lifecycle=? AND ${admin} ORDER BY created DESC,id`,workspace,lifecycle,...actor),
       sql(`SELECT id,name FROM users WHERE workspace=? AND blocked=0 AND pending=0 AND ${admin}
@@ -140,6 +140,9 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
       const previous=new Set(JSON.parse(row.readers));
       if((row.reviews||row.checks)&&body.signalApproval!==true&&body.readers.some(id=>!previous.has(id)))
         fail(400,signalApproval);
+      if(body.workflowApproval!==true&&body.readers.some(id=>!previous.has(id))&&
+        await sql('SELECT 1 FROM scm_policies WHERE connection=?',id).first())
+        fail(400,'Confirm owner approval for workflow and deployment details.');
       return write(sql(`UPDATE scm_connections SET readers=?,revision=revision+1 WHERE ${where}
         AND NOT EXISTS (SELECT 1 FROM json_each(?) r WHERE NOT EXISTS (SELECT 1 FROM users u
           WHERE u.id=r.value AND u.workspace=? AND u.blocked=0 AND u.pending=0))`,grants,...args,grants,workspace),'share',grants);
