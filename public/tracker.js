@@ -4,6 +4,8 @@ import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
 import {bindRepositories,repositorySettings} from './repositories.js';
 import {watchDevelopment} from './development.js';
+import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
+import {updateSettings,bindSubscription,watchUpdates} from './development-updates.js';
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
 import {trackerShortcuts} from './shortcuts.js';
@@ -130,6 +132,7 @@ function setWorkspaceCode(code){
   history.replaceState(state,'',url);
 }
 let otherWorkspaces=[];
+let developmentUpdates=false, stopUpdates;
 let workspaceMissing = false, workspaceDeleteAt=null, workspaceLifecycleId=null, dailyDigestsEnabled=false, isFirstAdmin=false, adminHandover=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
@@ -352,6 +355,7 @@ function clearAccount() {
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;sessionLapsed=false;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
+  stopUpdates?.();stopUpdates=null;developmentUpdates=false;
   me=null; otherWorkspaces=[]; detail=null; cleanup=null; videoMiB=defaultVideoMiB;
   isFirstAdmin=false; adminHandover=null;
   handoffRule=false; choicesForStatus=states=defaultStatuses; activeWorkflow={projectType:defaultProjectType};
@@ -868,6 +872,7 @@ async function refresh(includeFixSummary=false){
   backendBuild=session.build??null;
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
   dailyDigestsEnabled=session.dailyDigestsEnabled===true;
+  developmentUpdates=session.developmentUpdates===true;
   viewsSupported=session.savedViews===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
@@ -920,12 +925,18 @@ async function refresh(includeFixSummary=false){
 }
 function nav(id,label,icon){return `<button class="navitem ${page===id?'active':''}" data-action="nav-${id}"${hint('nav-'+id)} ${page===id?'aria-current="page"':''}>${ic(icon,19)}<span>${label}</span>${id==='issues'?' <small data-issue-total>'+(workspaceLoad&&workspaceLoad.issues!=='ready'?'':issueCount())+'</small>':''}</button>`;}
 const dialogAndToast = '<dialog id="modal"></dialog><div class="toast" role="status"></div>';
+function startDashboardUpdates(){
+  stopUpdates?.();stopUpdates=null;
+  const panel=root.querySelector('[data-development-updates]'),epoch=accountEpoch;
+  if(panel&&me&&developmentUpdates)stopUpdates=watchUpdates(panel,api,esc,()=>epoch===accountEpoch,code);
+}
 function render(){
   releaseIssueResources();
   modalRevision++;
   // The Recent issues list belongs to the dialog this removes. Its rows would hide newer ones.
   if(workspaceLoad?.list?.view==='overview')workspaceLoad.list=null;
   renderPage();
+  startDashboardUpdates();
   if(me && me.id===accounts.id)displayAccount();
 }
 function renderPage(){
@@ -1115,7 +1126,7 @@ function demoExamples(){
     </div>`;
   }).join('')}</div>`;
 }
-function dashboard(){return `${overviewHero()}${participant()?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues${demo&&!dueIssues().length?' hidden':''}>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
+function dashboard(){return `${overviewHero()}${me?'<section class="panel wf-inbox" data-development-updates hidden></section>':''}${participant()?`<section class="panel due-panel" aria-labelledby="due-issues-title" data-due-issues${demo&&!dueIssues().length?' hidden':''}>${dueSection()}</section>`:''}<div data-workspace-metrics>${workspaceLoad&&workspaceLoad.issues!=='ready'?loadNotice('issues'):metrics()}</div>${canExport()?'<div class="report-tools">'+action('export-stats','Export statistics','outline','download')+'</div>':''}<div class="charts"><section class="panel trend"><div class="panel-head"><div><h2>Issue activity</h2><p>Reported and resolved issues over time</p></div><select id="range" aria-label="Activity period">${[7,14,30].map(d=>`<option value="${d}" ${range===d?'selected':''}>${esc(tf('Last {days} days',{days:d}))}</option>`).join('')}</select></div><div data-workspace-activity>${activityPanel()}</div><div class="chart-legend"><span><i class="dot" style="--c:#9863c3"></i>Reported</span><span><i class="dot" style="--c:#69b69d"></i>Resolved</span></div></section><section class="panel breakdown"><div class="panel-head"><div><h2>Status breakdown</h2><p>Issues by current status</p></div></div><div data-workspace-breakdown>${workspaceLoad&&workspaceLoad.issues!=='ready'?'':donut()}</div></section></div><section class="panel recent" data-recent-issues>${recentIssues()}</section>`;}
 function donut(){let sum=0,total=issueCount();const nums=states.map(statusCount);
 const stops=nums.map((n,i)=>{const start=sum;sum+=total?100*n/total:0;return statusColor(states[i])+' '+start+'% '+sum+'%';}).join(',');
 return `<div class="donut-area"><div class="donut-wrap"><div class="donut" tabindex="0" role="img" data-values="${nums.join(',')}" aria-label="${esc(nums.map((n,i)=>statusLabel(states[i])+' '+n).join(', '))}" style="background:${total?'conic-gradient('+stops+')':'#eeeaf1'}"><div><b>${total}</b><small>Total issues</small></div></div><div class="graph-tooltip" role="status" hidden></div></div><div class="break-legend">${states.map((s,i)=>`<button data-action="filter-${i}"><i class="dot" style="--c:${statusColor(s)}"></i><span data-no-i18n>${esc(statusLabel(s))}</span><b>${nums[i]}</b></button>`).join('')}</div></div>`;}
@@ -3260,7 +3271,7 @@ function showWorkspaceSettings(project,settings){
     </p>
     <p data-limit-result role="status" hidden></p>
   </section>`;
-  modal('Project settings',`${archiveControls}${usageSection}${limitSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}${project===workspaceCode?repositorySettings:''}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
+  modal('Project settings',`${archiveControls}${usageSection}${limitSection}${memberRolesForm(project,settings.members)}${workAreaForm(project,settings.areaSettings)}${workflowForm(project,settings.areaSettings)}${project===workspaceCode?repositorySettings+workflowSettings:''}<form data-form="workspace-settings" data-project="${esc(project)}" data-settings-version="${esc(settings.settingsVersion??1)}">
     ${canRenameProject?inp('Project name','name','text',`maxlength="80" value="${esc(settings.name)}"`):''}
     ${settings.code?`${workspaceCodeInput(settings.code)}
       <p class="help">The code appears in sign-in links and issue numbers. Use lowercase letters, digits or hyphens.</p>`:
@@ -3293,6 +3304,7 @@ function showWorkspaceSettings(project,settings){
   const form=root.querySelector('[data-form="work-areas"]');
   if(form) configureWorkAreas(form,settings.areaSettings.workAreas);
   bindRepositories(root.querySelector('#modal .scm-settings'),api,esc,currentDialog());
+  bindWorkflowSettings(root.querySelector('#modal .wf-settings'),api,esc,currentDialog(),statusLabel,code);
   const usage=root.querySelector('[data-project-usage]');
   if(usage&&!Object.hasOwn(settings,'usedBytes'))void loadProjectUsage(project,usage,currentDialog());
 }
@@ -4193,7 +4205,8 @@ function refreshIssueNavigation(list){
 }
 // Notes and files can still be staged even after changing the status back.
 function issueDraftChanged(container){
-  return assignmentChanged(container?.querySelector('form[data-form="assignment"]'))||
+  return [...container?.querySelectorAll('[data-wf-apply] textarea')||[]].some(field=>field.value)||
+    assignmentChanged(container?.querySelector('form[data-form="assignment"]'))||
     statusDraftChanged(container?.querySelector('form[data-form="update"]'));
 }
 function statusDraftChanged(form){
@@ -4516,6 +4529,27 @@ function issueDetailContents(i){
     </div>`:''}
     ${me?'':'<p class="help sample-workspace-note">This issue is part of the sample workspace.</p>'}`;
 }
+async function decideWorkflow(i,epoch,decision){
+  const dialog=root.querySelector('#modal');
+  // Comment and triage reuse the dialog and issue. A late response may
+  // update the cached issue, but only the original view can be replaced.
+  const sameView=currentDialog(dialog),current=()=>sameView()&&detail===i;
+  const hasOtherDraft=()=>[...dialog.querySelectorAll('[data-wf-apply] textarea')].some(field=>
+    field.value&&field.closest('[data-wf-key]').dataset.wfKey!==decision.token)||
+    assignmentChanged(dialog.querySelector('form[data-form="assignment"]'))||
+    statusDraftChanged(dialog.querySelector('form[data-form="update"]'));
+  if(decision.operation!=='dismiss'&&hasOtherDraft())throw Error('Save or discard the other issue edits first.');
+  if(i.version!==decision.version)throw Error('This issue changed. Reopen it to get the latest version.');
+  const result=await send('issues/'+i.id+'/workflows',decision);
+  if(epoch!==accountEpoch||decision.operation==='dismiss')return;
+  workspaceLoad?.details?.delete(i.id);
+  const updated=normalizeIssue(await api('issues/'+i.id+'?workflow=1',{isCurrent:current}));
+  if(epoch!==accountEpoch||updated.version<result.version)return;
+  await applyIssueChange(updated);
+  if(current()&&!hasOtherDraft())showSavedDetail(updated);
+  updateWorkspacePanels();
+  void refreshVisibleHealth();
+}
 function bindIssueDetail(i,draft){
   renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'));
   const picker=root.querySelector('#modal form[data-form="assignment"]');
@@ -4526,7 +4560,8 @@ function bindIssueDetail(i,draft){
   stopDevelopment?.();
   if(me)stopDevelopment=watchDevelopment(root.querySelector('#modal .development'),
     (_active,cursor,signal)=>api('issues/'+i.id+'/pull-requests'+(cursor?'?cursor='+encodeURIComponent(cursor):''),
-      {isCurrent:()=>false,signal}),esc,translateTree,()=>epoch===accountEpoch&&detail===i,code(i.id));
+      {isCurrent:()=>false,signal}),esc,translateTree,()=>epoch===accountEpoch&&detail===i,code(i.id),
+      {label:statusLabel,decide:decision=>decideWorkflow(i,epoch,decision)});
   if(participant()&&!i.awaitingVersion){
     void loadAssignmentOptions(picker,i,roster);
     picker.onchange=()=>{
@@ -4849,7 +4884,11 @@ function openMenuDialog(a,sourceMode){
       <label>Issue emails<select name="issueMail">${[['hybrid','Daily digest + urgent alerts'],['daily','Daily digest only'],['instant','Immediate assignments and reopens only'],['off','Off']].map(([value,label])=>`<option value="${value}" ${mail.mode===value?'selected':''} ${!dailyDigestsEnabled&&['hybrid','daily'].includes(value)?'disabled':''}>${label}</option>`).join('')}</select></label>
       <p class="help">Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.</p>
       <label>Daily digest hour<select name="digestHour" ${dailyDigestsEnabled?"":"disabled"}>${Array.from({length:24},(_,h)=>`<option value="${h}" ${mail.hour===h?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></label>
-      <label>Time zone<select name="digestZone" ${dailyDigestsEnabled?"":"disabled"}>${[...zones].map(z=>`<option value="${esc(z)}" ${mail.zone===z?'selected':''}>${esc(z)}</option>`).join('')}</select></label>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>`);return true;
+      <label>Time zone<select name="digestZone" ${dailyDigestsEnabled?"":"disabled"}>${[...zones].map(z=>`<option value="${esc(z)}" ${mail.zone===z?'selected':''}>${esc(z)}</option>`).join('')}</select></label>${err}<div class="modal-actions">${action('dismiss','Cancel','outline')}<button class="primary">Save settings</button></div></form>${updateSettings}`);
+    bindSubscription(root.querySelector('#modal .wf-updates'),api,esc,currentDialog(),enabled=>{
+      developmentUpdates=enabled;startDashboardUpdates();
+    });
+    return true;
   }
   if(a==='account-security'&&me){
     modal('Account security',`<form data-form="password"><p>${esc(me.email)} · ${esc(displayWorkspaceName())}</p>

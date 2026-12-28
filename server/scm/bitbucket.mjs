@@ -17,6 +17,8 @@ function normalize(pr,repo,external){
   if(!state||!positive(pr.id)||String(pr.id)!==external||pr.destination?.repository?.uuid!==repo.repository)
     throw Error('Unexpected Bitbucket pull request');
   return {provider:'Bitbucket',repository:repo.path,number:external,title:pr.title,branch:pr.source?.branch?.name,
+    workflow:{destination:pr.destination.branch?.name,mergedCommit:pr.merge_commit?.hash,
+      requested:pr.participants?.some(p=>p.role==='REVIEWER'&&!p.approved&&!p.state)},
     author:pr.author?.display_name||pr.author?.nickname||'Deleted user',updated:Date.parse(pr.updated_on)||0,
     source:sourceHash(pr.source?.commit?.hash),
     state:state==='Open'&&pr.draft?'Draft':state,

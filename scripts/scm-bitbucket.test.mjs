@@ -157,3 +157,19 @@ test('Bitbucket accepts only signed status and approval updates to the pinned de
   assert.equal((await read()).checks.state,'cancelled');
   assert.equal((await read()).checks.total,2);
 });
+
+test('Bitbucket only stores the authoritative destination branch and commits under an approved workflow policy',async t=>{
+  const {pr,event,call,setup,send,db,pulls}=await bitbucket(t);
+  await send();
+  await call('scm/workflows','POST',{operation:'policy',connection:setup.id,revision:3,enable:true,approved:true});
+  const head='e'.repeat(40),merged='f'.repeat(40);
+  pr.source.commit={hash:head};
+  pr.destination.branch={name:'release/v1'};
+  await send({...event,nonce:'open'});
+  pr.state='MERGED';pr.merge_commit={hash:merged};
+  await send({...event,nonce:'close'});
+  const row=db.prepare("SELECT head,merged_commit,destination,merged_at FROM scm_pulls WHERE external='42'").get();
+  assert.equal(row.head,head);assert.equal(row.merged_commit,merged);assert.equal(row.destination,'release/v1');
+  assert.ok(row.merged_at);
+  assert.doesNotMatch(JSON.stringify(await pulls()),/release\/v1|eeeeeee|fffffff/);
+});
