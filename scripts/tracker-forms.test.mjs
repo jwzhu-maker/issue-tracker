@@ -3757,38 +3757,55 @@ test('fullscreen image supports double click, double tap, pinch, pan, rotation a
   const image=viewport.querySelector('img');
   image.dispatchEvent(new window.Event('load'));
   image.setPointerCapture=()=>{};
-  Object.defineProperties(image,{naturalWidth:{value:400},naturalHeight:{value:400}});
+  Object.defineProperties(image,{naturalWidth:{value:400},naturalHeight:{value:200}});
   Object.defineProperties(viewport,{clientWidth:{value:400},clientHeight:{value:400}});
   viewport.getBoundingClientRect=()=>({left:0,top:0,width:400,height:400});
   const fullscreen=()=>viewer.classList.contains('image-fullscreen');
-  const doubleClick=()=>image.dispatchEvent(new window.MouseEvent('dblclick',{bubbles:true}));
+  image.getBoundingClientRect=()=>fullscreen()?viewport.getBoundingClientRect():{left:40,top:60,width:320,height:320};
+  const doubleClick=()=>image.dispatchEvent(new window.MouseEvent('dblclick',{bubbles:true,clientX:280,clientY:260}));
   function touch(type,id,x){
-    const event=new window.MouseEvent('pointer'+type,{bubbles:true,clientX:x,clientY:200});
+    const event=new window.MouseEvent('pointer'+type,{bubbles:true,clientX:x,clientY:240});
     image.dispatchEvent(Object.assign(event,{pointerId:id,pointerType:'touch',isPrimary:id===1}));
   }
   doubleClick();
   assert.ok(fullscreen());
+  // The clicked detail was (80,40) from the old center. After a 2.5×
+  // resize it must still land at (280,260) in the fullscreen viewport.
+  assert.equal(image.style.scale,'2');
+  assert.equal(image.style.translate,'-120px -40px');
   doubleClick();
   assert.ok(!fullscreen());
   for(let i=0;i<2;i++){
-    touch('down',1,200);
-    touch('up',1,200);
+    touch('down',1,240);
+    touch('up',1,240);
   }
   doubleClick(); // compatibility mouse event after double tap
   assert.ok(fullscreen());
-  touch('down',1,150);
-  touch('down',2,250);
-  touch('move',2,350);
-  assert.equal(image.style.scale,'2');
-  touch('up',2,350);
-  touch('move',1,200);
-  assert.equal(image.style.translate,'100px 0px');
-  touch('down',2,350);
-  touch('move',2,210);
+  assert.equal(image.style.translate,'-60px -10px');
+  touch('down',1,100);
+  touch('down',2,200);
+  touch('move',2,300);
+  // The midpoint moved from (150,240) to (200,240) as the span doubled.
+  assert.equal(image.style.scale,'4');
+  assert.equal(image.style.translate,'-20px -60px');
+  touch('up',2,300);
+  touch('move',1,150);
+  assert.equal(image.style.translate,'30px -60px');
+  touch('down',2,300);
+  touch('move',2,160);
   assert.equal(image.style.scale,'');
   assert.equal(image.style.translate,'');
-  touch('up',2,210);
-  touch('up',1,200);
+  touch('up',2,160);
+  touch('up',1,150);
+  // Zoom around (150,240) even while the picture is shorter than the screen.
+  touch('down',1,100);
+  touch('down',2,200);
+  touch('move',1,75);
+  touch('move',2,225);
+  assert.equal(image.style.scale,'1.5');
+  assert.equal(image.style.translate,'25px -20px');
+  touch('up',2,225);
+  touch('up',1,75);
   image.dispatchEvent(new window.WheelEvent('wheel',{bubbles:true,ctrlKey:true,deltaY:-50}));
   assert.ok(Number(image.style.scale)>1);
   viewer.querySelector('[aria-keyshortcuts="r"]').click();
