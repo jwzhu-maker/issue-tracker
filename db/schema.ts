@@ -186,9 +186,14 @@ export const scmPulls=sqliteTable('scm_pulls',{
   due:integer('due').notNull(),
   lease:text('lease'), attempts:integer('attempts').notNull().default(0),
   sequence:integer('sequence').notNull().default(0),
+  // Private workflow evidence is deliberately separate from the shared PR snapshot.
+  head:text('head'), destination:text('destination'), mergedCommit:text('merged_commit'),
+  mergedAt:integer('merged_at'), requested:integer('requested'),
 },t=>[
   uniqueIndex('scm_identity').on(t.lifecycle,t.binding,t.external),
   index('scm_due').on(t.due),
+  index('scm_commit').on(t.binding,t.head),
+  index('scm_merged_commit').on(t.binding,t.mergedCommit),
 ]);
 export const scmLinks=sqliteTable('scm_links',{
   issue:integer('issue').notNull().references(()=>issues.id,{onDelete:'cascade'}),
@@ -263,3 +268,49 @@ export const scmAudit=sqliteTable('scm_audit',{
   action:text('action').notNull(),created:integer('created').notNull(),readers:text('readers'),
   signals:text('signals'),
 },t=>[index('scm_workspace_audit').on(t.workspace,t.id)]);
+
+// Replacing a repository policy invalidates its release key and previous consent.
+export const scmPolicies=sqliteTable('scm_policies',{
+  connection:text('connection').primaryKey().notNull().references(()=>scmConnections.id,{onDelete:'cascade'}),
+  consent:text('consent').notNull(), created:integer('created').notNull(), actor:integer('actor').notNull(),
+  disclose:integer('disclose').notNull(), staging:text('staging'), production:text('production'), secret:text('secret'),
+});
+export const scmReleases=sqliteTable('scm_releases',{
+  pull:integer('pull').notNull().references(()=>scmPulls.id,{onDelete:'cascade'}),
+  stage:text('stage').notNull(), source:text('source').notNull(), outcome:text('outcome').notNull(),
+  occurred:integer('occurred').notNull(), verified:integer('verified').notNull(),
+},t=>[primaryKey({columns:[t.pull,t.stage]})]);
+export const scmProjects=sqliteTable('scm_projects',{
+  workspace:text('workspace').primaryKey().notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  revision:integer('revision').notNull(), writes:integer('writes').notNull(), changed:integer('changed').notNull(),
+});
+export const scmRules=sqliteTable('scm_rules',{
+  id:id(),workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  mode:text('mode').notNull(), revision:integer('revision').notNull(), actor:integer('actor').notNull(),
+  config:text('config').notNull(), changed:integer('changed').notNull(),
+},t=>[index('scm_rules_project').on(t.workspace,t.mode)]);
+export const scmActions=sqliteTable('scm_actions',{
+  id:id(),workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  rule:integer('rule'), revision:integer('revision').notNull(), actor:integer('actor').notNull(),
+  scope:text('scope').notNull(), issue:integer('issue').references(()=>issues.id,{onDelete:'cascade'}),
+  evidence:text('evidence'), action:text('action').notNull(), reason:text('reason'), created:integer('created').notNull(),
+  version:integer('version'), previous:text('previous'), target:text('target'), build:text('build'),
+},t=>[
+  index('scm_activity').on(t.workspace,t.id),
+  index('scm_action_issue').on(t.issue,t.rule,t.id),
+  uniqueIndex('scm_decision').on(t.issue,t.rule,t.evidence).where(sql`action IN ('apply','automatic','dismiss')`),
+]);
+export const scmQueue=sqliteTable('scm_queue',{
+  issue:integer('issue').primaryKey().notNull().references(()=>issues.id,{onDelete:'cascade'}),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  version:integer('version').notNull(), stamp:text('stamp').notNull(), due:integer('due').notNull(),
+},t=>[index('scm_queue_due').on(t.workspace,t.due)]);
+export const scmSubscriptions=sqliteTable('scm_subscriptions',{
+  user:integer('user').primaryKey().notNull().references(()=>users.id,{onDelete:'cascade'}),
+  settings:text('settings').notNull(),
+});
+export const scmSeen=sqliteTable('scm_seen',{
+  user:integer('user').notNull().references(()=>scmSubscriptions.user,{onDelete:'cascade'}),
+  pull:integer('pull').notNull().references(()=>scmPulls.id,{onDelete:'cascade'}),
+  topic:text('topic').notNull(), stamp:text('stamp').notNull(),
+},t=>[primaryKey({columns:[t.user,t.pull,t.topic]}),index('scm_seen_pull').on(t.pull)]);

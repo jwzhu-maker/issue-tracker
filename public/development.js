@@ -1,4 +1,5 @@
 import {locale,t} from './i18n.js';
+import {bindSuggestions,deploymentRows,saveNotes,suggestionRows} from './workflow-status.js';
 
 const labels={reviews:'Reviews',checks:'Build checks'};
 const results={passed:'Passed',failed:'Failed',cancelled:'Cancelled',skipped:'Skipped',unknown:'No result',
@@ -37,17 +38,18 @@ function signalRows(pr,esc){
 }
 
 // Keep asynchronous updates inside the panel so in-progress issue edits survive.
-export function watchDevelopment(panel,load,esc,translateTree,current,issueKey=''){
+export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='',actions={}){
   if(!panel)return;
   const doc=panel.ownerDocument,win=doc.defaultView,dialog=panel.closest('dialog');
   const pages=[null];
-  let previous,timer,loading=false,stopped=false,visible=false,request;
+  let previous,timer,loading=false,stopped=false,visible=false,request,workflows=[];
   const active=()=>!stopped&&panel.isConnected&&dialog?.open&&current();
   function render(html){
     if(previous===html)return;
     const focused=panel.contains(doc.activeElement);
     const button=doc.activeElement?.dataset?.prPage;
     const link=doc.activeElement?.dataset?.scmLink;
+    const restoreNotes=saveNotes(panel);
     panel.innerHTML=html;
     previous=html;
     translateTree(panel);
@@ -56,6 +58,7 @@ export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='
         panel.querySelector('[data-pr-page="'+button+'"]');
       (target||panel.querySelector('a,button'))?.focus({preventScroll:true});
     }
+    restoreNotes();
   }
   function stop(){
     stopped=true;
@@ -63,6 +66,7 @@ export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='
     win.removeEventListener('focus',refresh);
     doc.removeEventListener('visibilitychange',refresh);
     panel.removeEventListener('click',navigate);
+    unbind();
     request?.abort();
     panel.replaceChildren();
   }
@@ -72,6 +76,20 @@ export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='
     if(control.dataset.prPage==='next')pages.push(control.dataset.cursor);
     if(control.dataset.prPage==='prev')pages.pop();
     void refresh();
+  }
+  function offline(){
+    const message='<p role="status">Could not refresh pull requests.</p><button type="button" class="outline" data-pr-page="retry">Retry</button>';
+    const drafts=panel.querySelector('.wf-suggestions');
+    const editing=drafts&&[...drafts.querySelectorAll('textarea')].some(field=>field.value||field.closest('details').open);
+    if(!editing)return render('<h4>Development</h4>'+message);
+    // Keep the live editor, focus and close protection across repeated
+    // network failures. Only a successful fresh read may re-enable decisions.
+    workflows=[];previous=undefined;
+    for(const button of drafts.querySelectorAll('button'))button.disabled=true;
+    if(!panel.querySelector('[data-pr-page=retry]')){
+      drafts.insertAdjacentHTML('beforebegin','<div>'+message+'</div>');
+      translateTree(drafts.previousElementSibling);
+    }
   }
   async function refresh(){
     if(!active())return stop();
@@ -85,28 +103,31 @@ export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='
       if(!active())return;
       if(!data.enabled)return stop();
       visible=true;
+      workflows=data.workflows||[];
       const rows=data.pulls.map(pr=>`<li>
         <a data-no-i18n data-scm-link="${esc(pr.url)}" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer">${esc(pr.repository)} ${pr.provider==='GitLab'?'!':'#'}${esc(pr.number)} · ${esc(pr.title)}</a>
         <small><span data-no-i18n>${esc(pr.provider)} · ${esc(pr.author)}</span> · <strong>${esc(pr.state)}</strong> ·
         <span>Last checked</span> <time data-no-i18n>${esc(new Date(pr.verified).toLocaleString())}</time></small>
-        ${signalRows(pr,esc)}
+        ${signalRows(pr,esc)}${deploymentRows(pr,esc)}
       </li>`).join('');
       const empty=pages.length>1?'<p>No more pull requests.</p>':
         `<p>No linked pull requests yet.</p><p class="help"><span>Include the issue key in the title or branch.</span> <code>feature/${esc(issueKey)}-fix</code></p>`;
       const controls=`${pages.length>1?'<button type="button" class="outline" data-pr-page="prev">Previous</button>':''}
         ${data.nextCursor?`<button type="button" class="outline" data-pr-page="next" data-cursor="${esc(data.nextCursor)}">Next</button>`:''}`;
       render(`<h4>Development</h4>${data.delayed?'<p role="status">Repository sync delayed.</p>':''}
-        ${rows?'<ul>'+rows+'</ul>':empty}${controls.trim()?'<div class="scm-actions">'+controls+'</div>':''}`);
+        ${rows?'<ul>'+rows+'</ul>':empty}${controls.trim()?'<div class="scm-actions">'+controls+'</div>':''}
+        ${suggestionRows(workflows,esc,actions.label||t)}`);
     }catch(error){
       if(!active())return;
       if([401,403,404].includes(error.status))return stop();
-      if(visible)render('<h4>Development</h4><p role="status">Could not refresh pull requests.</p><button type="button" class="outline" data-pr-page="retry">Retry</button>');
+      if(visible)offline();
     }finally{
       loading=false;
       panel.removeAttribute('aria-busy');
       if(active())timer=win.setTimeout(refresh,30000);
     }
   }
+  const unbind=bindSuggestions(panel,actions,()=>workflows,active,refresh);
   panel.addEventListener('click',navigate);
   win.addEventListener('focus',refresh);
   doc.addEventListener('visibilitychange',refresh);

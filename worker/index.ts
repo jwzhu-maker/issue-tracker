@@ -1,6 +1,7 @@
 import { runDigestSchedule } from '../server/digest-schedule.mjs';
 import { sendConfiguredPreview } from '../server/issue-mail.mjs';
 import { refreshDue } from '../server/scm/index.mjs';
+import { runWorkflows } from '../server/scm/transitions.mjs';
 import { backfillBmps } from '../server/bmp-attachments.mjs';
 import { runMaintenanceJobs } from '../server/scheduled-maintenance.mjs';
 import { backfillThumbnails } from '../server/attachment-thumbnails.mjs';
@@ -20,7 +21,10 @@ const shell = stampShell(shellTemplate, buildInfo);
 const worker = {
   async scheduled(event: ScheduledController, env: Cloudflare.Env) {
     console.info('Scheduled Worker invoked', {cron: event.cron, scheduledTime: event.scheduledTime});
-    if (event.cron === "1-59/5 * * * *") return refreshDue(env);
+    if (event.cron === "1-59/5 * * * *") {
+      await refreshDue(env);
+      return runWorkflows(env);
+    }
     if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
     else if (event.cron === "3-59/5 * * * *") await runMaintenanceJobs({
       feedback: () => sendFeedbackEmails(env),

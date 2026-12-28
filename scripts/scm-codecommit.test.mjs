@@ -222,3 +222,17 @@ test('the CloudFormation Lambda delivers events, sweeps open pages and repairs a
   await assert.rejects(exports.handler({}),/AccessDeniedException/);
   assert.deepEqual(await pulls(),{enabled:false});
 });
+
+test('CodeCommit only accepts workflow fields from a current settings revision and signed version 2 payload',async t=>{
+  const {setup,send,db,call,pulls}=await setupRelay(t);
+  await send(1,{kind:'heartbeat'},200);
+  await call('scm/workflows','POST',{operation:'policy',connection:setup.id,revision:3,enable:true,approved:true});
+  const source='9'.repeat(40),mergedCommit='8'.repeat(40);
+  const payload={kind:'pull',version:2,pull:{...pull,source,destination:'main',mergedCommit,status:'CLOSED',merged:true}};
+  await send(2,{...payload,settingsRevision:3});
+  assert.equal(db.prepare('SELECT head FROM scm_pulls').get().head,null);
+  await send(3,{...payload,settingsRevision:4});
+  const row=db.prepare('SELECT head,merged_commit,destination FROM scm_pulls').get();
+  assert.deepEqual({...row},{head:source,merged_commit:mergedCommit,destination:'main'});
+  assert.doesNotMatch(JSON.stringify(await pulls()),/main|99999999|88888888/);
+});
