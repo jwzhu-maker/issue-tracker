@@ -3747,6 +3747,59 @@ test('only the selected original image can finish loading in the viewer',async t
   assert.equal(image().hidden,false);
 });
 
+test('fullscreen image supports double click, double tap, pinch, pan, rotation and close',async t=>{
+  const files=[{id:'a',name:'a.png',type:'image/png',event_version:1}];
+  const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  const opener=find('.media .attachment-preview');
+  opener.click();
+  const viewer=find('.attachment-viewer'),viewport=viewer.querySelector('.attachment-scroll');
+  const image=viewport.querySelector('img');
+  image.dispatchEvent(new window.Event('load'));
+  image.setPointerCapture=()=>{};
+  Object.defineProperties(image,{naturalWidth:{value:400},naturalHeight:{value:400}});
+  Object.defineProperties(viewport,{clientWidth:{value:400},clientHeight:{value:400}});
+  viewport.getBoundingClientRect=()=>({left:0,top:0,width:400,height:400});
+  const fullscreen=()=>viewer.classList.contains('image-fullscreen');
+  const doubleClick=()=>image.dispatchEvent(new window.MouseEvent('dblclick',{bubbles:true}));
+  function touch(type,id,x){
+    const event=new window.MouseEvent('pointer'+type,{bubbles:true,clientX:x,clientY:200});
+    image.dispatchEvent(Object.assign(event,{pointerId:id,pointerType:'touch',isPrimary:id===1}));
+  }
+  doubleClick();
+  assert.ok(fullscreen());
+  doubleClick();
+  assert.ok(!fullscreen());
+  for(let i=0;i<2;i++){
+    touch('down',1,200);
+    touch('up',1,200);
+  }
+  doubleClick(); // compatibility mouse event after double tap
+  assert.ok(fullscreen());
+  touch('down',1,150);
+  touch('down',2,250);
+  touch('move',2,350);
+  assert.equal(image.style.scale,'2');
+  touch('up',2,350);
+  touch('move',1,200);
+  assert.equal(image.style.translate,'100px 0px');
+  touch('down',2,350);
+  touch('move',2,210);
+  assert.equal(image.style.scale,'');
+  assert.equal(image.style.translate,'');
+  touch('up',2,210);
+  touch('up',1,200);
+  image.dispatchEvent(new window.WheelEvent('wheel',{bubbles:true,ctrlKey:true,deltaY:-50}));
+  assert.ok(Number(image.style.scale)>1);
+  viewer.querySelector('[aria-keyshortcuts="r"]').click();
+  assert.equal(image.style.transform,'rotate(90deg)');
+  assert.equal(image.style.scale,'');
+  assert.ok(fullscreen());
+  viewer.querySelector('[autofocus]').click();
+  assert.equal(find('.attachment-viewer'),null);
+  assert.equal(window.document.activeElement,opener);
+});
+
 test('Vim keys move and scroll images without moving the issue underneath',async t=>{
   const files=['a','b'].map(id=>({id,name:id+'.png',type:'image/png',event_version:1}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{

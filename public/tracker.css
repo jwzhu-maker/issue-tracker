@@ -916,6 +916,9 @@ dialog.attachment-viewer[open] {
   .attachment-status.loading::before { animation: none; }
 }
 .attachment-scroll img:not([hidden]) {
+  cursor: zoom-in;
+  touch-action: manipulation;
+  user-select: none;
   display: block;
   width: 100%;
   height: auto;
@@ -936,6 +939,43 @@ dialog.attachment-viewer[open] {
   min-height: 0;
   direction: ltr;
 }
+dialog.attachment-viewer.image-fullscreen[open] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.image-fullscreen .attachment-navigation { display: none; }
+.image-fullscreen > .dialog-head {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.image-fullscreen .dialog-head h2 { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.image-fullscreen .dialog-head .iconbtn {
+  width: 44px;
+  height: 44px;
+  color: white;
+  background: #17141dcc;
+  border-radius: 50%;
+}
+.image-fullscreen .dialog-head .iconbtn:hover { background: #17141d; }
+.image-fullscreen .attachment-scroll { overflow: clip; }
+.image-fullscreen .attachment-scroll img:not([hidden]) {
+  touch-action: none;
+  cursor: zoom-out;
+}
+.image-fullscreen .attachment-scroll:not(.sideways) img:not([hidden]) { height: 100%; }
 .attachment-viewer > video {
   width: 100%;
   height: 100%;
