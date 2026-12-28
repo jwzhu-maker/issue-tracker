@@ -36,6 +36,8 @@ export function normalize(pr,repo,external){
     throw Error('Unexpected pull request');
   const state=pr.merged_at?'Merged':pr.state==='closed'?'Closed':pr.draft?'Draft':'Open';
   return {provider:'GitHub',repository:base.full_name,number:external,title:pr.title,
+    workflow:{destination:pr.base.ref,mergedCommit:pr.merge_commit_sha,mergedAt:Date.parse(pr.merged_at),
+      requested:!!(pr.requested_reviewers?.length||pr.requested_teams?.length)},
     author:pr.user?.login||'Deleted user',branch:pr.head.ref,source:sourceHash(pr.head.sha),state,updated:Date.parse(pr.updated_at)||0,
     url:'https://github.com/'+repo.path+'/pull/'+external};
 }
@@ -73,7 +75,7 @@ export const github={
   async receive(req,bytes,env,repos){
     if(!await authentic(bytes,req.headers.get('x-hub-signature-256'),env.GITHUB_WEBHOOK_SECRET))return null;
     const type=req.headers.get('x-github-event');
-    if(type&&!['pull_request','pull_request_review','check_run','check_suite','status','installation','installation_repositories'].includes(type))return [];
+    if(type&&!['pull_request','pull_request_review','check_run','check_suite','status','deployment_status','installation','installation_repositories'].includes(type))return [];
     const body=JSON.parse(new TextDecoder().decode(bytes));
     const id=body?.installation?.id;
     if(!positive(id))return [];
@@ -90,6 +92,15 @@ export const github={
     if(body.action==='removed'&&Array.isArray(body.repositories_removed))
       return installation.filter(r=>body.repositories_removed.some(x=>x.id===r.repository)).map(repo=>({repo,revoke:true}));
     const destinations=installation.filter(r=>r.repository===body.repository?.id);
+    if(type==='deployment_status'){
+      const status=body.deployment_status,job=body.deployment;
+      if(!positive(job?.id)||!positive(status?.id)||body.action!=='created'||
+        (status.environment&&status.environment!==job.environment))return [];
+      const results=new Map([['success','deployed'],['failure','failed'],['error','failed'],['inactive','inactive'],
+        ['pending','pending'],['queued','pending'],['in_progress','pending']]);
+      return destinations.map(repo=>({repo,release:{environment:job.environment,source:job.sha,
+        outcome:results.get(status.state),occurred:Date.parse(status.updated_at||status.created_at)}}));
+    }
     if(['check_run','check_suite','status'].includes(type)){
       const source=sourceHash(type==='status'?body.sha:body[type]?.head_sha);
       return source?destinations.map(repo=>({repo,kind:'checks',source})):[];

@@ -3,6 +3,10 @@ import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-hist
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
 import {connections,development,webhook} from './scm/index.mjs';
+import {workflowContext} from './scm/workflow-access.mjs';
+import {ruleSettings} from './scm/rule-settings.mjs';
+import {decide} from './scm/transitions.mjs';
+import {updates} from './scm/updates.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {changeIssueLink,linksPayload,readLinks} from './issue-links.mjs';
 import {issueViews} from './issue-views.mjs';
@@ -31,6 +35,7 @@ import {dashboardIssues, dueIssuePage, issueAreaPage, latestIssueQuery, searchIs
 import {statisticsDownload} from './statistics-export.mjs';
 import {statisticsRecords} from './statistics-records.mjs';
 import {buildInfo, isCommit} from './build-info.mjs';
+import {personalHome,projectLinks} from './personal-home.mjs';
 import {accountCookie,browserAccounts,browserCookies,cookieHashes,sessionPath} from './browser-sessions.mjs';
 
 import { MiB, batchMiB, defaultVideoMiB, maxVideoMiB } from '../public/upload-limits.js';
@@ -417,7 +422,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   // Routine requests never need password hashes, salts or email verification proofs.
   const needsPassword=method==='POST' && (p==='/api/account/password'||p==='/api/account/leave'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
-    +(p==='/api/session'||p==='/api/account/settings'?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
+    +(p==='/api/session'||p==='/api/account/settings'||p.startsWith('/api/home')?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
   let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
     key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
@@ -568,10 +573,11 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
-    let settings,feedbackVideoMiB,handoffRule=false,fixes=[],handover={};
+    let settings,feedbackVideoMiB,handoffRule=false,fixes=[],handover={},developmentUpdates=false;
     if(user){
       // Load the signed-in page's settings and optional notifications in one D1 round trip.
       const feedback=scope!==defaultWorkspace;
+      const inbox=authorization===null&&!user.delete_at&&env.SCM_CONNECTION_KEY&&env.SCM_WORKFLOWS!=='false';
       const summary=!authorization && !user.delete_at && url.searchParams.get('includeFixSummary')==='1';
       // Addresses can be unverified. Require a live browser cookie for each
       // destination, using its stable workspace key even after a code change.
@@ -579,6 +585,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
         ? await cookieHashes(cookies,digest) : null;
       const [limits,rule,...optional]=await db.batch([
         limitsStatement(scope),handoffStatement(scope),
+        ...(inbox?[sql('SELECT 1 FROM scm_subscriptions WHERE user=?',user.id)]:[]),
         ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace),handoverStatement(sql,scope,user.id)]:[]),
         ...(summary?[sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id)]:[]),
         ...(hashes?[sql(`SELECT u.id,COALESCE(w.current_code,w.code) AS code,w.name
@@ -593,6 +600,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
               AND json_extract(?1,'$.it_account_'||u.id) IS NULL))
           ORDER BY w.name COLLATE NOCASE,w.code`,JSON.stringify(hashes),now,user.email,scope,defaultWorkspace)]:[]),
       ]);
+      if(inbox)developmentUpdates=!!optional.shift().results.length;
       if(hashes)workspace.otherWorkspaces=optional.pop().results;
       settings=limitsFrom(limits.results[0]);
       handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
@@ -605,7 +613,8 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+      ...(developmentUpdates?{developmentUpdates:true}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
@@ -976,6 +985,24 @@ The project administrator reviews the request after you confirm. If you did not 
   if(method!=='GET' && !lifecycleRoute && !ownerHousekeeping && !securingOwnAccount){
     if(user.delete_at || (projectPath && isSiteOwner(user) && (await projectRecord(projectPath[1]))?.delete_at))
       fail(403,'Reactivate this archived project before making changes.');
+  }
+  if(p==='/api/scm/updates'&&['GET','POST'].includes(method)){
+    if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    if(method==='POST')await limit('scm-updates:'+user.id,100,600000);
+    return json(await updates(workflowContext(env,user,key,fail),method==='POST'?await readJSON(req):null));
+  }
+  const decision=p.match(/^\/api\/issues\/(\d+)\/workflows$/);
+  if(decision&&method==='POST'){
+    if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    await limit('issue-write:'+user.id,120,600000);
+    return json(await decide(workflowContext(env,user,key,fail),Number(decision[1]),await readJSON(req),notifyAssignment));
+  }
+  if(p==='/api/scm/workflows'&&['GET','POST'].includes(method)){
+    admin();
+    if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
+    const body=method==='POST'?await readJSON(req):null;
+    if(body&&body.operation!=='preview')await limit('scm-change:'+scope,100,600000);
+    return json(await ruleSettings(workflowContext(env,user,key,fail),body));
   }
   const scm=p.match(/^\/api\/scm\/connections(?:\/([0-9a-f-]{36})(?:\/(verify|sync|rotate|resume))?)?$/);
   if(scm){
@@ -1554,6 +1581,26 @@ The project administrator reviews the request after you confirm. If you did not 
       databaseBytes: Number.isSafeInteger(databaseBytes) && databaseBytes > 0 ? databaseBytes : null,
       ...usage.results[0]
     });
+  }
+  if(p==='/api/home' || p==='/api/home/project-links'){
+    // An API token belongs to one project, so it must not read the others.
+    if(authorization!==null)fail(403,'Use your own signed-in browser session.');
+    if(p==='/api/home' && method==='GET'){
+      const today=url.searchParams.get('today');
+      if(!validCalendarDate(today))fail(400,'Invalid calendar date.');
+      return json(await personalHome({db,sql,user,hashes:await cookieHashes(cookies,digest),today,now,defaultWorkspace}));
+    }
+    if(p==='/api/home/project-links' && method==='POST'){
+      if(!env.RESEND_API_KEY || !env.WORKSPACE_EMAIL_FROM)fail(503,'Email is unavailable. Please try again later.');
+      if(!isMailbox(user.email))fail(400,'Enter a valid email address.');
+      await limit('project-links:'+ip,20,600000);
+      await limit('project-links-email-day:'+mailbox(user.email),5,DAY,1,'This address has received several emails today. Try again tomorrow.');
+      const outcome=await deliverTrackerEmail(env,await projectLinks({sql,email:user.email,origin:env.TRUSTED_FRONTEND_ORIGIN||url.origin}),
+        'project-links/'+random());
+      if(outcome!=='sent' && outcome!=='unknown')fail(503,'Email is unavailable. Please try again later.');
+      return json({deliveryUncertain:outcome==='unknown'},202);
+    }
+    fail(405,'Unsupported operation.');
   }
   if(method==='GET' && (p==='/api/dashboard' || p==='/api/issue-due')){
     const today=url.searchParams.get('today');

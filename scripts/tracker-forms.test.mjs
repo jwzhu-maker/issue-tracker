@@ -3747,6 +3747,76 @@ test('only the selected original image can finish loading in the viewer',async t
   assert.equal(image().hidden,false);
 });
 
+test('fullscreen image supports double click, double tap, pinch, pan, rotation and close',async t=>{
+  const files=[{id:'a',name:'a.png',type:'image/png',event_version:1}];
+  const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,files,history:[]}:undefined);
+  const opener=find('.media .attachment-preview');
+  opener.click();
+  const viewer=find('.attachment-viewer'),viewport=viewer.querySelector('.attachment-scroll');
+  const image=viewport.querySelector('img');
+  image.dispatchEvent(new window.Event('load'));
+  image.setPointerCapture=()=>{};
+  Object.defineProperties(image,{naturalWidth:{value:400},naturalHeight:{value:200}});
+  Object.defineProperties(viewport,{clientWidth:{value:400},clientHeight:{value:400}});
+  viewport.getBoundingClientRect=()=>({left:0,top:0,width:400,height:400});
+  const fullscreen=()=>viewer.classList.contains('image-fullscreen');
+  image.getBoundingClientRect=()=>fullscreen()?viewport.getBoundingClientRect():{left:40,top:60,width:320,height:320};
+  const doubleClick=()=>image.dispatchEvent(new window.MouseEvent('dblclick',{bubbles:true,clientX:280,clientY:260}));
+  function touch(type,id,x){
+    const event=new window.MouseEvent('pointer'+type,{bubbles:true,clientX:x,clientY:240});
+    image.dispatchEvent(Object.assign(event,{pointerId:id,pointerType:'touch',isPrimary:id===1}));
+  }
+  doubleClick();
+  assert.ok(fullscreen());
+  // The clicked detail was (80,40) from the old center. After a 2.5×
+  // resize it must still land at (280,260) in the fullscreen viewport.
+  assert.equal(image.style.scale,'2');
+  assert.equal(image.style.translate,'-120px -40px');
+  doubleClick();
+  assert.ok(!fullscreen());
+  for(let i=0;i<2;i++){
+    touch('down',1,240);
+    touch('up',1,240);
+  }
+  doubleClick(); // compatibility mouse event after double tap
+  assert.ok(fullscreen());
+  assert.equal(image.style.translate,'-60px -10px');
+  touch('down',1,100);
+  touch('down',2,200);
+  touch('move',2,300);
+  // The midpoint moved from (150,240) to (200,240) as the span doubled.
+  assert.equal(image.style.scale,'4');
+  assert.equal(image.style.translate,'-20px -60px');
+  touch('up',2,300);
+  touch('move',1,150);
+  assert.equal(image.style.translate,'30px -60px');
+  touch('down',2,300);
+  touch('move',2,160);
+  assert.equal(image.style.scale,'');
+  assert.equal(image.style.translate,'');
+  touch('up',2,160);
+  touch('up',1,150);
+  // Zoom around (150,240) even while the picture is shorter than the screen.
+  touch('down',1,100);
+  touch('down',2,200);
+  touch('move',1,75);
+  touch('move',2,225);
+  assert.equal(image.style.scale,'1.5');
+  assert.equal(image.style.translate,'25px -20px');
+  touch('up',2,225);
+  touch('up',1,75);
+  image.dispatchEvent(new window.WheelEvent('wheel',{bubbles:true,ctrlKey:true,deltaY:-50}));
+  assert.ok(Number(image.style.scale)>1);
+  viewer.querySelector('[aria-keyshortcuts="r"]').click();
+  assert.equal(image.style.transform,'rotate(90deg)');
+  assert.equal(image.style.scale,'');
+  assert.ok(fullscreen());
+  viewer.querySelector('[autofocus]').click();
+  assert.equal(find('.attachment-viewer'),null);
+  assert.equal(window.document.activeElement,opener);
+});
+
 test('Vim keys move and scroll images without moving the issue underneath',async t=>{
   const files=['a','b'].map(id=>({id,name:id+'.png',type:'image/png',event_version:1}));
   const ui=await app(t,'/?workspace=mobile',tester,route=>{
@@ -9847,4 +9917,334 @@ test('the token form allows no date the server counts as too late, and a malform
   const bad=await app(t,'/?workspace=bad_code',null,route=>route==='session'?{error:'Use a workspace code starting with a letter, with letters, digits or hyphens.',httpStatus:400}:undefined);
   assert.match(bad.find('h1').textContent,/bad_code.*not found/);
   assert.equal(bad.find('[data-action="retry"]'),null);
+});
+
+test('Repository workflows require preview, discard stale previews and keep project form edits separate',async t=>{
+  const connection={id:'one',path:'team/<site>',approved:false,available:true,readable:true,revision:3};
+  const records=[],data={connections:[connection],rules:[],log:[],active:true,pilot:true,writesAllowed:true,writes:true,
+    statuses:['Open','In progress','Fixed','Closed'],resolutionLabel:'Completed'};
+  const {action,find,window,change}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route!=='scm/workflows')return;
+    if(method==='GET')return data;
+    const msg=JSON.parse(body);
+    records.push(msg);
+    if(msg.operation==='policy'){
+      Object.assign(connection,msg,{revision:4});
+      return {revision:4,url:'https://worker.test/hook',signingKey:'once'};
+    }
+    if(msg.operation==='preview')return {token:'approved-'+records.length,results:[{
+      number:1,count:1,trigger:'production',from:'Open',target:'Fixed',state:'blocked',reason:'release'}]};
+    if(msg.operation==='save')data.rules.push({...msg,id:2,revision:1});
+    if(msg.operation==='pause')data.rules[0].mode='paused';
+    return {};
+  });
+  window.confirm=()=>true;
+  await action('workspace-settings');
+  find('[name=minLength]').value='16';
+  const section=find('.wf-settings');
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  const owner=find('[data-wf-form=policy]');
+  assert.match(section.textContent,/team\/<site>/);
+  assert.equal(section.querySelector('site'),null);
+  owner.elements.approved.click();
+  change(owner.elements.production,'prod');
+  owner.elements.disclose.click();
+  owner.elements.signed.click();
+  assert.equal(owner.elements.approved.checked,false);
+  owner.requestSubmit();
+  assert.equal(records.length,0);
+  owner.elements.approved.click();
+  owner.requestSubmit();
+  await settle();
+  assert.equal(records[0].confirmDisclosure,true);
+  assert.equal(records[0].revision,3);
+  assert.equal(find('.wf-secret input[autocomplete=off]').value,'once');
+  section.open=false;section.dispatchEvent(new window.Event('toggle'));
+  assert.equal(find('.wf-secret'),null);
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));
+  find('[data-wf=create]').click();
+  const form=find('[data-wf-form=rule]');
+  assert.equal(form.elements.target.value,'Fixed');
+  assert.equal(form.elements.target.selectedOptions[0].textContent,'Completed');
+  assert.equal(form.elements.mode.value,'suggest');
+  form.elements.name.value='Ship release';
+  form.elements.repositories.click();
+  change(form.elements.trigger,'production');
+  form.requestSubmit();
+  await settle();
+  assert.match(find('[data-wf-preview]').textContent,/Waiting for verified deployment/);
+  change(form.elements.mode,'automatic');
+  assert.equal(find('[value=save]'),null);
+  assert.ok(form.elements.note.required);
+  form.elements.note.value='Release verified';
+  form.requestSubmit();
+  await settle();
+  find('[data-wf-preview] [value=save]').click();
+  assert.equal(records.length,3);
+  form.elements.confirmAutomatic.click();
+  find('[data-wf-preview] [value=save]').click();
+  await settle();
+  assert.equal(records[3].operation,'save');
+  assert.deepEqual(records[3].config,records[2].config);
+  assert.equal(records[3].token,'approved-3');
+  assert.equal(records[3].confirmAutomatic,true);
+  find('[data-wf=pause]').click();
+  await settle();
+  assert.deepEqual(records[4],{operation:'pause',id:2,revision:1});
+  assert.equal(find('[name=minLength]').value,'16');
+  assert.match(section.textContent,/Paused/);
+});
+
+test('Workflow suggestions retain a matching note, guard other drafts and refresh after a confirmed transition',async t=>{
+  const now=Date.now(),pr={provider:'GitHub',state:'Merged',title:'MOBILE-001',repository:'team/site',number:'4',
+    author:'Dev',verified:now,url:'https://github.com/team/site/pull/4',
+    deployments:[{stage:'production',source:'b'.repeat(40),outcome:'deployed',occurred:now}]};
+  const row={name:'Release <one>',rule:3,revision:4,version:1,token:'first',from:'Open',target:'Fixed',count:1,
+    state:'eligible',reason:'ready',canApply:true,canDismiss:true,trigger:'production'};
+  const issue={...ticket,files:[],history:[]},requests=[];
+  const {find,action,window,change}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route==='assignees')return [tester];
+    if(route==='issues')return [issue];
+    if(route==='issues/1')return {...issue};
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[pr],workflows:[{...row}]};
+    if(route==='issues/1/workflows'){
+      requests.push(JSON.parse(body));
+      Object.assign(issue,{version:2,status:'Fixed'});
+      Object.assign(row,{canApply:false,canUndo:true,token:'updated',version:2,undoTarget:'Open',state:'applied',reason:'applied'});
+      return {version:2};
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');await action('issue-1');await settle();
+  assert.match(find('.scm-deployments').textContent,/Production\s*Deployed/);
+  assert.equal(find('.wf-card one'),null);
+  const note=()=>find('[data-wf-apply] textarea');
+  note().closest('details').open=true;
+  note().value='My draft';note().focus();
+  pr.title+=' updated';
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(note().value,'My draft');
+  assert.equal(window.document.activeElement,note());
+  row.token='second';
+  window.dispatchEvent(new window.Event('focus'));await settle();
+  assert.equal(note().value,'');
+  note().closest('details').open=true;
+  note().value='Checked in production';
+  const other=find('form[data-form=update] [name=comment]');
+  other.value='Other draft';
+  note().form.requestSubmit();await settle();
+  assert.equal(requests.length,0);
+  assert.match(find('.wf-card [role=alert]').textContent,/other issue edits/);
+  other.value='';
+  const assignee=find('form[data-form=update] [name=assignee_id]');
+  change(assignee,String(tester.id));
+  note().form.requestSubmit();await settle();
+  assert.equal(requests.length,0);
+  assert.equal(assignee.value,String(tester.id));
+  assert.match(find('.wf-card [role=alert]').textContent,/other issue edits/);
+  change(assignee,'');
+  note().form.requestSubmit();await settle();
+  assert.deepEqual(requests,[{rule:3,revision:4,token:'second',version:1,comment:'Checked in production',operation:'apply'}]);
+  assert.equal(find('[data-wf-apply]'),null);
+  assert.ok(find('[data-wf-action=undo]'));
+  assert.equal(find('form[data-form=update]').dataset.currentStatus,'Fixed');
+});
+
+for(const editor of ['comment','triage']){
+  test('late workflow completion preserves the new '+editor+' editor and its attachments',async t=>{
+    const wait=deferred(),undo=editor==='triage';
+    const issue={...ticket,status:undo?'Fixed':'Open',files:[],history:[]};
+    const row={rule:1,revision:1,version:1,token:'reviewed',name:'Release',from:issue.status,target:'Fixed',
+      trigger:'merged',state:undo?'applied':'eligible',reason:undo?'applied':'ready',canApply:!undo,
+      canUndo:undo,undoTarget:'Open',count:1};
+    let posted=false,reading=false;
+    const {find,action,window,drag,calls}=await app(t,'/?workspace=mobile',tester,async route=>{
+      if(route==='issues')return [issue];
+      if(route==='issues/1'){
+        if(posted){
+          reading=true;
+          if(undo)await wait.promise;
+        }
+        return {...issue};
+      }
+      if(route==='issues/1/pull-requests')return {enabled:true,pulls:[],workflows:[row]};
+      if(route==='issues/1/workflows'){
+        posted=true;
+        if(!undo)await wait.promise;
+        Object.assign(issue,{status:undo?'Open':'Fixed',version:2});
+        return {version:2};
+      }
+    });
+    window.confirm=()=>true;
+    Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+    await action('nav-issues');await action('issue-1');await settle();
+    if(undo)find('[data-wf-action=undo]').click();
+    else{
+      const note=find('[data-wf-apply] textarea');
+      note.closest('details').open=true;note.value='Verified';note.form.requestSubmit();
+    }
+    await settle();
+    assert.ok(posted);
+    assert.equal(reading,undo);
+    await action(editor);await settle();
+    const selector='dialog form[data-form='+editor+']';
+    const form=find(selector),field=undo?form.elements.title:form.elements.comment;
+    field.value='Do not replace my edit';
+    drag(find('.attachment-drop'),'drop',[new window.File(['trace'],'trace.log')]);
+    const activity=calls.filter(c=>c.route==='activity').length;
+    wait.resolve();await settle();await settle();
+    assert.equal(calls.filter(c=>c.route==='activity').length,activity+1);
+    assert.ok(find(selector)===form);
+    assert.equal(field.value,'Do not replace my edit');
+    assert.match(form.textContent,/trace\.log/);
+  });
+}
+
+test('Development updates are opt-in, group rows on Overview and clear the private summary when hidden',async t=>{
+  const settings={checks:false,deployments:false,reviews:false,mine:true,start:0,end:0,zone:'UTC'};
+  const items=['one','two'].map(key=>({key,topic:'checks',outcome:'failed',number:1,at:Date.now()}));
+  const records=[];
+  const {window,find,action,change}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route!=='scm/updates')return;
+    const input=body?JSON.parse(body):{};
+    records.push(input);
+    if(input.operation==='subscribe')Object.assign(settings,input);
+    if(input.operation==='seen')items.length=0;
+    return {settings,subscribed:settings.checks,items};
+  });
+  const hidden=value=>Object.defineProperty(window.document,'hidden',{value,configurable:true});
+  hidden(false);
+  assert.equal(records.length,0);
+  await action('settings');
+  const section=find('.wf-updates');
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));await settle();
+  const form=section.querySelector('form');
+  form.elements.checks.click();
+  change(form.elements.start,'22');
+  change(form.elements.end,'6');
+  form.requestSubmit();await settle();
+  assert.deepEqual(records[1],{operation:'subscribe',checks:true,deployments:false,reviews:false,mine:true,start:22,end:6,zone:'UTC'});
+  assert.match(find('.wf-inbox').textContent,/MOBILE-001\s+Failed checks\s+×2/);
+  hidden(true);window.document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(find('.wf-inbox').textContent,'');
+  hidden(false);window.document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  find('[data-wf-seen]').click();await settle();
+  assert.deepEqual(records.at(-1),{operation:'seen',keys:['one','two']});
+  assert.ok(find('.wf-inbox').hidden);
+  await action('dismiss');
+  await action('nav-issues');
+});
+
+test('Development preserves the live resolution draft on transient refresh errors and clears it on revocation',async t=>{
+  const row={rule:1,revision:1,version:1,name:'Release',from:'Open',target:'Fixed',trigger:'merged',
+    state:'eligible',reason:'ready',canApply:true,canDismiss:true,count:1,token:'unchanged'};
+  let failure=0;
+  const {window,action,find}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='issues')return [ticket];
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route!=='issues/1/pull-requests')return;
+    if(failure===1)throw new TypeError('Simulated network error');
+    if(failure)return {error:'Request failed',httpStatus:failure};
+    return {enabled:true,pulls:[],workflows:[row]};
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');await action('issue-1');await settle();
+  const refresh=async status=>{
+    failure=status;
+    window.dispatchEvent(new window.Event('focus'));await settle();
+  };
+  const draft=find('[data-wf-apply] textarea');
+  draft.closest('details').open=true;draft.value='In progress';draft.focus();
+  for(const status of [503,1,502]){
+    await refresh(status);
+    assert.equal(draft,window.document.activeElement);
+    assert.equal(draft.value,'In progress');
+    assert.equal(draft.form.querySelector('button').disabled,true);
+    assert.equal(window.document.querySelectorAll('[data-pr-page=retry]').length,1);
+  }
+  draft.value='Completed while offline';draft.setSelectionRange(3,9);
+  await refresh(0);
+  const restored=find('[data-wf-apply] textarea');
+  assert.equal(restored.value,'Completed while offline');
+  assert.equal(window.document.activeElement,restored);
+  assert.equal(restored.selectionStart,3);
+  assert.equal(restored.selectionEnd,9);
+  assert.equal(restored.form.querySelector('button').disabled,false);
+  assert.equal(find('[data-pr-page=retry]'),null);
+  await refresh(503);await refresh(403);
+  assert.equal(find('.development').textContent,'');
+  assert.equal(find('[data-wf-apply]'),null);
+});
+
+const homeData={
+  projects:[{id:9,code:'flat',name:'Flat renovation',projectType:'Home renovation',resolutionLabel:null,admin:true,open:1,overdue:1},
+    {id:1,code:'mobile',name:'Mobile',projectType:'Software engineering',resolutionLabel:null,admin:false,open:1,overdue:0}],
+  issues:[{number:4,title:'Order <tiles>',priority:'High',status:'Open',due_date:'2020-01-02',due_time:null,account:9,assigned:true,reported:false},
+    {number:1,title:'Save failed',priority:'High',status:'Open',due_date:null,due_time:null,account:1,assigned:false,reported:true}],
+  total:2
+};
+const homeSession={user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true,personalHome:true};
+const homeRoutes=route=>({session:homeSession,home:homeData,dashboard:{issues:[ticket],total:1,statuses:{Open:1},areas:{UI:1},attention:0,assigned:0},'issue-due':{items:[],total:0,next:null}})[route];
+
+for(const {name,user,supported,heading} of [
+  {name:'a reporter lands on the home page after sign-in',user:tester,supported:true,heading:'Home'},
+  {name:'an administrator lands on the home page after sign-in',user:{...tester,role:'admin'},supported:true,heading:'Home'},
+  {name:'sign-in opens the project overview until the Worker supports the home page',user:tester,supported:false,heading:null},
+])test(name,async t=>{
+  let active=false;
+  const {find,calls,document}=await app(t,'/projects/mobile/login',null,(route,method)=>{
+    if(route==='login'&&method==='POST'){active=true;return {ok:true};}
+    if(route==='session')return active?{...homeSession,user,personalHome:supported}:{user:null,workspace:{name:'Mobile',code:'mobile'}};
+    return homeRoutes(route);
+  });
+  find('[name=identity]').value=tester.email;find('[name=password]').value='test-password';
+  find('form').requestSubmit();
+  for(let n=0;n<20;n++)await settle();
+  assert.equal(calls.some(call=>call.route==='home'),supported);
+  assert.equal(Boolean(find('[data-action="nav-home"]')),supported);
+  if(heading){
+    assert.equal(find('main h1').textContent,heading);
+    assert.deepEqual(Array.from(document.querySelectorAll('.home-project b'),b=>b.textContent),['Flat renovation','Mobile']);
+  }else assert.equal(find('.home-projects'),null);
+});
+
+test('the home page shows projects and issues, escapes titles and starts a project with the member’s email',async t=>{
+  const {find,action,document,calls,window}=await app(t,'/?workspace=mobile',tester,route=>route==='home/project-links'?{deliveryUncertain:false}:homeRoutes(route));
+  assert.equal(find('.home-projects'),null);
+  await action('nav-home');await settle();
+  const today=new Date();
+  assert.equal(calls.find(call=>call.route==='home').search.includes('today='+today.getFullYear()),true);
+  const rows=Array.from(document.querySelectorAll('.home-issues .due-row'));
+  assert.equal(rows.length,2);
+  assert.match(rows[0].textContent,/Order <tiles>/);
+  assert.match(rows[0].textContent,/Flat renovation/);
+  assert.match(rows[0].textContent,/Overdue/);
+  assert.match(rows[1].textContent,/Reported by you/);
+  assert.equal(find('[data-action="home-invite-9"]').getAttribute('aria-label'),'Invite people to Flat renovation');
+  await action('home-project-links');await settle();
+  assert.match(find('.toast').textContent,/Project links sent to dev@example\.invalid/);
+  await action('home-new-project');
+  const fields=find('[data-form="free-signup"]').elements;
+  assert.equal(fields.email.value,tester.email);
+  assert.equal(fields.namedItem('code').value,'');
+  await action('dismiss');
+  await action('home-project-1');await settle();
+  assert.equal(find('.home-projects'),null);
+  assert.equal(window.location.search,'?workspace=mobile');
+});
+
+test('the home page is translated',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {find,action}=await app(t,'/?workspace=mobile',tester,homeRoutes);
+  await action('nav-home');await settle();
+  assert.equal(find('main h1').textContent,'主页');
+  assert.match(find('.home-project').textContent,/1 个待您处理/);
+});
+
+test('a saved home view opens the overview once the member has signed out',async t=>{
+  const {find}=await app(t,'/?workspace=mobile',null,undefined,{prepare:window=>window.history.replaceState({trackerView:{target:'home',project:null}},'')});
+  assert.equal(find('.home-projects'),null);
+  assert.equal(find('[data-action="nav-home"]'),null);
 });
