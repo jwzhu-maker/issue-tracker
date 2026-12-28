@@ -6,6 +6,7 @@ import {bindRepositories,repositorySettings} from './repositories.js';
 import {watchDevelopment} from './development.js';
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
+import {enableImageZoom} from './image-zoom.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
 import {sha256} from './vendor/sha256.js';
@@ -3801,6 +3802,7 @@ function openAttachmentPreview(trigger){
     const viewport=document.createElement('div');
     viewport.className='attachment-scroll';
     viewer.append(viewport);
+    const resetZoom=enableImageZoom(viewer,viewport);
     const rotate=document.createElement('button');
     rotate.type='button';
     rotate.className='iconbtn';
@@ -3816,11 +3818,14 @@ function openAttachmentPreview(trigger){
       // Each request owns its status so a late load or error cannot affect a newer selection.
       const source=current.querySelector('img');
       const image=media.cloneNode();
+      image.draggable=false;
+      resetZoom(image);
       viewport.classList.remove('sideways');
       let angle=0;
       rotate.onclick=()=>{
         angle=(angle+90)%360;
         viewport.classList.toggle('sideways',angle%180!==0);
+        resetZoom(image);
         image.style.transform=angle ? `rotate(${angle}deg)` : '';
         viewport.scrollTop=0;
       };
