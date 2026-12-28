@@ -1764,3 +1764,32 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   .wf-confirm summary, .wf-settings summary { padding-block: 10px; }
   .wf-inbox time { flex-basis: 100%; }
 }
+
+/* Home page: projects first, then the issues to act on. */
+.home-nav { margin-bottom: 14px; }
+.home-projects, .home-issues { margin-bottom: var(--section-gap); }
+.home-projects .panel-head, .home-issues .panel-head { padding-inline: var(--panel-inset); padding-bottom: 14px; }
+.home-project-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px;
+  list-style: none; margin: 0; padding: 0 var(--panel-inset) 16px;
+}
+.home-project {
+  display: grid; align-content: start; justify-items: start; gap: 10px; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: 8px; background: #faf8fc;
+}
+.home-project:has(.home-project-open:hover) { border-color: var(--purple); }
+.home-project-open { display: grid; gap: 4px; width: 100%; padding: 0; text-align: start; white-space: normal; font-size: 14px; }
+.home-project-open b { overflow-wrap: anywhere; }
+.home-project-open small, .home-project p { color: var(--muted); }
+.home-project p { margin: 0; font-size: 13px; line-height: 1.5; }
+.home-project .text-btn { margin-inline-start: -5px; min-height: 28px; font-size: 12px; }
+.home-overdue { color: #a3322b; font-weight: 600; }
+.home-missing {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px;
+  padding: 14px var(--panel-inset); border-top: 1px solid var(--line);
+}
+.home-missing .help { margin: 0; max-width: 60ch; }
+.home-missing .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-issues .due-row { padding-inline: var(--panel-inset); }
+.home-issues > .help { margin: 0; padding: 0 var(--panel-inset) 16px; }
+.home-issues .due-list + .help { padding-top: 14px; border-top: 1px solid var(--line); }
