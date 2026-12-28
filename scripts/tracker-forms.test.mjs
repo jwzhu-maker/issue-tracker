@@ -9786,3 +9786,74 @@ test('the token form allows no date the server counts as too late, and a malform
   assert.match(bad.find('h1').textContent,/bad_code.*not found/);
   assert.equal(bad.find('[data-action="retry"]'),null);
 });
+
+const homeData={
+  projects:[{id:9,code:'flat',name:'Flat renovation',projectType:'Home renovation',resolutionLabel:null,admin:true,open:1,overdue:1},
+    {id:1,code:'mobile',name:'Mobile',projectType:'Software engineering',resolutionLabel:null,admin:false,open:1,overdue:0}],
+  issues:[{number:4,title:'Order <tiles>',priority:'High',status:'Open',due_date:'2020-01-02',due_time:null,account:9,assigned:true,reported:false},
+    {number:1,title:'Save failed',priority:'High',status:'Open',due_date:null,due_time:null,account:1,assigned:false,reported:true}],
+  total:2
+};
+const homeSession={user:tester,workspace:{name:'Mobile',code:'mobile'},pagedIssueViews:true,personalHome:true};
+const homeRoutes=route=>({session:homeSession,home:homeData,dashboard:{issues:[ticket],total:1,statuses:{Open:1},areas:{UI:1},attention:0,assigned:0},'issue-due':{items:[],total:0,next:null}})[route];
+
+for(const {name,user,supported,heading} of [
+  {name:'a reporter lands on the home page after sign-in',user:tester,supported:true,heading:'Home'},
+  {name:'an administrator lands on the home page after sign-in',user:{...tester,role:'admin'},supported:true,heading:'Home'},
+  {name:'sign-in opens the project overview until the Worker supports the home page',user:tester,supported:false,heading:null},
+])test(name,async t=>{
+  let active=false;
+  const {find,calls,document}=await app(t,'/projects/mobile/login',null,(route,method)=>{
+    if(route==='login'&&method==='POST'){active=true;return {ok:true};}
+    if(route==='session')return active?{...homeSession,user,personalHome:supported}:{user:null,workspace:{name:'Mobile',code:'mobile'}};
+    return homeRoutes(route);
+  });
+  find('[name=identity]').value=tester.email;find('[name=password]').value='test-password';
+  find('form').requestSubmit();
+  for(let n=0;n<20;n++)await settle();
+  assert.equal(calls.some(call=>call.route==='home'),supported);
+  assert.equal(Boolean(find('[data-action="nav-home"]')),supported);
+  if(heading){
+    assert.equal(find('main h1').textContent,heading);
+    assert.deepEqual(Array.from(document.querySelectorAll('.home-project b'),b=>b.textContent),['Flat renovation','Mobile']);
+  }else assert.equal(find('.home-projects'),null);
+});
+
+test('the home page shows projects and issues, escapes titles and starts a project with the member’s email',async t=>{
+  const {find,action,document,calls,window}=await app(t,'/?workspace=mobile',tester,route=>route==='home/project-links'?{deliveryUncertain:false}:homeRoutes(route));
+  assert.equal(find('.home-projects'),null);
+  await action('nav-home');await settle();
+  const today=new Date();
+  assert.equal(calls.find(call=>call.route==='home').search.includes('today='+today.getFullYear()),true);
+  const rows=Array.from(document.querySelectorAll('.home-issues .due-row'));
+  assert.equal(rows.length,2);
+  assert.match(rows[0].textContent,/Order <tiles>/);
+  assert.match(rows[0].textContent,/Flat renovation/);
+  assert.match(rows[0].textContent,/Overdue/);
+  assert.match(rows[1].textContent,/Reported by you/);
+  assert.equal(find('[data-action="home-invite-9"]').getAttribute('aria-label'),'Invite people to Flat renovation');
+  await action('home-project-links');await settle();
+  assert.match(find('.toast').textContent,/Project links sent to dev@example\.invalid/);
+  await action('home-new-project');
+  const fields=find('[data-form="free-signup"]').elements;
+  assert.equal(fields.email.value,tester.email);
+  assert.equal(fields.namedItem('code').value,'');
+  await action('dismiss');
+  await action('home-project-1');await settle();
+  assert.equal(find('.home-projects'),null);
+  assert.equal(window.location.search,'?workspace=mobile');
+});
+
+test('the home page is translated',async t=>{
+  t.mock.getter(globalThis,'navigator',()=>({languages:['zh-CN']}));
+  const {find,action}=await app(t,'/?workspace=mobile',tester,homeRoutes);
+  await action('nav-home');await settle();
+  assert.equal(find('main h1').textContent,'主页');
+  assert.match(find('.home-project').textContent,/1 个待您处理/);
+});
+
+test('a saved home view opens the overview once the member has signed out',async t=>{
+  const {find}=await app(t,'/?workspace=mobile',null,undefined,{prepare:window=>window.history.replaceState({trackerView:{target:'home',project:null}},'')});
+  assert.equal(find('.home-projects'),null);
+  assert.equal(find('[data-action="nav-home"]'),null);
+});

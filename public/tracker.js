@@ -130,6 +130,8 @@ function setWorkspaceCode(code){
   history.replaceState(state,'',url);
 }
 let otherWorkspaces=[];
+// The home page spans every project this person is signed in to in this browser.
+let homeSupported=false, personalHome=null;
 let workspaceMissing = false, workspaceDeleteAt=null, workspaceLifecycleId=null, dailyDigestsEnabled=false, isFirstAdmin=false, adminHandover=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
 let projects = [], apiTokens = [];
 let reviews = [], nextReview = null, expandedReview = null;
@@ -352,7 +354,7 @@ function clearAccount() {
   healthReminder?.stop();healthReminder=null;sessionExpires=null;healthReport=null;sessionLapsed=false;
   accountEpoch++;navigationRequest++;pendingFixSummary=[];dueAlertPending=false;workspaceLoad=null;pageLoad=null;activityRequest++;storageRequest++;storageState='loading';
   reviews=[]; nextReview=null; expandedReview=null;
-  me=null; otherWorkspaces=[]; detail=null; cleanup=null; videoMiB=defaultVideoMiB;
+  me=null; otherWorkspaces=[]; homeSupported=false; personalHome=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB;
   isFirstAdmin=false; adminHandover=null;
   handoffRule=false; choicesForStatus=states=defaultStatuses; activeWorkflow={projectType:defaultProjectType};
   members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
@@ -396,6 +398,7 @@ function rememberIssue(issue) {rememberIssues([issue]);}
 // Take in every saved issue first, so a bulk edit refreshes the totals and the list once.
 function rememberIssues(changed) {
   if(page==='mine')refreshWorkedIssues(true);
+  if(page==='home')void refreshHome();
   const load=workspaceLoad, listed=Object.hasOwn(issueViews,page);
   let rowsChanged=false;
   for(const issue of changed){
@@ -869,6 +872,7 @@ async function refresh(includeFixSummary=false){
   passwordPolicy={...defaultPasswordPolicy,...session.passwordPolicy};
   dailyDigestsEnabled=session.dailyDigestsEnabled===true;
   viewsSupported=session.savedViews===true;
+  homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
   requestEmailVerification=session.requestEmailVerification===true;
@@ -949,7 +953,7 @@ function renderPage(){
       ${me?action('account-security','Account security','outline')+action('archived-tokens','Your API access tokens','outline')+action('logout','Sign out','outline'):''}</div></main>${dialogAndToast}`;
     translateTree(root);document.title=t('Issue tracker');return;
   }
-  const name=page==='health'?'Project health':[...workspaceNav,...adminNav].find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
+  const name=page==='home'?'Home':page==='health'?'Project health':[...workspaceNav,...adminNav].find(n=>n[0]===page)?.[1]||(page==='workspaces'?'Site management':'Overview');
   const breadcrumb=rosterProject
     ? action('back-to-site-management','Site management','crumb-parent desktop-crumb')+ic('chev',12)+'<strong aria-current="page">Manage members</strong>'
     : `<strong aria-current="page">${name}</strong>`;
@@ -961,8 +965,8 @@ const workspaceCardElement=me && otherWorkspaces.length
       </nav></details>`
   : me ? `<button type="button" class="space" data-action="switch-workspace" aria-label="${esc(t('Open another workspace'))}">${workspaceCard}${ic('chev',14)}</button>`
   : !me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><a class="brand" href="/">${brand}<span>Issue tracker</span></a>${workspaceCardElement}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
-${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><a class="mobilebrand" href="/">${brand}Issue tracker</a>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status" data-message="warning">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert" data-message="error">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${handoverNotice()}${page==='overview'?dashboard():page==='api'?apiView():['health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
+root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><a class="brand" href="/">${brand}<span>Issue tracker</span></a>${workspaceCardElement}${homeSupported?`<nav class="home-nav" aria-label="Home">${nav('home','Home','home')}</nav>`:''}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><a class="mobilebrand" href="/">${brand}Issue tracker</a>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status" data-message="warning">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert" data-message="error">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${handoverNotice()}${page==='overview'?dashboard():page==='api'?apiView():['home','health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);syncPickers();syncSelection();if(selecting)void loadBulkAssignees();document.title=t('Issue tracker');watchMoreIssues();}
 
 function handoverNotice(){
@@ -1023,6 +1027,59 @@ function waitForDailyReview(day) {
     } catch(error) {if(visible()) setMessage(status,'error',t(error.message));}
   }
   setTimeout(poll,2000);
+}
+// One home page for work and private projects: every project, and every open issue that waits on you.
+const homeProject=id=>personalHome?.projects.find(project=>project.id===id);
+function homeView(){
+  const {projects,issues,total}=personalHome, today=localDateValue(Date.now());
+  const cards=projects.map(project=>{
+    const name=displayWorkspaceName(project.name,project.code);
+    return `<li class="home-project">
+      <button type="button" class="home-project-open" data-action="home-project-${project.id}"><b data-no-i18n>${esc(name)}</b>
+        <small data-no-i18n>${esc(project.code)} · ${esc(t(project.admin?'Administrator':'Member'))}</small></button>
+      <p data-no-i18n>${esc(project.open?tf('{count} open for you',{count:project.open}):t('Nothing open for you'))}${
+        project.overdue?` · <span class="home-overdue">${esc(tf('{count} overdue',{count:project.overdue}))}</span>`:''}</p>
+      <button type="button" class="text-btn" data-action="home-invite-${project.id}" aria-label="${esc(tf('Invite people to {name}',{name}))}">Invite people</button></li>`;
+  }).join('');
+  const rows=issues.map(issue=>{
+    const project=homeProject(issue.account);
+    const role=t(issue.assigned?'Assigned to you':'Reported by you');
+    const due=issue.due_date?(issue.due_date<today?'Overdue':issue.due_date===today?'Due today':'Due by'):'';
+    return `<li class="due-row"><button type="button" class="issue-link" data-action="home-issue-${issue.account}-${issue.number}">
+        <small data-no-i18n>${esc(code(issue.number,project.code))}</small><b data-no-i18n>${esc(issue.title)}</b></button>
+      <div class="due-meta"><span data-no-i18n>${esc(displayWorkspaceName(project.name,project.code))}</span><span data-no-i18n>${esc(role)}</span>
+        ${due?`<span class="${due==='Overdue'?'home-overdue':''}">${due}</span><span data-no-i18n>${esc(dueBy(issue))}</span>`:''}${status(issue.status,project)}</div></li>`;
+  }).join('');
+  return `<div class="page-heading"><div><h1>Home</h1><p>All your projects and open issues in one place.</p></div>
+      <div class="actions">${action('home-new-project','New project','primary','plus')}</div></div>
+    <section class="panel home-projects" aria-labelledby="home-projects-title">
+      <div class="panel-head"><div class="title-row"><h2 id="home-projects-title">Your projects</h2><span class="count">${projects.length}</span></div></div>
+      <ul class="home-project-list">${cards}</ul>
+      <div class="home-missing"><p class="help">Missing a project? Sign in to it once in this browser and it appears here.</p>
+        <div class="actions">${action('switch-workspace','Open another workspace','outline')}${action('home-project-links','Email me my project links','outline')}</div></div>
+    </section>
+    <section class="panel home-issues" aria-labelledby="home-issues-title">
+      <div class="panel-head"><div class="title-row"><h2 id="home-issues-title">Issues you’re tracking</h2><span class="count">${total}</span></div></div>
+      ${rows?`<ul class="due-list">${rows}</ul>`:'<p class="help">Nothing is waiting on you. Issues you report or are assigned appear here until they are resolved.</p>'}
+      ${total>issues.length?`<p class="help" data-no-i18n>${esc(tf('Showing the first {shown} of {total}. Open a project to see the rest.',{shown:issues.length,total}))}</p>`:''}
+    </section>`;
+}
+async function refreshHome(){
+  const epoch=accountEpoch, request=navigationRequest;
+  const isCurrent=()=>page==='home'&&!pageLoad&&epoch===accountEpoch&&request===navigationRequest;
+  try{
+    const home=await api('home?today='+localDateValue(Date.now()),{isCurrent});
+    if(!isCurrent())return;
+    personalHome=home;
+    updateNavigationPanel();
+  }catch{ /* The saved change is already confirmed. The next visit reads the list again. */ }
+}
+// Other projects open as full pages, because each has its own account, language and settings.
+function openHomeProject(id,path,search=''){
+  const project=homeProject(id);
+  if(!project)throw Error('Your account changed. Sign in again.');
+  accounts.selectWorkspace(project.code,project.id);
+  location.assign(workspaceUrl(path,project.code)+search);
 }
 function reviewsView() {
   const cards=reviews.map(review=>{
@@ -4688,7 +4745,7 @@ window.addEventListener('pageshow',async event=>{
 });
 function navigationContent(){
   if(pageLoad){
-    const title=rosterProject?'Manage members':{reviews:'AI project reviews',users:'User management',
+    const title=rosterProject?'Manage members':{home:'Home',reviews:'AI project reviews',users:'User management',
       health:'Project health',workspaces:'Site management',api:'Your API access tokens'}[page];
     const heading=page==='api'?`<h2>${title}</h2>`:`<div class="page-heading"><h1>${title}</h1></div>`;
     const feedback=pageLoad.error
@@ -4696,6 +4753,7 @@ function navigationContent(){
       : t('Loading…');
     return `${heading}<p class="help" role="status" ${pageLoad.error?'data-message="error"':''}>${feedback}</p>`;
   }
+  if(page==='home')return homeView();
   if(page==='health')return healthView();
   if(rosterProject||page==='users')return usersView();
   if(page==='reviews')return reviewsView();
@@ -4711,6 +4769,8 @@ function updateNavigationPanel(){
   translateTree(panel);
 }
 function navigate(target,project=null,restoringHistory=false,initialFilters={}){
+  // A saved history entry can outlive a sign-out, or a Worker that has the home page.
+  if(target==='home'&&!homeSupported)target='overview';
   if(target==='health'&&!participant()){destination='health';auth();return;}
   if(target==='reviews'&&!publicSample()&&!me){destination='reviews';auth();return;}
   if((target==='workspaces'||project)&&!owner())throw Error('Site owner access required.');
@@ -4730,7 +4790,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   }
   if(target==='reviews'&&publicSample())loadSampleReviews();
   if(target==='health'&&demo)healthReport=demoHealth(demo.state,issues);
-  pageLoad=me&&['health','reviews','users','workspaces','api'].includes(target)?{target,project}:null;
+  pageLoad=me&&['home','health','reviews','users','workspaces','api'].includes(target)?{target,project}:null;
   if(workspaceLoad?.paged){
     clearTimeout(workspaceLoad.list?.timer);
     workspaceLoad.list=null;
@@ -4749,7 +4809,11 @@ async function loadNavigationContent(load){
   const {target,project}=load, epoch=accountEpoch;
   const isCurrent=()=>pageLoad===load&&epoch===accountEpoch;
   try{
-    if(target==='health'){
+    if(target==='home'){
+      const home=await api('home?today='+localDateValue(Date.now()),{isCurrent});
+      if(!isCurrent())return;
+      personalHome=home;
+    }else if(target==='health'){
       const report=await api('project-health',{isCurrent});
       if(!isCurrent())return;
       healthReport=report;
@@ -4978,6 +5042,31 @@ if(a==='back-to-site-management'){
 // These rebuild the page, and with it any due-issue editor on Overview.
 if(/^(nav|metric|filter)-/.test(a)&&dueDraftChanged()&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
 if(a.startsWith('nav-'))return navigate(a.slice(4));
+if(a.startsWith('home-') && homeSupported){
+  const [,kind,id,number]=a.match(/^home-(project|invite|issue)-(\d+)(?:-(\d+))?$/)??[];
+  const current=Number(id)===me.id;
+  if(kind==='project')return current?navigate('overview'):openHomeProject(Number(id),'/');
+  if(kind==='invite')return current?navigate('users'):openHomeProject(Number(id),'/admin');
+  if(kind==='issue'){
+    if(!current)return openHomeProject(Number(id),'/','&issue='+number);
+    await navigate('issues');
+    return openIssue(Number(number));
+  }
+  if(a==='home-new-project'){
+    freeWorkspaceForm(false,'');
+    root.querySelector('[data-form="free-signup"]').elements.email.value=me.email;
+    return;
+  }
+  if(a==='home-project-links'){
+    trigger.disabled=true;
+    try{
+      const {deliveryUncertain}=await send('home/project-links',{});
+      if(deliveryUncertain)toast('Email delivery is uncertain.','warning');
+      else toast(tf('Project links sent to {email}',{email:me.email}));
+    }finally{trigger.disabled=false;}
+    return;
+  }
+}
 if(a==='metric-open')return navigate('issues',null,false,{status:openStatuses()});
 if(a==='metric-progress')return navigate('issues',null,false,{status:activeStatuses().length?activeStatuses():['In progress']});
 if(a.startsWith('filter-'))return navigate('issues',null,false,{status:[states[Number(a.slice(7))]]});
@@ -5876,15 +5965,18 @@ try{
  }else if(['login','admin','setup'].includes(mode)){
    const signedIn=await send(mode==='setup'?'admin/setup':'login',{...b,admin:mode==='admin'});
    accounts.remember(workspaceCode,signedIn.user?.id);
-   const next=destination||(mode==='admin'||mode==='setup'?'users':'overview');
+   let next=destination||(mode==='setup'?'users':null);
    clearAccount();render();
    const fixes=await refresh(true);
    if(accounts.enabled && !me){render();auth(mode==='admin'?'admin':'login');toast('Your account changed. Sign in again.','warning');return;}
    if(workspaceDeleteAt){render();return;}
+   next??=homeSupported?'home':mode==='admin'?'users':'overview';
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
      if(next.startsWith('issue-')){await navigate('issues',null,true);openIssue(Number(next.slice(6)));return;}
      await navigate(next==='new'?'overview':next,null,true);
+     // A reload of the sign-in address stays on the page this sign-in opened.
+     if(next==='home')window.history.replaceState({...window.history.state,trackerView:visiblePage()},'');
      if(next==='new')await newIssue();else toast('Signed in');
    }finally{
      startLoginReminders(fixes);
@@ -6427,7 +6519,7 @@ try{
   if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
     if(me){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
-  }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(!me&&(accounts.id||route==='/login'||!isDefaultProject(workspaceCode))){auth(new URLSearchParams(location.search).get('request')==='access'?'register':'login');}
+  }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(me&&homeSupported&&route==='/login'){await navigate('home',null,true);}else if(!me&&(accounts.id||route==='/login'||!isDefaultProject(workspaceCode))){auth(new URLSearchParams(location.search).get('request')==='access'?'register':'login');}
 }finally{
   startLoginReminders(fixes);
 }
