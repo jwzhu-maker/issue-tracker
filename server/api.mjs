@@ -19,7 +19,7 @@ import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
-import {coreStatuses,handoffRefusal,initialStatuses,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
+import {coreStatuses,handoffRefusal,handoffSubject,assignmentEvent,initialStatuses,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
@@ -2314,7 +2314,7 @@ ${link.href}`
     return json({...saved.results[0],links:readLinks(JSON.parse(links.results[0].links)),historyEntry:{issue_id:number,actor_id:user.id,kind:'triage',
       fixed_in_build_version:null,version,actor:user.name,...entry.results[0]}});
   }
-  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete)(?:\/(\d+))?)?$/);
+  const ticket=p.match(/^\/api\/issues\/(\d+)(?:\/(comments|triage|delete|update)(?:\/(\d+))?)?$/);
   if(ticket){
     const number=Number(ticket[1]), operation=ticket[2];
     const target=ticket[3]===undefined?null:Number(ticket[3]);
@@ -2325,7 +2325,16 @@ ${link.href}`
     // No-op updates return i to the caller. Keep storage identifiers private.
     const {internalId:id,ref,...i}=row;
     if(operation==='delete' && !(isWorkspaceAdmin(user) || user.id===i.reporter_id)) fail(403,'Only an administrator or the person who reported this issue can delete it.');
-    if(operation) {
+    async function assignment(b){
+      const assigneeId=Object.hasOwn(b,'assignee_id')?(b.assignee_id===''?null:b.assignee_id):i.assignee_id;
+      const assignmentChanged=assigneeId!==i.assignee_id;
+      const validateAssignee=assignmentChanged && assigneeId!==null;
+      const assignee=validateAssignee && Number.isSafeInteger(assigneeId)
+        ? await sql(eligibleAssignee,scope,assigneeId).first() : null;
+      if(validateAssignee && !assignee)fail(400,'Choose an active workspace member.');
+      return {assigneeId,assignmentChanged,validateAssignee,assignee};
+    }
+    if(operation && operation!=='update') {
       // Site cleanup can remove attachments independently of the issue version.
       const currentFiles=()=>sql(`SELECT id,? AS issue_id,name,type,size,event_version FROM files
         WHERE issue_id=? ORDER BY event_version,rowid`,number,id);
@@ -2388,13 +2397,8 @@ ${link.href}`
           if(!priorities.includes(priority)) fail(400,'Choose a listed priority.');
           const area=Object.hasOwn(b,'area')?field(b.area,'work area',60):i.area;
           const {dueDate,dueTime}=issueDeadline(b,i);
-          const assigneeId=Object.hasOwn(b,'assignee_id')?(b.assignee_id===''?null:b.assignee_id):i.assignee_id;
-          const assignmentChanged=assigneeId!==i.assignee_id;
-          const validateAssignee=assignmentChanged && assigneeId!==null;
-          const assignee=validateAssignee && Number.isSafeInteger(assigneeId)
-            ? await sql(eligibleAssignee,scope,assigneeId).first() : null;
+          const {assigneeId,assignmentChanged,validateAssignee,assignee}=await assignment(b);
           if(validateAssignee)newAssignee=assigneeId;
-          if(validateAssignee && !assignee) fail(400,'Choose an active workspace member.');
           // Only the reporter or an administrator may rewrite the issue's text. Sending the current text unchanged
           // is allowed, so API clients can resend every field.
           const textEdited=title!==i.title || description!==i.description;
@@ -2443,6 +2447,9 @@ ${link.href}`
         const choices=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
         if((status!==i.status&&!choices.includes(status))||!Number.isInteger(b.version)) fail(400,'Provide a valid status and current version.');
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
+        // A dedicated route keeps older Workers from silently ignoring the assignment.
+        const {assigneeId,assignee,assignmentChanged}=operation==='update'?await assignment(b):{assigneeId:i.assignee_id};
+        const subject=handoffSubject(i,assigneeId,user.id);
         if(files.length && !['Fixed','Closed'].includes(status)) fail(400,'Add resolution attachments with a Fixed or Closed status.');
         const sameStatus=status===i.status;
         const hasBuild=Object.hasOwn(b,'fixed_in_build_version');
@@ -2454,6 +2461,7 @@ ${link.href}`
         if(sameStatus && !files.length && !buildChanged) {
           // A comment sent with an unchanged status would otherwise be dropped without a word.
           if(typeof b.comment==='string' && b.comment.trim()) fail(400,'The issue already has that status. Add the comment with POST /api/issues/{id}/comments, or change the status.');
+          if(assignmentChanged)fail(400,'Use the triage endpoint for an assignment alone.');
           return json(i);
         }
         // The project's optional handoff rule. The version guard below keeps the assignee and reporter
@@ -2462,21 +2470,32 @@ ${link.href}`
         // Under the rule, the fix build belongs to whoever may mark the issue Fixed: the assignee,
         // or an administrator correcting it.
         const refusal=sameStatus
-          ? buildChanged && i.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
-          : handoffRefusal(i,status,{id:user.id,admin:isWorkspaceAdmin(user)});
+          ? buildChanged && subject.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
+          : handoffRefusal(subject,status,{id:user.id,admin:isWorkspaceAdmin(user)});
         if(refusal && workflow?.handoff_rule===1) fail(403,workflowText(refusal,{projectType:workflow.project_type,resolutionLabel:workflow.resolution_label}));
         const guard=workflowGuard(scope,sameStatus?null:status,refusal);
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;
         const kind=!sameStatus?'status':buildChanged?'build':'evidence';
-        const commands=[sql('UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1 WHERE id=? AND workspace=? AND version=? AND '+activeCredential+guard.sql,
-            status,build,now,id,scope,b.version,key,user.id,...guard.args),
+        // Both history entries and any evidence commit with one version-guarded update.
+        const handoff=assignmentChanged?assignmentEvent(i,user.id,assignee?.name,status):null;
+        const version=i.version+(handoff?2:1);
+        const statusVersion=handoff?.version===version?version-1:version;
+        const update=sql(`UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+${handoff?2:1}
+          ${handoff?',assignee_id=?,assigned_at=?':''}
+          WHERE id=? AND workspace=? AND version=? AND ${activeCredential}${guard.sql}
+          ${handoff&&assigneeId!==null?'AND EXISTS ('+eligibleAssignee+')':''}`,
+          status,build,now,...(handoff?[assigneeId,assigneeId?now:null]:[]),id,scope,b.version,key,user.id,...guard.args,
+          ...(handoff&&assigneeId!==null?[scope,assigneeId]:[]));
+        const entries=[{kind,status,comment,version:statusVersion,fixed_in_build_version:status==='Fixed' && kind!=='evidence'?build:null}];
+        if(handoff)entries.push(handoff);
+        const events=entries.sort((a,b)=>a.version-b.version).map(entry=>
           sql('INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1',
-            id,user.id,status,now,b.version+1,comment,kind,status==='Fixed' && kind!=='evidence'?build:null)];
-        await commitIssueChange(commands,files,ref,b.version+1);
-        if(['Fixed','Closed'].includes(i.status)&&!['Fixed','Closed'].includes(status)&&i.assignee_id)
-          await notifyAssignment(ref,b.version+1,i.assignee_id,true);
+            id,user.id,entry.status,now,entry.version,entry.comment,entry.kind,entry.fixed_in_build_version??null));
+        await commitIssueChange([update,...events],files,ref,statusVersion);
+        const reopened=['Fixed','Closed'].includes(i.status)&&!['Fixed','Closed'].includes(status);
+        if(assigneeId&&(handoff||reopened))await notifyAssignment(ref,version,assigneeId,reopened);
         return json(await sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id).first());
       });
     }
