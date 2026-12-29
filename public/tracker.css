@@ -91,7 +91,13 @@
 .description-diff > * { display: block; padding: 2px 6px; text-decoration: none; }
 .description-diff del { background: #ffe9e6; color: #8b2117; }
 .description-diff ins { background: #dcfce7; color: #14532d; }
-.history{max-height:320px;max-height:min(35dvh,320px);overflow-y:auto;overscroll-behavior:contain}.history:focus-visible{outline:3px solid #bba1dc;outline-offset:2px}
+.history {
+  max-height: 320px;
+  max-height: min(35dvh,320px);
+  overflow-y: auto;
+  overscroll-behavior: contain auto;
+}
+.history:focus-visible { outline: 3px solid #bba1dc; outline-offset: 2px; }
 /* Dialog fields share the same spacing whether hints are grouped or adjacent. */
 .dialog-head { gap: 12px; }
 .dialog-head .iconbtn { flex-shrink: 0; }
@@ -295,7 +301,7 @@ main.workspace-missing{max-width:36rem;margin:clamp(2rem,12vh,8rem) auto;padding
 
 /* Issue details open at full height and keep it while the description, history and attachments
    arrive and while moving between issues, so the dialog never grows or shrinks; its body scrolls. */
-dialog.issue-detail-modal { height: 90dvh; }
+dialog.issue-detail-modal { height: 90dvh; overscroll-behavior-y: contain; }
 @media (min-width: 761px) {
   dialog.issue-detail-modal { width: min(640px, 94vw); }
   dialog.comment-modal, dialog.report-issue-modal { width: min(680px, 94vw); }

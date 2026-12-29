@@ -155,7 +155,10 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     event.preventDefault();
     const header=viewport===dialog?dialog.querySelector('.dialog-head')?.offsetHeight||0:0;
     const distance=vertical?40:Math.max(40,viewport.clientHeight-header-40);
+    const before=viewport.scrollTop;
     viewport.scrollTop+=step*distance;
+    // Match native scroll chaining when the history has reached either edge.
+    if(dialog&&panel?.matches('.history')&&panel.scrollTop===before)dialog.scrollTop+=step*distance;
   }
 
   let prefixUntil=0;
