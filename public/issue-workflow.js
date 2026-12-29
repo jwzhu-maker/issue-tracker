@@ -68,6 +68,18 @@ export function statusListError(list,handoff){
 // Custom and retired active stages follow the same permissions as In progress.
 const canonical = status => status==='New' ? 'Open' : coreStatuses.includes(status)?status:'In progress';
 
+// A current assignee can finish work before handing it off. A new assignee can take
+// ownership before starting work. Check permissions at the point of the status change.
+export function handoffSubject(issue,assigneeId,actorId){
+  return issue.assignee_id===actorId ? issue : {...issue,assignee_id:assigneeId};
+}
+
+export function assignmentEvent(issue,actorId,assignee,status){
+  const outgoing=issue.assignee_id===actorId;
+  return {kind:'triage',status:outgoing?status:issue.status,version:issue.version+(outgoing?2:1),
+    comment:'Assignee: '+(issue.assignee||'Unassigned')+' → '+(assignee||'Unassigned')};
+}
+
 // Returns null when the rule allows `actor` to move `issue` to `target`, otherwise the reason.
 // `issue` needs status, assignee_id and reporter_id; `actor` is {id, admin}.
 export function handoffRefusal(issue, target, actor) {
