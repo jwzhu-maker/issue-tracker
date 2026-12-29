@@ -5117,6 +5117,8 @@ test('ticket shows the workspace name and scoped media, and resolution controls 
   assert.equal(find('.history').tabIndex,0);
   assert.equal(window.getComputedStyle(find('.history')).maxHeight,'min(35dvh,320px)');
   assert.equal(window.getComputedStyle(find('.history')).overflowY,'auto');
+  assert.equal(window.getComputedStyle(find('.history')).overscrollBehavior,'contain auto');
+  assert.equal(window.getComputedStyle(find('#modal')).overscrollBehaviorY,'contain');
   assert.equal(find('.history-time').textContent,'Nov 19 · 04:05');
   const select=find('[name=status]'),note=find('[name=comment]'),panel=find('[data-evidence]');
   const save=find('form[data-form=update] button.primary');
@@ -6852,10 +6854,21 @@ test('arrow keys select issues and activity history scrolls without changing iss
   assert.equal(table.scrollLeft,0);
   await press('Enter');
   const history=find('.history');
+  // jsdom has no layout, so emulate the browser clamping the history at each end.
+  let top=0;
+  Object.defineProperty(history,'scrollTop',{get:()=>top,set:value=>{top=Math.max(0,Math.min(80,value));}});
   history.focus();
   await press('j');
   await press('ArrowRight');
   assert.equal(history.scrollTop,80);
+  assert.equal(find('#modal').scrollTop,0);
+  await press('ArrowDown');
+  assert.equal(find('#modal').scrollTop,40);
+  await press('k');
+  await press('ArrowUp');
+  assert.equal(history.scrollTop,0);
+  assert.equal(find('#modal').scrollTop,40);
+  await press('k');
   assert.equal(find('#modal').scrollTop,0);
   assert.equal(find('.issue-navigation span').textContent,'1 / 2');
   await press('j',{},find('#modal'));
