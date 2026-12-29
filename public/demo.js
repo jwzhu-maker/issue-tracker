@@ -3,7 +3,7 @@ import {commentEditTimes} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
-import {initialStatuses,handoffRefusal,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
+import {initialStatuses,handoffRefusal,handoffSubject,assignmentEvent,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
 import {isRelation,linkNote,maxLinks,relationFrom,sortLinks,storedLink} from './issue-links.js';
 import {issueView,maxViews,viewNameLimit} from './issue-views.js';
 import {projectAdminLimit} from './project-admins.js';
@@ -128,7 +128,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     build_version:fields.build_version?.trim()||null,files:[],history:[],version:0,
   }:{...previous};
   let kind='status', comment='', target=null;
-  if(creating||mode==='assignment'||(mode==='triage'&&Object.hasOwn(fields,'assignee_id'))){
+  if(creating||mode==='assignment'||(['triage','update'].includes(mode)&&Object.hasOwn(fields,'assignee_id'))){
     const assigned=fields.assignee_id?Number(fields.assignee_id):null;
     const member=state.members.find(u=>u.id===assigned);
     if(assigned!=null && (!member || (member.blocked && issue.assignee_id!==assigned)))throw Error('Choose an active workspace member.');
@@ -180,7 +180,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   }else if(mode==='update'||mode==='due-update'){
     if(fields.status!==issue.status&&!choices.includes(fields.status))throw Error('Unknown status.');
     if(state.areaSettings.handoffRule){
-      const refusal=handoffRefusal(issue,fields.status,{id:guest.id,admin:true});
+      const refusal=handoffRefusal(handoffSubject(previous,issue.assignee_id,guest.id),fields.status,{id:guest.id,admin:true});
       if(refusal)throw Error(refusal);
     }
     comment=fields.comment?.trim()||'';
@@ -197,14 +197,20 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
   }else throw Error('Unsupported issue operation.');
   const problem=selectionError(files);
   if(problem)throw Error(problem);
-  issue.version++;issue.updated=now;
+  const handoff=mode==='update'&&issue.assignee_id!==previous.assignee_id
+    ? assignmentEvent(previous,guest.id,issue.assignee,issue.status):null;
+  issue.version+=handoff?2:1;issue.updated=now;
+  const eventVersion=handoff?.version===issue.version?issue.version-1:issue.version;
   const reserveName=attachmentNames(issue.files);
   issue.files=[...issue.files,...files.map((blob,n)=>({
-    id:issue.version+'-'+n,name:reserveName(blob.name),type:blob.type,blob,event_version:issue.version,
+    id:eventVersion+'-'+n,name:reserveName(blob.name),type:blob.type,blob,event_version:eventVersion,
   }))];
-  issue.history=commentHistory([{issue_id:issue.id,version:issue.version,actor:guest.name,actor_id:guest.id,status:issue.status,
+  const actor={issue_id:issue.id,actor:guest.name,actor_id:guest.id,created:now};
+  const entries=[{...actor,version:eventVersion,status:issue.status,
     ...(target?{comment_version:target}:{}),
-    created:now,kind,comment,fixed_in_build_version:fields.status==='Fixed'&&kind!=='evidence'?issue.fixed_in_build_version:null},...issue.history]);
+    kind,comment,fixed_in_build_version:fields.status==='Fixed'&&kind!=='evidence'?issue.fixed_in_build_version:null}];
+  if(handoff)entries.push({...actor,...handoff});
+  issue.history=commentHistory([...entries.sort((a,b)=>b.version-a.version),...issue.history]);
   if(kind==='comment-delete'){
     const post=previous.history.find(event=>event.version===target);
     issue.history.find(event=>event.version===target).editTimes=commentEditTimes(post);

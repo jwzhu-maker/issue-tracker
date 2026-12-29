@@ -121,6 +121,39 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await move(flow,admin,'Fixed');
   await move(flow,admin,'Closed');
 
+  // One request can take ownership before starting work or hand off a fix afterwards.
+  const combined=await report('Save the assignee and status together',null);
+  const path='issues/'+combined.id+'/update';
+  const start={version:1,status:'In progress',assignee_id:assignee.id};
+  await json('PATCH',path,start,other.token,403);
+  await json('PATCH',path,{...start,assignee_id:-1},assignee.token,400);
+  await json('PATCH',path,{...start,status:'Fixed'},assignee.token,400);
+  assert.equal((await read(combined.id)).assignee_id,null);
+  const taken=await json('PATCH',path,start,assignee.token);
+  assert.equal(taken.version,3);
+  assert.equal(taken.assignee_id,assignee.id);
+  assert.equal(taken.status,'In progress');
+  await json('PATCH',path,{...start,assignee_id:other.id},other.token,409);
+  const evidence=new FormData();
+  for(const [key,value] of Object.entries({version:'3',status:'Fixed',assignee_id:String(other.id),
+    comment:'Corrected the save handler',fixed_in_build_version:'42'}))evidence.set(key,value);
+  evidence.set('files',new File(['proof'],'proof.txt',{type:'text/plain'}));
+  const upload=new Request('http://localhost/api/'+path,{method:'PATCH',body:evidence,headers:{Authorization:'Bearer '+assignee.token}});
+  const saved=await call(path,{method:upload.method,headers:Object.fromEntries(upload.headers),body:await upload.arrayBuffer()});
+  assert.equal(saved.status,200,await saved.text());
+  const handedOff=await read(combined.id);
+  assert.equal(handedOff.assignee_id,other.id);
+  assert.equal(handedOff.status,'Fixed');
+  assert.equal(handedOff.version,5);
+  assert.equal(handedOff.files[0].event_version,4);
+  assert.deepEqual(handedOff.history.map(e=>[e.version,e.kind,e.status]),[
+    [5,'triage','Fixed'],[4,'status','Fixed'],[3,'status','In progress'],[2,'triage','Open'],[1,'status','Open']]);
+  assert.equal(handedOff.history[1].comment,'Corrected the save handler');
+  assert.equal(handedOff.history[1].fixed_in_build_version,'42');
+  const close={version:5,status:'Closed',assignee_id:null};
+  await json('PATCH',path,close,other.token,403);
+  assert.equal((await json('PATCH',path,close,reporter.token)).assignee_id,null);
+
   // Unassigned issues wait for an assignee. Assignment and triage stay open to every member.
   const unassigned=await report('Nobody owns this yet',null);
   for(const actor of [other,reporter,admin]) await refuse(unassigned,actor,'In progress',handoffMessages.unassigned);

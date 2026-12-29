@@ -22,6 +22,22 @@ test('demo reports keep the selected initial status and reject resolved stages',
   assert.throws(()=>submit(state,{status:'Fixed'}),/active project status/);
 });
 
+test('the demo saves a handoff with its status or keeps both unchanged',()=>{
+  const state=newDemo(now);
+  state.areaSettings.handoffRule=true;
+  const issue=submit(state,{assignee_id:''});
+  const taken=change(state,issue,'update',{status:'In progress',assignee_id:String(guest.id)});
+  assert.equal(taken.assignee_id,guest.id);
+  assert.equal(taken.version,3);
+  const fix={status:'Fixed',assignee_id:'4'};
+  assert.throws(()=>change(state,taken,'update',fix),/Explain/);
+  assert.equal(state.changes[0].assignee_id,guest.id);
+  const fixed=change(state,taken,'update',{...fix,comment:'Corrected the total'});
+  assert.equal(fixed.assignee_id,4);
+  assert.deepEqual(fixed.history.map(e=>[e.version,e.kind,e.status]),[
+    [5,'triage','Fixed'],[4,'status','Fixed'],[3,'status','In progress'],[2,'triage','Open'],[1,'status','Open']]);
+});
+
 test('fictional team, guest lists, media and histories cover the initial sample',()=>{
   const state=newDemo(now),{issues,events}=demoIssues(state,now);
   assert.equal(issues.length,61);
