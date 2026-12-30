@@ -1420,6 +1420,9 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap;
   gap: 4px 10px; margin-inline-start: auto; min-width: 0;
 }
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .markdown-controls { flex-basis: 100%; }
+}
 #markdown-support {
   display: inline-flex; align-items: center; gap: 5px; flex: 1 1 min-content;
   font-size: 12px; color: #655e6c; overflow-wrap: break-word;
