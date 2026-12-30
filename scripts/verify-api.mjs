@@ -2885,8 +2885,8 @@ try {
   await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});
   await verifyBrowserAccounts({db,call,password});
   await verifyPersonalHome({db,call,password,outbox});
-  await verifyLongDescriptionExport({db,call});
-  console.log('Passed: detailed Excel export with 283 long descriptions and four saved project reviews.');
+  await verifyLongDescriptionExport({db,call,outlookFixture});
+  console.log('Passed: detailed Excel exports, long descriptions, saved reviews, POST, record and UTF-8 byte limits, CSV and summary fallbacks, and snapshot cleanup.');
   console.log('Passed: home page lists only signed-in accounts of the same person, scoped issues and emailed project links.');
   console.log('Passed: browser account selection, handoff, expiry, actor isolation and browser-only logout.');
   console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
