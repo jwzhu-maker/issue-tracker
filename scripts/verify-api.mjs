@@ -1,6 +1,7 @@
 import {verifyScm,verifyManagedScm,gitlabResponse} from './verify-scm.mjs';
 import {verifyBrowserAccounts} from './verify-browser-accounts.mjs';
 import {verifyPersonalHome} from './verify-personal-home.mjs';
+import {verifyLongDescriptionExport} from './verify-statistics-export.mjs';
 import {thumbnail,thumbnailAttempts} from '../server/attachment-thumbnails.mjs';
 import {verifyBmpAttachments} from './verify-bmp-attachments.mjs';
 import {verifyAdminMfa} from './verify-admin-mfa.mjs';
@@ -2884,6 +2885,8 @@ try {
   await verifyIssueBuilds({db,call,apiCommit:testBuild.commit});
   await verifyBrowserAccounts({db,call,password});
   await verifyPersonalHome({db,call,password,outbox});
+  await verifyLongDescriptionExport({db,call});
+  console.log('Passed: detailed Excel export with 283 long descriptions and four saved project reviews.');
   console.log('Passed: home page lists only signed-in accounts of the same person, scoped issues and emailed project links.');
   console.log('Passed: browser account selection, handoff, expiry, actor isolation and browser-only logout.');
   console.log('Passed: reporter fix counts, scoped login acknowledgements, scheduled delivery and retries.');
