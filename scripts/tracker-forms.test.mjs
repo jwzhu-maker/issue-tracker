@@ -4362,6 +4362,21 @@ test('due editor and status breakdown follow configured order when the login pre
   assert.deepEqual([...find('.break-legend').querySelectorAll('button span')].map(el=>el.textContent),statuses);
 });
 
+test('long status breakdowns show every filter in a grid without an internal scrollbar',async t=>{
+  const statuses=Array.from({length:50},(_,i)=>'Stage '+(i+1));
+  const {find,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {...pagedSession,user:tester};
+    if(route==='dashboard')return {counts:{'Stage 50':3},recent:[],reported:[],due:{items:[],next:null},
+      workflow:{revision:1,projectType:defaultProjectType,statuses,handoffRule:false}};
+  });
+  const legend=find('.break-legend'),style=window.getComputedStyle(legend);
+  assert.equal(style.display,'grid');
+  assert.ok(!style.maxHeight||style.maxHeight==='none');
+  assert.ok(!style.overflowY||style.overflowY==='visible');
+  assert.deepEqual([...legend.querySelectorAll('button span')].map(el=>el.textContent),statuses);
+  assert.equal(legend.querySelector('button:last-child b').textContent,'3');
+});
+
 test('project admins edit status choices without changing existing issues',async t=>{
   const statuses=['Queued','QA <review>','Closed'];
   const {action,find,calls}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{
