@@ -178,6 +178,21 @@ export const knowledgeLinks=sqliteTable('knowledge_links',{
   source:integer('source').notNull(),
 },t=>[primaryKey({columns:[t.pageId,t.issueId,t.source]}),index('knowledge_issue').on(t.issueId,t.source)]);
 
+// A null page_id grants access to an index of explicitly shared pages only.
+// Public links are credentials. Project exports and restores never include them.
+export const knowledgeShares=sqliteTable('knowledge_shares',{
+  token:text('token').primaryKey(),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  pageId:text('page_id').references(()=>knowledgePages.id,{onDelete:'cascade'}),
+  createdBy:integer('created_by').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  created:integer('created').notNull(),
+},t=>[
+  uniqueIndex('knowledge_shared_page').on(t.pageId),
+  uniqueIndex('knowledge_shared_library').on(t.workspace).where(sql`page_id IS NULL`),
+  index('knowledge_shared_workspace').on(t.workspace),
+  index('knowledge_shared_creator').on(t.createdBy),
+]);
+
 export const projectReviews = sqliteTable('project_reviews', {
   id: id(),
   workspace: text('workspace').notNull(),

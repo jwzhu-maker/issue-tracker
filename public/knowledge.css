@@ -191,7 +191,43 @@ dialog.kb-fullscreen[open] {
   .kb-editor .dialog-head .iconbtn { min-width: 44px; min-height: 44px; }
 }
 .kb-history label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; }
-.kb-history select, .kb-copy input { width: 100%; min-width: 0; }
+.kb-history select, .kb-copy input, .kb-sharing [data-manual] { width: 100%; min-width: 0; }
+.kb-kind [data-shared]:not([hidden]), .kb-public header > span, .kb-sharing label span {
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.kb-kind [data-shared]:not([hidden]) { background: #e7f4ee; color: #266248; }
+.kb-sharing { padding: 22px; overflow-wrap: anywhere; }
+.kb-sharing > strong { display: block; margin-bottom: 18px; }
+.kb-sharing fieldset { display: grid; gap: 8px; padding: 0; border: 0; margin: 0; min-width: 0; }
+.kb-sharing legend { margin-bottom: 10px; padding: 0; font-size: 13px; color: var(--muted); }
+.kb-sharing label {
+  display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 550; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 9px; padding: 14px;
+}
+.kb-sharing label:has(:checked) { border-color: #ae94c6; background: #f8f4fb; color: #613483; }
+.kb-sharing label:has(:disabled) { cursor: default; }
+.kb-sharing label:has(:disabled:not(:checked)) { color: var(--muted); }
+.kb-sharing input[type=radio] { flex: none; margin: 0; accent-color: var(--purple); }
+.kb-sharing .help { font-size: 13px; line-height: 1.55; margin: 12px 0 18px; }
+.kb-sharing button { white-space: normal; min-height: 38px; }
+.kb-sharing [hidden] { display: none; }
+.kb-copy:not([hidden]) { display: flex; gap: 8px; align-items: center; }
+.kb-copy button { flex: none; max-width: 46%; }
+.kb-sharing [data-team] { margin-top: 8px; }
+.kb-public[data-knowledge] { max-width: 900px; padding: 0 16px 48px; }
+.kb-public header { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; padding: 22px 0; }
+.kb-public header .brand { margin: 0; padding: 0; }
+.kb-public header > span { color: var(--kb-accent); font-size: 13px; font-weight: 600; }
+.kb-public article { padding: clamp(18px,4vw,48px); }
+.kb-public h1 { margin: 10px 0 26px; line-height: 1.25; font-size: clamp(25px,4vw,36px); letter-spacing: -.7px; }
+.kb-public [role=status]:not(:empty) { display: grid; gap: 16px; justify-items: start; color: var(--muted); }
+.kb-public-list a {
+  display: flex; gap: 12px; align-items: center; padding: 18px 0;
+  font-weight: 600; line-height: 1.5; text-decoration: none; border-top: 1px solid var(--line);
+}
+.kb-public-list a:hover span { text-decoration: underline; }
+.kb-public-list span { flex: 1; }
+.kb-public-list small { max-width: 32%; color: var(--muted); font-weight: 400; }
 .kb-history .help { margin: 0 0 15px; }
 .kb-snapshot { margin-top: 20px; overflow-wrap: anywhere; }
 .kb-snapshot small { color: var(--muted); }

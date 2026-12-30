@@ -11,6 +11,7 @@ import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {changeIssueLink,linksPayload,readLinks} from './issue-links.mjs';
 import {issueViews} from './issue-views.mjs';
 import {indexIssuePages,knowledge} from './knowledge.mjs';
+import {sharedKnowledge} from './knowledge-sharing.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
@@ -384,7 +385,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(p.startsWith('/api/as/')){
     const match=p.match(/^\/api\/as\/([1-9]\d*)\/(.+)$/);
     if(!match || !Number.isSafeInteger(Number(match[1])) || authorization!==null ||
-       /^(?:as|browser|login|register|admin\/(?:setup|recover)|password-reset|reporter-verification|workspace-signup|sample|version)(?:\/|$)/.test(match[2])){
+       /^(?:as|browser|login|register|admin\/(?:setup|recover)|password-reset|reporter-verification|workspace-signup|sample|version|shared-knowledge)(?:\/|$)/.test(match[2])){
       fail(400,'Invalid browser account request.');
     }
     accountId=Number(match[1]);
@@ -489,6 +490,10 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   }
   const address = await clientAddress(req, env);
   const ip = clientBucket(address || 'local');
+  if(p==='/api/shared-knowledge'&&method==='POST'){
+    await limit('shared-knowledge:'+ip,300,600000);
+    return json(await sharedKnowledge(sql,fail,await readJSON(req,512)));
+  }
   const sessionInfo=()=>[...sessionClient(req.headers.get('user-agent')),address,now];
   if (p==='/api/sample/statistics' && method==='GET') {
     // Building a workbook costs CPU, and anyone can ask for one.
@@ -614,7 +619,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(developmentUpdates?{developmentUpdates:true}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
@@ -1577,6 +1582,7 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT COALESCE(SUM(length(CAST(title||folder||kind||body AS BLOB))+80),0) FROM knowledge_pages ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(h.title||h.folder||h.kind||h.body AS BLOB))+64),0) FROM knowledge_history h JOIN knowledge_pages p ON p.id=h.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT count(*)*48 FROM knowledge_links k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT count(*)*144 FROM knowledge_shares ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
     const {databaseBytes}=estimate.results[0];

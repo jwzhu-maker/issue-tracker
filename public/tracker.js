@@ -3,6 +3,7 @@ import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from '.
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,markdownLinks,renderMarkdown} from './issue-markdown.js';
 import {createKnowledge} from './knowledge.js';
+import {showPublicKnowledge} from './knowledge-sharing.js';
 import {isKnowledgeTarget,isPageId} from './knowledge-model.js';
 import {readDemoKnowledge,saveDemoPage} from './knowledge-demo.js';
 import {bindRepositories,repositorySettings} from './repositories.js';
@@ -91,6 +92,10 @@ function statusColor(name){
   return colors[coreStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
 const root=document.getElementById('tracker');
+if(new URLSearchParams(location.search).get('share')==='knowledge'){
+  setLocale(null);
+  return showPublicKnowledge(root);
+}
 document.addEventListener('paste',pasteAttachments);
 // A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
 // Show the original instead of a broken image. Error events do not bubble, so listen in the capture phase.
@@ -137,7 +142,7 @@ function setWorkspaceCode(code){
 }
 let otherWorkspaces=[];
 let developmentUpdates=false, stopUpdates;
-let knowledgeSupported=false, knowledgePage=null;
+let knowledgeSupported=false, knowledgeSharing=false, knowledgePage=null;
 const canUseKnowledge=()=>Boolean(demo||(me&&knowledgeSupported));
 // The home page spans every project this person is signed in to in this browser.
 let homeSupported=false, personalHome=null;
@@ -358,7 +363,7 @@ async function enterDemo(){
   syncDemo();
 }
 function clearAccount() {
-  knowledge.reset();knowledgePage=null;knowledgeSupported=false;
+  knowledge.reset();knowledgePage=null;knowledgeSupported=false;knowledgeSharing=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
@@ -891,6 +896,7 @@ async function refresh(includeFixSummary=false){
   developmentUpdates=session.developmentUpdates===true;
   viewsSupported=session.savedViews===true;
   knowledgeSupported=session.knowledge===true;
+  knowledgeSharing=session.knowledgeSharing===true;
   homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
@@ -4581,6 +4587,7 @@ function issueEditor(field,value){
 }
 const knowledge=createKnowledge({
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
+  canShare:()=>!demo&&knowledgeSharing,share:(path,fields)=>send(path,fields,'PATCH'),
   user:participant,demo:()=>Boolean(demo),workspace:()=>workspaceCode,
   go:openKnowledge,
   read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),

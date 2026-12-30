@@ -2240,7 +2240,9 @@ test('Knowledge has a shareable library address and a link to all pages in the i
   await action('nav-knowledge');
   const address=window.location.href;
   assert.equal(new URL(address).searchParams.get('knowledge'),'all');
-  await action('knowledge-copy');
+  await action('knowledge-share');
+  assert.ok(find('.kb-sharing fieldset').disabled);
+  find('.kb-copy button').click();await settle();
   assert.equal(find('.kb-copy input').value,address);
   await action('dismiss');
   await action('nav-issues');
@@ -2255,6 +2257,69 @@ test('Knowledge has a shareable library address and a link to all pages in the i
   link.click();await settle();
   assert.ok(find('.kb-results li a'));
   assert.equal(find('#modal[open]'),null);
+});
+
+test('Knowledge sharing is explicit, keeps a team link, warns on edits and can revoke a public URL',async t=>{
+  const id='c'.repeat(32), token='a'.repeat(64), path='knowledge/'+id, url='/?knowledge='+id+'&workspace=mobile';
+  const page={id,version:2,title:'Release checklist',kind:'release',folder:'Dev',body:'Check links',author_id:1,editor:'Dev',updated:3,created:1};
+  const changes=[];
+  let grant=null;
+  const {action,find,window}=await app(t,url,tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeSharing:true,user:tester};
+    if(route===path)return {...page,shared:!!grant};
+    if(route==='knowledge'||route===path+'/issues')return {items:[],next:null};
+    if(route===path+'/share'){
+      if(method==='PATCH'){
+        const change=JSON.parse(body);
+        changes.push(change);
+        grant=change.audience==='anyone'?token:null;
+      }
+      return {token:grant,manage:true};
+    }
+  });
+  await action('knowledge-share');
+  assert.equal(find('.kb-copy input').value,'https://tracker.test'+url);
+  assert.ok(find('[name=audience][value=team]').checked);
+  find('[value=anyone]').click();
+  assert.equal(changes.length,0);
+  assert.ok(find('.kb-copy').hidden);
+  find('.kb-share-options button').click();await settle();
+  assert.deepEqual(changes,[{audience:'anyone',version:2,token:null}]);
+  assert.equal(find('.kb-copy input').value,'https://tracker.test/?share=knowledge#'+token);
+  assert.ok(!find('[data-shared]').hidden);
+  await action('dismiss');
+  await action('knowledge-edit');
+  assert.match(find('[data-public-edit]').textContent,/public link/);
+  await action('dismiss');
+  await action('knowledge-share');
+  find('[value=team]').click();
+  find('.kb-share-options button').click();await settle();
+  assert.deepEqual(changes[1],{audience:'team',version:2,token});
+  assert.ok(find('[data-shared]').hidden);
+  assert.equal(find('.kb-copy input').value,'https://tracker.test'+url);
+  assert.equal(window.location.search,url.slice(1));
+});
+
+test('Public Knowledge shows only the anonymous reader and never resolves internal links or a signed-in account',async t=>{
+  const board='b'.repeat(64),token='c'.repeat(64);
+  const {window,find}=browser(t,'/?share=knowledge#'+board);
+  const requests=[];
+  globalThis.fetch=async(path,options)=>{
+    const input=JSON.parse(options.body);
+    requests.push([path,options.method,options.credentials,input.token]);
+    return Response.json(input.token===board?{type:'library',items:[{token,kind:'note',title:'<Private> & public'}],next:null}:
+      {type:'page',title:'<Private> & public',kind:'note',body:'**Verified** [issue](?issue=1) [internal](?knowledge=all) [help](https://example.com)'});
+  };
+  await mountTracker();
+  assert.equal(find('.kb-public-list a').href,'https://tracker.test/?share=knowledge#'+token);
+  find('.kb-public-list a').click();
+  await new Promise(resolve=>window.addEventListener('hashchange',resolve,{once:true}));
+  await settle();
+  assert.equal(find('article h1').textContent,'<Private> & public');
+  assert.equal(find('.kb-body strong').textContent,'Verified');
+  assert.equal(find('.kb-body a').href,'https://example.com/');
+  assert.equal(find('.kb-body a[href*="?"],.sidebar,.kb-actions,.kb-context,dialog'),null);
+  assert.deepEqual(requests,[board,token].map(key=>['/api/v2/shared-knowledge','POST','omit',key]));
 });
 
 test('Knowledge page conflicts keep the draft and a route to the current version, with admin controls hidden for a non-author',async t=>{

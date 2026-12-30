@@ -5,12 +5,13 @@ import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {substringMatch} from './issue-browser.mjs';
 import {issueStatus,publicNumber} from './issue-reads.mjs';
+import {shareKnowledge} from './knowledge-sharing.mjs';
 
 const markdown=trackerMarkdown(MarkdownIt);
 const missing='Knowledge page not found.';
 const conflict='This page changed. Open the latest version before saving.';
 const metadata=`p.id,p.title,p.folder,p.kind,p.archived,p.version,p.updated,p.created,p.author_id,
-  p.editor_id,u.name AS editor`;
+  p.editor_id,u.name AS editor,EXISTS(SELECT 1 FROM knowledge_shares s WHERE s.page_id=p.id) AS shared`;
 const pages=' FROM knowledge_pages p JOIN users u ON u.id=p.editor_id';
 const recent=' ORDER BY p.updated DESC,p.id DESC LIMIT ? OFFSET ?';
 
@@ -98,6 +99,8 @@ async function readPage(context,id,section,version){
 
 export async function knowledge(context){
   const {method,path,sql,db,fail,limit,user,readBody,guard,now}=context;
+  const share=/^\/api\/knowledge\/(all|[a-f0-9]{32})\/share$/.exec(path);
+  if(share)return shareKnowledge(context,share[1]==='all'?null:share[1]);
   const match=/^\/api\/knowledge(?:\/([a-f0-9]{32})(?:\/(issues|versions)(?:\/([1-9]\d{0,15}))?)?)?$/.exec(path);
   if(!match||(match[3]&&match[2]!=='versions'))fail(404,missing);
   const [,id,section,version]=match;
@@ -128,8 +131,12 @@ export async function knowledge(context){
   if(error)fail(400,error);
   const values=[page.title,page.folder,page.kind,page.body,archived,user.id,now];
   if(id){
+    // An editor that opened a private draft must not silently publish it if
+    // someone turns on a public link meanwhile. Archiving always revokes it.
+    const consent=Object.hasOwn(input,'archived')?'':' AND (NOT EXISTS (SELECT 1 FROM knowledge_shares WHERE page_id=knowledge_pages.id) OR ?)';
     write=sql(`UPDATE knowledge_pages SET title=?,folder=?,kind=?,body=?,archived=?,editor_id=?,updated=?,version=version+1
-      WHERE workspace=? AND id=? AND version=? AND ${guard.sql}`,...values,workspace,id,input.version,...guard.args);
+      WHERE workspace=? AND id=? AND version=? AND ${guard.sql}${consent}`,
+      ...values,workspace,id,input.version,...guard.args,...(consent?[Number(input.shared===true)]:[]));
   }else{
     write=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,archived,editor_id,updated)
       SELECT ?,?,?,?,1,?,?,?,?,?,?,? WHERE ${guard.sql}`,pageId,workspace,user.id,now,...values,...guard.args);
