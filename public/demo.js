@@ -1,4 +1,5 @@
 import {attachmentNames} from './attachment-names.js';
+import {samplePageReference,samplePages} from './knowledge-demo.js';
 import {commentEditTimes} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
@@ -23,7 +24,7 @@ export const sampleMedia={
   58:['report-total.webp','corrected-total.webp'],
 };
 export function newDemo(now=Date.now()){
-  return {
+  const state={
     name:'',deadline:'',unresolvedDays:7,revision:0,generation:0,lastToken:1,
     areaSettings:{revision:1,projectType:defaultProjectType,
       workAreas:[...templateAreas(defaultProjectType),...demoAreas],handoffRule:false},
@@ -34,6 +35,8 @@ export function newDemo(now=Date.now()){
     attempts:[], changes:[], lastNumber:sample(now).issues[0].id,
     links:[{source:54,target:59,kind:'blocks'},{source:55,target:59,kind:'relates_to'}], views:[], lastView:0,
   };
+  state.pages=samplePages(state.members,now);
+  return state;
 }
 
 // Keep rolling dates for untouched fixtures and stable issue numbers and histories for saved changes.
@@ -42,6 +45,7 @@ export function demoIssues(state,now=Date.now()){
   const changed=new Map(state.changes.map(i=>[i.id,i]));
   for(const [index,issue] of issues.entries()){
     if(changed.has(issue.id))continue;
+    samplePageReference(issue);
     if(index%7===1){
       for(const event of issue.history)if(event.actor===issue.reporter)event.actor=guest.name;
       issue.reporter=guest.name;issue.reporter_id=guest.id;
@@ -99,11 +103,13 @@ export function temporaryReport(issue){
 }
 
 export function cleanDemo(state,now){
+  const addPages=!state.pages;
+  if(addPages)state.pages=samplePages(state.members,now);
   // Removing an expired edit to a fixture restores the original. Its uploaded files and history
   // disappear with the edit. Never recycle an expired report's number.
   const changes=state.changes.filter(i=>!i.expiresAt||i.expiresAt>now);
   const attempts=sampleAttempts(state.attempts,now);
-  if(changes.length===state.changes.length && attempts.length===state.attempts.length)return false;
+  if(changes.length===state.changes.length && attempts.length===state.attempts.length)return addPages;
   state.changes=changes;state.attempts=attempts;
   return true;
 }

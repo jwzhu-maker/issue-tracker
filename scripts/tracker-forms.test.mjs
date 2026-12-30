@@ -2018,6 +2018,262 @@ test('the localized demo previews and reopens Markdown comments without translat
   assert.deepEqual(calls.map(c=>c.route),['session']);
 });
 
+function knowledgeDemo(t,locale='en'){
+  t.mock.getter(globalThis,'navigator',()=>({languages:[locale]}));
+  return app(t,'/?workspace=issue-tracker',null,route=>route==='session'?
+    {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+}
+
+test('Knowledge keyboard navigation, templates, formatting, preview, editing and history stay inside the private demo',async t=>{
+  const ui=await knowledgeDemo(t), {action,change,find,window,calls,submit}=ui, press=keyboard(ui);
+  await press('g');await press('k');
+  assert.ok(find('[data-action=nav-knowledge][aria-current]'));
+  await press('/');
+  assert.equal(window.document.activeElement,find('#knowledge-search'));
+  await action('knowledge-new');
+  const form=find('[data-form=knowledge]'), {title,folder,kind,body}=form.elements;
+  assert.equal(body.labels[0].textContent,'Page content');
+  assert.equal(body.getAttribute('aria-describedby'),'markdown-support');
+  assert.equal(find('.markdown-heading #markdown-support').textContent.trim(),'Markdown supported');
+  title.value='Why [we] chose this';folder.value='My folder';
+  change(kind,'decision');
+  assert.match(body.value,/## Options considered\n[\s\S]*## Rationale/);
+  change(kind,'release');
+  assert.match(body.value,/## Known issues/);
+  body.value='    [Example](?issue=61)';
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel code').textContent.trim(),'[Example](?issue=61)');
+  assert.equal(find('#preview-panel a'),null);
+  find('#write-tab').click();
+  body.value='Balance retries';
+  change(kind,'decision');
+  assert.equal(body.value,'Balance retries');
+  body.setSelectionRange(0,7);
+  find('[data-format=bold]').click();
+  assert.equal(body.value,'**Balance** retries');
+  body.setSelectionRange(body.value.length,body.value.length);
+  find('[data-insert=issue]').click();await settle();
+  const query=find('.knowledge-picker input');
+  query.value='ISSUE-TRACKER-061';
+  query.dispatchEvent(new window.Event('input',{bubbles:true}));await settle();
+  assert.equal(find('.knowledge-suggestions small').textContent,'ISSUE-TRACKER-061');
+  await press('Enter',{},query);
+  assert.match(body.value,/\[ISSUE-TRACKER-061\]\(\?issue=61\)$/);
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel a').target,'_blank');
+  assert.equal(find('#preview-panel strong').textContent,'Balance');
+  await press('Enter',{ctrlKey:true},find('#preview-tab'));
+  assert.equal(find('.kb-reader h1').textContent,title.value);
+  const url=new URL(window.location.href);
+  assert.match(url.searchParams.get('knowledge'),/^[a-f0-9]{32}$/);
+  assert.equal(url.searchParams.get('demo'),'1');
+  assert.equal(find('.kb-context a').dataset.action,'issue-61');
+  assert.equal(find('.kb-body a').dataset.action,'issue-61');
+  await action('knowledge-edit');
+  find('[name=body]').value='Revised';
+  await submit();
+  assert.equal(find('.kb-body').textContent,'Revised');
+  assert.equal(find('.kb-context li'),null);
+  await action('knowledge-history');
+  change(find('.kb-history select'),'1');await settle();
+  assert.equal(find('.kb-snapshot strong').textContent,'Balance');
+  find('.kb-snapshot button').click();
+  assert.equal(find('[name=body]').value,body.value);
+  await submit();
+  assert.match(find('.kb-byline').textContent,/v3/);
+  await action('knowledge-folder');
+  assert.equal(find('[data-folder][aria-current]').dataset.folder,'My folder');
+  assert.equal(find('.kb-row-title strong').textContent,title.value);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Knowledge links from issue descriptions and comments open in the same tracker and respect unsaved drafts',async t=>{
+  const {action,find,window,submit,calls}=await knowledgeDemo(t);
+  await action('issue-61');
+  await action('triage');
+  const field=find('#issue-description');
+  field.value='Read the specification';
+  field.setSelectionRange(9,field.value.length);
+  find('[data-insert=knowledge]').click();await settle();
+  find('.knowledge-suggestions button').click();
+  assert.match(field.value,/^Read the \[specification\]\(\?knowledge=/);
+  find('#preview-tab').click();
+  const preview=find('#preview-panel a');
+  assert.equal(preview.textContent,'specification');
+  assert.equal(preview.dataset.action,undefined);
+  const url=preview.href;
+  await submit();
+  assert.equal(find('.details .body-copy .kb-reference').href,url);
+  await action('knowledge-link');
+  assert.equal(window.document.activeElement,find('.knowledge-picker input'));
+  find('.knowledge-suggestions button').click();
+  assert.match(find('#issue-comment').value,/^\[Mobile checkout\]\(\?knowledge=/);
+  await submit();
+  const posted=find('.history .kb-reference');
+  assert.equal(posted.href,url);
+  assert.equal(find('.kb-issue-panel ul').childElementCount,1);
+  const status=find('form[data-form=update] [name=comment]');
+  status.value='Do not lose this';
+  window.confirm=()=>false;
+  posted.click();await settle();
+  assert.ok(find('#modal[open]'));
+  assert.equal(status.value,'Do not lose this');
+  window.confirm=()=>true;
+  posted.click();await settle();
+  assert.equal(window.location.href,url);
+  assert.equal(find('.kb-reader h1').textContent,'Mobile checkout');
+  assert.equal(find('#modal[open]'),null);
+  assert.equal(find('.kb-body [data-target-type=issue]').dataset.action,'issue-61');
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Knowledge creates an issue resolution from the issue, prelinks new reports and preserves authored text in translation',async t=>{
+  const {action,find,submit,calls,window}=await knowledgeDemo(t,'zh-CN');
+  assert.match(find('[data-action=nav-knowledge]').textContent,/知识库/);
+  await action('issue-61');
+  await action('knowledge-from-issue');
+  assert.equal(find('[name=kind]').value,'resolution');
+  assert.match(find('[name=body]').value,/^\[ISSUE-TRACKER-061\]\(\?issue=61\)[\s\S]*## 根本原因/);
+  assert.equal(find('[data-form=knowledge] [data-action=issue-61]').textContent,'返回');
+  find('[name=title]').value='Open';
+  find('[name=folder]').value='General';
+  find('[name=body]').value+='**Open**';
+  await submit();
+  assert.equal(find('.kb-reader h1').textContent,'Open');
+  assert.equal(find('.kb-body strong').textContent,'Open');
+  assert.equal(find('[data-action=knowledge-folder]').textContent,'General');
+  assert.equal(find('.kb-context a').dataset.action,'issue-61');
+  const id=new URL(window.location.href).searchParams.get('knowledge');
+  await action('knowledge-report');
+  assert.equal(find('#issue-description').value,'[Open](?knowledge='+id+')\n\n');
+  assert.ok(find('[data-form=new] [data-insert=knowledge]'));
+  find('[data-form=new] [name=title]').value='Retry drops my order';
+  find('#issue-description').value+='On mobile, after a timeout, retry shows no order.';
+  await submit();
+  assert.ok(find('#modal.issue-detail-modal[open]'));
+  assert.equal(find('.kb-issue-panel li a').dataset.action,'knowledge-page-'+id);
+  assert.equal(find('.kb-context ul').childElementCount,2);
+  assert.equal(find('.kb-context a').dataset.action,'issue-62');
+  await action('dismiss');
+  assert.equal(find('.kb-reader h1').textContent,'Open');
+  await action('new'); // Header action on phones and the global shortcut use the same page.
+  assert.equal(find('#issue-description').value,'[Open](?knowledge='+id+')\n\n');
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Knowledge has a shareable library address and a link to all pages in the issue picker',async t=>{
+  const {action,find,submit,window}=await knowledgeDemo(t);
+  await action('nav-knowledge');
+  const address=window.location.href;
+  assert.equal(new URL(address).searchParams.get('knowledge'),'all');
+  await action('knowledge-copy');
+  assert.equal(find('.kb-copy input').value,address);
+  await action('dismiss');
+  await action('nav-issues');
+  await action('issue-61');
+  await action('comment');
+  find('[data-insert=knowledge]').click();await settle();
+  find('.knowledge-picker [data-library]').click();
+  assert.equal(find('#issue-comment').value,'[Knowledge](?knowledge=all)');
+  await submit();
+  const link=find('.history .kb-reference');
+  assert.equal(link.href,address);
+  link.click();await settle();
+  assert.ok(find('.kb-results li a'));
+  assert.equal(find('#modal[open]'),null);
+});
+
+test('Knowledge page conflicts keep the draft and a route to the current version, with admin controls hidden for a non-author',async t=>{
+  const id='a'.repeat(32), path='knowledge/'+id, link='/?knowledge='+id+'&workspace=mobile';
+  const page={id,version:4,title:'Stable page',kind:'note',folder:'Dev',body:'Published',author_id:2,author:'Jo',editor:'Dev',updated:3,created:1};
+  let payload;
+  const {find,action,submit,window}=await app(t,link,tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route===path&&method==='PATCH'){
+      payload=JSON.parse(body);
+      return {error:'This page changed. Open the latest version before saving.',httpStatus:409};
+    }
+    if(route===path)return page;
+    if(route==='knowledge'||route===path+'/issues')return {items:[],next:null};
+  });
+  assert.equal(find('.kb-reader h1').textContent,page.title);
+  assert.equal(find('[data-action=knowledge-archive]'),null);
+  await action('knowledge-edit');
+  find('#issue-body').value='Work in progress';
+  await submit();
+  assert.equal(payload.version,4);
+  assert.equal(payload.body,'Work in progress');
+  assert.equal(find('#modal[open] #issue-body').value,payload.body);
+  assert.equal(find('.form-error a').href,'https://tracker.test'+link);
+  window.confirm=()=>false;
+  await action('dismiss');
+  assert.ok(find('#modal[open]'));
+});
+
+test('Knowledge history picks up a newer revision and restores against the version the reader actually saw',async t=>{
+  const id='c'.repeat(32), path='knowledge/'+id;
+  const original={id,title:'First draft',body:'First',kind:'module',folder:'Payments',version:1,
+    author_id:tester.id,author:tester.name,editor:tester.name,created:1,updated:1};
+  const latest={...original,title:'Team edits',version:2,body:'Second',editor:'Jo',updated:2};
+  let current=original, submitted;
+  const {action,change,find,submit}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route===path&&method==='PATCH'){
+      submitted=JSON.parse(body);
+      current={...original,version:3};
+      return {id,version:3};
+    }
+    if(route===path)return current;
+    if(route===path+'/versions')return {items:[original]};
+    if(route===path+'/versions/1')return original;
+    if(route==='knowledge'||route===path+'/issues')return {items:[],next:null};
+  });
+  assert.equal(find('.kb-reader h1').textContent,original.title);
+  current=latest;
+  await action('knowledge-history');
+  const versions=find('.kb-history select');
+  assert.equal(versions.value,'2');
+  assert.equal(find('.kb-snapshot h3').textContent,latest.title);
+  change(versions,'1');await settle();
+  find('.kb-snapshot button').click();
+  await submit();
+  assert.equal(submitted.body,original.body);
+  assert.equal(submitted.version,2);
+  assert.match(find('.kb-byline').textContent,/v3/);
+});
+
+test('Knowledge paste resolves titles without overwriting subsequent typing or reinterpreting other projects',async t=>{
+  const id='b'.repeat(32), page=deferred();
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route==='issues/1')return {...ticket,history:[],files:[]};
+    if(route==='knowledge')return {items:[],next:null};
+    if(route==='knowledge/'+id)return page.promise;
+  });
+  await action('comment');
+  const field=find('#issue-comment');
+  const paste=url=>{
+    const event=Object.assign(new window.Event('paste',{bubbles:true,cancelable:true}),{
+      clipboardData:{types:['text/plain'],getData:()=>url,files:[]},
+    });
+    field.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const url='https://tracker.test/?knowledge='+id;
+  assert.equal(paste(url+'&workspace=web'),false);
+  assert.equal(field.value,'');
+  assert.equal(paste(url+'&workspace=mobile'),true);
+  const reference='[Knowledge page](?knowledge='+id+')';
+  assert.equal(field.value,reference);
+  field.value+=' continued';
+  page.resolve({id,title:'See [retry]'});await settle();
+  assert.equal(field.value,reference+' continued');
+  field.value='';
+  paste(url+'&workspace=mobile');await settle();
+  assert.equal(field.value,'[See \\[retry\\]](?knowledge='+id+')');
+  assert.equal(calls.filter(c=>c.route==='knowledge/'+id).length,2);
+});
+
 test('Markdown keeps line breaks, escaped punctuation and pasted logs readable without formatting code',t=>{
   const {document}=browser(t), host=document.createElement('div');
   const log='\t<error id="42"> **Failed** & [trace](https://logs.example.org)\n\t重试 🧪';

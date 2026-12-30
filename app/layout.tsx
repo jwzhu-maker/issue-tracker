@@ -1,4 +1,5 @@
 import '../public/tracker.css';
+import '../public/knowledge.css';
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {

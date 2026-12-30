@@ -36,6 +36,7 @@ export async function purgeProject(env,row,now){
   }
   if(await scoped('SELECT 1 FROM pending_uploads WHERE workspace='+workspace+' LIMIT 1').first())return;
   await db.batch([
+    scoped('DELETE FROM knowledge_pages WHERE workspace='+workspace),
     scoped('DELETE FROM events WHERE issue_id IN ('+issues+')'),
     scoped('DELETE FROM issues WHERE workspace='+workspace),
     scoped('DELETE FROM sessions WHERE user_id IN ('+users+')'),

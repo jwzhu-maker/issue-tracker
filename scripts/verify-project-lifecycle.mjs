@@ -58,6 +58,11 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const description='多语言'.repeat(4000);
   const issue=await json('POST','issues',{title:'Backup ticket',description},reporter,201);
   assert.equal((await json('GET','issues/'+issue.id,undefined,reporter)).description,description);
+  const page=await json('POST','knowledge',{title:'Backups',kind:'decision',body:'First draft'},reporter,201);
+  const pagePath='knowledge/'+page.id;
+  await json('PATCH',pagePath,{version:1,body:'See [the report](?issue='+issue.id+')'},admin);
+  assert.equal((await json('GET','knowledge?issue='+issue.id,undefined,reporter)).items[0].id,page.id);
+  assert.equal((await json('GET',pagePath+'/issues',undefined,reporter)).items[0].id,issue.id);
   const file=crypto.randomUUID(), bytes='attachment bytes';
   await bucket.put(file,bytes);
   await db.prepare("INSERT INTO files(id,issue_id,name,type,size) SELECT ?,id,'notes.txt','text/plain',? FROM issues WHERE workspace=? AND number=?")
@@ -118,6 +123,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await login(member,403);
   assert.equal((await call('issues',{headers:{Authorization:'Bearer '+reporter}})).status,401);
   const archivedAdmin=await login(lead);
+  await json('PATCH',pagePath,{version:2,title:'Archived edit'},archivedAdmin,403);
   assert.equal((await browserRequest(secondCookie,'POST','tokens',{name:'New archived token',validity_days:1})).status,403);
   assert.equal((await browserRequest(secondCookie,'DELETE','tokens/'+exportToken.id)).status,200);
   await json('GET','issues',undefined,exportToken.access_token,401);
@@ -187,7 +193,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await tick(now+3600000);await tick(now+3600000);
   assert.equal(await row(),null);
   assert.equal(await bucket.head(file),null);
-  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers']){
+  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers','knowledge_pages']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE workspace=?').bind(project).first(),null);
   }
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
@@ -219,6 +225,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
     assert.equal((await restore(resign(savedTar,from,to))).status,400,to);
   // A link needs a known kind, one direction and two issues of this archive.
   assert.equal((await restore(resign(savedTar,'"kind": "blocks"','"kind": "blockz"'))).status,400);
+  assert.equal((await restore(resign(savedTar,'"kind": "decision"','"kind": "unknown!"'))).status,400);
+  assert.equal((await restore(resign(savedTar,'"page_id": "'+page.id+'"','"page_id": "'+'0'.repeat(32)+'"'))).status,400);
   const [{source,target}]=linksBefore, pair=(a,b)=>`"source": ${a},\n    "target": ${b}`;
   assert.equal((await restore(resign(savedTar,pair(source,target),pair(target,source)))).status,400);
   assert.equal(String(source).length,String(source-1).length);
@@ -241,6 +249,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await restore(savedTar)).status,409);
   assert.deepEqual((await json('GET',path+'/issues',undefined,owner)).items.map(item=>item.title),['Linked ticket','Backup ticket']);
   assert.deepEqual(await savedLinks(),linksBefore);
+  assert.equal(await db.prepare('SELECT body FROM knowledge_history WHERE page_id=?').bind(page.id).first('body'),'First draft');
+  assert.equal(await db.prepare('SELECT source FROM knowledge_links WHERE page_id=?').bind(page.id).first('source'),-1);
   const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
   assert.equal(await (await bucket.get(restoredFile)).text(),bytes);
   await login(lead,401);

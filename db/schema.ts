@@ -145,6 +145,39 @@ export const workspaceWorkAreas = sqliteTable('workspace_work_areas', {
   handoffRule: integer('handoff_rule').notNull().default(0),
 });
 
+const knowledgeFields=()=>({
+  version:integer('version').notNull(),
+  title:text('title').notNull(),
+  folder:text('folder').notNull(),
+  kind:text('kind').notNull(),
+  body:text('body').notNull(),
+  archived:integer('archived').notNull(),
+  editorId:integer('editor_id').notNull().references(()=>users.id),
+  updated:integer('updated').notNull(),
+});
+export const knowledgePages=sqliteTable('knowledge_pages',{
+  id:text('id').primaryKey().notNull(),
+  workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
+  authorId:integer('author_id').notNull().references(()=>users.id),
+  created:integer('created').notNull(),
+  ...knowledgeFields(),
+},t=>[
+  index('knowledge_recent').on(t.workspace,t.archived,t.updated,t.id),
+  index('knowledge_folders').on(t.workspace,t.archived,t.folder),
+  index('knowledge_author').on(t.authorId),index('knowledge_editor').on(t.editorId),
+]);
+export const knowledgeHistory=sqliteTable('knowledge_history',{
+  pageId:text('page_id').notNull().references(()=>knowledgePages.id,{onDelete:'cascade'}),
+  ...knowledgeFields(),
+},t=>[primaryKey({columns:[t.pageId,t.version]}),index('knowledge_history_editor').on(t.editorId)]);
+// The source is -1 for the page body, 0 for the issue description or the original
+// comment version. Removing one mention must leave the other sources intact.
+export const knowledgeLinks=sqliteTable('knowledge_links',{
+  pageId:text('page_id').notNull().references(()=>knowledgePages.id,{onDelete:'cascade'}),
+  issueId:integer('issue_id').notNull().references(()=>issues.id,{onDelete:'cascade'}),
+  source:integer('source').notNull(),
+},t=>[primaryKey({columns:[t.pageId,t.issueId,t.source]}),index('knowledge_issue').on(t.issueId,t.source)]);
+
 export const projectReviews = sqliteTable('project_reviews', {
   id: id(),
   workspace: text('workspace').notNull(),

@@ -118,7 +118,7 @@ export async function dashboardIssues(db,sql,user,today,now){
 // (D1 limits GLOB and LIKE patterns to 50 bytes, too short for a search phrase.)
 const maxFoldedLetters=24;
 const codePoints=text=>'char('+Array.from(text,ch=>ch.codePointAt(0)).join(',')+')';
-function substringMatch(fields,query,bind,fail){
+export function substringMatch(fields,query,bind,fail){
   let separator=0xe000;
   while(query.includes(String.fromCharCode(separator)))separator++;
   const delimiter=bind(String.fromCharCode(separator));

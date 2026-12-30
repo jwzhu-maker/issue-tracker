@@ -10,6 +10,7 @@ import {updates} from './scm/updates.mjs';
 import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {changeIssueLink,linksPayload,readLinks} from './issue-links.mjs';
 import {issueViews} from './issue-views.mjs';
+import {indexIssuePages,knowledge} from './knowledge.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
 import {trackerAiOptions} from './ai-model.mjs';
@@ -613,7 +614,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(developmentUpdates?{developmentUpdates:true}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
@@ -1573,6 +1574,9 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}) +
       (SELECT COALESCE(SUM(length(s.token)+24+COALESCE(length(s.client),0)+COALESCE(length(s.os),0)+COALESCE(length(s.login_ip),0)),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews ${workspaceFilter('workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(title||folder||kind||body AS BLOB))+80),0) FROM knowledge_pages ${workspaceFilter('workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(h.title||h.folder||h.kind||h.body AS BLOB))+64),0) FROM knowledge_history h JOIN knowledge_pages p ON p.id=h.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT count(*)*48 FROM knowledge_links k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
     const {databaseBytes}=estimate.results[0];
@@ -2095,6 +2099,11 @@ ${link.href}`
     WHERE s.token=? AND u.id=? AND u.blocked=0 AND u.pending=0 AND s.expires>unixepoch('subsec')*1000
     ${limitRequest?"AND u.role IN ('admin','project-admin','sub-admin')":''}
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
+  if(p==='/api/knowledge'||p.startsWith('/api/knowledge/')){
+    const guard={sql:`${currentCredential} AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,args:[...actorArgs,scope]};
+    return json(await knowledge({sql,db,fail,limit,user,method,path:p,params:url.searchParams,guard,now,
+      readBody:()=>readJSON(req,200000)}),method==='POST'?201:200);
+  }
   const savedView=p.match(/^\/api\/issue-views(?:\/([1-9]\d{0,15}))?$/);
   if(savedView){
     return json(await issueViews({sql,fail,limit,user,method,id:savedView[1],guard:{sql:activeCredential,args:[key,user.id]},
@@ -2108,7 +2117,7 @@ ${link.href}`
     if(ctx?.waitUntil)ctx.waitUntil(delivery);
     else return delivery;
   }
-  async function commitIssueChange(commands,files,ref,version,project=scope,conflict='This issue or your access changed. Reopen it to get the latest version.') {
+  async function commitIssueChange(commands,files,ref,version,project=scope,conflict='This issue or your access changed. Reopen it to get the latest version.',pageLinks=null) {
     const ids=files.map(()=>crypto.randomUUID());
     if(files.length) await reserveBytes([['upload:'+user.id,128*MiB]],3600000,files.reduce((sum,f)=>sum+f.size,0));
     try {
@@ -2138,6 +2147,7 @@ ${link.href}`
           FROM issues WHERE workspace=? AND ref=? AND changes()=1`,
           id,name,type,jpeg?.length??file.size,version,project,ref));
       }
+      if(pageLinks)commands.push(pageLinks);
       const result=await db.batch(commands);
       if(!result[0].meta.changes) fail(409,conflict);
     }catch(e){
@@ -2248,7 +2258,8 @@ ${link.href}`
       project,project,project,ref,requestHash,title,description,priority,area,status??null,project,reporterId,now,now,assignee?now:null,assignee,dueDate,dueTime,webCommit,apiCommit,buildVersion,feedbackContact,
       key,user.id,assignee,project,assignee,...guard.args,ref),
       sql("INSERT INTO events(issue_id,actor_id,status,created,version) SELECT id,?,status,?,1 FROM issues WHERE ref=? AND changes()=1",reporterId,now,ref)];
-    try { await commitIssueChange(commands,files,ref,1,project,'The project settings or your access changed. Check the status and assignee, then submit the report again.'); }
+    const pageLinks=project===scope?indexIssuePages(sql,project,ref,0,description):null;
+    try { await commitIssueChange(commands,files,ref,1,project,'The project settings or your access changed. Check the status and assignee, then submit the report again.',pageLinks); }
     catch(error){
       if(submissionKey){
         const existing=await submissionResult();
@@ -2392,7 +2403,7 @@ ${link.href}`
         const {b,files}=acceptsFiles?await readIssueBody():{b:await readJSON(req),files:[]};
         if(!Number.isSafeInteger(b.version)) fail(400,'Provide the current issue version.');
         if(b.version!==i.version) fail(409,'This issue changed. Reopen it to get the latest version.');
-        let update, note, newAssignee;
+        let update, note, newAssignee, pageLinks;
         const guard=`WHERE id=? AND workspace=? AND version=? AND ${activeCredential}`;
         const args=[id,scope,i.version,key,user.id];
         let kind=operation==='comments'?'comment':operation==='delete'?'deletion':'triage';
@@ -2462,7 +2473,10 @@ ${link.href}`
           }
           // The history keeps the replaced description, so an edit can be reviewed and undone. It comes last
           // because it can span several lines.
-          if(description!==i.description) changes.push(descriptionMarker+i.description);
+          if(description!==i.description){
+            changes.push(descriptionMarker+i.description);
+            pageLinks=indexIssuePages(sql,scope,ref,0,description);
+          }
           if(!changes.length && !files.length) return json({...i,files:(await currentFiles().all()).results,historyEntry:null});
           note=changes.join('\n')||null;
           update=sql(`UPDATE issues SET title=?,description=?,assigned_at=CASE WHEN assignee_id IS NOT ? THEN ? ELSE assigned_at END,assignee_id=?,priority=?,area=?,due_date=?,due_time=?,updated=?,version=version+1 ${guard}
@@ -2473,7 +2487,8 @@ ${link.href}`
         const version=i.version+1;
         const event=sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,comment_version)
           SELECT ?,?,?,?,?,?,?,? WHERE changes()=1`,id,user.id,status,now,version,note,kind,target);
-        await commitIssueChange([update,event],files,ref,version);
+        if(kind==='comment'||kind==='comment-edit')pageLinks=indexIssuePages(sql,scope,ref,target??version,note);
+        await commitIssueChange([update,event],files,ref,version,scope,undefined,pageLinks);
         if(newAssignee)await notifyAssignment(ref,version,newAssignee);
         const summary=sql(projection+' WHERE i.workspace=? AND i.id=?',scope,id);
         if(operation==='delete')return json(await summary.first());

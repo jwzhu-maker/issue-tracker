@@ -393,6 +393,13 @@
       "when": 1798381957588,
       "tag": "0055_scm_workflows",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1798645212822,
+      "tag": "0056_project_knowledge",
+      "breakpoints": true
     }
   ]
 }

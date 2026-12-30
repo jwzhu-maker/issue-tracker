@@ -1,4 +1,5 @@
 import {flagFirstAdmin} from './admin-handover.mjs';
+import {previousVersions} from '../public/knowledge-model.js';
 import {readArchive,tables} from './project-archive.mjs';
 import {projectArchiveFields} from './project-export.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
@@ -89,6 +90,18 @@ function validateLinks(rows,project){
     check(validId(row.version) && versions.has(row.version) && !Array.from(versions).some(v=>v>row.version));
   }
   for(const row of rows.links)check(issues.has(row.source) && issues.has(row.target));
+  const pages=new Map();
+  for(const page of rows.knowledge){
+    check(members.has(page.author_id)&&members.has(page.editor_id)&&!pages.has(page.id));
+    pages.set(page.id,page.version);
+  }
+  for(const row of rows.pageHistory){
+    const version=pages.get(row.page_id);
+    check(members.has(row.editor_id)&&row.version<version&&row.version>=version-previousVersions);
+  }
+  for(const row of rows.pageLinks){
+    check(pages.has(row.page_id)&&issues.has(row.issue_id)&&(row.source<=0||issues.get(row.issue_id).has(row.source)));
+  }
   for(const row of rows.files)check(issues.get(row.issue_id)?.has(row.event_version));
   for(const row of rows.fixDays)check(members.has(row.reporter_id));
   for(const row of rows.deadlineEmails)check(members.has(row.user_id));
@@ -121,7 +134,7 @@ function publish(db,project,rows,currentCredential,actorArgs){
       now,threeMonthsAfter(now)-14*86400000,workspace),
   ];
   // Apply quotas last, since historical usage can exceed today's limits.
-  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','files','fixDays','deadlineEmails','settings']){
+  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','knowledge','pageHistory','pageLinks','files','fixDays','deadlineEmails','settings']){
     if(section==='fixDays'){
       // Event triggers reconstructed counts. Replace them with the saved acknowledgements.
       commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));

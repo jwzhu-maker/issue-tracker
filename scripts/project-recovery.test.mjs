@@ -79,6 +79,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     await db.batch(text.split('--> statement-breakpoint').filter(s=>s.trim()).map(s=>db.prepare(s)));
   }
   const originalBmp=crypto.randomUUID();
+  const pageId='a'.repeat(32);
   const key='00000000-0000-4000-8000-000000000001';
   const bytes=Uint8Array.from([0,255,4,88,0]);
   // A second name differing only in case and a non-ASCII name exercise suffixes and PAX headers.
@@ -100,6 +101,10 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,'bytes.bin','application/octet-stream',?)").bind(key,bytes.length),
     db.prepare(issueInsert(2)),db.prepare(eventInsert(2)),
     db.prepare("INSERT INTO issue_links(source,target,kind) VALUES(1,2,'blocks')"),
+    db.prepare(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,archived,editor_id,updated)
+      VALUES(?,'fixture',1,1,1,'Design','Checkout','module','Original',0,1,1)`).bind(pageId),
+    db.prepare("UPDATE knowledge_pages SET body='[Issue 1](?issue=1)',version=2,updated=2 WHERE id=?").bind(pageId),
+    db.prepare('INSERT INTO knowledge_links(page_id,issue_id,source) VALUES(?,1,-1)').bind(pageId),
     ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
     db.prepare('UPDATE files SET bmp_source_id=? WHERE id=?').bind(originalBmp,extra[1][0]),
   ]);
@@ -116,8 +121,11 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,resolution_label:'Fixed',statuses:'["Open","Review","Fixed","Closed"]'}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit],[2,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,14);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,15);
   assert.deepEqual(records('links'),[{source:1,target:2,kind:'blocks'}]);
+  assert.equal(records('knowledge')[0].id,pageId);
+  assert.equal(records('pageHistory')[0].body,'Original');
+  assert.deepEqual(records('pageLinks'),[{page_id:pageId,issue_id:1,source:-1}]);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
   assert.deepEqual(records('events').map(r=>[r.issue_id,r.comment_version]),[[1,null],[1,null],[1,2],[2,null]]);
   assert.equal((await db.prepare('SELECT count(*) AS n FROM issues').first('n')),3);
@@ -174,6 +182,12 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       assert.ok(detail.files.some(file=>file.id===key));
       // Links were added in version 14. Older archives restore without them.
       assert.deepEqual(detail.links,archived?[]:[{id:2,title:'Issue 2',status:'Open',relation:'blocks'}]);
+      const pages=await (await call('knowledge?issue=1','GET',undefined,headers)).json();
+      assert.deepEqual(pages.items.map(page=>page.id),archived?[]:[pageId]);
+      if(!archived){
+        const previous=await (await call('knowledge/'+pageId+'/versions/1','GET',undefined,headers)).json();
+        assert.equal(previous.body,'Original');
+      }
       const download=await call('files/'+key,'GET',undefined,headers);
       assert.equal(download.status,200);
       assert.deepEqual(new Uint8Array(await download.arrayBuffer()),bytes);

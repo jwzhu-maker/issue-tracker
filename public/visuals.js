@@ -1,5 +1,12 @@
 // Line icons and dashboard artwork.
 const paths={
+ knowledge:'<path d="M12 6c-3-2-6-2.5-10-1v14c4-1.5 7-1 10 1 3-2 6-2.5 10-1V5c-4-1.5-7-1-10 1v14"/>',
+ folder:'<path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+ archive:'<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-9 5h4"/>',
+ edit:'<path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4M4 16l4 4"/>',
+ link:'<path d="m9 15 6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3"/>',
+ decision:'<path d="m12 2 10 10-10 10L2 12zM8.5 12l2.5 2.5 4.5-5"/>',
+ release:'<path d="M5 21V4m0 1c5-5 9 4 15 0v10c-6 4-10-5-15 0"/>',
  home:'<path d="m3 11 9-8 9 8M5.5 9v11h13V9M10 20v-6h4v6"/>',
  rotate:'<path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6"/>',
  rows:'<path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/>',

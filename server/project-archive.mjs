@@ -1,4 +1,6 @@
 import {isRelation} from '../public/issue-links.js';
+import {isPageId,pageError,positiveInteger} from '../public/knowledge-model.js';
+import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {statusListError,resolutionLabels} from '../public/issue-workflow.js';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
 import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
@@ -6,6 +8,7 @@ import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const parseJSON=data=>JSON.parse(decoder.decode(data));
 export const tables={members:'users',aliases:'workspace_codes',workAreas:'workspace_work_areas',
+  knowledge:'knowledge_pages',pageHistory:'knowledge_history',pageLinks:'knowledge_links',
   reviews:'project_reviews',issues:'issues',events:'events',links:'issue_links',files:'files',settings:'workspace_limits',
   fixDays:'reporter_fix_days',deadlineEmails:'deadline_emails',lifecycle:'workspace_lifecycle'};
 const block=512;
@@ -59,7 +62,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -127,6 +130,18 @@ function normalizeRecord(section,row,project){
   }
   if(section==='links' && (project.formatVersion<14 || !isRelation(row?.kind) || !(row.source<row.target)))
     throw Error('Invalid issue link');
+  if(['knowledge','pageHistory','pageLinks'].includes(section)){
+    const time=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000;
+    if(project.formatVersion<15||!row||!isPageId(section==='knowledge'?row.id:row.page_id))
+      throw Error('Invalid Knowledge record');
+    if(section==='pageLinks'){
+      if(!positiveInteger(row.issue_id)||!Number.isSafeInteger(row.source)||row.source< -1)
+        throw Error('Invalid Knowledge link');
+    }else if(pageError(row,hasHiddenCharacters)||!positiveInteger(row.version)||!positiveInteger(row.editor_id)||
+      !time(row.updated)||![0,1].includes(row.archived)||
+      (section==='knowledge'&&(!positiveInteger(row.author_id)||!time(row.created))))
+      throw Error('Invalid Knowledge page');
+  }
   const fields=projectArchiveFields[section];
   if(!row || fields.some(key=>!Object.hasOwn(row,key)) || Object.keys(row).some(key=>!fields.includes(key)))
     throw Error('Unexpected record fields in '+section);

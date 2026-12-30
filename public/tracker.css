@@ -1828,6 +1828,17 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 
 /* Home page: projects first, then the issues to act on. */
 .home-nav { margin-bottom: 14px; }
+/* Keep the main project tools together on laptop screens. Longer menus
+   (including translated labels) can still scroll independently. */
+@media (min-width: 761px) and (max-height: 1050px) {
+  .sidebar:has(.home-nav) .brand { height: 64px; }
+  .sidebar:has(.home-nav) .space { margin-block: 4px 16px; }
+  .sidebar .home-nav { margin-bottom: 8px; }
+  .sidebar:has(.home-nav) .navitem { padding-block: 9px; margin-bottom: 2px; }
+  .sidebar:has(.home-nav) .section-label { margin-bottom: 6px; }
+  .sidebar:has(.home-nav) .section-label.second { margin-top: 18px; }
+  .sidebar:has(.home-nav) .side-foot { padding-block: 12px; }
+}
 .home-projects, .home-issues { margin-bottom: var(--section-gap); }
 .home-projects .panel-head, .home-issues .panel-head { padding-inline: var(--panel-inset); padding-bottom: 14px; }
 .home-project-list {

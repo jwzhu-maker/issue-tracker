@@ -1,0 +1,164 @@
+import {enableMarkdown} from './issue-markdown.js';
+import {pageKinds,sharedTarget,trackerLink} from './knowledge-model.js';
+import {ic} from './visuals.js';
+import {t,translateTree} from './i18n.js';
+
+export function editMarkdown(field,value,options){
+  const {read,findIssues,code,issueText,link,esc,toast,workspace,demo}=options;
+  enableMarkdown(field,value,(a,target)=>link(a,target,true));
+  const editor=field.closest('.markdown-editor'), page=field.name==='body';
+  const tools=document.createElement('div');
+  tools.className='knowledge-tools';
+  tools.innerHTML=`${page?`<button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
+    <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
+    <button type="button" data-format="italic" aria-label="Italic" title="Italic"><i>I</i></button>
+    <button type="button" data-format="list" aria-label="List item" title="List item">${ic('list',16)}</button>
+    <button type="button" data-insert="issue">${ic('issues',15)}Insert issue</button>`:''}
+    <button type="button" data-insert="knowledge">${ic('knowledge',15)}Insert page</button>`;
+  const picker=document.createElement('div');
+  picker.hidden=true;
+  picker.className='knowledge-picker';
+  picker.id='knowledge-picker';
+  for(const button of tools.querySelectorAll('[data-insert]')){
+    button.setAttribute('aria-expanded','false');
+    button.setAttribute('aria-controls',picker.id);
+  }
+  translateTree(tools);
+  const write=editor.querySelector('#write-panel');
+  write.prepend(tools,picker);
+  let trigger, timer, request=0;
+  function close(focus=false){
+    request++;
+    clearTimeout(timer);
+    trigger?.setAttribute('aria-expanded','false');
+    trigger=null;
+    picker.hidden=true;
+    picker.replaceChildren();
+    if(focus)field.focus();
+  }
+  function insert(text,selectStart=text.length,selectEnd=selectStart){
+    const start=field.selectionStart, end=field.selectionEnd;
+    if(field.value.length+text.length-(end-start)>field.maxLength){
+      toast('The link or formatting would exceed the character limit.','error');
+      return;
+    }
+    close();
+    field.setRangeText(text,start,end,'end');
+    field.focus();
+    field.setSelectionRange(start+selectStart,start+selectEnd);
+    field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  }
+  const selected=()=>field.value.slice(field.selectionStart,field.selectionEnd);
+  function insertLink(type,id,label){
+    const text=selected().trim()||label;
+    insert(trackerLink(type,id,text));
+  }
+  field.addEventListener('paste',event=>{
+    const target=sharedTarget(event.clipboardData?.getData('text/plain')?.trim(),location.origin,workspace,demo);
+    if(!target)return;
+    event.preventDefault();
+    const {type,id}=target;
+    if(field.value.slice(0,field.selectionStart).endsWith(']('))insert('?'+type+'='+id);
+    else if(id==='all')insertLink(type,id,t('Knowledge'));
+    else if(type==='issue'||selected().trim())insertLink(type,id,code(id));
+    else{
+      // Insert immediately, then give the link a readable label when the page arrives.
+      // Don't touch a draft that the author has continued typing in the meantime.
+      const start=field.selectionStart;
+      insertLink(type,id,t('Knowledge page'));
+      const original=field.value, end=field.selectionEnd;
+      if(!original.slice(start,end).endsWith('](?knowledge='+id+')'))return;
+      const active=()=>field.isConnected&&field.value===original&&!field.form.inert;
+      void read('knowledge/'+id,active).then(page=>{
+        if(!active())return;
+        const text=trackerLink(type,id,page.title);
+        if(original.length+text.length-(end-start)>field.maxLength)return;
+        field.setRangeText(text,start,end,'preserve');
+        field.dispatchEvent(new window.Event('input',{bubbles:true}));
+        const preview=editor.querySelector('#preview-tab');
+        if(preview.getAttribute('aria-selected')==='true')preview.click();
+      }).catch(()=>{}); // A valid link can still be saved when the lookup is unavailable.
+    }
+  });
+  tools.addEventListener('click',event=>{
+    const button=event.target.closest('button');
+    if(!button)return;
+    if(button.dataset.insert)return trigger===button?close(true):open(button);
+    const format=button.dataset.format;
+    const [before,placeholder,after]={
+      heading:['## ','Heading',''],bold:['**','Bold','**'],italic:['*','Italic','*'],list:['- ','List item',''],
+    }[format];
+    const newline=!after&&field.selectionStart>0&&field.value[field.selectionStart-1]!=='\n'?'\n':'';
+    const text=selected()||t(placeholder), start=newline.length+before.length;
+    insert(newline+before+text+after,start,start+text.length);
+  });
+  function open(button){
+    close();
+    trigger=button;
+    trigger.setAttribute('aria-expanded','true');
+    const type=button.dataset.insert, issue=type==='issue';
+    const prompt=issue?'Search by issue key or title':'Search Knowledge pages';
+    picker.innerHTML=`<div class="knowledge-query">${ic('search',16)}
+      <input type="search" autocomplete="off" maxlength="160" aria-label="${prompt}" placeholder="${prompt}">
+      <button type="button" class="iconbtn" aria-label="Close">${ic('x',16)}</button></div>
+      <div class="knowledge-suggestions" role="group" aria-label="${prompt}"></div><small role="status"></small>
+      ${issue?'':`<button type="button" class="text-btn" data-library>${ic('knowledge',16)}Link to all pages</button>`}`;
+    translateTree(picker);
+    picker.hidden=false;
+    const input=picker.querySelector('input'), list=picker.querySelector('.knowledge-suggestions');
+    const notice=picker.querySelector('small');
+    picker.querySelector('button').onclick=()=>close(true);
+    const library=picker.querySelector('[data-library]');
+    if(library)library.onclick=()=>insertLink('knowledge','all',t('Knowledge'));
+    const search=delay=>{
+      const query=input.value.trim(), revision=++request;
+      clearTimeout(timer);
+      list.replaceChildren();
+      notice.textContent=t('Loading…');
+      const active=()=>input.isConnected&&revision===request;
+      async function load(){
+        if(!active())return;
+        try{
+          const rows=issue?await findIssues(query,active):
+            (await read('knowledge?'+new URLSearchParams({q:query,picker:'1'}),active)).items;
+          if(!active())return;
+          const matches=rows.slice(0,10);
+          notice.textContent=matches.length?'':t(issue?'No matching issues.':'No matching pages.');
+          for(const row of matches){
+            const choice=document.createElement('button');
+            choice.type='button';
+            const title=issue?issueText(row,'title'):row.title;
+            choice.innerHTML=`${ic(issue?'issues':'knowledge',16)}<span dir="auto" data-no-i18n>${esc(title)}</span>
+              <small data-no-i18n>${esc(issue?code(row.id):row.folder||t(pageKinds[row.kind]))}</small>`;
+            choice.onclick=()=>insertLink(type,row.id,issue?code(row.id):row.title);
+            list.append(choice);
+          }
+        }catch(error){if(active())notice.textContent=t(error.message);}
+      }
+      if(delay)timer=setTimeout(load,delay);
+      else void load();
+    };
+    input.addEventListener('input',()=>search(demo?0:200));
+    picker.onkeydown=event=>{
+      if(event.isComposing||event.keyCode===229)return;
+      if(event.key==='Escape'){
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+      }else if(event.key==='Enter'&&event.target===input){
+        event.preventDefault();
+        list.firstElementChild?.click();
+      }else if(['ArrowDown','ArrowUp'].includes(event.key)){
+        event.preventDefault();
+        const down=event.key==='ArrowDown';
+        const target=event.target===input?(down?list.firstElementChild:list.lastElementChild):
+          (down?event.target.nextElementSibling:event.target.previousElementSibling);
+        (target?.matches('button')?target:input).focus();
+      }
+    };
+    search(0);
+    input.focus();
+  }
+  field.addEventListener('focus',()=>{if(trigger)close();});
+  editor.querySelector('#preview-tab').addEventListener('click',()=>close());
+}
