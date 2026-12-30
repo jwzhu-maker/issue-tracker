@@ -10161,6 +10161,10 @@ test('Development updates are opt-in, group rows on Overview and clear the priva
   change(form.elements.end,'6');
   form.requestSubmit();await settle();
   assert.deepEqual(records[1],{operation:'subscribe',checks:true,deployments:false,reviews:false,mine:true,start:22,end:6,zone:'UTC'});
+  const notice=find('.wf-updates [role=status]');
+  assert.match(notice.textContent,/Development updates saved\s+Failed checks\s+Only issues I reported or am assigned to\s+Quiet hours 22:00–06:00\s+UTC/);
+  change(find('.wf-updates [name=end]'),'7');
+  assert.equal(notice.textContent,'');
   assert.match(find('.wf-inbox').textContent,/MOBILE-001\s+Failed checks\s+×2/);
   hidden(true);window.document.dispatchEvent(new window.Event('visibilitychange'));
   assert.equal(find('.wf-inbox').textContent,'');
@@ -10170,6 +10174,36 @@ test('Development updates are opt-in, group rows on Overview and clear the priva
   assert.ok(find('.wf-inbox').hidden);
   await action('dismiss');
   await action('nav-issues');
+});
+
+test('Save updates confirms the returned subscription and explains the reset when no topics remain',async t=>{
+  const defaults={checks:false,reviews:false,deployments:false,mine:true,start:0,end:0,zone:'UTC'};
+  let fail=false;
+  const {window,find,action}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route!=='scm/updates')return;
+    if(fail)return {error:'Check your development update settings.',httpStatus:400};
+    const subscribed=Boolean(body&&JSON.parse(body).reviews);
+    const settings=subscribed?{...defaults,reviews:true,deployments:true,mine:false,zone:'Asia/Tokyo'}:defaults;
+    return {settings,subscribed,items:[]};
+  });
+  await action('settings');
+  const section=find('.wf-updates');
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));await settle();
+  const status=()=>find('.wf-updates [role=status]').textContent.trim();
+  assert.equal(status(),'');
+  const form=()=>find('.wf-updates form');
+  form().elements.reviews.click();
+  form().requestSubmit();await settle();
+  assert.match(status(),/^Development updates saved\s+Review requests and Verified deployments\s+All issues I can view\s+Quiet hours off · Time zone\s+Asia\/Tokyo$/);
+  form().elements.reviews.click();
+  assert.equal(status(),'');
+  form().elements.deployments.click();
+  form().requestSubmit();await settle();
+  assert.match(status(),/^Development updates are off\.\s+No topics selected\. The issue filter and quiet hours were reset\.$/);
+  fail=true;
+  form().requestSubmit();await settle();
+  assert.equal(find('.wf-updates [role=status]'),null);
+  assert.equal(find('.wf-updates [role=alert]').textContent,'Check your development update settings.');
 });
 
 test('Development preserves the live resolution draft on transient refresh errors and clears it on revocation',async t=>{
