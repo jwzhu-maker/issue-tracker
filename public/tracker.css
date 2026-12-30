@@ -1416,6 +1416,10 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 }
 .markdown-heading { margin-bottom: 6px; }
 .markdown-heading label { margin: 0; }
+#markdown-support {
+  display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto;
+  font-size: 12px; color: #655e6c; overflow-wrap: anywhere;
+}
 .markdown-heading [role="tablist"] {
   display: flex; padding: 3px; background: #f3f0f6; border-radius: 8px; max-width: 100%;
 }
