@@ -41,6 +41,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     'nav-overview':['Overview','G → O'],
     'nav-issues':['All issues','G → I'],
     'nav-mine':['My work','G → M'],
+    'nav-knowledge':['Knowledge','G → K'],
   };
   const forms={
     submit:['Submit issue or feedback form',`${mod}+Enter`],
@@ -172,7 +173,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     // example, so allow Shift with a typed symbol and keep it off letters and named keys.
     const symbol=key?.length===1&&!/[\p{L}\p{N}\s]/u.test(key);
     reset();
-    if(directions.has(key)){
+    if(directions.has(key)&&!(prefix&&key==='k')){
       navigate(event,directions.get(key));
       return;
     }
@@ -230,13 +231,18 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     }
     if(!root.querySelector('.shell'))return;
     if(!modified&&key==='g'){event.preventDefault();prefixUntil=Date.now()+1500;return;}
-    const page=prefix&&!modified&&{o:'overview',i:'issues',m:'mine'}[key];
+    const page=prefix&&!modified&&{o:'overview',i:'issues',m:'mine',k:'knowledge'}[key];
     if(page){
       event.preventDefault();
       root.querySelector(`nav [data-action="nav-${page}"]`)?.click();
       return;
     }
     if(key==='/'||key==='f'){
+      if(key==='/'&&root.querySelector('#knowledge-search')){
+        event.preventDefault();
+        root.querySelector('#knowledge-search').focus();
+        return;
+      }
       const selector=key==='/'?'#query':'#status-filter';
       event.preventDefault();
       if(!root.querySelector(selector))root.querySelector('nav [data-action="nav-issues"]')?.click();

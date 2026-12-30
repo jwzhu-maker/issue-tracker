@@ -1,16 +1,10 @@
 import {MarkdownIt,createDOMPurify} from './vendor/markdown.js';
 import {t} from './i18n.js';
 import {commentLimit,descriptionLimit} from './issue-options.js';
+import {httpsLink,linkedIds,pageBodyLimit,trackerMarkdown,trackerTarget} from './knowledge-model.js';
 
-const markdown=new MarkdownIt({html:false,breaks:true,linkify:false});
-function httpsLink(value){
-  if(!/^https:\/\/[^/\\\s]/i.test(value))return false;
-  try{
-    const url=new URL(value);
-    return url.protocol==='https:' && !url.username && !url.password;
-  }catch{return false;}
-}
-markdown.validateLink=httpsLink;
+const markdown=trackerMarkdown(MarkdownIt);
+export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
 // Keep image syntax inert even in the detached document parsed by the sanitizer.
 markdown.renderer.rules.image=(tokens,index)=>{
   const image=tokens[index];
@@ -22,7 +16,7 @@ const allowedTags=[
 ];
 const purifiers=new WeakMap();
 
-export function renderMarkdown(host,source,limit=descriptionLimit){
+export function renderMarkdown(host,source,limit=descriptionLimit,internalLink){
   const doc=host.ownerDocument, view=doc.defaultView;
   host.classList.remove('markdown');
   if(!source || source.length>limit){host.textContent=source;return;}
@@ -34,10 +28,16 @@ export function renderMarkdown(host,source,limit=descriptionLimit){
     const html=markdown.render(source,{tableCellBudget:512}).trim();
     const content=purifier.sanitize(html,{
       RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:allowedTags, ALLOWED_ATTR:['href','start'], ADD_URI_SAFE_ATTR:['start'],
-      ALLOW_DATA_ATTR:false, ALLOW_ARIA_ATTR:false, ALLOWED_URI_REGEXP:/^https:\/\//i,
+      ALLOW_DATA_ATTR:false, ALLOW_ARIA_ATTR:false,
+      ALLOWED_URI_REGEXP:/^(?:https:\/\/|\?knowledge=(?:[a-f0-9]{32}|all)$|\?issue=[1-9]\d{0,15}$)/i,
     });
     if(!content.hasChildNodes()){host.textContent=source;return;}
     for(const link of content.querySelectorAll('a')){
+      const target=trackerTarget(link.getAttribute('href'));
+      if(target&&internalLink){
+        internalLink(link,target);
+        continue;
+      }
       if(!httpsLink(link.getAttribute('href'))){
         link.replaceWith(...link.childNodes);
         continue;
@@ -59,13 +59,15 @@ export function renderMarkdown(host,source,limit=descriptionLimit){
 }
 
 export function markdownField(name){
-  const comment=name==='comment';
-  const settings=comment
+  const comment=name==='comment', page=name==='body';
+  const settings=page
+    ? `maxlength="${pageBodyLimit}" rows="14" placeholder="Write your page in Markdown…"`
+    : comment
     ? `maxlength="${commentLimit}" rows="8" aria-describedby="comment-mention-help"`
     : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result. Markdown is supported."`;
   return `<div class="markdown-editor">
     <div class="markdown-heading">
-      <label id="${name}-label" for="issue-${name}">${comment?'Comment':'Description'}</label>
+      <label id="${name}-label" for="issue-${name}">${page?'Page content':comment?'Comment':'Description'}</label>
       <div role="tablist" aria-labelledby="${name}-label">
         <button type="button" role="tab" id="write-tab" aria-controls="write-panel" aria-selected="true">Write</button>
         <button type="button" role="tab" id="preview-tab" aria-controls="preview-panel" aria-selected="false" tabindex="-1">Preview</button>
@@ -77,18 +79,18 @@ export function markdownField(name){
     </div>
     <div id="preview-panel" role="tabpanel" aria-labelledby="preview-tab" class="body-copy" dir="auto" tabindex="0" hidden></div>
     <div class="markdown-footer">
-      <details><summary>Markdown guide</summary><pre dir="ltr"></pre>${comment?'':'<span>Use attachments for images and videos.</span>'}</details>
+      <details><summary>Markdown guide</summary><pre dir="ltr"></pre>${comment||page?'':'<span>Use attachments for images and videos.</span>'}</details>
       <span class="markdown-count" dir="ltr"></span>
     </div>
   </div>`;
 }
 
-export function enableMarkdown(field,value){
+export function enableMarkdown(field,value,internalLink){
   if(!field)return;
   if(value!==undefined){
     // Match textarea.value line endings so a title-only edit never resends a CRLF description.
     field.defaultValue=value.replace(/\r\n?/g,'\n');
-    field.required=Boolean(value);
+    field.required=field.name==='body'||Boolean(value);
   }
   const editor=field.closest('.markdown-editor');
   const tabs=editor.querySelector('[role="tablist"]');
@@ -118,14 +120,16 @@ export function enableMarkdown(field,value){
     input.hidden=tab===preview;
     output.hidden=tab===write;
     if(tab===preview){
-      const source=field.value.trim();
-      renderMarkdown(output,source,field.maxLength);
-      if(!source)output.textContent=t('Nothing to preview yet.');
+      // Page bodies keep leading indentation, including Markdown code blocks.
+      const source=field.name==='body'?field.value:field.value.trim();
+      renderMarkdown(output,source,field.maxLength,internalLink);
+      if(!source.trim())output.textContent=t('Nothing to preview yet.');
       output.scrollTop=0;
       syncField();
     }
   }
   editor.querySelector('label').addEventListener('click',()=>select(write));
+  field.addEventListener('invalid',()=>select(write));
   write.addEventListener('click',()=>select(write));
   preview.addEventListener('click',()=>select(preview));
   tabs.addEventListener('keydown',event=>{

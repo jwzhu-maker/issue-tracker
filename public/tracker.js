@@ -1,7 +1,10 @@
 import {demoWork,workActionFilters,workPeriod} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
-import {markdownField,enableMarkdown,renderMarkdown} from './issue-markdown.js';
+import {markdownField,enableMarkdown,markdownLinks,renderMarkdown} from './issue-markdown.js';
+import {createKnowledge} from './knowledge.js';
+import {isKnowledgeTarget,isPageId} from './knowledge-model.js';
+import {readDemoKnowledge,saveDemoPage} from './knowledge-demo.js';
 import {bindRepositories,repositorySettings} from './repositories.js';
 import {watchDevelopment} from './development.js';
 import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
@@ -134,6 +137,8 @@ function setWorkspaceCode(code){
 }
 let otherWorkspaces=[];
 let developmentUpdates=false, stopUpdates;
+let knowledgeSupported=false, knowledgePage=null;
+const canUseKnowledge=()=>Boolean(demo||(me&&knowledgeSupported));
 // The home page spans every project this person is signed in to in this browser.
 let homeSupported=false, personalHome=null;
 let workspaceMissing = false, workspaceDeleteAt=null, workspaceLifecycleId=null, dailyDigestsEnabled=false, isFirstAdmin=false, adminHandover=null, requireReporterVerification, reporterPasswordSetup=false, requestEmailVerification=false;
@@ -208,7 +213,7 @@ const issueViews={
 };
 const workspaceNav=[['overview','Overview','overview'],
   ...Object.entries(issueViews).map(([id,[title]])=>[id,title,id]),
-  ['reviews','AI project reviews','bars']];
+  ['knowledge','Knowledge','knowledge'],['reviews','AI project reviews','bars']];
 const adminNav=[['users','User management','users'],['api','API access','code']];
 const currentAssignment=()=>page==='assigned'?['mine']:filters.assignment;
 const emptyFilters=()=>({status:[],priority:[],area:[],due:[],assignment:[],reporter:[],created:null});
@@ -318,6 +323,7 @@ async function refreshDemo(onFocus=false){
     await active.run();
     if(demo!==active || (onFocus && active.state.revision===revision))return;
     syncDemo();
+    if(page==='knowledge'&&!root.querySelector('dialog[open]'))void knowledge.show(root.querySelector('[data-knowledge]'),knowledgePage);
     if(page==='reviews')loadSampleReviews();
     if(generation!==active.state.generation){
       detail=null;render();return;
@@ -343,13 +349,16 @@ async function refreshDemo(onFocus=false){
 }
 window.addEventListener('focus',()=>{if(demo&&!busy&&!root.querySelector('dialog[open]'))void refreshDemo(true);});
 async function enterDemo(){
-  if(!publicSample()||location.pathname!=='/'||workspaceDeleteAt||new URLSearchParams(location.search).has('issue'))return;
+  const params=new URLSearchParams(location.search);
+  if(!publicSample()||location.pathname!=='/'||workspaceDeleteAt||
+    (!params.has('demo')&&(params.has('issue')||params.has('knowledge'))))return;
   const epoch=accountEpoch, workspace=await openDemo();
   if(epoch!==accountEpoch){workspace.close();return;}
   demo=workspace;
   syncDemo();
 }
 function clearAccount() {
+  knowledge.reset();knowledgePage=null;knowledgeSupported=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
@@ -404,6 +413,7 @@ function rememberIssue(issue) {rememberIssues([issue]);}
 function rememberIssues(changed) {
   if(page==='mine')refreshWorkedIssues(true);
   if(page==='home')void refreshHome();
+  if(knowledgePage)knowledge.refreshIssues();
   const load=workspaceLoad, listed=Object.hasOwn(issueViews,page);
   let rowsChanged=false;
   for(const issue of changed){
@@ -880,6 +890,7 @@ async function refresh(includeFixSummary=false){
   dailyDigestsEnabled=session.dailyDigestsEnabled===true;
   developmentUpdates=session.developmentUpdates===true;
   viewsSupported=session.savedViews===true;
+  knowledgeSupported=session.knowledge===true;
   homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
@@ -943,6 +954,8 @@ function render(){
   // The Recent issues list belongs to the dialog this removes. Its rows would hide newer ones.
   if(workspaceLoad?.list?.view==='overview')workspaceLoad.list=null;
   renderPage();
+  const library=root.querySelector('[data-knowledge]');
+  if(library)void knowledge.show(library,knowledgePage);
   startDashboardUpdates();
   if(me && me.id===accounts.id)displayAccount();
 }
@@ -979,8 +992,8 @@ const workspaceCardElement=me && otherWorkspaces.length
       </nav></details>`
   : me ? `<button type="button" class="space" data-action="switch-workspace" aria-label="${esc(t('Open another workspace'))}">${workspaceCard}${ic('chev',14)}</button>`
   : !me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
-root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><a class="brand" href="/">${brand}<span>Issue tracker</span></a>${workspaceCardElement}${homeSupported?`<nav class="home-nav" aria-label="Home">${nav('home','Home','home')}</nav>`:''}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
-${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><a class="mobilebrand" href="/">${brand}Issue tracker</a>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status" data-message="warning">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert" data-message="error">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${handoverNotice()}${page==='overview'?dashboard():page==='api'?apiView():['home','health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
+root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><a class="brand" href="/">${brand}<span>Issue tracker</span></a>${workspaceCardElement}${homeSupported?`<nav class="home-nav" aria-label="Home">${nav('home','Home','home')}</nav>`:''}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.filter(([id])=>id!=='knowledge'||canUseKnowledge()).map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
+${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><a class="mobilebrand" href="/">${brand}Issue tracker</a>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status" data-message="warning">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert" data-message="error">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${handoverNotice()}${page==='overview'?dashboard():page==='knowledge'?'<div data-knowledge></div>':page==='api'?apiView():['home','health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
 translateTree(root);syncPickers();syncSelection();if(selecting)void loadBulkAssignees();document.title=t('Issue tracker');watchMoreIssues();}
 
 function handoverNotice(){
@@ -3691,7 +3704,7 @@ function enableMentions(field,loadPeople){
     }
   });
 }
-function newIssue(previous=null){
+function newIssue(previous=null,reference=''){
   if(!participant()){destination='new';auth();return;}
   const cached=cachedIssueChoices(), request=loadIssueChoices();
   let workAreas=cached?.workAreas||[];
@@ -3717,6 +3730,7 @@ function newIssue(previous=null){
       <label class="report-another"><input type="checkbox" data-report-another ${previous?'checked':''}>Create another issue</label>
       ${action('dismiss','Cancel','outline')}<button class="primary"${hint('submit')} ${cached?'':'disabled'}>${ic('plus',16)}Report issue</button></div></form>`,'report-issue-modal');
   const form=document.querySelector('form[data-form="new"]');
+  if(reference)form.dataset.fromPage=knowledgePage;
   const fields=form.elements;
   let statusChosen=false;
   function refreshStatuses(){
@@ -3730,7 +3744,7 @@ function newIssue(previous=null){
   fields.assignee_id.addEventListener('change',refreshStatuses);
   refreshStatuses();
   if(previous)fields.title.focus();
-  enableMarkdown(fields.description);
+  issueEditor(fields.description,reference||undefined);
   enableMentions(fields.description,async()=>(await request).assignees);
   // Swap in fresh choices, keeping any selection the reporter already made that still exists.
   // Track the first load separately: an attachment upload also disables the controls.
@@ -4090,7 +4104,7 @@ function renderHistory(region,{history,files,description,historyPending,historyF
     else void highlightHistoryMentions(note,loadNames);
   }
   const format=post=>{
-    renderMarkdown(post,post.textContent,commentLimit);
+    renderMarkdown(post,post.textContent,commentLimit,canUseKnowledge()?knowledge.link:null);
     void highlightHistoryMentions(post,loadNames);
   };
   // Histories have no page limit. Leave older comments readable as text until
@@ -4290,13 +4304,13 @@ function mayLeaveIssue(dialog){
   return !issueDraftChanged(dialog)||window.confirm(t('Discard unsaved changes and close this issue?'));
 }
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
-const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"]';
+const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"]';
 function formDraftChanged(container){
   const form=container?.querySelector(draftForms);
   if(!form)return false;
   return Boolean(form.querySelector('.attachment-list li'))||
     [...form.querySelectorAll('textarea,input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio])')]
-      .some(field=>!field.disabled&&field.value!==field.defaultValue)||
+      .some(field=>!field.disabled&&!field.closest('.knowledge-picker')&&field.value!==field.defaultValue)||
     // Lists are filled and preselected by code after the form opens, so each one counts from the value it held when first focused.
     [...form.querySelectorAll('select[data-initial-value]')].some(field=>!field.disabled&&field.value!==field.dataset.initialValue);
 }
@@ -4412,7 +4426,7 @@ function openIssue(id,sequence=[],keepOpen=false,source=null,draft=null,reload=f
   }
   detail=null;
   modal(issueDialogTitle(id),`${issueNavigation(id)}<div class="details">${summary?issueSummary(summary):''}<p class="help" role="status">Loading…</p></div>`,'issue-detail-modal',keepOpen);
-  if(summary)renderMarkdown(root.querySelector('#modal .body-copy'),issueText(summary,'description'));
+  if(summary)renderMarkdown(root.querySelector('#modal .body-copy'),issueText(summary,'description'),undefined,canUseKnowledge()?knowledge.link:null);
   void loadIssueDetail(id,currentDialog(),draft,reload);
 }
 async function loadIssueDetail(id,isCurrent,draft,reload=false){
@@ -4551,6 +4565,34 @@ function linkForm(){
   });
   field.focus();
 }
+function referenceUrl(type,id){
+  return workspaceUrl('/?'+type+'='+encodeURIComponent(id)+(demo?'&demo=1':''));
+}
+function openKnowledge(id,fromIssue){
+  if(fromIssue){
+    // Restoring the previous entry should bring the reader back to that exact issue.
+    window.history.replaceState({...window.history.state,trackerView:visiblePage('issue-'+fromIssue)},'');
+  }
+  return navigate('knowledge',null,false,{},id);
+}
+function issueEditor(field,value){
+  if(!canUseKnowledge())return enableMarkdown(field,value);
+  knowledge.editField(field,value);
+}
+const knowledge=createKnowledge({
+  root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
+  user:participant,demo:()=>Boolean(demo),workspace:()=>workspaceCode,
+  go:openKnowledge,
+  read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),
+  write:(id,fields)=>demo?saveDemo(state=>saveDemoPage(state,id,fields,guest)):
+    send(id?'knowledge/'+id:'knowledge',fields,id?'PATCH':'POST'),
+  async findIssues(text,isCurrent){
+    const number=issueReference(text,workspaceCode);
+    if(number&&!workspaceLoad?.paged)return issues.filter(issue=>issue.id===number);
+    const matches=await linkCandidates(number?code(number):text,isCurrent);
+    return number?matches.filter(issue=>issue.id===number):matches;
+  },
+});
 async function linkCandidates(text,isCurrent){
   if(workspaceLoad?.paged)return (await api('issue-search?'+new URLSearchParams({q:text,order:'updated'}),{isCurrent})).items;
   const query=text.toLowerCase();
@@ -4596,6 +4638,7 @@ function issueDetailContents(i){
       ${action('triage','Edit issue','outline')}${canDelete(i)?action('delete-issue','Delete issue','outline'):''}
     </div>`:''}
     <div data-issue-links>${issueLinks(i)}</div>
+    ${canUseKnowledge()&&!i.awaitingVersion?'<section class="kb-issue-panel"></section>':''}
     ${me?'<section class="development"></section>':''}
     <h4 id="activity-history-title" tabindex="-1">Activity history</h4>
     ${i.historyPending||i.historyFailed?`<p class="help" role="status" ${i.historyFailed?'data-message="error"':''} data-history-pending>`+historyLoadNotice(i)+'</p>':''}
@@ -4624,7 +4667,9 @@ async function decideWorkflow(i,epoch,decision){
   void refreshVisibleHealth();
 }
 function bindIssueDetail(i,draft){
-  renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'));
+  renderMarkdown(root.querySelector('#modal .body-copy'),issueText(i,'description'),undefined,canUseKnowledge()?knowledge.link:null);
+  const references=root.querySelector('#modal .kb-issue-panel');
+  if(references)knowledge.issuePanel(references,i);
   const form=root.querySelector('#modal form[data-form="update"]');
   const roster=form?loadIssueMembers({isCurrent:()=>form.isConnected&&form.closest('dialog').open}):null;
   renderHistory(root.querySelector('#modal .history'),i,roster);
@@ -4717,12 +4762,12 @@ function savedTrackerView(){
   if(view.ownerId!==undefined)return owner() && view.ownerId===me.id ? view : null;
   return view.workspace===workspaceCode && view.accountId===(me?.id??null) ? view : null;
 }
-function trackerView(target,project,dialog=null){
-  return {workspace:workspaceCode,accountId:me?.id??null,target,
+function trackerView(target,project,dialog=null,pageId=null){
+  return {workspace:workspaceCode,accountId:me?.id??null,target,...(target==='knowledge'&&pageId?{pageId}:{}),
     project:project?{code:project.code,name:project.name}:null,dialog};
 }
 function visiblePage(dialog=null){
-  return trackerView(rosterProject?'users':page,rosterProject,dialog);
+  return trackerView(rosterProject?'users':page,rosterProject,dialog,knowledgePage);
 }
 function recordNavigation(view){
   const history=window.history;
@@ -4731,10 +4776,16 @@ function recordNavigation(view){
     previous=visiblePage();
     history.replaceState({...history.state,trackerView:previous},'');
   }
-  if(previous.target===view.target && previous.project?.code===view.project?.code &&
+  if(previous.target===view.target && previous.pageId===view.pageId && previous.project?.code===view.project?.code &&
       (previous.dialog??null)===view.dialog)return;
   if(view.project && previous.target==='workspaces' && !previous.dialog)view.fromDirectory=true;
-  history.pushState({...history.state,trackerView:view},'');
+  history.pushState({...history.state,trackerView:view},'',viewUrl(view));
+}
+function viewUrl(view){
+  if(view.target==='knowledge')return referenceUrl('knowledge',view.pageId||'all');
+  const params=new URLSearchParams(location.search);
+  if(params.has('knowledge')||params.has('issue'))return workspaceUrl('/');
+  return location.href;
 }
 // The close button, Escape and native cancellation all protect the same drafts.
 function dismissDialog(dialog){
@@ -4765,14 +4816,16 @@ function recordDialogDismissal(){
   if(savedTrackerView()?.dialog)recordNavigation(visiblePage());
 }
 async function restoreTrackerView(view){
-  const loaded=await navigate(view.target,view.project,true);
+  const loaded=await navigate(view.target,view.project,true,{},view.pageId);
   if(loaded && menuDialogs.has(view.dialog))openMenuDialog(view.dialog);
+  if(loaded&&participant()&&/^issue-[1-9]\d*$/.test(view.dialog))openIssue(Number(view.dialog.slice(6)));
 }
 window.addEventListener('popstate',()=>{
   // Back closes the open dialog and leaves the page, so it asks first like the close button does.
   if(unsentDraft()&&!window.confirm(t('Discard unsaved changes and close this form?'))){
     const menu=root.querySelector('#modal[open] form[data-form="feedback"]')?'feedback':null;
-    window.history.pushState({...window.history.state,trackerView:visiblePage(menu)},'');
+    const view=visiblePage(menu);
+    window.history.pushState({...window.history.state,trackerView:view},'',viewUrl(view));
     if(accounts.enabled&&accounts.id)accounts.remember(workspaceCode,accounts.id);
     return;
   }
@@ -4826,7 +4879,7 @@ function updateNavigationPanel(){
   panel.innerHTML=navigationContent();
   translateTree(panel);
 }
-function navigate(target,project=null,restoringHistory=false,initialFilters={}){
+function navigate(target,project=null,restoringHistory=false,initialFilters={},pageId=null){
   // A saved history entry can outlive a sign-out, or a Worker that has the home page.
   if(target==='home'&&!homeSupported)target='overview';
   if(target==='health'&&!participant()){destination='health';auth();return;}
@@ -4835,7 +4888,16 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={}){
   if(target==='users'&&!participant()){destination='users';auth('admin');return;}
   if((target==='mine'||target==='assigned')&&!participant()){destination=target;auth();return;}
 
-  if(!restoringHistory)recordNavigation(trackerView(target,project));
+  if(target==='knowledge'&&pageId==='all'){
+    knowledge.reset();
+    pageId=null;
+  }
+  if(target==='knowledge'&&!canUseKnowledge()){
+    if(!participant()){destination=pageId?'knowledge-page-'+pageId:'knowledge';auth();return;}
+    toast('Knowledge is unavailable.','error');return;
+  }
+  if(!restoringHistory)recordNavigation(trackerView(target,project,null,pageId));
+  knowledgePage=target==='knowledge'&&isPageId(pageId)?pageId:null;
   navigationRequest++;
   rosterProject=project;
   filters={...emptyFilters(),...initialFilters};
@@ -5005,6 +5067,23 @@ async function demoDownload(format,includeDetails){
   return response;
 }
 async function click(a,trigger,shortcut){
+if(a.startsWith('knowledge-')&&canUseKnowledge()){
+  const name=a.slice('knowledge-'.length);
+  if(name.startsWith('page-')){
+    if(unsentDraft()&&!window.confirm(t('Discard unsaved changes and close this form?')))return;
+    return openKnowledge(name.slice(5),trigger.closest('.issue-detail-modal')&&detail?.id);
+  }
+  if(name==='link'||name==='from-issue'){
+    if(!detail)return;
+    if(name==='link'){
+      await click('comment',trigger);
+      root.querySelector('[data-form="comment"] [data-insert="knowledge"]')?.click();
+      return;
+    }
+    if(!mayLeaveIssue(root.querySelector('#modal')))return;
+  }
+  return knowledge.action(name,detail);
+}
 if(a==='watch-demo'&&demo){
   modal('Interactive demo',`<video controls playsinline aria-describedby="tour-description" src="/demo/report-issue.mp4"></video>
     <p id="tour-description">Report an issue, assign it to Guest user and attach a screenshot. Change its status in Issues assigned to me, then find it in My work.</p>`,'tour-modal');
@@ -5041,7 +5120,8 @@ if(a.startsWith('choose-account-')){
   return boot();
 }
 if(a==='add-account'){
-  const linked=new URLSearchParams(location.search).get('issue');
+  const params=new URLSearchParams(location.search), linked=params.get('issue');
+  if(isKnowledgeTarget(params.get('knowledge')))destination='knowledge-page-'+params.get('knowledge');
   if(/^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked)))destination='issue-'+linked;
   return auth(currentRoute()==='/admin'||workspaceDeleteAt?'admin':'login');
 }
@@ -5379,7 +5459,7 @@ if(a.startsWith('block-')){const u=members.find(u=>u.id===Number(a.slice(6)));mo
 if(['login','admin','register','setup','recover'].includes(a)){if(a==='login'&&page==='api')destination='api';return auth(a);}
 if(a==='dismiss')return dismissDialog(document.getElementById('modal'));
 if(a==='menu'){setMobileMenu(trigger.getAttribute('aria-expanded')!=='true');return;}
-if(a==='new')return newIssue();
+if(a==='new')return page==='knowledge'&&knowledgePage?knowledge.action('report'):newIssue();
 if(a==='logout'){await send('logout',{});clearAccount();await enterDemo();render();toast('Signed out');return;}
 if(a==='account-mfa' && isWorkspaceAdmin(me)){
   modal('Two-step verification','<div class="details loading-note" role="status">Loading…</div>');
@@ -5478,7 +5558,7 @@ if(['comment','edit-comment','delete-comment'].includes(a) && detail && particip
   if(!removing){
     const comment=root.querySelector('[data-form="comment"] textarea');
     if(!editing)enableAttachments(comment.form,videoMiB,undefined,detail.files);
-    enableMarkdown(comment,editing?post.comment:undefined);
+    issueEditor(comment,editing?post.comment:undefined);
     enableMentions(comment,loadIssueMembers);
     if(editing||shortcut==='comment')comment.focus();
   }
@@ -5506,7 +5586,7 @@ if(a==='triage' && detail && participant() && !detail.awaitingVersion){
     </div>
     ${attachmentField(videoMiB)}${err}<div class="modal-actions">${action('issue-'+selected.id,'Back','outline')}<button class="primary"${hint('submit')}>Save changes</button></div></form>`);
   const form=root.querySelector('[data-form="triage"]');
-  enableMarkdown(form.elements.description,issueText(selected,'description'));
+  issueEditor(form.elements.description,issueText(selected,'description'));
   form.elements.area.value=selected.area;
   form.elements.area.addEventListener('change',()=>syncCustomWorkArea(form));
   enableAttachments(form,videoMiB,undefined,selected.files);
@@ -5701,6 +5781,12 @@ root.addEventListener('focusout',event=>{
 
 root.addEventListener('click',async e=>{
   const btn=e.target.closest('[data-action]');
+  // Project references are real links, so modified clicks and the browser's
+  // context menu can still open them in another tab.
+  if(btn?.matches('a[data-action^="knowledge-page-"],a[data-action^="issue-"]')){
+    if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;
+    e.preventDefault();
+  }
   const menuOpen=root.querySelector('#workspace-navigation.shown');
   if(menuOpen && !e.target.closest('#workspace-navigation,[data-action="menu"],dialog')){
     // On a phone the backdrop takes every tap outside the open menu, so the tap
@@ -5824,6 +5910,18 @@ async function saveDemo(change){
   return result;
 }
 
+function showReportedIssue(form,issue){
+  const another=form.querySelector('[data-report-another]').checked;
+  if(!another&&knowledgePage&&form.dataset.fromPage===knowledgePage){
+    // Keep the source page open behind the issue that was just reported from it.
+    if(demo)knowledge.refreshIssues();
+    openIssue(issue.id);
+    return;
+  }
+  navigate('issues');
+  if(another)newIssue(issue);
+}
+
 // Reuse the workspace forms, but complete guest submissions entirely in the private store.
 async function submitDemo(form,data,fields,mode){
   if(mode==='link-issue'){
@@ -5848,8 +5946,7 @@ async function submitDemo(form,data,fields,mode){
     }
     if(!form.isConnected)return;
     if(mode==='new'){
-      navigate('issues');
-      if(form.querySelector('[data-report-another]').checked)newIssue(issue);
+      showReportedIssue(form,issue);
       if(issue.expiresAt)toast('This demo report will be removed after 3 days.','info');
       else if(issue.status!=='Open')toast(tf('{code} reported as {status}',{code:code(issue.id),status:statusLabel(issue.status)}));
       else toast(tf('{code} reported as Open',{code:code(issue.id)}));
@@ -5859,6 +5956,7 @@ async function submitDemo(form,data,fields,mode){
       detail=null;render();toast(Object.hasOwn(fields,'assignee_id')?'Issue updated':'Status saved');
     }else{
       updateWorkspacePanels();
+      if(knowledgePage)knowledge.refreshIssues();
       if(page==='health')updateNavigationPanel();
       // Never reopen an issue the visitor closed while the save was running.
       if(form.closest('dialog')?.open)showSavedDetail(issue,pendingStatusDraft(form));
@@ -5950,7 +6048,9 @@ try{
  }
  if(mode==='workspace-settings'&&form.closest('dialog').querySelector('form[data-edited]')&&
    !window.confirm(t('Other sections have changes that are not saved. Save these settings and discard them?')))return;
- if(mode==='bulk-edit'){
+ if(mode==='knowledge'){
+   await knowledge.save(form,b);
+ }else if(mode==='bulk-edit'){
    await applyBulkEdit(form,b);
  }else if(mode==='save-view'){
    await saveView(b.name);
@@ -6033,6 +6133,7 @@ try{
    next??=homeSupported?'home':mode==='admin'?'users':'overview';
    try{
      if(next==='create-workspace'){await startWorkspaceCreation();return;}
+     if(next.startsWith('knowledge-page-')){navigate('knowledge',null,true,{},next.slice('knowledge-page-'.length));return;}
      if(next.startsWith('issue-')){await navigate('issues',null,true);openIssue(Number(next.slice(6)));return;}
      await navigate(next==='new'?'overview':next,null,true);
      // A reload of the sign-in address stays on the page this sign-in opened.
@@ -6314,7 +6415,6 @@ try{
    const confirmationOpen=currentDialog();
    window.setTimeout(()=>{if(confirmationOpen())click('dismiss');},4000);
  }else if(mode==='new'){
-  const another=form.querySelector('[data-report-another]').checked;
   // Keep the same submission identity when a connection drops after commit.
   form.dataset.submissionKey??=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   data.set('idempotency_key',form.dataset.submissionKey);
@@ -6328,8 +6428,7 @@ try{
   rememberIssue(issue);
   if(!events.some(e=>e.issue_id===issue.id && e.version===issue.version))
     events.unshift({issue_id:issue.id, status:issue.status, created:issue.created, version:issue.version});
-  navigate('issues');
-  if(another)newIssue(issue);
+  showReportedIssue(form,issue);
   toast(tf('{code} reported as {status}',{code:code(issue.id),status:statusLabel(issue.status)}));
  }else if(mode==='update'||mode==='due-update'){
   const onHome=mode==='due-update', previous=detail;
@@ -6454,6 +6553,13 @@ try{
     link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login')+(accounts.enabled?'?account=new':'');link.textContent=t('Sign in in a new tab');
     el.append(' ',link);
   }
+  if(mode==='knowledge'&&error.status===409&&form.dataset.id){
+    const link=document.createElement('a');
+    link.href=referenceUrl('knowledge',form.dataset.id);
+    link.target='_blank';link.rel='noopener';link.className='text-btn';
+    link.textContent=t('Open latest version');
+    el.append(' ',link);
+  }
   if(mode==='new'&&[400,403,409].includes(error.status))void form.refreshChoices?.();
   if(mode==='new'&&error.status===409&&error.message==='This submission key was used for a different issue. Start a new report.'){
     el.textContent=t('An earlier attempt to send this report was saved before your last changes. Check My work, then add your changes there or send this as another report.');
@@ -6574,9 +6680,13 @@ try{
   }
   const view=savedTrackerView();
   if(view){await restoreTrackerView(view);return;}
-  const linked=new URLSearchParams(location.search).get('issue');
-  if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
-    if(me){await navigate('issues',null,true);openIssue(Number(linked));}
+  const params=new URLSearchParams(location.search), linked=params.get('issue'), pageId=params.get('knowledge');
+  // A demo URL must never open an issue or page in a signed-in workspace.
+  if(params.has('demo')&&!demo)return;
+  if(route==='/'&&isKnowledgeTarget(pageId)){
+    navigate('knowledge',null,true,{},pageId);
+  }else if(route==='/' && /^[1-9]\d*$/.test(linked) && Number.isSafeInteger(Number(linked))){
+    if(participant()){await navigate('issues',null,true);openIssue(Number(linked));}
     else{destination='issue-'+linked;auth();}
   }else if(route==='/admin'&&isDefaultProject(workspaceCode)&&new URLSearchParams(location.search).get('create')==='workspace'){await startWorkspaceCreation();}else if(route==='/admin'){await navigate('users',null,true);}else if(me&&homeSupported&&route==='/login'){await navigate('home',null,true);}else if(!me&&(accounts.id||route==='/login'||!isDefaultProject(workspaceCode))){auth(new URLSearchParams(location.search).get('request')==='access'?'register':'login');}
 }finally{
