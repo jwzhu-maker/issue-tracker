@@ -1,5 +1,6 @@
 import {statusName} from '../public/issue-workflow.js';
-import writeExcelFile from 'write-excel-file/universal';
+// Cloudflare Workers cannot spawn Web Workers to compress large XLSX entries.
+import writeExcelFile from 'write-excel-file/universal-single-thread';
 import {Zip,ZipDeflate} from 'fflate';
 import {getCellAddress, getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings} from 'write-excel-file/utility';
 
