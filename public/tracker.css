@@ -246,7 +246,24 @@ dialog.export-modal { width: min(540px, 94vw); }
 .graph-tooltip .dot { width: 7px; height: 7px; }
 .donut { cursor: crosshair; }
 .donut:focus-visible { outline: 3px solid #bba1dc; outline-offset: 3px; }
-.break-legend { max-height: 240px; overflow-y: auto; }
+/* Give longer workflows room for multiple columns without a scrolling legend. */
+@media (min-width: 761px) {
+  .charts:has(.break-legend > button:nth-child(9)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .charts:has(.break-legend > button:nth-child(21)) { grid-template-columns: minmax(0, 1fr); }
+}
+.donut-area:has(.break-legend > button:nth-child(9)) {
+  flex-flow: row wrap;
+  padding-block: 16px;
+  gap: 14px 20px;
+}
+.break-legend:has(> button:nth-child(9)) {
+  display: grid;
+  flex: 1 1 300px;
+  min-width: 0;
+  max-width: none;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 50% - 10px), 1fr));
+  gap: 0 20px;
+}
 .break-legend button span, .pill, #status-options label { overflow-wrap: anywhere; white-space: normal; }
 .break-legend button span { text-align: start; }
 .break-legend button.graph-active { color: var(--purple); }
