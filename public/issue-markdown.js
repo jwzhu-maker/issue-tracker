@@ -63,18 +63,26 @@ export function markdownField(name){
   const settings=page
     ? `maxlength="${pageBodyLimit}" rows="14" placeholder="Write your page in Markdown…"`
     : comment
-    ? `maxlength="${commentLimit}" rows="8" aria-describedby="comment-mention-help"`
-    : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result. Markdown is supported."`;
+    ? `maxlength="${commentLimit}" rows="8"`
+    : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."`;
   return `<div class="markdown-editor">
     <div class="markdown-heading">
       <label id="${name}-label" for="issue-${name}">${page?'Page content':comment?'Comment':'Description'}</label>
-      <div role="tablist" aria-labelledby="${name}-label">
-        <button type="button" role="tab" id="write-tab" aria-controls="write-panel" aria-selected="true">Write</button>
-        <button type="button" role="tab" id="preview-tab" aria-controls="preview-panel" aria-selected="false" tabindex="-1">Preview</button>
+      <div class="markdown-controls">
+        <span id="markdown-support">
+          <svg aria-hidden="true" class="icon" width="16" height="10" viewBox="0 0 32 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M2 0h28a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V2a2 2 0 0 1 2-2Z M4 16V4h4l3 4 3-4h4v12h-4v-6l-3 4-3-4v6Z M22 4h4v6h3l-5 6-5-6h3Z"/>
+          </svg>Markdown supported
+        </span>
+        <div role="tablist" aria-labelledby="${name}-label">
+          <button type="button" role="tab" id="write-tab" aria-controls="write-panel" aria-selected="true">Write</button>
+          <button type="button" role="tab" id="preview-tab" aria-controls="preview-panel" aria-selected="false" tabindex="-1">Preview</button>
+        </div>
       </div>
     </div>
     <div id="write-panel" role="tabpanel" aria-labelledby="write-tab">
-      <textarea name="${name}" id="issue-${name}" dir="auto" data-no-i18n required ${settings}></textarea>
+      <textarea name="${name}" id="issue-${name}" dir="auto" data-no-i18n required
+        aria-describedby="markdown-support${comment?' comment-mention-help':''}" ${settings}></textarea>
       ${comment?'<p class="help" id="comment-mention-help">Type @ to mention a team member.</p>':''}
     </div>
     <div id="preview-panel" role="tabpanel" aria-labelledby="preview-tab" class="body-copy" dir="auto" tabindex="0" hidden></div>

@@ -1816,7 +1816,7 @@ test('comments load active members on @, filter while loading and insert at the 
   const field=find('textarea[name=comment]');
   assert.ok(find('dialog.comment-modal'));
   assert.equal(field.rows,8);
-  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
+  assert.equal(field.getAttribute('aria-describedby'),'markdown-support comment-mention-help');
   assert.equal(find('#comment-mention-help').textContent,'Type @ to mention a team member.');
   field.focus();
   const type=(text,pos=text.length)=>{
@@ -1870,6 +1870,7 @@ test('Add comment previews Markdown locally and posts source that renders identi
   await action('comment');
   const field=find('#issue-comment'), panel=find('#preview-panel');
   assert.equal(field.labels[0].textContent,'Comment');
+  assert.equal(find('.markdown-heading #markdown-support').textContent.trim(),'Markdown supported');
   assert.equal(field.maxLength,4000);
   assert.equal(field.required,true);
   assert.equal(find('.markdown-count').textContent,'0 / 4000');
@@ -1936,7 +1937,7 @@ test('Markdown comment validation returns to Write and a failed post preserves t
   field.dispatchEvent(new window.Event('input',{bubbles:true}));
   assert.equal(find('.markdown-count').textContent,'4000 / 4000');
   assert.equal(field.hasAttribute('aria-invalid'),false);
-  assert.equal(field.getAttribute('aria-describedby'),'comment-mention-help');
+  assert.equal(field.getAttribute('aria-describedby'),'markdown-support comment-mention-help');
   find('#preview-tab').click();
   await submit();
   assert.match(find('.form-error').textContent,/Try again/);
@@ -2005,6 +2006,7 @@ test('the localized demo previews and reopens Markdown comments without translat
   assert.equal(find('#comment-label').textContent,'评论');
   assert.equal(find('#comment-mention-help').textContent,'输入 @ 即可提及团队成员。');
   assert.equal(find('#preview-tab').textContent,'预览');
+  assert.equal(find('#markdown-support').textContent.trim(),'支持 Markdown');
   assert.equal(find('.markdown-footer summary').textContent,'Markdown 指南');
   find('#issue-comment').value='**Open**\n\n> 复现成功';
   find('#preview-tab').click();
@@ -2030,6 +2032,9 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.equal(window.document.activeElement,find('#knowledge-search'));
   await action('knowledge-new');
   const form=find('[data-form=knowledge]'), {title,folder,kind,body}=form.elements;
+  assert.equal(body.labels[0].textContent,'Page content');
+  assert.equal(body.getAttribute('aria-describedby'),'markdown-support');
+  assert.equal(find('.markdown-heading #markdown-support').textContent.trim(),'Markdown supported');
   title.value='Why [we] chose this';folder.value='My folder';
   change(kind,'decision');
   assert.match(body.value,/## Options considered\n[\s\S]*## Rationale/);
@@ -2386,7 +2391,11 @@ test('Markdown preview shares the saved renderer, preserves source and supports 
   await action('new');
   const field=find('[name=description]'), write=find('#write-tab'), preview=find('#preview-tab'), panel=find('#preview-panel');
   assert.equal(field.labels[0].textContent,'Description');
-  assert.match(field.placeholder,/Markdown is supported/);
+  assert.equal(field.getAttribute('aria-describedby'),'markdown-support');
+  assert.equal(find('.markdown-heading #markdown-support').textContent.trim(),'Markdown supported');
+  assert.ok(find('#markdown-support svg[aria-hidden="true"]'));
+  assert.equal(find('#markdown-support').nextElementSibling,write.closest('[role="tablist"]'));
+  assert.equal(field.placeholder,'What happened? Include steps to reproduce and the expected result.');
   assert.equal(field.maxLength,12000);
   assert.equal(panel.hidden,true);
   assert.match(find('.markdown-editor details pre').textContent,/\*\*Bold\*\*/);
@@ -3591,7 +3600,8 @@ test('the issue report form localizes its title, placeholders, picker and help t
   await action('new');
   assert.equal(find('#dialog-title').textContent,'Signaler un problème');
   assert.equal(find('[name=title]').placeholder,'Résumez le problème');
-  assert.match(find('[name=description]').placeholder,/Que s’est-il passé.*Vous pouvez utiliser Markdown/);
+  assert.match(find('[name=description]').placeholder,/Que s’est-il passé.*le résultat attendu\.$/);
+  assert.equal(find('#markdown-support').textContent.trim(),'Markdown pris en charge');
   assert.equal(find('[name=area]').closest('label').childNodes[0].textContent,'Domaine');
   assert.equal(find('[name=priority]').closest('label').childNodes[0].textContent,'Priorité');
   assert.equal(find('.attachment-drop span').textContent,'Déposez les fichiers ici ou choisissez des fichiers');
@@ -10407,6 +10417,10 @@ test('Development updates are opt-in, group rows on Overview and clear the priva
   change(form.elements.end,'6');
   form.requestSubmit();await settle();
   assert.deepEqual(records[1],{operation:'subscribe',checks:true,deployments:false,reviews:false,mine:true,start:22,end:6,zone:'UTC'});
+  const notice=find('.wf-updates [role=status]');
+  assert.match(notice.textContent,/Development updates saved\s+Failed checks\s+Only issues I reported or am assigned to\s+Quiet hours 22:00–06:00\s+UTC/);
+  change(find('.wf-updates [name=end]'),'7');
+  assert.equal(notice.textContent,'');
   assert.match(find('.wf-inbox').textContent,/MOBILE-001\s+Failed checks\s+×2/);
   hidden(true);window.document.dispatchEvent(new window.Event('visibilitychange'));
   assert.equal(find('.wf-inbox').textContent,'');
@@ -10416,6 +10430,36 @@ test('Development updates are opt-in, group rows on Overview and clear the priva
   assert.ok(find('.wf-inbox').hidden);
   await action('dismiss');
   await action('nav-issues');
+});
+
+test('Save updates confirms the returned subscription and explains the reset when no topics remain',async t=>{
+  const defaults={checks:false,reviews:false,deployments:false,mine:true,start:0,end:0,zone:'UTC'};
+  let fail=false;
+  const {window,find,action}=await app(t,'/?workspace=mobile',tester,(route,method,body)=>{
+    if(route!=='scm/updates')return;
+    if(fail)return {error:'Check your development update settings.',httpStatus:400};
+    const subscribed=Boolean(body&&JSON.parse(body).reviews);
+    const settings=subscribed?{...defaults,reviews:true,deployments:true,mine:false,zone:'Asia/Tokyo'}:defaults;
+    return {settings,subscribed,items:[]};
+  });
+  await action('settings');
+  const section=find('.wf-updates');
+  section.open=true;section.dispatchEvent(new window.Event('toggle'));await settle();
+  const status=()=>find('.wf-updates [role=status]').textContent.trim();
+  assert.equal(status(),'');
+  const form=()=>find('.wf-updates form');
+  form().elements.reviews.click();
+  form().requestSubmit();await settle();
+  assert.match(status(),/^Development updates saved\s+Review requests and Verified deployments\s+All issues I can view\s+Quiet hours off · Time zone\s+Asia\/Tokyo$/);
+  form().elements.reviews.click();
+  assert.equal(status(),'');
+  form().elements.deployments.click();
+  form().requestSubmit();await settle();
+  assert.match(status(),/^Development updates are off\.\s+No topics selected\. The issue filter and quiet hours were reset\.$/);
+  fail=true;
+  form().requestSubmit();await settle();
+  assert.equal(find('.wf-updates [role=status]'),null);
+  assert.equal(find('.wf-updates [role=alert]').textContent,'Check your development update settings.');
 });
 
 test('Development preserves the live resolution draft on transient refresh errors and clears it on revocation',async t=>{

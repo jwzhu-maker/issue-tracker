@@ -1,26 +1,42 @@
-import {t,translateTree} from './i18n.js';
+import {locale,t,translateTree} from './i18n.js';
 import {box} from './workflow-rules.js';
 import {checkedAt,stageLabels,releaseLabels} from './workflow-status.js';
 
 export const updateSettings=`<details class="assignment-settings wf-updates">
   <summary>Development updates</summary><div class="scm-content"></div></details>`;
 const topics={checks:'Failed checks',reviews:'Review requests',deployments:'Verified deployments'};
+const mineLabel='Only issues I reported or am assigned to';
+const hour=value=>String(value).padStart(2,'0')+':00';
+
+function savedSummary({settings,subscribed},esc){
+  if(!subscribed)return `<strong>Development updates are off.</strong><br>
+    No topics selected. The issue filter and quiet hours were reset.`;
+  const selected=Object.entries(topics).filter(([name])=>settings[name]).map(([,label])=>t(label));
+  const {start,end,zone}=settings;
+  return `<strong>Development updates saved</strong><br>
+    <span data-no-i18n>${esc(new Intl.ListFormat(locale()).format(selected))}</span><br>
+    <span>${settings.mine?mineLabel:'All issues I can view'}</span><br>
+    ${start===end?'<span>Quiet hours off</span> · <span>Time zone</span>':
+      `<span>Quiet hours</span> <bdi dir="ltr">${hour(start)}–${hour(end)}</bdi>`}
+    <bdi data-no-i18n>${esc(zone)}</bdi>`;
+}
 
 export function bindSubscription(details,api,esc,current,saved){
   if(!details)return;
   const host=details.querySelector('.scm-content');
   const active=()=>current()&&details.isConnected;
   let busy=false;
-  function render(settings,updated){
+  function render(data,updated){
+    const {settings}=data;
     const zones=new Set(['UTC',settings.zone,Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(Intl.supportedValuesOf?.('timeZone')||[])]);
     const hours=(name,label)=>`<label>${label}<select name="${name}">
-      ${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===settings[name]?'selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}
+      ${Array.from({length:24},(_,h)=>`<option value="${h}" ${h===settings[name]?'selected':''}>${hour(h)}</option>`).join('')}
     </select></label>`;
     host.innerHTML=`<form>
       <p>Show private updates on Overview. Clear all topics to turn them off.</p>
       ${Object.entries(topics).map(([name,label])=>box(name,label,settings[name])).join('')}
-      ${box('mine','Only issues I reported or am assigned to',settings.mine)}
+      ${box('mine',mineLabel,settings.mine)}
       <fieldset><legend>Quiet hours</legend><div class="wf-columns">
         ${hours('start','Start time')}${hours('end','End time')}
       </div>
@@ -28,7 +44,7 @@ export function bindSubscription(details,api,esc,current,saved){
         `<option data-no-i18n value="${esc(z)}" ${z===settings.zone?'selected':''}>${esc(z)}</option>`).join('')}</select></label>
       <p class="help">Use the same start and end time to turn off quiet hours.</p></fieldset>
       <button class="outline">Save updates</button>
-      <p class="scm-message" role="status">${updated?'Settings saved':''}</p>
+      <p class="scm-message" role="status">${updated?savedSummary(data,esc):''}</p>
     </form>`;
     translateTree(host);
   }
@@ -38,7 +54,7 @@ export function bindSubscription(details,api,esc,current,saved){
     try{
       const data=await api('scm/updates',{isCurrent:active,...(body?{method:'POST',body:JSON.stringify(body)}:{})});
       if(!active())return;
-      render(data.settings,!!body);
+      render(data,!!body);
       if(body)saved(data.subscribed);
     }catch(error){
       if(!active())return;
@@ -52,6 +68,9 @@ export function bindSubscription(details,api,esc,current,saved){
   details.addEventListener('toggle',()=>{
     if(!details.open||host.querySelector('form'))return;
     host.textContent=t('Loading…');void run();
+  });
+  host.addEventListener('change',()=>{
+    host.querySelector('[role=status]')?.replaceChildren();
   });
   host.addEventListener('submit',event=>{
     event.preventDefault();event.stopPropagation();
