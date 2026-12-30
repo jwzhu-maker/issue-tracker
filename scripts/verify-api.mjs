@@ -2453,6 +2453,16 @@ try {
   await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1205)
     INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version)
     SELECT 'bulk',i,'bulk-'||i,'Seeded '||i,'Bulk seed','Low','General',CASE WHEN i%2=0 THEN 'Closed' ELSE 'Open' END,?,i,i,1 FROM n`).bind(bulk.user.id).run();
+  // Exercise compression in the actual Worker. This sheet exceeds fflate's
+  // 160,000-byte threshold for starting a Web Worker, even with short descriptions.
+  const bulkExcel=await call('v2/statistics?format=xlsx&includeReviews=1',{headers:{Authorization:'Bearer '+bulk.access_token}});
+  assert.equal(bulkExcel.status,200);
+  const bulkFiles=unzipSync(new Uint8Array(await bulkExcel.arrayBuffer()));
+  const issueSheet=bulkFiles['xl/worksheets/sheet2.xml'];
+  assert.ok(issueSheet.length>=160_000);
+  assert.equal(strFromU8(issueSheet).match(/<row\b/g).length,1206);
+  assert.match(strFromU8(bulkFiles['xl/sharedStrings.xml']),/Seeded 1205/);
+  assert.equal(await openSnapshots(),0);
   const issueDirectory='workspaces?includeIssueCounts=1', bulkIssues='workspaces/bulk/issues';
   const directory=await json('GET',issueDirectory,undefined,admin);
   assert.equal(directory[0].code,'issue-tracker');
