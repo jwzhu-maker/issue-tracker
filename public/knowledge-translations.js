@@ -41,6 +41,8 @@ export const knowledgeLabels=[
   ["Insert issue","插入问题","插入問題","Vorgang einfügen","Insérer un ticket","Insertar incidencia","Sisipkan isu","課題を挿入","이슈 삽입","Inserir tarefa","إدراج مشكلة","समस्या जोड़ें"],
   ["Link page","关联页面","連結頁面","Seite verknüpfen","Lier une page","Vincular página","Pautkan halaman","ページをリンク","페이지 연결","Vincular página","ربط صفحة","पृष्ठ लिंक करें"],
   ["Edit page","编辑页面","編輯頁面","Seite bearbeiten","Modifier la page","Editar página","Sunting halaman","ページを編集","페이지 편집","Editar página","تعديل الصفحة","पृष्ठ संपादित करें"],
+  ["Enter full screen","进入全屏","進入全螢幕","Vollbild öffnen","Passer en plein écran","Ver en pantalla completa","Buka skrin penuh","全画面表示","전체 화면으로 보기","Entrar em tela cheia","ملء الشاشة","पूर्ण स्क्रीन खोलें"],
+  ["Exit full screen","退出全屏","退出全螢幕","Vollbild verlassen","Quitter le plein écran","Salir de pantalla completa","Keluar daripada skrin penuh","全画面表示を終了","전체 화면 종료","Sair da tela cheia","الخروج من ملء الشاشة","पूर्ण स्क्रीन से बाहर निकलें"],
   ["Save page","保存页面","儲存頁面","Seite speichern","Enregistrer la page","Guardar página","Simpan halaman","ページを保存","페이지 저장","Salvar página","حفظ الصفحة","पृष्ठ सहेजें"],
   ["Page saved","页面已保存","頁面已儲存","Seite gespeichert","Page enregistrée","Página guardada","Halaman disimpan","ページを保存しました","페이지를 저장했습니다","Página salva","تم حفظ الصفحة","पृष्ठ सहेजा गया"],
   ["Updated by {name}","{name} 更新","{name} 更新","Aktualisiert von {name}","Mis à jour par {name}","Actualizado por {name}","Dikemas kini oleh {name}","更新者 {name}","수정자 {name}","Atualizado por {name}","حدّثها {name}","{name} ने अपडेट किया"],

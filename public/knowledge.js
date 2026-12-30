@@ -25,6 +25,30 @@ const excerpt=source=>source.replace(/\[([^\]\n]+)\]\(\?(?:knowledge|issue)=[a-f
 const pageOptions=selected=>Object.entries(pageKinds).map(([value,label])=>
   `<option value="${value}"${value===selected?' selected':''}>${label}</option>`).join('');
 
+// Keep the same form, selection, undo stack and preview when resizing.
+function addSizeControl(form){
+  const dialog=form.closest('dialog'), close=dialog.querySelector('.dialog-head [data-action=dismiss]');
+  const resize=document.createElement('button'), shortcut=close.title;
+  resize.type='button';
+  resize.className='iconbtn kb-resize';
+  function setSize(full){
+    dialog.classList.toggle('kb-fullscreen',full);
+    const label=t(full?'Exit full screen':'Enter full screen');
+    resize.setAttribute('aria-label',label);
+    resize.title=full?label+' ('+shortcut+')':label;
+    resize.innerHTML=ic(full?'restore':'maximize');
+    close.title=full?t('Close'):shortcut;
+    (full?resize:close).setAttribute('aria-keyshortcuts','Escape');
+    (full?close:resize).removeAttribute('aria-keyshortcuts');
+  }
+  resize.onmousedown=event=>{
+    if(event.button===0&&form.contains(document.activeElement))event.preventDefault();
+  };
+  resize.onclick=()=>setSize(!dialog.classList.contains('kb-fullscreen'));
+  setSize(false);
+  close.before(resize);
+}
+
 export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,demo,workspace,urlFor,
   findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null;
@@ -265,16 +289,17 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     const title=source?.title??(issue?issueText(issue,'title'):'');
     const heading=page?'Edit page':'New page';
     modal(heading,`<form data-form="knowledge"${page?` data-id="${page.id}" data-version="${page.version}"`:''}>
-      <label>Page title<input name="title" required maxlength="160" dir="auto" value="${esc(title)}" autofocus></label>
+      <div class="kb-fields"><label>Page title<input name="title" required maxlength="160" dir="auto" value="${esc(title)}" autofocus></label>
       <div class="form-grid"><label>Page type<select name="kind">${pageOptions(kind)}</select></label>
         <label>Folder <small>Optional</small><input name="folder" list="kb-folders" maxlength="60" autocomplete="off"
-          value="${esc(folder)}" dir="auto" placeholder="Choose or type a folder"></label></div>
+          value="${esc(folder)}" dir="auto" placeholder="Choose or type a folder"></label></div></div>
       <datalist id="kb-folders" data-no-i18n></datalist>
       ${markdownField('body')}
       <p class="form-error" role="alert" data-message="error" hidden></p>
       <div class="modal-actions"><button type="button" class="outline" data-action="dismiss">Cancel</button>
       <button class="primary"${hint('submit')}>Save page</button></div></form>`,'kb-editor');
     const form=root.querySelector('[data-form="knowledge"]'), fields=form.elements;
+    addSizeControl(form);
     if(issue){
       form.dataset.issue=issue.id;
       const cancel=form.querySelector('[data-action="dismiss"]');

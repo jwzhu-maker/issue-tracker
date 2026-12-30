@@ -4787,7 +4787,11 @@ function viewUrl(view){
   if(params.has('knowledge')||params.has('issue'))return workspaceUrl('/');
   return location.href;
 }
-// The close button, Escape and native cancellation all protect the same drafts.
+// Escape and native cancellation restore the editor first. Close always means close.
+function cancelDialog(dialog){
+  if(dialog.classList.contains('kb-fullscreen'))return dialog.querySelector('.kb-resize').click();
+  dismissDialog(dialog);
+}
 function dismissDialog(dialog){
   if(dialog.matches('.issue-detail-modal')){
     if(!mayLeaveIssue(dialog))return;
@@ -5813,7 +5817,7 @@ async function runAction(btn,shortcut){
 root.addEventListener('cancel',event=>{
   if(event.defaultPrevented||!event.target.matches('#modal[open]'))return;
   event.preventDefault();
-  dismissDialog(event.target);
+  cancelDialog(event.target);
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -5840,7 +5844,7 @@ document.addEventListener('keydown',event=>{
   if(!dialog)return;
   event.preventDefault();
   if(event.repeat)return;
-  if(dialog.id==='modal')dismissDialog(dialog);
+  if(dialog.id==='modal')cancelDialog(dialog);
   else if(dialog.matches('.attachment-viewer'))dialog.querySelector('[autofocus]').click();
   else dialog.querySelector('.dialog-head button').click();
 });
