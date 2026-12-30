@@ -2138,6 +2138,7 @@ test('Markdown preview shares the saved renderer, preserves source and supports 
   assert.equal(field.getAttribute('aria-describedby'),'markdown-support');
   assert.equal(find('.markdown-heading #markdown-support').textContent.trim(),'Markdown supported');
   assert.ok(find('#markdown-support svg[aria-hidden="true"]'));
+  assert.equal(find('#markdown-support').nextElementSibling,write.closest('[role="tablist"]'));
   assert.equal(field.placeholder,'What happened? Include steps to reproduce and the expected result.');
   assert.equal(field.maxLength,12000);
   assert.equal(panel.hidden,true);

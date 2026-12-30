@@ -1416,9 +1416,13 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 }
 .markdown-heading { margin-bottom: 6px; }
 .markdown-heading label { margin: 0; }
+.markdown-controls {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  gap: 4px 10px; margin-inline-start: auto; min-width: 0;
+}
 #markdown-support {
-  display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto;
-  font-size: 12px; color: #655e6c; overflow-wrap: anywhere;
+  display: inline-flex; align-items: center; gap: 5px; flex: 1 1 min-content;
+  font-size: 12px; color: #655e6c; overflow-wrap: break-word;
 }
 .markdown-heading [role="tablist"] {
   display: flex; padding: 3px; background: #f3f0f6; border-radius: 8px; max-width: 100%;
