@@ -4590,6 +4590,7 @@ function issueEditor(field,value){
 const knowledge=createKnowledge({
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
   canShare:()=>!demo&&knowledgeSharing,share:(path,fields)=>send(path,fields,'PATCH'),
+  resolveShare:token=>send('knowledge/resolve-share',{token}),
   canImport:()=>Boolean(demo||knowledgeImport),
   writeImport:batch=>demo?saveDemo(state=>({ids:batch.pages.map(fields=>saveDemoPage(state,null,fields,guest).id)})):
     send('knowledge/import',batch),

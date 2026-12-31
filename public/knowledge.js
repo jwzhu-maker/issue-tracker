@@ -52,7 +52,7 @@ function addSizeControl(form){
 }
 
 export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,demo,workspace,urlFor,
-  canShare,share,canImport,writeImport,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
+  canShare,share,resolveShare,canImport,writeImport,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null;
   const reset=()=>{filters=emptyFilters();folders=[];current=null;};
   const pageAnchor=(page,content)=>`<a href="${esc(urlFor('knowledge',page.id))}" data-action="knowledge-page-${page.id}">${content}</a>`;
@@ -77,7 +77,8 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     }else a.dataset.action=type==='issue'?'issue-'+id:'knowledge-page-'+id;
   }
   function editField(field,value){
-    if(field)editMarkdown(field,value,{read,findIssues,code,issueText,esc,toast,link,workspace:workspace(),demo:demo()});
+    if(field)editMarkdown(field,value,{read,findIssues,code,issueText,esc,toast,link,workspace:workspace(),demo:demo(),
+      resolveShare:canShare()?resolveShare:null});
   }
   function failure(host,error,retry){
     host.innerHTML=`<p class="kb-error" role="alert" data-message="error">${esc(t(error.message))}

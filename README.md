@@ -108,13 +108,23 @@ Choose **Enter full screen** beside the editor’s close button to expand Write 
 
 Use **Preview** to check the Markdown, then **Save page**. Members of this project can read and edit the page. The team address stays the same when the title or folder changes.
 
-**Share** on a page or the library starts with **Team members only**. Team links require sign-in to the project. The demo works only in your own browser.
+**Share** on a page or the library starts with **Team members only**. Team links require sign-in to the project. The demo works only in your own browser. Paste a public link from the same site and project into an issue description, comment or page to insert a team reference. The tracker keeps that reference when the public link is turned off.
 
 - The author or a project administrator can choose **Anyone with the link** and **Create public link** on a page. Check the text and link labels first. The public, read-only view shows the current title, type, text and future edits. It does not fetch linked issues, other private pages, people or history. The editor flags public pages.
 - A project administrator can create a public library link. It lists only active pages that have their own public link. Creating the library link never publishes another page. Public links are bearer links, so anyone who receives one can forward it.
 - Choose **Team members only** and **Turn off public link** to revoke access. Revoking a page removes it from the public library. Revoking the library leaves individually shared pages accessible. Archiving a page also revokes its public link. Reopening it keeps it private. Project archives do not contain sharing grants.
 
 **Version history** retains the last 20 previous versions. Select one and choose **Restore in editor** to review the old text and save it as a new version. If another member saves first, your draft stays open and **Open latest version** opens their revision in another tab. The author or a project administrator can archive or reopen a page. Archived pages are read-only and existing team links still work.
+
+### Importing and downloading documents
+
+Choose **Import** in the library to select a Word (.docx), Excel (.xlsx), PowerPoint (.pptx) or PDF file up to 20 MB. Conversion runs in the browser. Review the extracted text and tables, select the pages to include, change titles and page types, and choose the destination folder. You can use **Insert issue** or **Insert page** when reviewing. Confirm with **Import page** or **Import pages**. Until then, closing the dialog leaves the library unchanged.
+
+- Word and PDF text becomes an editable article. Long articles split at the 32,000-character page limit. PDFs must have a text layer. Run text recognition on scans first.
+- Each visible Excel sheet and PowerPoint slide with content becomes a page. Spreadsheets use saved cell values. Hidden rows, columns, sheets, slides and speaker notes are skipped. Check the preview before saving, especially for columns, special number formats and complex layouts.
+- The browser does not upload the original file or import pictures, macros or embedded objects. Save password-protected documents as an unlocked copy first. One import can create up to 50 team-only pages and 256,000 characters. For larger files, split the source document. The demo keeps imported pages in the current browser.
+
+Choose **Export** while reading to download the displayed page. From the library, choose a folder or search first, then **Export** to select from the matching pages. Choose Word, Excel, PowerPoint or PDF and **Download**. The browser saves the file using your normal download settings. Each file contains the selected content, without issue history or sharing permissions. Exports support up to 100 pages and 512,000 characters per file.
 
 ## Reporting
 
@@ -212,7 +222,8 @@ The **Knowledge API** uses the same workspace credentials and project scope as i
 - POST `/api/knowledge` with a `title` (1–160 characters), Markdown `body` (1–32,000 characters), optional `folder` (up to 60 characters) and optional `kind` (`note`, `project`, `module`, `decision`, `resolution` or `release`). The response includes the page `id` and `version`.
 - PATCH `/api/knowledge/{id}` with the current `version` and the fields to change. To archive or reopen, send just `version` and `archived` (boolean). A stale version returns HTTP 409. GET `/api/knowledge/{id}/versions` lists previous versions. Append `/{version}` to read one.
 - GET `/api/knowledge/{id}/share` (use `all` for the library) returns `manage` and the current `token` or null. PATCH that route with `{"audience":"anyone","token":null}` and the current page `version` to publish, or with `audience` set to `team` and the current token to revoke. PATCH edits to a public page require `shared: true` to acknowledge public visibility. A stale draft receives HTTP 409.
-- The public reader posts the URL fragment as `token` to `/api/v2/shared-knowledge` without credentials. Library responses support `offset` and return the next offset in `next`. Use the token as a secret and omit it from logs.
+- The public reader posts the URL fragment as `token` to `/api/v2/shared-knowledge` without credentials. Library responses support `offset` and return the next offset in `next`. Use the token as a secret and omit it from logs. Signed-in members can POST `{token}` to `/api/knowledge/resolve-share` to resolve a link within their own project.
+- POST `/api/knowledge/import` with `pages` (an array of page inputs) and `requestId` (32 random lowercase hexadecimal characters). The entire batch is validated before creation. The response contains `ids` in the same order. Reuse the request ID and identical pages when retrying after a connection failure. A changed retry returns HTTP 409.
 - To reference a page in an issue description or comment, use `[Checkout](?knowledge=0123456789abcdef0123456789abcdef)` with the page ID, or `[Knowledge](?knowledge=all)` to link to the library. To reference an issue in a page, use `[SHOP-012](?issue=12)` with the project’s public issue number. These Markdown destinations resolve inside the current project. GET `/api/knowledge?issue=12` lists linked pages. GET `/api/knowledge/{id}/issues` lists linked issues.
 
 GET `/api/issue-views` lists your saved views. POST a `name` and a `view` to add or replace one, and DELETE `/api/issue-views/{id}` to remove it. A view has `status`, `priority`, `area`, `due`, `assignment` and `reporter` lists, `created` (null, a `mode` of `today`, `yesterday`, `week` or `month`, a `range` with `from` and `to`, or `specific` with `days`), `excludeReporters`, `q`, `order` and `layout`.

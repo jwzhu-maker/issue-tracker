@@ -2466,6 +2466,44 @@ test('Knowledge history picks up a newer revision and restores against the versi
   assert.match(find('.kb-byline').textContent,/v3/);
 });
 
+test('Pasting a public Knowledge link into a comment keeps the internal reference and discards the grant',async t=>{
+  const id='a'.repeat(32), token='b'.repeat(64), board='c'.repeat(64);
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeSharing:true,user:tester};
+    if(route==='issues/1')return {...ticket,history:[],files:[]};
+    if(route==='knowledge')return {items:[],next:null};
+    if(route==='knowledge/resolve-share'){
+      assert.equal(method,'POST');
+      const key=JSON.parse(body).token;
+      return key===token?{id,title:'Launch plan'}:key===board?{id:'all'}:{error:'Unavailable',httpStatus:404};
+    }
+  });
+  await action('comment');
+  const field=find('#issue-comment');
+  const paste=(key,origin='https://tracker.test')=>{
+    const event=Object.assign(new window.Event('paste',{bubbles:true,cancelable:true}),{
+      clipboardData:{types:['text/plain'],getData:()=>origin+'/?share=knowledge#'+key,files:[]},
+    });
+    field.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(paste(token,'https://other.test'),false);
+  assert.equal(paste(token),true);
+  assert.ok(!field.value.includes(token));
+  await settle();
+  assert.equal(field.value,'[Launch plan](?knowledge='+id+')');
+  field.value='';
+  paste(board);await settle();
+  assert.equal(field.value,'[Knowledge](?knowledge=all)');
+  field.value='';
+  paste(token);field.value='Later edits';await settle();
+  assert.equal(field.value,'Later edits');
+  paste('d'.repeat(64));await settle();
+  assert.equal(field.value,'Later edits');
+  assert.equal(calls.filter(c=>c.route==='knowledge/resolve-share').length,4);
+  for(const request of calls)assert.ok(!request.search.includes(token));
+});
+
 test('Knowledge paste resolves titles without overwriting subsequent typing or reinterpreting other projects',async t=>{
   const id='b'.repeat(32), page=deferred();
   const {action,find,window,calls}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{

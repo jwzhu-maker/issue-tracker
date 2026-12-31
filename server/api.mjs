@@ -2108,7 +2108,7 @@ ${link.href}`
   if(p==='/api/knowledge'||p.startsWith('/api/knowledge/')){
     const guard={sql:`${currentCredential} AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,args:[...actorArgs,scope]};
     return json(await knowledge({sql,db,fail,limit,user,method,path:p,params:url.searchParams,guard,now,digest,
-      readBody:()=>readJSON(req,p==='/api/knowledge/import'?1600000:200000)}),method==='POST'?201:200);
+      readBody:()=>readJSON(req,p==='/api/knowledge/import'?1600000:200000)}),method==='POST'&&p!=='/api/knowledge/resolve-share'?201:200);
   }
   const savedView=p.match(/^\/api\/issue-views(?:\/([1-9]\d{0,15}))?$/);
   if(savedView){

@@ -168,6 +168,12 @@ async function verifySharing({author,editor,admin,other,db,get,patch,post,json,c
   assert.deepEqual(await external(board),{type:'library',items:[],next:null});
   const token=(await change(access,enable)).token;
   assert.match(token,/^[a-f0-9]{64}$/);
+  const resolve=(token,who,status=200)=>json('POST','knowledge/resolve-share',{token},who,status);
+  assert.deepEqual(await resolve(token,editor),{id,title:'Release checks'});
+  assert.deepEqual(await resolve(board,author),{id:'all'});
+  await resolve(token,other,404);
+  await resolve(board,other,404);
+  await resolve(token,undefined,401);
   assert.equal((await get(access,editor)).token,token);
   assert.equal((await get(page)).shared,1);
   const listing=await external(board);
@@ -187,6 +193,7 @@ async function verifySharing({author,editor,admin,other,db,get,patch,post,json,c
   await change('knowledge/'+foreign+'/share',enable,other);
   assert.deepEqual((await external(board)).items.map(p=>p.token),[token]);
   await change(access,revoke(token),admin);
+  await resolve(token,author,404);
   assert.deepEqual((await external(board)).items,[]);
   await external(token,404);
   const replacement=(await change(access,{...enable,version:2})).token;

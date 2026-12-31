@@ -4,12 +4,27 @@ import {isWorkspaceAdmin} from '../public/project-admins.js';
 const unavailable='This public link is unavailable.';
 const changed='Sharing changed. Open Share again to review access.';
 const active=`NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=s.workspace AND l.delete_at IS NOT NULL)`;
+const validToken=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+
+// A signed-in editor can convert a pasted public URL from the same project
+// into a normal internal reference without storing the grant in a draft.
+export async function resolveShare({method,sql,readBody,user,limit,fail}){
+  if(method!=='POST')fail(405,'Unsupported operation.');
+  await limit('knowledge-search:'+user.id,300,600000);
+  const {token}=await readBody();
+  if(!validToken(token))fail(404,unavailable);
+  const row=await sql(`SELECT s.page_id,p.title FROM knowledge_shares s
+    LEFT JOIN knowledge_pages p ON p.id=s.page_id AND p.workspace=s.workspace AND p.archived=0
+    WHERE s.token=? AND s.workspace=? AND ${active}`,token,user.workspace).first();
+  if(!row||row.page_id&&!row.title)fail(404,unavailable);
+  return row.page_id?{id:row.page_id,title:row.title}:{id:'all'};
+}
 
 // Do not accept a project, page ID or user identity from a public reader. The
 // secret in the URL fragment is the only grant. Neither response includes a
 // project identifier, member, folder, version history or related issue data.
 export async function sharedKnowledge(sql,fail,{token,offset=0}){
-  if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))fail(404,unavailable);
+  if(!validToken(token))fail(404,unavailable);
   if(!Number.isSafeInteger(offset)||offset<0)fail(400,'Invalid page offset.');
   const item=await sql(`SELECT s.page_id,p.title,p.kind,p.body,p.updated FROM knowledge_shares s
     LEFT JOIN knowledge_pages p ON p.id=s.page_id AND p.workspace=s.workspace AND p.archived=0
