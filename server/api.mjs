@@ -1,5 +1,6 @@
 import {attachmentNames} from '../public/attachment-names.js';
 import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
+import {accessRoute} from './access-log.mjs';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
 import {connections,development,webhook} from './scm/index.mjs';
@@ -73,11 +74,19 @@ const passwordSalt = () => 'v3:'+random();
 // Behind a proxy every visitor arrives from the proxy's own address, so a shared limit would let
 // one visitor lock out the rest. A proxy may name the real client, but only together with a
 // secret it shares with this Worker (TRUSTED_PROXY_SECRET); otherwise the connecting address stands.
-async function clientAddress(req, env) {
-  const connecting = req.headers.get('cf-connecting-ip') || null;
+export async function requestClient(req, env) {
   const forwarded = req.headers.get('x-client-ip'), supplied = req.headers.get('x-proxy-secret');
-  if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
-  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded : connecting;
+  if(env.TRUSTED_PROXY_SECRET && supplied && validAddress(forwarded) &&
+     await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)))
+    return {ip:forwarded, source:'proxy'};
+  const connecting = req.headers.get('cf-connecting-ip');
+  return validAddress(connecting) ? {ip:connecting, source:'cloudflare'} : {ip:null, source:'unknown'};
+}
+function validAddress(value) {
+  if(!value || value.length>45) return false;
+  if(!value.includes(':')) return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) && value.split('.').every(n=>Number(n)<=255);
+  try { return Boolean(new URL('http://['+value+']/').hostname) && /^[0-9a-f:.]+$/i.test(value); }
+  catch { return false; }
 }
 // Client limits count networks, not single addresses. An IPv6 host normally controls at
 // least a /64, so each of its 2^64 addresses would otherwise get a separate allowance.
@@ -364,7 +373,7 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
-async function handle(req,env,ctx,renderThumbnail,convertBmp) {
+async function handle(req,env,ctx,renderThumbnail,convertBmp,client) {
   const url=new URL(req.url), method=req.method;
   let p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,'');
   const hook=url.pathname.match(/^\/api\/scm\/hooks\/([a-z]+)(?:\/([0-9a-f-]{36}))?$/);
@@ -488,7 +497,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     await limit('ai-project:'+project,200,DAY,1,'This project has used today’s AI allowance. Try again tomorrow.');
     await limit('ai-site',aiSiteLimit,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
   }
-  const address = await clientAddress(req, env);
+  const address = (client ?? await requestClient(req, env)).ip;
   const ip = clientBucket(address || 'local');
   if(p==='/api/shared-knowledge'&&method==='POST'){
     await limit('shared-knowledge:'+ip,300,600000);
@@ -2587,14 +2596,14 @@ ${link.href}`
     return new Response(obj.body,{status:range?206:200,headers:{...download,...partial,'Accept-Ranges':'bytes','Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(range?range.end-range.start+1:f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
 }
-export async function api(req,env,ctx,renderThumbnail,convertBmp) {
-  try { return await handle(req,env,ctx,renderThumbnail,convertBmp); }
+export async function api(req,env,ctx,renderThumbnail,convertBmp,client) {
+  try { return await handle(req,env,ctx,renderThumbnail,convertBmp,client); }
   catch(e) {
     if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
     // The archive trigger refuses a sign-in session for a member of an archived project.
     if((String(e.message)+' '+e.cause?.message).includes('project is archived'))
       return json({error:'This project is archived. Only project administrators can sign in before its deletion date.'},403);
-    console.error('Issue tracker request failed',req.method,new URL(req.url).pathname,e.name);
+    console.error('Issue tracker request failed',accessRoute(new URL(req.url).pathname),e.name);
     return json({error:'The request could not be completed. Please try again.'},500);
   }
 }
