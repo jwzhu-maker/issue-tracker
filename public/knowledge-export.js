@@ -111,22 +111,39 @@ function sheetName(title,used){
     suffix=' ('+(++n)+')';
   }
 }
+
+// Excel clips wrapped content above its 409-point row height limit. Keep
+// ordinary values in a single cell and split long ones at a nearby word.
+function cellParts(value,width){
+  const lines=wrapText(value,width,units).length;
+  if(lines<=20)return [{value,lines}];
+  const middle=Math.floor(value.length/2);
+  let cut=value.lastIndexOf(' ',middle)+1;
+  if(cut<middle*.7)cut=middle;
+  if(/[\ud800-\udbff]/.test(value[cut-1]))cut--;
+  return [...cellParts(value.slice(0,cut),width),...cellParts(value.slice(cut),width)];
+}
 async function excel(articles){
   const {default:write,workbookFeatures}=await import('./vendor/knowledge/excel.js');
   const names=new Set();
   const sheets=articles.map(({title,blocks})=>{
     const width=Math.max(1,...blocks.map(b=>b.table?.[0]?.length??1));
     const columns=Array.from({length:width},()=>({width:width===1?94:Math.max(20,Math.ceil(98/width))}));
+    const textColumns=Math.min(width,Math.ceil(98/columns[0].width));
     const data=[];
     function addRow(values,header=false,merge=false){
-      const capacity=merge?84:Math.floor(columns[0].width*.87);
-      const lines=Math.max(...values.map(value=>value.split('\n').reduce((n,s)=>n+Math.max(1,Math.ceil(s.length/capacity)),0)));
-      const cells=values.map(value=>({type:String,value,wrap:true,alignVertical:'top',align:'left',
-        fontWeight:header?'bold':'normal',height:Math.min(400,lines*16+10),
-        backgroundColor:header?'#'+accent:data.length%2?'#F5F2F9':'#FFFFFF',textColor:header?'#FFFFFF':'#'+ink,
-        ...(width>1&&merge?{columnSpan:width}:{})}));
-      if(merge)while(cells.length<width)cells.push(null);
-      data.push(cells);
+      const capacity=columns[0].width*(merge?textColumns:1)*.46;
+      const parts=values.map(value=>cellParts(value,capacity));
+      const count=Math.max(...parts.map(part=>part.length));
+      const backgroundColor=header?'#'+accent:data.length%2?'#F5F2F9':'#FFFFFF';
+      for(let i=0;i<count;i++){
+        const height=10+17*Math.max(...parts.map(part=>part[i]?.lines??1));
+        const cells=parts.map(part=>({type:String,value:part[i]?.value??'',wrap:true,alignVertical:'top',align:'left',
+          fontWeight:header?'bold':'normal',height,backgroundColor,textColor:header?'#FFFFFF':'#'+ink,
+          ...(textColumns>1&&merge?{columnSpan:textColumns}:{})}));
+        if(merge)while(cells.length<textColumns)cells.push(null);
+        data.push(cells);
+      }
     }
     addRow([title],true,true);
     for(const block of blocks){

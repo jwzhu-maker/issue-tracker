@@ -90,6 +90,16 @@ export async function verifyDocuments(t){
     assert.ok(pages[0].body.includes('First \\| phase | 2026-12-28 | 14'));
     assert.doesNotMatch(pages[0].body,/Hidden|Later|11\+3/);
   });
+  await t.test('Excel shows long paragraphs in readable rows and keeps their full text',async()=>{
+    const text='Monthly review with André and 洋. '.repeat(800)+'End of review';
+    const file=new File([await exportDocument([{title:'Progress',body:text}],'xlsx')],'Review.xlsx');
+    const parts=await unpack(file), xml=strFromU8(parts['xl/worksheets/sheet1.xml']);
+    const heights=[...xml.matchAll(/<row [^>]*ht="([\d.]+)"/g)].map(match=>Number(match[1]));
+    assert.ok(heights.length>10&&heights.every(h=>h>0&&h<=350));
+    const [page]=await convertDocument(file);
+    const paragraphs=page.body.split('\n').slice(2).map(row=>row.slice(2,-2));
+    assert.ok(paragraphs.join(' ')===text);
+  });
   await t.test('Imported text cannot inadvertently link an issue or execute HTML',async()=>{
     const file=officeFile('Decisions.DOCX',{'word/document.xml':`<w:document xmlns:w="urn:word"><w:body>
       <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Agreement</w:t></w:r></w:p>
