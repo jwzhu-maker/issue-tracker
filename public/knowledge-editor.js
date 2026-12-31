@@ -1,6 +1,7 @@
 import {enableMarkdown} from './issue-markdown.js';
 import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
+import {appleKeyboard} from './shortcuts.js';
 import {t,translateTree} from './i18n.js';
 
 export function editMarkdown(field,value,options){
@@ -12,6 +13,7 @@ export function editMarkdown(field,value,options){
   tools.innerHTML=`${page?`<button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
     <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
     <button type="button" data-format="italic" aria-label="Italic" title="Italic"><i>I</i></button>
+    <button type="button" data-format="underline" aria-label="Underline" title="Underline"><u>U</u></button>
     <button type="button" data-format="list" aria-label="List item" title="List item">${ic('list',16)}</button>
     <button type="button" data-insert="issue">${ic('issues',15)}Insert issue</button>`:''}
     <button type="button" data-insert="knowledge">${ic('knowledge',15)}Insert page</button>`;
@@ -24,6 +26,23 @@ export function editMarkdown(field,value,options){
     button.setAttribute('aria-controls',picker.id);
   }
   translateTree(tools);
+  if(page){
+    const shortcuts=new Map(), mod=appleKeyboard()?'Cmd':'Ctrl';
+    for(const [key,format] of Object.entries({b:'bold',i:'italic',u:'underline',h:'heading'})){
+      const button=tools.querySelector('[data-format="'+format+'"]');
+      button.title+=' · '+mod+'+'+key.toUpperCase();
+      button.setAttribute('aria-keyshortcuts','Control+'+key+' Meta+'+key);
+      shortcuts.set(key,button);
+    }
+    field.addEventListener('keydown',event=>{
+      if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
+        event.ctrlKey===event.metaKey||field.selectionStart===field.selectionEnd)return;
+      const button=shortcuts.get(event.key?.toLowerCase());
+      if(!button)return;
+      event.preventDefault();
+      if(!event.repeat)button.click();
+    });
+  }
   const write=editor.querySelector('#write-panel');
   write.prepend(tools,picker);
   let trigger, timer, request=0;
@@ -108,11 +127,23 @@ export function editMarkdown(field,value,options){
     if(button.dataset.insert)return trigger===button?close(true):open(button);
     const format=button.dataset.format;
     const [before,placeholder,after]={
-      heading:['## ','Heading',''],bold:['**','Bold','**'],italic:['*','Italic','*'],list:['- ','List item',''],
+      heading:['## ','Heading',''],bold:['**','Bold','**'],italic:['*','Italic','*'],
+      underline:['<u>','Underline','</u>'],list:['- ','List item',''],
     }[format];
-    const newline=!after&&field.selectionStart>0&&field.value[field.selectionStart-1]!=='\n'?'\n':'';
-    const text=selected()||t(placeholder), start=newline.length+before.length;
-    insert(newline+before+text+after,start,start+text.length);
+    const text=selected()||t(placeholder);
+    if(!text.trim())return;
+    if(after){
+      // Inline markers cannot cross paragraph breaks or enclose boundary spaces.
+      const formatted=text.replace(/\S(?:[^\n]*\S)?/g,line=>before+line+after);
+      insert(formatted,formatted.search(/\S/)+before.length,formatted.trimEnd().length-after.length);
+      return;
+    }
+    const {value,selectionStart,selectionEnd}=field;
+    const newline=selectionStart&&value[selectionStart-1]!=='\n'?'\n':'';
+    const heading=format==='heading';
+    const suffix=heading&&value[selectionEnd]&&value[selectionEnd]!=='\n'&&!text.endsWith('\n')?'\n':'';
+    const block=heading?text.replace(/^(?=[ \t]*\S)(?:#{1,6}[ \t]+)?/gm,before):before+text;
+    insert(newline+block+suffix,newline.length+block.indexOf(before)+before.length,newline.length+block.length);
   });
   function open(button){
     close();

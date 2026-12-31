@@ -1,4 +1,4 @@
-const appleKeyboard=()=>/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
+export const appleKeyboard=()=>/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
 
 // Option+Return sends Alt+Enter. ARIA uses the same key names on every platform.
 export const editorScreenKeys={

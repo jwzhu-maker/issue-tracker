@@ -1,9 +1,9 @@
 import {MarkdownIt,createDOMPurify} from './vendor/markdown.js';
 import {t} from './i18n.js';
 import {commentLimit,descriptionLimit} from './issue-options.js';
-import {httpsLink,linkedIds,pageBodyLimit,trackerMarkdown,trackerTarget} from './knowledge-model.js';
+import {httpsLink,linkedIds,pageBodyLimit,knowledgeUnderline,trackerMarkdown,trackerTarget} from './knowledge-model.js';
 
-const markdown=trackerMarkdown(MarkdownIt);
+const markdown=trackerMarkdown(MarkdownIt).use(knowledgeUnderline);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
 // Keep image syntax inert even in the detached document parsed by the sanitizer.
 markdown.renderer.rules.image=(tokens,index)=>{
@@ -11,7 +11,7 @@ markdown.renderer.rules.image=(tokens,index)=>{
   return markdown.utils.escapeHtml('!['+image.content+']('+image.attrGet('src')+')');
 };
 const allowedTags=[
-  'p','br','hr','strong','em','s','code','pre','blockquote','ul','ol','li','a',
+  'p','br','hr','strong','em','u','s','code','pre','blockquote','ul','ol','li','a',
   'h1','h2','h3','h4','h5','h6','table','thead','tbody','tr','th','td',
 ];
 const purifiers=new WeakMap();
@@ -25,7 +25,7 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink){
     const purifier=purifiers.get(view);
     if(!purifier.isSupported){host.textContent=source;return;}
     // Limit the number of empty cells the parser can add to sparse tables.
-    const html=markdown.render(source,{tableCellBudget:512}).trim();
+    const html=markdown.render(source,{tableCellBudget:512,knowledge:limit===pageBodyLimit}).trim();
     const content=purifier.sanitize(html,{
       RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:allowedTags, ALLOWED_ATTR:['href','start'], ADD_URI_SAFE_ATTR:['start'],
       ALLOW_DATA_ATTR:false, ALLOW_ARIA_ATTR:false,
@@ -130,7 +130,8 @@ export function enableMarkdown(field,value,internalLink){
   field.addEventListener('input',syncField);
   syncField();
   editor.querySelector('details pre').textContent=[
-    '## '+t('Heading'),'**'+t('Bold')+'**   *'+t('Italic')+'*','- '+t('List item'),'1. '+t('List item'),
+    '## '+t('Heading'),'**'+t('Bold')+'**   *'+t('Italic')+'*'+(field.name==='body'?'   <u>'+t('Underline')+'</u>':''),
+    '- '+t('List item'),'1. '+t('List item'),
     '> '+t('Quote'),'['+t('Link')+'](https://example.com)','`'+t('Code')+'`','```','console.log(42)','```',
     '| A | B |','|---|---|','| 1 | 2 |','','---',
   ].join('\n');

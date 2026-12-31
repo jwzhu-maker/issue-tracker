@@ -33,7 +33,7 @@ export async function verifyDocuments(t){
   globalThis.DOMParser=dom.window.DOMParser;
   t.after(()=>{delete globalThis.DOMParser;dom.window.close();});
   const unpack=async file=>unzipSync(new Uint8Array(await file.arrayBuffer()));
-  const article={title:'Project review',body:'## Checkout\n\nA **clear** [guide](https://example.org/start) for café staff.\n\n1. Save\n2. Check\n\n| Item | Total |\n|---|---|\n|Value|=2+3|'};
+  const article={title:'Project review',body:'## Checkout\n\nA **clear** [guide](https://example.org/start) for <u>café staff</u>.\n\n1. Save\n2. Check\n\n| Item | Total |\n|---|---|\n|Value|=2+3|'};
   for(const extension of Object.keys(formats)){
     await t.test('Native '+extension+' output and local text round trip',async()=>{
       const blob=await exportDocument([article,{...article,body:'End of document'}],extension);
@@ -46,6 +46,9 @@ export async function verifyDocuments(t){
         if(extension==='docx'){
           const xml=strFromU8(parts['word/document.xml']);
           assert.match(xml,/w:tbl/);assert.match(xml,/Heading2/);
+          const doc=new DOMParser().parseFromString(xml,'application/xml');
+          const run=[...doc.getElementsByTagName('w:r')].find(node=>node.textContent==='café staff');
+          assert.equal(run.getElementsByTagName('w:u').length,1);
           assert.match(strFromU8(parts['word/_rels/document.xml.rels']),/https:\/\/example\.org\/start/);
         }else if(extension==='xlsx'){
           const xml=strFromU8(parts['xl/worksheets/sheet1.xml']);

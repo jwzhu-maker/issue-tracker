@@ -122,6 +122,7 @@ export const knowledgeLabels=[
   ["Choose or type a folder","选择或输入文件夹名称","選擇或輸入資料夾名稱","Ordner auswählen oder eingeben","Choisir ou saisir un dossier","Elige o escribe una carpeta","Pilih atau taip nama folder","フォルダーを選択または入力","폴더 선택 또는 입력","Escolha ou digite uma pasta","اختر مجلدًا أو اكتب اسمه","फ़ोल्डर चुनें या उसका नाम लिखें"],
   ["Page content","页面内容","頁面內容","Seiteninhalt","Contenu de la page","Contenido de la página","Kandungan halaman","ページの内容","페이지 내용","Conteúdo da página","محتوى الصفحة","पृष्ठ की सामग्री"],
   ["Write your page in Markdown…","用 Markdown 编写页面…","用 Markdown 撰寫頁面…","Seite in Markdown schreiben…","Rédigez la page en Markdown…","Escribe la página en Markdown…","Tulis halaman dalam Markdown…","Markdown でページを作成…","Markdown으로 페이지 작성…","Escreva a página em Markdown…","اكتب الصفحة بتنسيق Markdown…","Markdown में पृष्ठ लिखें…"],
+  ["Underline","下划线","底線","Unterstreichen","Souligner","Subrayar","Garis bawah","下線","밑줄","Sublinhar","تسطير","रेखांकित करें"],
   ["Insert page","插入页面","插入頁面","Seite einfügen","Insérer une page","Insertar página","Sisipkan halaman","ページを挿入","페이지 삽입","Inserir página","إدراج صفحة","पृष्ठ जोड़ें"],
   ["Insert issue","插入问题","插入問題","Vorgang einfügen","Insérer un ticket","Insertar incidencia","Sisipkan isu","課題を挿入","이슈 삽입","Inserir tarefa","إدراج مشكلة","समस्या जोड़ें"],
   ["Link page","关联页面","連結頁面","Seite verknüpfen","Lier une page","Vincular página","Pautkan halaman","ページをリンク","페이지 연결","Vincular página","ربط صفحة","पृष्ठ लिंक करें"],

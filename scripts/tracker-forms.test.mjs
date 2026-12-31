@@ -2176,6 +2176,78 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.deepEqual(calls.map(c=>c.route),['session']);
 });
 
+for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cmd','metaKey']]){
+  test('Knowledge formats selected page content with '+mod+'+B/I/U/H',async t=>{
+    const ui=await knowledgeDemo(t,'en',{prepare(window){
+      Object.defineProperty(window.navigator,'platform',{value:platform});
+    }});
+    const {action,find,document,submit}=ui, press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {title,body}=find('[data-form=knowledge]').elements;
+    title.value='Formatting';
+    body.value='Intro\nSummary\nBold Italic Underline';
+    const keys={[modifier]:true};
+    title.select();
+    assert.equal(await press('b',keys,title),false);
+    body.focus();
+    body.setSelectionRange(0,0);
+    assert.equal(await press('h',keys),false);
+    body.setSelectionRange(0,5);
+    for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
+      assert.equal(await press('b',{...keys,...extra}),false);
+    for(const [key,label,format] of [['b','Bold','bold'],['I','Italic','italic'],['u','Underline','underline'],['h','Summary','heading']]){
+      const start=body.value.indexOf(label);
+      body.setSelectionRange(start,start+label.length);
+      assert.ok(await press(key,keys));
+      assert.equal(document.activeElement,body);
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),label);
+      const button=find('[data-format='+format+']');
+      assert.ok(button.title.includes(mod+'+'+key.toUpperCase()));
+      assert.ok(button.hasAttribute('aria-keyshortcuts'));
+      const value=body.value;
+      assert.ok(await press(key,{...keys,repeat:true}));
+      assert.equal(body.value,value);
+    }
+    assert.equal(body.value,'Intro\n## Summary\n**Bold** *Italic* <u>Underline</u>');
+    assert.equal(find('.markdown-count').textContent,body.value.length+' / 32000');
+    find('#preview-tab').click();
+    for(const host of ['#preview-panel','.kb-body']){
+      if(host==='.kb-body')await submit();
+      for(const [tag,text] of [['h2','Summary'],['strong','Bold'],['em','Italic'],['u','Underline']])
+        assert.equal(find(host+' '+tag).textContent,text);
+    }
+  });
+}
+
+test('Knowledge formatting keeps adjacent text out of headings and treats raw HTML and code literally',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  body.value='BeforeFirst\nSecondAfter';
+  body.setSelectionRange(6,18);
+  assert.ok(await press('h',{ctrlKey:true}));
+  assert.equal(body.value,'Before\n## First\n## Second\nAfter');
+  body.value='First \n\nSecond ';
+  body.select();
+  assert.ok(await press('i',{ctrlKey:true}));
+  assert.equal(body.value,'*First* \n\n*Second* ');
+  body.value='a'.repeat(body.maxLength);
+  body.select();
+  assert.ok(await press('u',{ctrlKey:true}));
+  assert.equal(body.value,'a'.repeat(body.maxLength));
+  body.value='word **nested** and <u class="bad">plain</u> and `<u>code</u>` and <u>unclosed';
+  body.setSelectionRange(0,15);
+  find('[data-format=underline]').click();
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.equal(panel.querySelectorAll('u').length,1);
+  assert.equal(panel.querySelector('u strong').textContent,'nested');
+  assert.equal(panel.querySelector('code').textContent,'<u>code</u>');
+  assert.ok(panel.textContent.includes('<u class="bad">plain</u>'));
+  assert.ok(panel.textContent.endsWith('<u>unclosed'));
+});
+
 test('Knowledge uses Alt+Enter throughout the editor and leaves F and browser Find alone',async t=>{
   const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
   await action('nav-knowledge');

@@ -37,6 +37,7 @@ export function pageValues(input){
 // so the last link can be incomplete.
 export function pageExcerpt(source){
   return source.replace(/^(?:#{1,6} .*|\|.*|(?:`{3}|~{3}).*|[-*+] +|> ?)/gm,'')
+    .replace(/<\/?u>/g,'')
     .replace(/(^|[^\\])\[((?:\\.|[^\]\\\n])*)(?:\]\([^)\s]*)?$/,'$1$2')
     .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:\?(?:knowledge|issue)=|https:\/\/)[^)\s]*\)/g,'$1')
     // Keep escaped punctuation and the underscores inside names such as order_id.
@@ -90,6 +91,33 @@ export function httpsLink(value){
     const url=new URL(value);
     return url.protocol==='https:' && !url.username && !url.password;
   }catch{return false;}
+}
+
+// Only the two exact underline markers are special in Knowledge. Let Markdown
+// pair them like emphasis so code, escaped text and unmatched tags stay literal.
+export function knowledgeUnderline(markdown){
+  const marker='<'.charCodeAt(0);
+  markdown.inline.ruler.before('html_inline','underline',(state,silent)=>{
+    if(silent||!state.env.knowledge||state.src[state.pos]!=='<')return false;
+    const open=state.src[state.pos+1]==='u', tag=open?'<u>':'</u>';
+    if(!state.src.startsWith(tag,state.pos)||state.pos+tag.length>state.posMax)return false;
+    state.push('text','',0).content=tag;
+    state.delimiters.push({marker,length:0,token:state.tokens.length-1,end:-1,open,close:!open});
+    state.pos+=tag.length;
+    return true;
+  });
+  markdown.inline.ruler2.after('balance_pairs','underline',state=>{
+    if(!state.env.knowledge)return;
+    function pair(delimiters){
+      for(const item of delimiters){
+        if(item.marker!==marker||item.end<0)continue;
+        Object.assign(state.tokens[item.token],{type:'u_open',tag:'u',nesting:1,content:''});
+        Object.assign(state.tokens[delimiters[item.end].token],{type:'u_close',tag:'u',nesting:-1,content:''});
+      }
+    }
+    pair(state.delimiters);
+    for(const meta of state.tokens_meta)if(meta?.delimiters)pair(meta.delimiters);
+  });
 }
 
 export function trackerMarkdown(MarkdownIt){

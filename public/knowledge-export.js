@@ -1,8 +1,8 @@
 import {MarkdownIt} from './vendor/markdown.js';
-import {trackerMarkdown,trackerTarget,httpsLink} from './knowledge-model.js';
+import {knowledgeUnderline,trackerMarkdown,trackerTarget,httpsLink} from './knowledge-model.js';
 import {formats,short} from './knowledge-documents.js';
 
-const markdown=trackerMarkdown(MarkdownIt);
+const markdown=trackerMarkdown(MarkdownIt).use(knowledgeUnderline);
 const ink='332741', accent='67408B', quiet='685D73';
 const clean=text=>text.replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,'');
 const plain=runs=>runs.map(run=>run.text).join('');
@@ -11,11 +11,12 @@ const plain=runs=>runs.map(run=>run.text).join('');
 // Office content, or the public link secret in a generated document.
 function inline(tokens,urlFor){
   const runs=[];
-  let bold=false,italics=false,link;
+  let bold=false,italics=false,underline=0,link;
   for(const token of tokens){
     switch(token.type){
       case 'strong_open':case 'strong_close':bold=token.nesting===1;break;
       case 'em_open':case 'em_close':italics=token.nesting===1;break;
+      case 'u_open':case 'u_close':underline+=token.nesting;break;
       case 'link_open':{
         const href=token.attrGet('href'), target=trackerTarget(href);
         if(target&&urlFor)link=new URL(urlFor(target.type,target.id),location.origin).href;
@@ -25,7 +26,7 @@ function inline(tokens,urlFor){
       case 'link_close':link=undefined;break;
       case 'softbreak':case 'hardbreak':runs.push({text:'\n'});break;
       default:
-        if(token.content)runs.push({text:clean(token.content),bold,italics,code:token.type==='code_inline',link});
+        if(token.content)runs.push({text:clean(token.content),bold,italics,underline,code:token.type==='code_inline',link});
     }
   }
   return runs;
@@ -34,7 +35,7 @@ function inline(tokens,urlFor){
 function sections(page,urlFor){
   const blocks=[], lists=[];
   let level=0,quote=0,prefix='',table,row;
-  for(const token of markdown.parse(page.body,{tableCellBudget:512})){
+  for(const token of markdown.parse(page.body,{tableCellBudget:512,knowledge:true})){
     switch(token.type){
       case 'heading_open':level=Number(token.tag.slice(1));break;
       case 'heading_close':level=0;break;
@@ -68,10 +69,10 @@ async function word(articles){
   const {Document,HeadingLevel,Packer,Paragraph,TextRun,Table,TableCell,TableRow,WidthType,ExternalHyperlink}=
     await import('./vendor/knowledge/word.js');
   const children=[];
-  function textRuns({text,link,bold,italics,code},level,quote){
+  function textRuns({text,link,bold,italics,underline,code},level,quote){
     const pieces=text.split('\n').map((part,i)=>new TextRun({text:part,break:i?1:0,bold:bold||!!level,
       italics:italics||quote,font:code?'Consolas':'Calibri',color:link||level?accent:quote?quiet:ink,
-      size:level?Math.max(24,36-level*3):22,...(link?{underline:{}}:{})}));
+      size:level?Math.max(24,36-level*3):22,...(link||underline?{underline:{}}:{})}));
     return link?[new ExternalHyperlink({link,children:pieces})]:pieces;
   }
   for(const [index,{title,blocks}] of articles.entries()){
