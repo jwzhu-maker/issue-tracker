@@ -1,20 +1,21 @@
 import MarkdownIt from 'markdown-it';
-import {positiveInteger,linkedIds,newPageId,pageBatch,pageError,pageFields,pageKinds,pageSize,
+import {importLimitMessage,importPageLimit,importTextLimit,isPageId,positiveInteger,linkedIds,newPageId,pageBatch,pageError,pageFields,pageKinds,pageSize,
   pageValues,trackerMarkdown} from '../public/knowledge-model.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {substringMatch} from './issue-browser.mjs';
 import {issueStatus,publicNumber} from './issue-reads.mjs';
+import {readable,resolveShare,shareKnowledge} from './knowledge-sharing.mjs';
 
 const markdown=trackerMarkdown(MarkdownIt);
 const missing='Knowledge page not found.';
 const conflict='This page changed. Open the latest version before saving.';
+function checkVisibility({visibility},user,fail){
+  if(visibility!=='members'&&!isWorkspaceAdmin(user))fail(403,'Only an administrator can limit a page to admins.');
+}
 const metadata=`p.id,p.title,p.folder,p.kind,p.archived,p.visibility,p.version,p.updated,p.created,p.author_id,
-  p.editor_id,u.name AS editor`;
+  p.editor_id,u.name AS editor,EXISTS(SELECT 1 FROM knowledge_shares s WHERE s.page_id=p.id) AS shared`;
 const pages=' FROM knowledge_pages p JOIN users u ON u.id=p.editor_id';
-// Every read goes through this. To anyone else an admins-only page is missing: a refusal
-// would confirm that the address exists.
-const readable=(user,table='p')=>isWorkspaceAdmin(user)?'':` AND ${table}.visibility='members'`;
 const recent=' ORDER BY p.updated DESC,p.id DESC LIMIT ? OFFSET ?';
 
 // Append this *after* the event and any uploads. changes() carries the successful
@@ -101,8 +102,56 @@ async function readPage(context,id,section,version){
   return page;
 }
 
+// The browser submits only the reviewed articles. One guarded insert and its
+// reference index commit together, even when a workbook spans many sheets.
+async function importPages({method,sql,db,fail,limit,user,readBody,guard,now,digest}){
+  if(method!=='POST')fail(405,'Unsupported operation.');
+  const {pages,requestId}=await readBody();
+  if(!isPageId(requestId)||!Array.isArray(pages)||!pages.length||pages.length>importPageLimit)fail(400,importLimitMessage);
+  await limit('knowledge-write:'+user.id,120,600000,pages.length);
+  // A retry after a lost response must not duplicate articles. Scope the batch
+  // key to its author and reserve a suffix for stable document order.
+  const prefix=(await digest('knowledge-import:'+user.workspace+':'+user.id+':'+requestId)).slice(0,30);
+  let length=0;
+  const rows=pages.map((input,index)=>{
+    if(!input||typeof input!=='object'||Array.isArray(input))fail(400,'Choose a page action.');
+    const page=pageValues(input), error=pageError(page,hasHiddenCharacters);
+    if(error)fail(400,error);
+    checkVisibility(page,user,fail);
+    length+=page.body.length;
+    if(length>importTextLimit)fail(400,importLimitMessage);
+    return {...page,id:prefix+(255-index).toString(16)};
+  });
+  const range=[prefix+'00',prefix+'ff'];
+  const insert=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,visibility,archived,editor_id,updated)
+    SELECT json_extract(value,'$.id'),?,?,?,1,json_extract(value,'$.title'),json_extract(value,'$.folder'),
+      json_extract(value,'$.kind'),json_extract(value,'$.body'),json_extract(value,'$.visibility'),0,?,? FROM json_each(?)
+    WHERE ${guard.sql} AND NOT EXISTS (SELECT 1 FROM knowledge_pages WHERE id BETWEEN ? AND ?)`,
+    user.workspace,user.id,now,user.id,now,JSON.stringify(rows),...guard.args,...range);
+  const links=rows.flatMap(page=>linkedIds(markdown,page.body,'issue').map(number=>[page.id,number]));
+  const statements=[insert];
+  if(links.length)statements.push(sql(`INSERT INTO knowledge_links(page_id,issue_id,source)
+    SELECT json_extract(ref.value,'$[0]'),i.id,-1 FROM json_each(?) ref
+    JOIN issues i ON i.workspace=? AND (i.number=json_extract(ref.value,'$[1]')
+      OR (i.number IS NULL AND i.id=json_extract(ref.value,'$[1]')))
+    WHERE changes()=?`,JSON.stringify(links),user.workspace,rows.length));
+  const [result]=await db.batch(statements);
+  if(!result.meta.changes){
+    const {results}=await sql(`SELECT id,title,folder,kind,body,visibility FROM knowledge_pages
+      WHERE id BETWEEN ? AND ? AND workspace=? AND author_id=? AND version=1 AND ${guard.sql} ORDER BY id DESC`,
+      ...range,user.workspace,user.id,...guard.args).all();
+    if(results.length!==rows.length||rows.some((row,i)=>Object.keys(row).some(key=>row[key]!==results[i][key])))
+      fail(409,'The import changed. Check the library before trying again.');
+  }
+  return {ids:rows.map(row=>row.id)};
+}
+
 export async function knowledge(context){
   const {method,path,sql,db,fail,limit,user,readBody,guard,now}=context;
+  if(path==='/api/knowledge/import')return importPages(context);
+  if(path==='/api/knowledge/resolve-share')return resolveShare(context);
+  const share=/^\/api\/knowledge\/(all|[a-f0-9]{32})\/share$/.exec(path);
+  if(share)return shareKnowledge(context,share[1]==='all'?null:share[1]);
   const match=/^\/api\/knowledge(?:\/([a-f0-9]{32})(?:\/(issues|versions)(?:\/([1-9]\d{0,15}))?)?)?$/.exec(path);
   if(!match||(match[3]&&match[2]!=='versions'))fail(404,missing);
   const [,id,section,version]=match;
@@ -131,11 +180,17 @@ export async function knowledge(context){
   }else if(Object.hasOwn(input,'archived'))fail(400,'Choose a page action.');
   const error=pageError(page,hasHiddenCharacters);
   if(error)fail(400,error);
-  if(page.visibility!=='members'&&!isWorkspaceAdmin(user))fail(403,'Only an administrator can limit a page to admins.');
+  checkVisibility(page,user,fail);
   const values=[page.title,page.folder,page.kind,page.body,page.visibility,archived,user.id,now];
   if(id){
+    // An editor that opened a private draft must not silently publish it if
+    // someone turns on a public link meanwhile. Archiving a page or limiting it to
+    // admins always revokes the link.
+    const consent=Object.hasOwn(input,'archived')||page.visibility!=='members'?'':
+      ' AND (NOT EXISTS (SELECT 1 FROM knowledge_shares WHERE page_id=knowledge_pages.id) OR ?)';
     write=sql(`UPDATE knowledge_pages SET title=?,folder=?,kind=?,body=?,visibility=?,archived=?,editor_id=?,updated=?,version=version+1
-      WHERE workspace=? AND id=? AND version=? AND ${guard.sql}`,...values,workspace,id,input.version,...guard.args);
+      WHERE workspace=? AND id=? AND version=? AND ${guard.sql}${consent}`,
+      ...values,workspace,id,input.version,...guard.args,...(consent?[Number(input.shared===true)]:[]));
   }else{
     write=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,visibility,archived,editor_id,updated)
       SELECT ?,?,?,?,1,?,?,?,?,?,?,?,? WHERE ${guard.sql}`,pageId,workspace,user.id,now,...values,...guard.args);

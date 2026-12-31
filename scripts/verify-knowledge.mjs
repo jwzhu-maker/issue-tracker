@@ -119,12 +119,37 @@ export async function verifyKnowledge({db,json,call}){
   await get('knowledge?kind=missing',author,400);
   await get('knowledge?q='+'q'.repeat(513),author,400);
   await get('knowledge?issue=-1',author,400);
-  await verifyVisibility({db,get,post,patch,report,author,editor,admin,other});
+  const send=(pages,status=201,token=editor,requestId='a'.repeat(32))=>
+    json('POST','knowledge/import',{pages,requestId},token,status);
+  const rows=[{...draft,title:'First sheet',body:'Related '+linked,shared:true},{...draft,title:'Second sheet'}];
+  await json('POST','knowledge/import',{pages:rows},undefined,401);
+  await send([],400);
+  await send(Array(51).fill(draft),400);
+  await send(Array(9).fill({...draft,body:large}),400);
+  await send([rows[0],null],400);
+  await send([rows[0],{...rows[1],title:''}],400);
+  assert.equal((await get('knowledge?q=First%20sheet')).items.length,0);
+  const imported=await send(rows);
+  assert.equal(imported.ids.length,2);
+  assert.deepEqual((await get('knowledge?folder=Checkout')).items.map(page=>page.id),imported.ids);
+  assert.equal((await get('knowledge/'+imported.ids[0])).shared,0);
+  assert.equal((await get('knowledge/'+imported.ids[0])).author,'Ben');
+  assert.ok((await byIssue()).includes(imported.ids[0]));
+  assert.ok(!(await byIssue()).includes(imported.ids[1]));
+  await get('knowledge/'+imported.ids[0],other,404);
+  assert.deepEqual(await send(rows),imported);
+  await send(rows.slice(0,1),409);
+  const independent=await send(rows,201,other);
+  assert.notEqual(independent.ids[0],imported.ids[0]);
+  assert.deepEqual(await byIssue(other),[independent.ids[0]]);
+  console.log('Passed: atomic article import, safe retries, issue references and team-only defaults.');
+  await verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other});
+  await verifySharing({author,editor,admin,other,db,get,patch,post,json,call});
   console.log('Passed: Knowledge pages, versions, workspace isolation, admins-only pages, concurrent edits, archiving and two-way Markdown links.');
 }
 
 // Every route a member can use must behave as if an admins-only page did not exist.
-async function verifyVisibility({db,get,post,patch,report,author,editor,admin,other}){
+async function verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other}){
   assert.equal((await get('session')).knowledgeVisibility,true);
   const draft={title:'Vendor escalation',folder:'Internal',kind:'project',body:'Call the zebra hotline.'};
   await post({...draft,visibility:'admins'},author,403);
@@ -179,7 +204,141 @@ async function verifyVisibility({db,get,post,patch,report,author,editor,admin,ot
   await get(path+'/versions/5',author,404);
   await hidden(7);
   // Losing the role ends the session, so the next request needs a new sign-in as a reporter.
-  assert.equal((await get(path,admin)).version,7);
-  await db.prepare("UPDATE users SET role='reporter' WHERE workspace='docs' AND name='Eli'").run();
-  await get(path,admin,401);
+  const leaver=await member('Fay','docs','project-admin');
+  assert.equal((await get(path,leaver)).version,7);
+  await db.prepare("UPDATE users SET role='reporter' WHERE workspace='docs' AND name='Fay'").run();
+  await get(path,leaver,401);
+  // Imports apply the same rule to every page and keep the choice when a response is lost.
+  const sheets=['One','Two'].map(title=>({title:'Payroll '+title,body:'Confidential',visibility:'admins'}));
+  await send([{...sheets[0],visibility:'members'},sheets[1]],403,author,'b'.repeat(32));
+  await send([sheets[0],{...sheets[1],visibility:'owners'}],400,admin,'b'.repeat(32));
+  const {ids}=await send(sheets,201,admin,'b'.repeat(32));
+  assert.deepEqual(await send(sheets,201,admin,'b'.repeat(32)),{ids});
+  await send(sheets.map(page=>({...page,visibility:'members'})),409,admin,'b'.repeat(32));
+  assert.deepEqual((await get('knowledge?q=Payroll',admin)).items.map(page=>page.visibility),['admins','admins']);
+  assert.deepEqual((await get('knowledge?q=Payroll',author)).items,[]);
+  await verifyRestrictedLinks({db,get,post,patch,json,author,admin});
+}
+
+// A public link must not outlive the decision to keep a page internal.
+async function verifyRestrictedLinks({db,get,post,patch,json,author,admin}){
+  const {id}=await post({title:'Status page',body:'Public text'}), page='knowledge/'+id, access=page+'/share', library='knowledge/all/share';
+  const enable=version=>({audience:'anyone',token:null,version});
+  const change=(path,body,who,status=200)=>json('PATCH',path,body,who,status);
+  const external=(token,status=200)=>json('POST','v2/shared-knowledge',{token},undefined,status);
+  const resolve=(token,who,status=200)=>json('POST','knowledge/resolve-share',{token},who,status);
+  const board=(await change(library,enable(),admin)).token;
+  const {token}=await change(access,enable(1),author);
+  assert.equal((await external(token)).body,'Public text');
+  assert.equal((await external(board)).items.length,1);
+  // Restricting needs no acknowledgement of public visibility, because it ends it.
+  await patch(id,{version:1,visibility:'admins',body:'Internal text'},admin);
+  async function closed(){
+    await external(token,404);
+    assert.deepEqual((await external(board)).items,[]);
+    for(const who of [author,admin])await resolve(token,who,404);
+  }
+  await closed();
+  assert.equal((await get(page,admin)).shared,0);
+  // The author lost access too, and an administrator has to open the page before publishing it.
+  await get(access,author,404);
+  await change(access,enable(2),author,404);
+  assert.deepEqual(await get(access,admin),{manage:false,token:null});
+  await change(access,enable(2),admin,403);
+  // Even a stray grant, such as one from a partly restored database, reveals nothing.
+  await db.prepare(`INSERT INTO knowledge_shares(token,workspace,page_id,created_by,created)
+    SELECT ?,workspace,id,author_id,1 FROM knowledge_pages WHERE id=?`).bind(token,id).run();
+  await closed();
+  await db.prepare('DELETE FROM knowledge_shares WHERE token=?').bind(token).run();
+  await patch(id,{version:2,visibility:'members'},admin);
+  await closed();
+  assert.deepEqual(await get(access,author),{manage:true,token:null});
+  const next=(await change(access,enable(3),author)).token;
+  assert.equal((await external(next)).body,'Internal text');
+  await change(access,{audience:'team',token:next},author);
+  await change(library,{audience:'team',token:board},admin);
+}
+
+async function verifySharing({author,editor,admin,other,db,get,patch,post,json,call}){
+  const {id}=await post({title:'Release checks',body:'See [agreement](?issue=1).',folder:'Internal'});
+  const page='knowledge/'+id, access=page+'/share', library='knowledge/all/share';
+  const change=(path,body,who=author,expected=200)=>json('PATCH',path,body,who,expected);
+  const external=(token,status=200,offset=0)=>json('POST','v2/shared-knowledge',{token,offset},undefined,status);
+  const enable={audience:'anyone',version:1,token:null};
+  const revoke=token=>({audience:'team',token});
+  await json('GET',access,undefined,undefined,401);
+  await get(access,other,404);
+  assert.deepEqual(await get(access,editor),{manage:false,token:null});
+  assert.deepEqual(await get(access),{manage:true,token:null});
+  await change(access,enable,editor,403);
+  await change(library,enable,author,403);
+  await change(access,{...enable,version:2},author,409);
+  await change(access,{audience:'unknown'},author,400);
+  await external(id,404);
+  await external('0'.repeat(64),404);
+  const board=(await change(library,enable,admin)).token;
+  assert.deepEqual(await external(board),{type:'library',items:[],next:null});
+  const token=(await change(access,enable)).token;
+  assert.match(token,/^[a-f0-9]{64}$/);
+  const resolve=(token,who,status=200)=>json('POST','knowledge/resolve-share',{token},who,status);
+  assert.deepEqual(await resolve(token,editor),{id,title:'Release checks'});
+  assert.deepEqual(await resolve(board,author),{id:'all'});
+  await resolve(token,other,404);
+  await resolve(board,other,404);
+  await resolve(token,undefined,401);
+  assert.equal((await get(access,editor)).token,token);
+  assert.equal((await get(page)).shared,1);
+  const listing=await external(board);
+  assert.deepEqual(listing.items.map(p=>p.token),[token]);
+  assert.deepEqual(Object.keys(listing.items[0]).sort(),['kind','title','token','updated']);
+  // Neither the project code nor the page title can stand in for the grant.
+  const item=await external(token);
+  assert.deepEqual(item,{type:'page',title:'Release checks',body:'See [agreement](?issue=1).',kind:'note',updated:item.updated});
+  const read=await call('shared-knowledge',{method:'POST',body:JSON.stringify({token})});
+  assert.equal(read.headers.get('Cache-Control'),'no-store');
+  await read.text();
+  await change(access,enable,admin,409);
+  await patch(id,{version:1,body:'From a private draft'},editor,409);
+  await patch(id,{version:1,body:'New public revision',shared:true},editor);
+  assert.equal((await external(token)).body,'New public revision');
+  const foreign=(await post({title:'Other project',body:'Does not appear here.'},other)).id;
+  await change('knowledge/'+foreign+'/share',enable,other);
+  assert.deepEqual((await external(board)).items.map(p=>p.token),[token]);
+  await change(access,revoke(token),admin);
+  await resolve(token,author,404);
+  assert.deepEqual((await external(board)).items,[]);
+  await external(token,404);
+  const replacement=(await change(access,{...enable,version:2})).token;
+  assert.notEqual(token,replacement);
+  await change(access,revoke(token),admin,409);
+  await external(token,404);
+  await change(library,revoke(board),admin);
+  await external(board,404);
+  await external(replacement);
+  await patch(id,{version:2,archived:true});
+  await change(access,{...enable,version:3},author,403);
+  await patch(id,{version:3,archived:false});
+  await external(replacement,404);
+  assert.equal((await get(page)).shared,0);
+  const fresh=(await change(access,{...enable,version:4})).token;
+  await db.prepare("UPDATE users SET blocked=1 WHERE workspace='docs' AND name='Ana'").run();
+  await db.prepare("UPDATE users SET blocked=0 WHERE workspace='docs' AND name='Ana'").run();
+  await external(fresh,404);
+  const index=(await change(library,enable,admin)).token;
+  const published=new Set();
+  const releases=await db.prepare("SELECT id FROM knowledge_pages WHERE workspace='docs' AND kind='release'").all();
+  for(const {id} of releases.results)published.add((await change('knowledge/'+id+'/share',enable,admin)).token);
+  const first=await external(index);
+  assert.equal(first.items.length,pageSize);
+  assert.equal(first.next,pageSize);
+  const last=await external(index,200,first.next);
+  assert.equal(last.next,null);
+  assert.equal(last.items.length,1);
+  assert.deepEqual(new Set([...first.items,...last.items].map(item=>item.token)),published);
+  const archived=await db.prepare("UPDATE workspace_lifecycle SET delete_at=3 WHERE workspace='docs' RETURNING workspace").first();
+  assert.equal(archived.workspace,'docs');
+  await db.prepare("UPDATE workspace_lifecycle SET delete_at=NULL WHERE workspace='docs'").run();
+  await external(index,404);
+  await external(last.items[0].token,404);
+  console.log('Passed: team-only defaults, public page and board grants, private edits, cross-workspace isolation and revocation.');
 }

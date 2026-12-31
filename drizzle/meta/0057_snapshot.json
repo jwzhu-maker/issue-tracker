@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "54807bfe-4108-48a3-b6ef-292bf5ae771a",
+  "id": "f9b829ec-7632-4603-9e2b-8cbad1307139",
   "prevId": "82c271c5-cabd-4fdb-b557-61e5ac1eb521",
   "tables": {
     "admin_handovers": {
@@ -1279,14 +1279,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "visibility": {
-          "name": "visibility",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'members'"
         }
       },
       "indexes": {
@@ -1500,14 +1492,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "visibility": {
-          "name": "visibility",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'members'"
         }
       },
       "indexes": {
@@ -1583,6 +1567,121 @@
             "id"
           ],
           "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "knowledge_shares": {
+      "name": "knowledge_shares",
+      "columns": {
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace": {
+          "name": "workspace",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "page_id": {
+          "name": "page_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created": {
+          "name": "created",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "knowledge_shared_page": {
+          "name": "knowledge_shared_page",
+          "columns": [
+            "page_id"
+          ],
+          "isUnique": true
+        },
+        "knowledge_shared_library": {
+          "name": "knowledge_shared_library",
+          "columns": [
+            "workspace"
+          ],
+          "isUnique": true,
+          "where": "page_id IS NULL"
+        },
+        "knowledge_shared_workspace": {
+          "name": "knowledge_shared_workspace",
+          "columns": [
+            "workspace"
+          ],
+          "isUnique": false
+        },
+        "knowledge_shared_creator": {
+          "name": "knowledge_shared_creator",
+          "columns": [
+            "created_by"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "knowledge_shares_workspace_workspaces_code_fk": {
+          "name": "knowledge_shares_workspace_workspaces_code_fk",
+          "tableFrom": "knowledge_shares",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace"
+          ],
+          "columnsTo": [
+            "code"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "knowledge_shares_page_id_knowledge_pages_id_fk": {
+          "name": "knowledge_shares_page_id_knowledge_pages_id_fk",
+          "tableFrom": "knowledge_shares",
+          "tableTo": "knowledge_pages",
+          "columnsFrom": [
+            "page_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "knowledge_shares_created_by_users_id_fk": {
+          "name": "knowledge_shares_created_by_users_id_fk",
+          "tableFrom": "knowledge_shares",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },

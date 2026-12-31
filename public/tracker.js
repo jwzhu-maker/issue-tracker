@@ -3,6 +3,8 @@ import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from '.
 import {nameRank} from './issue-people.js';
 import {markdownField,enableMarkdown,markdownLinks,renderMarkdown} from './issue-markdown.js';
 import {createKnowledge} from './knowledge.js';
+import {knowledgeApiReference} from './knowledge-api.js';
+import {showPublicKnowledge} from './knowledge-sharing.js';
 import {isKnowledgeTarget,isPageId} from './knowledge-model.js';
 import {readDemoKnowledge,saveDemoPage} from './knowledge-demo.js';
 import {bindRepositories,repositorySettings} from './repositories.js';
@@ -91,6 +93,10 @@ function statusColor(name){
   return colors[coreStatuses.indexOf(name)]??`hsl(${(states.indexOf(name)*137+20)%360} 50% 54%)`;
 }
 const root=document.getElementById('tracker');
+if(new URLSearchParams(location.search).get('share')==='knowledge'){
+  setLocale(null);
+  return showPublicKnowledge(root);
+}
 document.addEventListener('paste',pasteAttachments);
 // A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
 // Show the original instead of a broken image. Error events do not bubble, so listen in the capture phase.
@@ -137,7 +143,7 @@ function setWorkspaceCode(code){
 }
 let otherWorkspaces=[];
 let developmentUpdates=false, stopUpdates;
-let knowledgeSupported=false, knowledgeVisibility=false, knowledgePage=null;
+let knowledgeSupported=false, knowledgeSharing=false, knowledgeImport=false, knowledgeVisibility=false, knowledgePage=null;
 const canUseKnowledge=()=>Boolean(demo||(me&&knowledgeSupported));
 // The home page spans every project this person is signed in to in this browser.
 let homeSupported=false, personalHome=null;
@@ -358,7 +364,7 @@ async function enterDemo(){
   syncDemo();
 }
 function clearAccount() {
-  knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeVisibility=false;
+  knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeSharing=knowledgeImport=knowledgeVisibility=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
@@ -891,6 +897,8 @@ async function refresh(includeFixSummary=false){
   developmentUpdates=session.developmentUpdates===true;
   viewsSupported=session.savedViews===true;
   knowledgeSupported=session.knowledge===true;
+  knowledgeSharing=session.knowledgeSharing===true;
+  knowledgeImport=session.knowledgeImport===true;
   knowledgeVisibility=session.knowledgeVisibility===true;
   homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
@@ -2690,7 +2698,9 @@ async function archivedTokens(){
 }
 function apiView(){
   const authorization='<code>Authorization: Bearer &lt;access_token&gt;</code>';
-  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p><h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include status, assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters. <code>multipart/form-data: version, comment, files</code></dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
+  return `<div class="page-heading"><div><h1>API access</h1><p>Connect an AI assistant or development tool to your issue tracker.</p></div></div><div class="api-layout">${navigationPanel()}<section class="panel docs"><h2>Authenticate your tool</h2><p>${tf('Send {authorization} with each request. Read the issue before updating its status. The version field protects changes made by another tester.',{authorization})}</p>
+  ${knowledgeApiReference}
+  <h2>Track and update issues</h2><dl><dt>GET /api/issues?status=Open</dt><dd>List open tickets, newest first, up to 500 a page.</dd><dt>GET /api/issues?limit=100&before={nextBefore}</dt><dd>Choose a page size from 1 to 500. Pass nextBefore from the previous page as before, and stop when it is null.</dd><dt>GET /api/issues/{id}</dt><dd>Retrieve the description, evidence, and status history.</dd><dt>POST /api/issues</dt><dd>Create a ticket with title, description, priority, and area. Optionally include status, assignee_id, due_date (YYYY-MM-DD), and due_time (HH:MM).</dd><dt>GET /api/assignees</dt><dd>List active workspace members by ID and name. <code>{"id":12,"name":"Alex","assignment_roles":["Tester","iOS developer"]}</code></dd><dt>PATCH /api/issues/{id}</dt><dd>Submit a status and the version you retrieved. Changing to Fixed also requires a comment explaining the fix or its cause.</dd><dt>POST /api/issues/{id}/comments</dt><dd>Send the current version and a comment of up to 4,000 characters. <code>multipart/form-data: version, comment, files</code></dd><dt>PATCH /api/issues/{id}/comments/{commentVersion}</dt><dd>Authors can send the current issue version and replacement comment. Use the original comment’s version in the URL.</dd><dt>DELETE /api/issues/{id}/comments/{commentVersion}</dt><dd>Send the current issue version. Authors have 15 minutes after posting. Administrators can also delete comments with a reason visible to members.</dd><dt>POST /api/issues/{id}/delete</dt><dd>Send the current version. The issue is closed with an automatic comment that it does not need a fix because it was deleted. Only its reporter or an administrator may do this.</dd><dt>PATCH /api/issues/{id}/triage</dt><dd>Send the current version and any fields to update: title, description, priority, area, assignee_id, due_date, or due_time. Use null to clear the assignee, date, or time. To add attachments, send multipart form data with files.</dd><dt>POST /api/logout</dt><dd>Revoke the current token.</dd></dl><h2>Record a verified fix</h2><p>Your coding agent needs separate access to the software repository and its tests. After it applies and verifies a repair, it can mark the ticket fixed.</p><pre>{
   "status": "Fixed",
   "version": 1,
   "comment": "Restored the missing checkout button handler."
@@ -4307,6 +4317,7 @@ function mayLeaveIssue(dialog){
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
 const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"]';
 function formDraftChanged(container){
+  if(container?.querySelector('form[data-form="knowledge-import"][data-changed]'))return true;
   const form=container?.querySelector(draftForms);
   if(!form)return false;
   return Boolean(form.querySelector('.attachment-list li'))||
@@ -4582,6 +4593,11 @@ function issueEditor(field,value){
 }
 const knowledge=createKnowledge({
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
+  canShare:()=>!demo&&knowledgeSharing,share:(path,fields)=>send(path,fields,'PATCH'),
+  resolveShare:token=>send('knowledge/resolve-share',{token}),
+  canImport:()=>Boolean(demo||knowledgeImport),
+  writeImport:batch=>demo?saveDemo(state=>({ids:batch.pages.map(fields=>saveDemoPage(state,null,fields,guest).id)})):
+    send('knowledge/import',batch),
   user:participant,demo:()=>Boolean(demo),workspace:()=>workspaceCode,
   // An older Worker would ignore the choice and save the page for everyone.
   canRestrict:()=>Boolean(demo)||(knowledgeVisibility&&isWorkspaceAdmin(me)),
@@ -4790,7 +4806,11 @@ function viewUrl(view){
   if(params.has('knowledge')||params.has('issue'))return workspaceUrl('/');
   return location.href;
 }
-// The close button, Escape and native cancellation all protect the same drafts.
+// Escape and native cancellation restore the editor first. Close always means close.
+function cancelDialog(dialog){
+  if(dialog.classList.contains('kb-fullscreen'))return dialog.querySelector('.kb-resize').click();
+  dismissDialog(dialog);
+}
 function dismissDialog(dialog){
   if(dialog.matches('.issue-detail-modal')){
     if(!mayLeaveIssue(dialog))return;
@@ -5816,7 +5836,7 @@ async function runAction(btn,shortcut){
 root.addEventListener('cancel',event=>{
   if(event.defaultPrevented||!event.target.matches('#modal[open]'))return;
   event.preventDefault();
-  dismissDialog(event.target);
+  cancelDialog(event.target);
 },true);
 root.addEventListener('pointermove',event=>{
   const zone=event.target.closest('.chart-hover');
@@ -5843,7 +5863,7 @@ document.addEventListener('keydown',event=>{
   if(!dialog)return;
   event.preventDefault();
   if(event.repeat)return;
-  if(dialog.id==='modal')dismissDialog(dialog);
+  if(dialog.id==='modal')cancelDialog(dialog);
   else if(dialog.matches('.attachment-viewer'))dialog.querySelector('[autofocus]').click();
   else dialog.querySelector('.dialog-head button').click();
 });
@@ -6053,6 +6073,8 @@ try{
    !window.confirm(t('Other sections have changes that are not saved. Save these settings and discard them?')))return;
  if(mode==='knowledge'){
    await knowledge.save(form,b);
+ }else if(mode==='knowledge-import'){
+   await knowledge.saveImport(form);
  }else if(mode==='bulk-edit'){
    await applyBulkEdit(form,b);
  }else if(mode==='save-view'){

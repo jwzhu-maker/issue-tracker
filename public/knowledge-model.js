@@ -7,8 +7,10 @@ export const pageKinds={
   resolution:'Issue resolution',
   release:'Release notes',
 };
-export const pageVisibilities={members:'Everyone in the project',admins:'Admins only'};
+export const pageVisibilities={members:'Team members only',admins:'Admins only'};
 export const pageBodyLimit=32000, pageSize=30, previousVersions=20;
+export const importPageLimit=50, importTextLimit=256000;
+export const importLimitMessage='Import up to 50 pages and 256,000 characters at a time.';
 export const isPageId=id=>typeof id==='string' && /^[a-f0-9]{32}$/.test(id);
 export const isKnowledgeTarget=id=>id==='all'||isPageId(id);
 export const positiveInteger=id=>Number.isSafeInteger(id) && id>0;
@@ -57,6 +59,9 @@ export function trackerTarget(href){
   }
   return null;
 }
+
+// A label such as SHOP-012 or #12, or none, rather than a sentence or a page title.
+export const isTicketNumber=label=>/^[#\w-]{0,40}$/.test(label.trim());
 
 // Only convert a share URL generated for this site and project. A number alone
 // from another project could silently point to a different issue.

@@ -11,3 +11,10 @@ BEGIN
   DELETE FROM knowledge_history WHERE page_id=OLD.id AND version<NEW.version-20;
   DELETE FROM knowledge_links WHERE page_id=OLD.id AND source=-1;
 END;
+--> statement-breakpoint
+-- A page limited to admins cannot stay readable through a distributed URL, and
+-- opening it to the team again must not reactivate that URL.
+CREATE TRIGGER knowledge_share_visibility AFTER UPDATE OF visibility ON knowledge_pages
+WHEN NEW.visibility!='members' BEGIN
+  DELETE FROM knowledge_shares WHERE page_id=NEW.id;
+END;

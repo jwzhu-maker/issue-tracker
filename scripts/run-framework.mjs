@@ -1,3 +1,4 @@
+import {buildKnowledgeDocuments} from './build-knowledge-documents.mjs';
 import {buildMarkdown} from './build-markdown.mjs';
 import {buildDemoExport} from './build-demo-export.mjs';
 import { spawnSync } from "node:child_process";
@@ -7,7 +8,7 @@ import { readExecutionProfile } from "./execution-profile.mjs";
 const [command, ...args] = process.argv.slice(2);
 if (!["dev", "build"].includes(command)) throw new Error("Expected dev or build.");
 const managedLinux = readExecutionProfile() === "managed-linux";
-await Promise.all([buildDemoExport("public"),buildMarkdown("public")]);
+await Promise.all([buildDemoExport("public"),buildMarkdown("public"),buildKnowledgeDocuments("public")]);
 
 if (managedLinux && command === "build") {
   const result = spawnSync("bash", [

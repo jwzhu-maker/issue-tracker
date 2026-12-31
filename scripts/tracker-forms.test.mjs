@@ -9,9 +9,11 @@ import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 import {clarificationStatus, handoffMessages} from '../public/issue-workflow.js';
 import {buildMarkdown} from './build-markdown.mjs';
+import {buildKnowledgeDocuments} from './build-knowledge-documents.mjs';
+import {verifyDocuments,sampleWorkbook} from './verify-knowledge-documents.mjs';
 import {buildDemoExport} from './build-demo-export.mjs';
 
-await buildMarkdown('public');
+await Promise.all([buildMarkdown('public'),buildKnowledgeDocuments('public')]);
 const {renderMarkdown}=await import('../public/issue-markdown.js');
 const {MarkdownIt}=await import('../public/vendor/markdown.js');
 // Import once. Unique module URLs keep every closed jsdom window in Node's module cache.
@@ -43,7 +45,7 @@ function browser(t,path='/',{build}={}) {
       if(form)form.dispatchEvent(Object.assign(new window.Event('formdata'),{formData:this}));
     }
   }
-  const globals={window,document,location:window.location,FormData};
+  const globals={window,document,location:window.location,FormData,DOMParser:window.DOMParser};
   const previous={};
   for(const [key,value] of Object.entries(globals)){previous[key]=globalThis[key];globalThis[key]=value;}
   const originalFetch=globalThis.fetch;
@@ -2018,11 +2020,95 @@ test('the localized demo previews and reopens Markdown comments without translat
   assert.deepEqual(calls.map(c=>c.route),['session']);
 });
 
+test('Knowledge document conversion',verifyDocuments);
+
 function knowledgeDemo(t,locale='en'){
   t.mock.getter(globalThis,'navigator',()=>({languages:[locale]}));
   return app(t,'/?workspace=issue-tracker',null,route=>route==='session'?
     {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
 }
+
+test('Knowledge reviews the local file, keeps edits between sheets and sends just the selected articles',async t=>{
+  const id='a'.repeat(32), path='knowledge/'+id;
+  let saved;
+  const {action,find,submit,window,drag,calls}=await app(t,'/?knowledge=all&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeImport:true,user:tester};
+    if(route==='knowledge'||route===path+'/issues')return {items:[],next:null,groups:[]};
+    if(route==='knowledge/import'){
+      assert.equal(method,'POST');
+      saved=JSON.parse(body);
+      return {ids:[id]};
+    }
+    if(route===path)return {id,...saved.pages[0],version:1,created:1,updated:1,author:'Dev',editor:'Dev',author_id:1};
+  });
+  await action('knowledge-import');
+  const initialCalls=calls.length;
+  const input=find('.kb-file-drop input');
+  Object.defineProperty(input,'files',{value:[sampleWorkbook()]});
+  input.dispatchEvent(new window.Event('change',{bubbles:true}));
+  for(let i=0;i<150&&!find('.kb-review');i++)await delay(10);
+  assert.equal(calls.length,initialCalls);
+  assert.ok(find('.kb-review'));
+  assert.equal(find('[name=folder]').value,'Rollout');
+  const title=find('[name=title]');
+  assert.equal(title.value,'Launch');
+  title.value='Launch plan';
+  title.dispatchEvent(new window.Event('input',{bubbles:true}));
+  const body=find('#issue-body');
+  body.value+='\n\nNew details';
+  body.dispatchEvent(new window.Event('input',{bubbles:true}));
+  find('[data-next]').click();
+  assert.equal(title.value,'Follow-up');
+  find('.kb-include input').click();
+  find('[data-prev]').click();
+  assert.equal(title.value,'Launch plan');
+  assert.equal(find('#issue-body').value,body.value);
+  assert.ok(await keyboard({window})('f',{},find('.kb-resize')));
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel td').textContent,'First | phase');
+  window.confirm=()=>false;
+  await action('dismiss');
+  assert.ok(find('.kb-fullscreen[open]'));
+  await submit();
+  assert.match(saved.requestId,/^[a-f0-9]{32}$/);
+  assert.deepEqual(saved.pages,[{title:'Launch plan',body:body.value,folder:'Rollout',kind:'note',visibility:'members'}]);
+  assert.equal(find('[name=visibility]'),null);
+  assert.equal(find('.kb-reader h1').textContent,'Launch plan');
+  await action('knowledge-home');await action('knowledge-import');
+  drag(find('.kb-file-drop'),'drop',[new File(['invalid'],'wrong.docx')]);
+  for(let i=0;i<40&&find('.kb-transfer [role=alert]').hidden;i++)await delay(10);
+  assert.match(find('.kb-transfer [role=alert]').textContent,/readable DOCX/);
+  assert.equal(calls.filter(({route})=>route==='knowledge/import').length,1);
+});
+
+test('Knowledge imports a workbook locally, exports only chosen pages and never uploads the source',async t=>{
+  const {action,find,submit,window,drag,calls}=await knowledgeDemo(t);
+  await action('nav-knowledge');await action('knowledge-import');
+  drag(find('.kb-file-drop'),'drop',[sampleWorkbook()]);
+  for(let i=0;i<150&&!find('.kb-review');i++)await delay(10);
+  assert.ok(find('.kb-review'));
+  await submit();await settle();
+  assert.equal(find('.kb-list-heading h2').textContent,'Rollout');
+  assert.equal(window.document.querySelectorAll('.kb-row-title').length,2);
+  let blob,name;
+  t.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:test';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){name=this.download;});
+  await action('knowledge-export');
+  assert.equal(window.document.querySelectorAll('.kb-checklist input').length,2);
+  find('.kb-choose input').click();
+  assert.ok(find('[data-download]').disabled);
+  find('.kb-checklist input').click();
+  const title=find('.kb-checklist span').firstChild.textContent.trim();
+  find('[name=format][value=xlsx]').click();
+  find('[data-download]').click();
+  for(let i=0;i<150&&!blob;i++)await delay(10);
+  assert.equal(name,title+'.xlsx');
+  const {convertDocument}=await import('../public/knowledge-import.js');
+  const pages=await convertDocument(new File([blob],name));
+  assert.equal(pages.length,1);
+  assert.equal(pages[0].title,title);
+  assert.ok(!calls.some(call=>call.route.startsWith('knowledge')));
+});
 
 test('Knowledge keyboard navigation, templates, formatting, preview, editing and history stay inside the private demo',async t=>{
   const ui=await knowledgeDemo(t), {action,change,find,window,calls,submit}=ui, press=keyboard(ui);
@@ -2085,6 +2171,124 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.equal(find('[data-folder][aria-current]').dataset.folder,'My folder');
   assert.equal(find('.kb-row-title strong').textContent,title.value);
   assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Knowledge F resizes only the editor, preserves typing and lets Alt+Enter work in a field',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');
+  await action('knowledge-new');
+  const dialog=find('#modal'), toggle=find('.kb-resize');
+  const {title,kind,folder,body}=find('[data-form=knowledge]').elements;
+  for(const field of [title,kind,folder,body]){
+    assert.equal(await press('f',{},field),false);
+    assert.equal(dialog.classList.contains('kb-fullscreen'),false);
+  }
+  for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{shiftKey:true},{isComposing:true}]){
+    assert.equal(await press('f',options,toggle),false);
+  }
+  body.value='First draft';body.focus();body.setSelectionRange(0,5);
+  assert.equal(await press('Enter',{altKey:true},body),true);
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(document.activeElement,body);
+  assert.deepEqual([body.value,body.selectionStart,body.selectionEnd],['First draft',0,5]);
+  assert.equal(await press('f',{repeat:true},toggle),true);
+  assert.ok(find('.kb-fullscreen'));
+  assert.ok(await press('f',{},find('[data-format=bold]')));
+  assert.ok(!find('.kb-fullscreen'));
+  find('#preview-tab').click();
+  assert.ok(await press('f',{},find('#preview-panel')));
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(find('#preview-panel').textContent.trim(),'First draft');
+  await press('?',{},toggle);
+  assert.match(find('.shortcut-help section').textContent,/Toggle full screen in the editor/);
+  assert.match(find('.shortcut-help section').textContent,/F \/ Alt\+Enter/);
+  assert.equal(await press('f',{},find('.shortcut-help button')),false);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(find('.kb-fullscreen'));
+  assert.ok(await press('f',{},toggle));
+  assert.ok(!find('.kb-fullscreen'));
+  find('#write-tab').click();
+  find('[data-insert=issue]').click();await settle();
+  assert.equal(await press('f',{},find('.knowledge-picker input')),false);
+  assert.ok(!find('.kb-fullscreen'));
+  assert.ok(await press('Enter',{altKey:true},find('.knowledge-picker input')));
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(find('.knowledge-picker').hidden,false);
+  assert.equal(find('#issue-body').value,'First draft');
+});
+
+test('Knowledge full screen preserves the draft, selection, picker, preview and the usual save shortcut',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const modal=find('#modal'), toggle=find('.kb-editor .kb-resize'), close=find('.dialog-head [data-action=dismiss]');
+  const form=find('[data-form=knowledge]'), {title,body,folder}=form.elements;
+  const expanded=()=>modal.classList.contains('kb-fullscreen');
+  assert.equal(toggle.nextElementSibling,close);
+  assert.equal(toggle.getAttribute('aria-label'),'Enter full screen');
+  assert.equal(toggle.title,'Enter full screen (F / Alt+Enter)');
+  title.value='Checkout retries';folder.value='Product';
+  body.value='Check duplicate payments';body.focus();body.setSelectionRange(6,15);
+  toggle.click();
+  assert.ok(expanded());
+  assert.equal(toggle.getAttribute('aria-label'),'Exit full screen');
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'f Alt+Enter Escape');
+  assert.ok(!close.hasAttribute('aria-keyshortcuts'));
+  assert.equal(document.activeElement,body);
+  assert.equal(find('#issue-body'),body);
+  find('[data-format=bold]').click();
+  assert.equal(body.value,'Check **duplicate** payments');
+  find('[data-insert=issue]').click();await settle();
+  await press('Escape');
+  assert.ok(find('.knowledge-picker').hidden);
+  assert.ok(expanded());
+  find('#preview-tab').click();
+  const bold=find('#preview-panel strong');
+  toggle.click();
+  assert.ok(!expanded());
+  assert.equal(find('#preview-panel strong'),bold);
+  assert.ok(!find('#preview-panel').hidden);
+  assert.equal(close.getAttribute('aria-keyshortcuts'),'Escape');
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'f Alt+Enter');
+  toggle.click();
+  await press('Enter',{ctrlKey:true},toggle);
+  assert.equal(find('.kb-reader h1').textContent,title.value);
+  assert.equal(find('.kb-body strong').textContent,'duplicate');
+  assert.equal(find('[data-action=knowledge-folder]').textContent,folder.value);
+  await action('knowledge-edit');
+  assert.ok(!find('.kb-fullscreen'));
+  assert.equal(find('#issue-body').value,body.value);
+});
+
+test('Knowledge Escape restores before dismissing, while Close still protects unsaved changes',async t=>{
+  const ui=await knowledgeDemo(t,'zh-CN'), {action,find,window}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const toggle=find('.kb-resize'), modal=find('#modal'), body=find('#issue-body');
+  assert.equal(toggle.title,'进入全屏 (F / Alt+Enter)');
+  body.value='草稿';
+  let prompts=0;
+  window.confirm=()=>{prompts++;return false;};
+  toggle.click();
+  assert.equal(toggle.getAttribute('aria-label'),'退出全屏');
+  await press('Escape',{isComposing:true},body);
+  assert.ok(find('.kb-fullscreen'));
+  assert.ok(await press('Escape',{},body));
+  assert.ok(modal.open&&!find('.kb-fullscreen'));
+  assert.equal(prompts,0);
+  await press('Escape',{},body);
+  assert.equal(prompts,1);
+  toggle.click();
+  await action('dismiss');
+  assert.equal(prompts,2);
+  assert.ok(find('.kb-fullscreen[open]'));
+  modal.dispatchEvent(new window.Event('cancel',{cancelable:true}));
+  assert.ok(!find('.kb-fullscreen'));
+  assert.equal(prompts,2);
+  assert.equal(body.value,'草稿');
+  toggle.click();
+  window.confirm=()=>true;
+  await action('dismiss');await action('new');
+  assert.ok(find('[data-form=new]'));
+  assert.ok(!find('.kb-resize,.kb-fullscreen'));
 });
 
 test('Knowledge links from issue descriptions and comments open in the same tracker and respect unsaved drafts',async t=>{
@@ -2166,7 +2370,9 @@ test('Knowledge has a shareable library address and a link to all pages in the i
   await action('nav-knowledge');
   const address=window.location.href;
   assert.equal(new URL(address).searchParams.get('knowledge'),'all');
-  await action('knowledge-copy');
+  await action('knowledge-share');
+  assert.ok(find('.kb-sharing fieldset').disabled);
+  find('.kb-copy button').click();await settle();
   assert.equal(find('.kb-copy input').value,address);
   await action('dismiss');
   await action('nav-issues');
@@ -2181,6 +2387,101 @@ test('Knowledge has a shareable library address and a link to all pages in the i
   link.click();await settle();
   assert.ok(find('.kb-results li a'));
   assert.equal(find('#modal[open]'),null);
+});
+
+test('Knowledge sharing is explicit, keeps a team link, warns on edits and can revoke a public URL',async t=>{
+  const id='c'.repeat(32), token='a'.repeat(64), path='knowledge/'+id, url='/?knowledge='+id+'&workspace=mobile';
+  const page={id,version:2,title:'Release checklist',kind:'release',folder:'Dev',body:'Check [links](?issue=1)',author_id:1,editor:'Dev',updated:3,created:1};
+  const changes=[];
+  let grant=null;
+  const {action,find,window}=await app(t,url,tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeSharing:true,user:tester};
+    if(route===path)return {...page,shared:!!grant};
+    if(route==='knowledge'||route===path+'/issues')return {items:[],next:null};
+    if(route===path+'/share'){
+      if(method==='PATCH'){
+        const change=JSON.parse(body);
+        changes.push(change);
+        grant=change.audience==='anyone'?token:null;
+      }
+      return {token:grant,manage:true};
+    }
+  });
+  await action('knowledge-share');
+  assert.equal(find('.kb-copy input').value,'https://tracker.test'+url);
+  assert.ok(find('[name=audience][value=team]').checked);
+  find('[value=anyone]').click();
+  assert.equal(changes.length,0);
+  assert.match(find('.kb-share-options .help').textContent,/Link labels are visible/);
+  assert.equal(find('.kb-share-links a[href]'),null);
+  assert.ok(find('.kb-copy').hidden);
+  find('.kb-share-options button').click();await settle();
+  assert.deepEqual(changes,[{audience:'anyone',version:2,token:null}]);
+  assert.equal(find('.kb-copy input').value,'https://tracker.test/?share=knowledge#'+token);
+  assert.equal(find('.kb-share-links a').href,find('.kb-copy input').value);
+  assert.equal(find('.kb-share-links a').target,'_blank');
+  assert.ok(!find('[data-shared]').hidden);
+  await action('dismiss');
+  await action('knowledge-edit');
+  assert.match(find('[data-public-edit]').textContent,/public link/);
+  await action('dismiss');
+  await action('knowledge-share');
+  find('[value=team]').click();
+  find('.kb-share-options button').click();await settle();
+  assert.deepEqual(changes[1],{audience:'team',version:2,token});
+  assert.ok(find('[data-shared]').hidden);
+  assert.equal(find('.kb-copy input').value,'https://tracker.test'+url);
+  assert.equal(find('.kb-share-links a[href]'),null);
+  assert.equal(window.location.search,url.slice(1));
+});
+
+test('Knowledge library sharing creates only the board link and keeps the signed-in team address',async t=>{
+  const token='b'.repeat(64), user={...tester,role:'project-admin'}, writes=[];
+  const {action,find}=await app(t,'/?knowledge=all&workspace=mobile',user,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeSharing:true,user};
+    if(route==='knowledge')return {items:[],groups:[],next:null};
+    if(route==='knowledge/all/share'){
+      if(method==='GET')return {token:null,manage:true};
+      writes.push(JSON.parse(body));
+      return {token,manage:true};
+    }
+  });
+  await action('knowledge-share');
+  const team=find('.kb-copy input').value;
+  assert.equal(team,'https://tracker.test/?knowledge=all&workspace=mobile');
+  find('[value=anyone]').click();
+  assert.match(find('.kb-share-options .help').textContent,/Private pages stay hidden/);
+  assert.deepEqual(writes,[]);
+  find('.kb-share-options button').click();await settle();
+  assert.deepEqual(writes,[{audience:'anyone',token:null}]);
+  assert.equal(find('.kb-share-links a').href,'https://tracker.test/?share=knowledge#'+token);
+  find('[data-team]').click();await settle();
+  assert.equal(find('[data-manual]').value,team);
+  find('[value=team]').click();
+  assert.match(find('.kb-share-options .help').textContent,/Individual public page links will still work/);
+});
+
+test('Public Knowledge shows only the anonymous reader and never resolves internal links or a signed-in account',async t=>{
+  const board='b'.repeat(64),token='c'.repeat(64);
+  const {window,find}=browser(t,'/?share=knowledge#'+board);
+  const requests=[];
+  globalThis.fetch=async(path,options)=>{
+    const input=JSON.parse(options.body);
+    requests.push([path,options.method,options.credentials,input.token]);
+    return Response.json(input.token===board?{type:'library',items:[{token,kind:'note',title:'<Private> & public'}],next:null}:
+      {type:'page',title:'<Private> & public',kind:'note',body:'**Verified** [issue](?issue=1) [internal](?knowledge=all) [help](https://example.com)'});
+  };
+  await mountTracker();
+  assert.equal(find('.kb-public-list a').href,'https://tracker.test/?share=knowledge#'+token);
+  find('.kb-public-list a').click();
+  await new Promise(resolve=>window.addEventListener('hashchange',resolve,{once:true}));
+  await settle();
+  assert.equal(find('article h1').textContent,'<Private> & public');
+  assert.equal(find('.kb-body strong').textContent,'Verified');
+  assert.equal(find('.kb-body a').href,'https://example.com/');
+  assert.equal(find('.kb-body .kb-key').textContent,'issue');
+  assert.equal(find('.kb-body a[href*="?"],.sidebar,.kb-actions,.kb-context,dialog'),null);
+  assert.deepEqual(requests,[board,token].map(key=>['/api/v2/shared-knowledge','POST','omit',key]));
 });
 
 test('Knowledge page conflicts keep the draft and a route to the current version, with admin controls hidden for a non-author',async t=>{
@@ -2326,6 +2627,108 @@ test('Knowledge lets only administrators on a current Worker limit a page to adm
   assert.equal(issue.find('.knowledge-suggestions small').textContent,'Admins only');
   issue.find('.knowledge-suggestions button').click();
   assert.equal(issue.find('#issue-comment').value,'[Knowledge page](?knowledge='+id+')');
+});
+
+test('Knowledge says that limiting a public page to admins ends its link, and does not offer an admins-only page a new one',async t=>{
+  const id='d'.repeat(32), path='knowledge/'+id, admin={...tester,role:'project-admin'}, saved=[];
+  let page={id,version:1,title:'Status page',kind:'note',folder:'',body:'Hello',shared:1,visibility:'members',
+    author_id:2,author:'Jo',editor:'Jo',updated:3,created:1};
+  const {action,change,find,submit}=await app(t,'/?knowledge='+id+'&workspace=mobile',admin,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeSharing:true,knowledgeVisibility:true,user:admin};
+    if(route===path&&method==='PATCH'){
+      saved.push(JSON.parse(body));
+      page={...page,version:2,shared:0,visibility:'admins'};
+      return {id,version:2};
+    }
+    if(route===path)return page;
+    if(route===path+'/share')return {manage:page.visibility==='members',token:page.shared?'a'.repeat(64):null};
+    if(route==='knowledge'||route===path+'/issues')return {items:[],next:null,groups:[]};
+  });
+  await action('knowledge-edit');
+  const access=find('[name=visibility]'), warning=find('[data-public-edit]');
+  assert.deepEqual([...access.options].map(option=>option.textContent),['Anyone with the link','Admins only']);
+  assert.match(warning.textContent,/will see your changes/);
+  change(access,'admins');
+  assert.equal(warning.textContent,'Saving turns off the public link.');
+  await submit();
+  assert.equal(saved[0].visibility,'admins');
+  assert.ok(find('[data-shared]').hidden);
+  assert.equal(find('.kb-kind .kb-private').textContent,'Admins only');
+  await action('knowledge-share');
+  assert.equal(find('.kb-share-options :checked').value,'admins');
+  assert.ok(find('.kb-share-options fieldset').disabled);
+  assert.ok(find('.kb-share-links').hidden);
+  assert.equal(find('.kb-share-options .help').textContent,
+    'Only administrators can open this link. To share the page, first change who can see it.');
+  await action('dismiss');
+  await action('knowledge-edit');
+  assert.deepEqual([...find('[name=visibility]').options].map(option=>option.textContent),['Team members only','Admins only']);
+  assert.equal(find('[data-public-edit]'),null);
+});
+
+test('Knowledge import offers administrators one visibility choice for every page in the file',async t=>{
+  const admin={...tester,role:'project-admin'};
+  let saved;
+  const {action,change,find,submit,window}=await app(t,'/?knowledge=all&workspace=mobile',admin,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeImport:true,knowledgeVisibility:true,user:admin};
+    if(route==='knowledge')return {items:[],next:null,groups:[]};
+    if(route==='knowledge/import'){
+      saved=JSON.parse(body);
+      return {ids:saved.pages.map((_,i)=>String(i).repeat(32))};
+    }
+  });
+  await action('knowledge-import');
+  const input=find('.kb-file-drop input');
+  Object.defineProperty(input,'files',{value:[sampleWorkbook()]});
+  input.dispatchEvent(new window.Event('change',{bubbles:true}));
+  for(let i=0;i<150&&!find('.kb-review');i++)await delay(10);
+  const access=find('.kb-review [name=visibility]');
+  assert.equal(access.closest('label').firstChild.textContent,'Who can see these pages');
+  assert.equal(access.value,'members');
+  assert.equal(find('.kb-source small'),null);
+  change(access,'admins');
+  find('[data-next]').click();
+  assert.equal(access.value,'admins');
+  await submit();
+  assert.deepEqual(saved.pages.map(page=>page.visibility),['admins','admins']);
+});
+
+test('Pasting a public Knowledge link into a comment keeps the internal reference and discards the grant',async t=>{
+  const id='a'.repeat(32), token='b'.repeat(64), board='c'.repeat(64);
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile&issue=1',tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeSharing:true,user:tester};
+    if(route==='issues/1')return {...ticket,history:[],files:[]};
+    if(route==='knowledge')return {items:[],next:null};
+    if(route==='knowledge/resolve-share'){
+      assert.equal(method,'POST');
+      const key=JSON.parse(body).token;
+      return key===token?{id,title:'Launch plan'}:key===board?{id:'all'}:{error:'Unavailable',httpStatus:404};
+    }
+  });
+  await action('comment');
+  const field=find('#issue-comment');
+  const paste=(key,origin='https://tracker.test')=>{
+    const event=Object.assign(new window.Event('paste',{bubbles:true,cancelable:true}),{
+      clipboardData:{types:['text/plain'],getData:()=>origin+'/?share=knowledge#'+key,files:[]},
+    });
+    field.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(paste(token,'https://other.test'),false);
+  assert.equal(paste(token),true);
+  assert.ok(!field.value.includes(token));
+  await settle();
+  assert.equal(field.value,'[Launch plan](?knowledge='+id+')');
+  field.value='';
+  paste(board);await settle();
+  assert.equal(field.value,'[Knowledge](?knowledge=all)');
+  field.value='';
+  paste(token);field.value='Later edits';await settle();
+  assert.equal(field.value,'Later edits');
+  paste('d'.repeat(64));await settle();
+  assert.equal(field.value,'Later edits');
+  assert.equal(calls.filter(c=>c.route==='knowledge/resolve-share').length,4);
+  for(const request of calls)assert.ok(!request.search.includes(token));
 });
 
 test('Knowledge paste resolves titles without overwriting subsequent typing or reinterpreting other projects',async t=>{
@@ -3660,6 +4063,9 @@ test('API documentation descriptions are localized while endpoints stay unchange
   assert.match(find('.docs').textContent,/ページサイズを 1〜500 で指定します/);
   assert.match(find('.docs').textContent,/コーディングエージェントにはソフトウェアリポジトリ/);
   assert.match(find('.docs').textContent,/GET \/api\/issues\?status=Open/);
+  assert.equal(find('.kb-api summary').textContent,'ナレッジ API');
+  assert.match(find('.kb-api').textContent,/現在のバージョン/);
+  assert.match(find('.kb-api').textContent,/POST \/api\/knowledge\/import/);
   assert.doesNotMatch(find('.docs').textContent,/List open tickets|Choose a page size|Retrieve the description|Revoke the current token/);
 });
 
@@ -5108,6 +5514,33 @@ test('a project-admin sees only the project membership controls and approves a p
   await action('nav-api');assert.match(find('.docs').textContent,/\/api\/v2\/login\?workspace=mobile/);
   await action('switch-workspace');find('[name=code]').value='bad/code';await submit();
   assert.match(find('.form-error').textContent,/valid workspace code/);
+});
+
+test('API access documents Knowledge endpoints, team defaults and valid JSON without reading private data',async t=>{
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,knowledge:true,knowledgeSharing:true,knowledgeImport:true};
+    if(route==='tokens')return [];
+  });
+  await action('nav-api');
+  const docs=find('.docs .kb-api');
+  assert.equal(docs.querySelector('summary').textContent,'Knowledge API');
+  docs.querySelector('summary').click();
+  assert.ok(docs.open);
+  const routes=new Set([...docs.querySelectorAll('dt')].map(node=>node.textContent));
+  for(const route of ['GET /api/knowledge','GET /api/knowledge/{id}','POST /api/knowledge','PATCH /api/knowledge/{id}',
+    'GET /api/knowledge/{id}/versions','GET /api/knowledge/{id}/versions/{version}','GET /api/knowledge/{id}/issues',
+    'GET /api/knowledge?issue=15','GET /api/knowledge/{id}/share','PATCH /api/knowledge/{id}/share',
+    'POST /api/knowledge/resolve-share','POST /api/v2/shared-knowledge','POST /api/knowledge/import'])assert.ok(routes.has(route),route);
+  const [page,links,access,batch]=[...docs.querySelectorAll('pre')].map(node=>node.textContent);
+  assert.match(JSON.parse(page).body,/\(\?issue=15\)/);
+  assert.match(links,/\(\?knowledge=[a-f0-9]{32}\)/);
+  assert.match(links,/\(\?knowledge=all\)/);
+  assert.deepEqual(access.split('\n').map(line=>JSON.parse(line).audience),['anyone','team']);
+  assert.match(JSON.parse(batch).requestId,/^[a-f0-9]{32}$/);
+  assert.match(docs.textContent,/New pages are team-only/);
+  assert.match(docs.textContent,/shared=true/);
+  assert.match(docs.textContent,/conversion runs in the browser/);
+  assert.ok(!calls.some(call=>call.route.includes('knowledge')));
 });
 
 test('a reporter creates a named token with a custom expiry date and revokes it from API access',async t=>{
