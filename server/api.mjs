@@ -1585,7 +1585,7 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT count(*)*56 FROM knowledge_readers k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT count(*)*64 FROM knowledge_reactions k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(k.key||k.label AS BLOB))+48),0) FROM knowledge_labels k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
-      (SELECT COALESCE(SUM(length(CAST(k.comment||COALESCE(k.anchor,'') AS BLOB))+104),0) FROM knowledge_comments k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(COALESCE(k.comment,'')||COALESCE(k.anchor,'')||COALESCE(k.parent_id,'') AS BLOB))+104),0) FROM knowledge_comments k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT count(*)*144 FROM knowledge_shares ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);

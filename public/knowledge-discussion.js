@@ -1,11 +1,11 @@
 import {ic} from './visuals.js';
-import {locale,t,tf,translateTree} from './i18n.js';
+import {t,tf,translateTree} from './i18n.js';
 import {commentLimit} from './issue-options.js';
 import {pageText} from './issue-markdown.js';
 import {newPageId} from './knowledge-model.js';
-import {isWorkspaceAdmin} from './project-admins.js';
-import {indexPassages,revealPassage} from './knowledge-passages.js';
-import {labelLength,pageChanged,reactions,readingMinutes} from './knowledge-activity.js';
+import {mountThreads} from './knowledge-threads.js';
+import {indexPassages} from './knowledge-passages.js';
+import {labelLength,reactions,readingMinutes} from './knowledge-activity.js';
 
 export const minuteText=minutes=>tf('{count} min read',{count:minutes});
 const viewers=count=>count===1?t('1 viewer'):tf('{count} viewers',{count});
@@ -108,7 +108,7 @@ function feedback(host,page,change,toast){
 
 export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,toast,stamp,displayPerson}){
   const article=host.querySelector('article'), body=article.querySelector('.kb-body');
-  const path='knowledge/'+page.id, archived=Boolean(page.archived);
+  const archived=Boolean(page.archived);
   const active=()=>article.isConnected;
   const change=(action,input,method='PATCH')=>write(page.id,action,{...input,version:page.version},method);
   const minutes=page.minutes??readingMinutes(pageText(page.body));
@@ -146,8 +146,7 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
     ${archived?'':'<p class="help">Select a sentence or paragraph to comment on it.</p>'}
     <ol></ol><div class="kb-notice" role="status"></div></section>`);
   const section=host.querySelector('.kb-discussion'), heading=section.querySelector('h2');
-  const list=section.querySelector('ol'), notice=section.querySelector('[role=status]');
-  const markers=passageMarkers(article,list);
+  const markers=passageMarkers(article,section.querySelector('ol'));
   const link=host.querySelector('[data-discussion]');
   // Keep a text selection intact when the reader uses the main comment button.
   if(!archived)section.querySelector('[data-action=knowledge-comment]').onmousedown=event=>event.preventDefault();
@@ -155,7 +154,9 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
   labels(host.querySelector('.kb-labels'),page.activity.labels,archived,change,esc,toast);
   const recordView=feedback(article,page,change,toast);
   recordView();
+  let commentCount=page.activity.comments;
   function count(total){
+    commentCount=total;
     link.querySelector('span').textContent=comments(total);
     heading.querySelector('span').textContent=total;
   }
@@ -166,80 +167,28 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
   }
   link.onclick=goToComments;
 
-  let positions, revision=0;
+  let positions;
   function passages(){
     if(positions===undefined)positions=body.classList.contains('markdown')?indexPassages(body,pageText(page.body),page.version):null;
     return positions;
   }
-  function item(row){
-    const li=document.createElement('li'), author=displayPerson(row.author);
-    const remove=!archived&&(row.author_id===user.id||isWorkspaceAdmin(user));
-    const range=row.anchor&&passages()?.rangeFor(row);
-    const date=new Date(row.created);
-    li.innerHTML=`<div class="kb-author"><span class="avatar" aria-hidden="true" data-no-i18n>${esc([...author][0]?.toUpperCase()??'')}</span>
-      <strong dir="auto" data-no-i18n>${esc(author)}</strong>
-      <time datetime="${date.toISOString()}" title="${esc(date.toLocaleString(locale()))}">${esc(stamp(row.created,true))}</time>
-      <span>v${row.version}</span>
-      ${remove?`<button type="button" class="text-btn" data-delete>${esc(t('Delete comment'))}</button>`:''}</div>
-      ${row.anchor?`<blockquote class="kb-quote">${range?`<button type="button" title="${esc(t('Show in article'))}"><span dir="auto" data-no-i18n>${esc(row.anchor.quote)}</span>${ic('arrow',15)}</button>`:
-        `<span dir="auto" data-no-i18n>${esc(row.anchor.quote)}</span><small>${esc(t('Original passage changed'))}</small>`}</blockquote>`:''}
-      <p dir="auto" data-no-i18n>${esc(row.comment)}</p>`;
-    if(range){
-      markers.ranges.set(li,range);
-      li.querySelector('blockquote button').onclick=()=>revealPassage(range);
-    }
-    if(remove)li.querySelector('[data-delete]').onclick=async event=>{
-      if(!window.confirm(t('Delete this comment?')))return;
-      const button=event.currentTarget;
-      button.disabled=true;
-      try{
-        const {activity}=await change('comments/'+row.id,{},'DELETE');
-        if(!active())return;
-        li.remove();
-        markers.update();
-        count(activity.comments);
-        if(!list.children.length||loading)void load();
-      }catch(error){if(active())toast(error.message,'error');}
-      finally{button.disabled=false;}
-    };
-    return li;
-  }
+  const insert=mountThreads({section,page,user,read,change,onReply:parent=>compose(null,parent),
+    count,markers,passages,displayPerson,stamp,esc,toast});
 
-  let loading=false;
-  async function load(cursor){
-    const request=++revision, valid=()=>active()&&request===revision;
-    loading=true;
-    notice.textContent=t('Loading…');
-    try{
-      const batch=await read(path+'/comments'+(cursor?'?before='+cursor:''),valid);
-      if(!valid())return;
-      if(batch.version!==page.version)throw Error(pageChanged);
-      if(!cursor)list.replaceChildren();
-      for(const row of batch.items)list.append(item(row));
-      markers.update();
-      count(batch.total);
-      notice.innerHTML=batch.next?`<button class="outline" type="button">${esc(t('Load more'))}</button>`:'';
-      if(batch.next)notice.querySelector('button').onclick=()=>load(batch.next);
-    }catch(error){
-      if(!valid())return;
-      notice.innerHTML=`${esc(t(error.message))} <button type="button" class="text-btn">${esc(t('Retry'))}</button>`;
-      notice.querySelector('button').onclick=()=>load(cursor);
-    }finally{if(valid())loading=false;}
-  }
-  section.querySelector('[data-refresh]').onclick=()=>load();
-  if(page.activity.comments)void load();
-
-  function compose(anchor){
+  function compose(anchor,parent){
     if(archived||!active())return;
     const requestId=newPageId();
-    modal('Add comment',`<form data-form="knowledge-comment" data-id="${page.id}">
+    modal(parent?'Reply':'Add comment',`<form data-form="knowledge-comment" data-id="${page.id}">
+      ${parent?`<blockquote class="kb-reply-to" data-no-i18n>
+        <strong>${esc(tf('Reply to {name}',{name:displayPerson(parent.author)}))}</strong>
+        <p dir="auto">${esc(parent.comment)}</p></blockquote>`:''}
       ${anchor?`<blockquote class="kb-quote"><span dir="auto" data-no-i18n>${esc(anchor.quote)}</span>
         <button type="button" class="iconbtn" aria-label="Remove quote" title="Remove quote">${ic('x',16)}</button></blockquote>`:''}
-      <label>Comment<textarea dir="auto" name="comment" rows="5" required maxlength="${commentLimit}" autofocus></textarea></label>
+      <label>${parent?'Reply':'Comment'}<textarea dir="auto" name="comment" rows="5" required maxlength="${commentLimit}" autofocus></textarea></label>
       ${page.shared?'<p class="help">People using the public link cannot see comments.</p>':''}
       <p class="form-error" role="alert" data-message="error" hidden></p>
       <div class="modal-actions"><button type="button" class="outline" data-action="dismiss">Cancel</button>
-        <button class="primary"${hint('submit')}>Post comment</button></div></form>`,'kb-comment-editor');
+        <button class="primary"${hint('submit')}>${parent?'Post reply':'Post comment'}</button></div></form>`,'kb-comment-editor');
     const form=root.querySelector('[data-form=knowledge-comment]'), field=form.elements.comment;
     if(anchor)form.querySelector('blockquote button').onclick=()=>{
       anchor=null;
@@ -251,14 +200,15 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
     form.postComment=async()=>{
       form.inert=true;
       try{
-        const saved=await change('comments',{requestId,comment:field.value,anchor},'POST');
+        const input={requestId,comment:field.value,anchor};
+        if(parent)input.parentId=parent.id;
+        const saved=await change('comments',input,'POST');
         if(!active()||!form.isConnected||!form.closest('dialog').open)return;
         form.closest('dialog').close();
+        const changed=saved.activity.comments!==commentCount+1;
         count(saved.activity.comments);
-        list.prepend(item(saved.comment));
-        markers.update();
-        if(loading||list.children.length<saved.activity.comments&&!notice.childElementCount)void load();
-        goToComments();
+        insert(saved.comment,changed);
+        if(!parent)goToComments();
       }finally{form.inert=false;}
     };
   }
@@ -296,7 +246,7 @@ function passageMarkers(article,list){
       button.innerHTML=ic('comment',15);
       button.onclick=()=>{
         item.querySelector('blockquote button').focus({preventScroll:true});
-        item.scrollIntoView({block:'center'});
+        item.firstElementChild.scrollIntoView({block:'center'});
       };
       return button;
     }));

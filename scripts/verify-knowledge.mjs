@@ -145,8 +145,104 @@ export async function verifyKnowledge({db,json,call}){
   console.log('Passed: atomic article import, safe retries, issue references and team-only defaults.');
   await verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other});
   await verifyActivity({db,get,post,patch,json,author,editor,admin,other});
+  await verifyReplies({db,get,post,patch,json,author,editor,reader:await member('Chris'),admin,other});
   await verifySharing({author,editor,admin,other,db,get,patch,post,json,call});
   console.log('Passed: Knowledge pages, versions, workspace isolation, admins-only pages, concurrent edits, archiving and two-way Markdown links.');
+}
+
+async function verifyReplies({db,get,post,patch,json,author,editor,reader,admin,other}){
+  const {id}=await post({title:'Discuss a passage',body:'First **step**.'},author);
+  const path='knowledge/'+id, url=path+'/comments';
+  const add=(who,fields,status=201)=>json('POST',url,{version:1,...fields},who,status);
+  const remove=(who,key,status=200)=>json('DELETE',url+'/'+key,{version:1},who,status);
+  const {comment:root}=await add(editor,{comment:'How?',anchor:{start:0,quote:'First step.'}});
+  const draft={comment:'Use a phone.',parentId:root.id,requestId:'a'.repeat(32),created:1,author:'Ben',author_id:root.author_id};
+  const before=Date.now();
+  const [{comment:a},{comment:c}]=await Promise.all([add(author,draft),add(reader,{comment:'Use a tablet.',parentId:root.id})]);
+  assert.equal(a.author,'Ana');
+  assert.equal(c.author,'Chris');
+  assert.equal(new Set([root.author_id,a.author_id,c.author_id]).size,3);
+  for(const reply of [a,c]){
+    assert.equal(reply.parentId,root.id);
+    assert.equal(reply.anchor,null);
+    assert.ok(reply.created>=before&&reply.created<=Date.now());
+  }
+  assert.deepEqual((await add(author,draft)).comment,a);
+  await add(reader,draft,409);
+  await add(author,{...draft,parentId:c.id},409);
+  await add(author,{...draft,parentId:null},409);
+  await add(author,{...draft,parentId:draft.requestId},400);
+  await add(author,{...draft,anchor:{start:0,quote:'First'}},400);
+  await add(author,{comment:'Missing parent',parentId:'f'.repeat(32)},404);
+  for(const parentId of ['',42,'bad'])await add(reader,{comment:'Invalid',parentId},400);
+  const {comment:nested}=await add(reader,{comment:'Yes',parentId:a.id});
+  const batch=await get(url,editor);
+  assert.equal(batch.total,4);
+  assert.equal(batch.items.length,1);
+  assert.equal(batch.items[0].replyCount,2);
+  assert.equal(batch.items[0].anchor.quote,'First step.');
+  assert.deepEqual(batch.items[0].replies.find(r=>r.id===a.id),{...a,replyCount:1});
+  assert.deepEqual(batch.items[0].replies.find(r=>r.id===c.id),c);
+  const thread=url+'?parentId='+root.id;
+  assert.deepEqual((await get(thread)).items.find(r=>r.id===a.id).replies,[nested]);
+  assert.equal((await get(path)).activity.comments,4);
+  assert.equal((await get(path)).version,1);
+  await get(thread,other,404);
+  await get(url+'?parentId=oops',editor,400);
+  await get(url+'?parentId='+'f'.repeat(32),editor,404);
+  await add(other,draft,404);
+  await add(null,draft,401);
+  const separate='knowledge/'+(await post({title:'Separate',body:'Notes'})).id+'/comments';
+  await json('POST',separate,{version:1,comment:'Wrong page',parentId:root.id},author,404);
+  await get(separate+'?parentId='+root.id,author,404);
+  await remove(author,c.id,404);
+  await remove(editor,a.id,404);
+  // Erasing a post removes its text and quote. Another person's response remains.
+  assert.deepEqual((await remove(editor,root.id)).removed,[]);
+  const deleted=(await get(url)).items[0];
+  assert.equal(deleted.comment,null);
+  assert.equal(deleted.author,null);
+  assert.equal(deleted.anchor,null);
+  assert.equal(deleted.replyCount,2);
+  await add(reader,{comment:'Too late',parentId:root.id},404);
+  await remove(editor,root.id,404);
+  await remove(author,a.id);
+  assert.deepEqual((await get(url+'?parentId='+a.id)).items,[nested]);
+  assert.equal((await get(url)).total,2);
+  await remove(admin,c.id);
+  const last=await remove(reader,nested.id);
+  assert.deepEqual(last.removed.sort(),[root.id,a.id,nested.id].sort());
+  assert.equal(last.activity.comments,0);
+  assert.deepEqual((await get(url)).items,[]);
+
+  const {comment:parent}=await add(author,{comment:'Whole article'});
+  const replies=url+'?parentId='+parent.id;
+  await db.prepare(`INSERT INTO knowledge_comments(page_id,visibility,id,parent_id,author_id,created,version,comment)
+    SELECT ?, 'members',value,?,?,?,1,'Reply' FROM json_each(?)`)
+    .bind(id,parent.id,root.author_id,Date.now(),JSON.stringify(Array.from({length:pageSize+1},(_,i)=>i.toString(16).padStart(32,'0')))).run();
+  const preview=(await get(url)).items[0], first=await get(replies);
+  assert.equal(preview.replyCount,pageSize+1);
+  assert.deepEqual(preview.replies,first.items.slice(0,3));
+  assert.equal(first.items.length,pageSize);
+  await add(editor,{comment:'New reply',parentId:parent.id});
+  const older=await get(replies+'&before='+first.next);
+  assert.equal(older.items.length,1);
+  assert.equal(new Set([...first.items,...older.items].map(r=>r.id)).size,pageSize+1);
+  await patch(id,{version:1,body:'Updated'});
+  await add(author,{comment:'Stale',parentId:parent.id},409);
+  const updated=await add(reader,{version:2,comment:'Still relevant',parentId:parent.id});
+  assert.equal(updated.comment.version,2);
+  await patch(id,{version:2,visibility:'admins'},admin);
+  await get(replies,admin,404);
+  await get(replies,reader,404);
+  await add(admin,{version:3,comment:'Wrong audience',parentId:parent.id},404);
+  const internal=await add(admin,{version:3,comment:'Private'});
+  await patch(id,{version:3,visibility:'members'},admin);
+  await add(reader,{version:4,comment:'Private parent',parentId:internal.comment.id},404);
+  await patch(id,{version:4,archived:true},author);
+  await add(reader,{version:5,comment:'Archived',parentId:parent.id},409);
+  assert.equal((await get(replies)).items[0].id,updated.comment.id);
+  console.log('Passed: direct and nested replies, actor and timestamp, thread paging, removal, versions and audience isolation.');
 }
 
 async function verifyActivity({db,get,post,patch,json,author,editor,admin,other}){

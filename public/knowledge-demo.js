@@ -1,6 +1,6 @@
 import {newPageId,pageBatch,pageError,pageFields,pageSize,pageValues,previousVersions,trackerLink} from './knowledge-model.js';
-import {checkActivity,commentBatch,commentCursor,commentInput,labelFull,labelKey,labelLimit,invalidLabel,
-  pageChanged,reactions,validLabel} from './knowledge-activity.js';
+import {checkActivity,commentBatch,commentCursor,commentInput,commentParent,labelFull,labelKey,labelLimit,invalidLabel,
+  missingComment,pageChanged,reactions,replyPreview,validLabel} from './knowledge-activity.js';
 
 const hour=3600000;
 const sampleId=n=>String(n).padStart(32,'0');
@@ -112,17 +112,49 @@ function summary(page){
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const audience=page=>page.visibility??'members';
 const savedActivity=page=>page.activity?.[audience(page)]??{labels:[],comments:[],reactions:[]};
+const messageCount=rows=>rows.filter(row=>row.comment!==null).length;
 function activity(page){
   const data=savedActivity(page), read=Number(data.readVersion===page.version);
-  return {viewers:Number(!!data.viewed),viewed:Number(!!data.viewed),readers:read,read,comments:data.comments.length,
+  return {viewers:Number(!!data.viewed),viewed:Number(!!data.viewed),readers:read,read,comments:messageCount(data.comments),
     labels:data.labels.slice(),reactions:data.reactions.map(reaction=>({reaction,count:1,mine:1}))};
+}
+
+function discussion(page,params){
+  const {comments}=savedActivity(page), cursor=commentCursor(params.get('before'),fail);
+  const parent=commentParent(params.get('parentId'),fail), byParent=new Map();
+  if(parent&&!comments.some(c=>c.id===parent))fail(404,missingComment);
+  for(const row of comments){
+    const key=row.parentId??null;
+    if(!byParent.has(key))byParent.set(key,[]);
+    byParent.get(key).push(row);
+  }
+  const replies=id=>byParent.get(id)??[];
+  const message=row=>({...row,parentId:row.parentId??null,replyCount:replies(row.id).length});
+  const rows=replies(parent);
+  const batch=commentBatch(cursor?rows.filter(c=>c.created<cursor.created||c.created===cursor.created&&c.id<cursor.id):rows);
+  const items=batch.items.map(message);
+  for(const row of items)if(row.replyCount)row.replies=replies(row.id).slice(0,replyPreview).map(message);
+  return {version:page.version,total:messageCount(comments),items,next:batch.next};
+}
+
+function removeComment(rows,id){
+  let row=rows.find(c=>c.id===id);
+  if(!row||row.comment===null)fail(404,missingComment);
+  const removed=[];
+  Object.assign(row,{comment:null,anchor:null,author:null,author_id:null});
+  while(row?.comment===null&&!rows.some(c=>c.parentId===row.id)){
+    removed.push(row.id);
+    rows.splice(rows.indexOf(row),1);
+    row=rows.find(c=>c.id===row.parentId);
+  }
+  return removed;
 }
 
 export function saveDemoActivity(state,id,action,input,guest,pageText,now=Date.now()){
   const page=state.pages.find(p=>p.id===id);
   checkActivity(page,input,fail);
   const data=savedActivity(page);
-  let comment;
+  let comment,removed;
   if(action==='readership'){
     data.viewed=true;
     if(Object.hasOwn(input,'read'))data.readVersion=input.read?page.version:0;
@@ -146,21 +178,21 @@ export function saveDemoActivity(state,id,action,input,guest,pageText,now=Date.n
     const draft=commentInput(input,input.anchor?pageText(page.body):'',fail);
     comment=data.comments.find(c=>c.id===draft.id);
     if(comment){
-      if(comment.comment!==draft.comment||comment.version!==page.version||
+      if(comment.comment!==draft.comment||comment.version!==page.version||(comment.parentId??null)!==draft.parentId||
         JSON.stringify(draft.anchor)!==JSON.stringify(comment.anchor))fail(409,pageChanged);
     }else{
+      if(draft.parentId&&!data.comments.some(c=>c.id===draft.parentId&&c.comment!==null))fail(404,missingComment);
       comment={...draft,version:page.version,author_id:guest.id,author:guest.name,created:now};
       data.comments.push(comment);
       data.comments.sort((a,b)=>b.created-a.created||b.id.localeCompare(a.id));
     }
   }else if(action.startsWith('comments/')){
-    const at=data.comments.findIndex(c=>c.id===action.slice(9));
-    if(at===-1)fail(404,'Comment not found.');
-    data.comments.splice(at,1);
+    removed=removeComment(data.comments,action.slice(9));
   }
   page.activity??={};
   page.activity[audience(page)]=data;
-  return {activity:activity(page),comment};
+  if(comment)comment={...comment,parentId:comment.parentId??null,replyCount:data.comments.filter(c=>c.parentId===comment.id).length};
+  return {activity:activity(page),comment,removed};
 }
 
 export function readDemoKnowledge(state,issues,path,links){
@@ -173,11 +205,7 @@ export function readDemoKnowledge(state,issues,path,links){
   if(id){
     const page=pages.find(p=>p.id===id);
     if(!page)return missing();
-    if(section==='comments'){
-      const {comments}=savedActivity(page), cursor=commentCursor(params.get('before'),fail);
-      const rows=cursor?comments.filter(c=>c.created<cursor.created||c.created===cursor.created&&c.id<cursor.id):comments;
-      return {version:page.version,total:comments.length,...commentBatch(rows)};
-    }
+    if(section==='comments')return discussion(page,params);
     if(section==='versions'){
       if(!version)return {items:page.history.map(summary)};
       return page.history.find(v=>v.version===Number(version))??missing();

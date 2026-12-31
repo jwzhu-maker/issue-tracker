@@ -65,7 +65,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -77,7 +77,8 @@ function validActivity(section,row){
   if(section==='pageLabels')return validLabel(row.label,hasHiddenCharacters)&&row.key===labelKey(row.label);
   if(section==='pageReactions')return positiveInteger(row.user_id)&&typeof row.reaction==='string'&&Object.hasOwn(reactions,row.reaction);
   return isPageId(row.id)&&positiveInteger(row.author_id)&&positiveInteger(row.version)&&time(row.created)&&
-    validComment(row.comment)&&(row.anchor===null||typeof row.anchor==='string'&&validAnchor(JSON.parse(row.anchor)));
+    (row.parent_id===null||isPageId(row.parent_id))&&(row.comment===null||validComment(row.comment))&&
+    (row.anchor===null||row.comment!==null&&row.parent_id===null&&typeof row.anchor==='string'&&validAnchor(JSON.parse(row.anchor)));
 }
 
 function normalizeRecord(section,row,project){
@@ -143,6 +144,10 @@ function normalizeRecord(section,row,project){
   }
   if(section==='links' && (project.formatVersion<14 || !isRelation(row?.kind) || !(row.source<row.target)))
     throw Error('Invalid issue link');
+  if(section==='pageComments'&&project.formatVersion===17){
+    if(!row||Object.hasOwn(row,'parent_id')||row.comment===null)throw Error('Invalid Knowledge comment');
+    row={...row,parent_id:null};
+  }
   if(Object.hasOwn(activityTables,section)&&(project.formatVersion<17||!validActivity(section,row)))
     throw Error('Invalid Knowledge activity');
   if(['knowledge','pageHistory','pageLinks'].includes(section)){
@@ -173,6 +178,7 @@ export async function readArchive(file,{digest,start,records,attachment,finish,a
   let offset=0,project=null,attachments=0,attachmentBytes=0,paxName=null;
   // Version 3 file records name each attachment's path. Paths are unique ignoring case.
   const counters={},pages={},attachmentIds=new Map(),attachmentKeys=new Set();
+  const commentVersions=new Map(),deletedParents=new Set();
   const total=(await file.stat()).size;
   while(offset<total){
     const header=await readAt(file,offset,block);
@@ -188,6 +194,7 @@ export async function readArchive(file,{digest,start,records,attachment,finish,a
     const pad=await readAt(file,offset+block+length,padLength);
     if(pad.some(byte=>byte))throw Error('Invalid TAR padding');
     if(headerName==='integrity.json'){
+      if(deletedParents.size)throw Error('Deleted Knowledge comment without replies');
       const integrity=parseJSON(data);
       if(!(project?.formatVersion>=2) || paxName!==null || integrity.length!==offset || integrity.sha256!==await digest.hex())
         throw Error('Archive integrity check failed');
@@ -236,7 +243,21 @@ export async function readArchive(file,{digest,start,records,attachment,finish,a
         attachmentKeys.add(key);attachmentIds.set(path,row.id);
         return row;
       });
-      await records(section,rows.map(row=>normalizeRecord(section,row,project)),length);
+      rows=rows.map(row=>normalizeRecord(section,row,project));
+      // The export follows insertion order. Requiring an earlier parent in
+      // the same audience also rules out cycles, even across archive entries.
+      if(section==='pageComments')for(const row of rows){
+        const scope=row.page_id+row.visibility, key=scope+row.id;
+        if(commentVersions.has(key))throw Error('Duplicate Knowledge comment');
+        if(row.parent_id!==null){
+          const parent=scope+row.parent_id;
+          if(!commentVersions.has(parent)||commentVersions.get(parent)>row.version)throw Error('Invalid Knowledge reply');
+          deletedParents.delete(parent);
+        }
+        commentVersions.set(key,row.version);
+        if(row.comment===null)deletedParents.add(key);
+      }
+      await records(section,rows,length);
       counters[section]=(counters[section]??0)+rows.length;
     }
     offset+=block+length+padLength;

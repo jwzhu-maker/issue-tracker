@@ -2104,6 +2104,112 @@ test('Knowledge counts a visible reader once and keeps selected text, attributio
   assert.deepEqual(calls.map(call=>call.route),['session']);
 });
 
+test('Knowledge shows replies under their parent, loads earlier replies and keeps children when a comment is removed',async t=>{
+  const {action,find,document,window,submit,calls}=await knowledgeDemo(t);
+  const open='knowledge-page-'+'2'.padStart(32,'0'), root='.kb-discussion > ol > li';
+  const child=root+' > .kb-thread > ol > li';
+  await action('nav-knowledge');
+  await action(open);
+  await action('knowledge-comment');
+  find('#modal textarea').value='Question <b>';
+  await submit();
+  const now=Date.now();
+  for(let i=1;i<=4;i++){
+    find(root+' > .kb-message [data-reply]').click();
+    assert.equal(find('#modal .kb-reply-to strong').textContent,'Reply to Guest user');
+    assert.equal(find('#modal .kb-reply-to p').textContent,'Question <b>');
+    assert.equal(find('#modal .kb-reply-to b'),null);
+    assert.equal(document.activeElement,find('#modal textarea'));
+    find('#modal textarea').value='Answer '+i;
+    await submit();
+    const message=find(child+':last-child > .kb-message');
+    assert.equal(message,document.activeElement);
+    assert.equal(message.querySelector('strong').textContent,'Guest user');
+    assert.equal(message.querySelector('p').textContent,'Answer '+i);
+    const created=Date.parse(message.querySelector('time').dateTime);
+    assert.ok(created>=now&&created<=Date.now());
+  }
+  find(child+':last-child [data-reply]').click();
+  assert.equal(find('#modal .kb-reply-to p').textContent,'Answer 4');
+  find('#modal textarea').value='Follow-up';
+  await submit();
+  assert.equal(find('[data-discussion]').textContent,'6 comments');
+  await action('knowledge-home');
+  await action(open);
+  const answers=()=>[...document.querySelectorAll(child+' > .kb-message > p')].map(p=>p.textContent);
+  assert.deepEqual(answers(),['Answer 2','Answer 3','Answer 4']);
+  const earlier=find(root+' > .kb-thread > .kb-earlier button');
+  assert.equal(earlier.textContent,'Show earlier replies');
+  earlier.focus();
+  earlier.click();await settle();
+  assert.deepEqual(answers(),['Answer 1','Answer 2','Answer 3','Answer 4']);
+  assert.equal(document.activeElement,find(child+' > .kb-message'));
+  const nested=find(child+' .kb-earlier button');
+  assert.equal(nested.textContent,'View replies (1)');
+  nested.focus();
+  nested.click();await settle();
+  assert.equal(find(child+' .kb-thread .kb-message > p').textContent,'Follow-up');
+  const followUp=find(child+' .kb-thread .kb-message');
+  assert.equal(document.activeElement,followUp);
+  followUp.querySelector('[data-reply]').click();
+  find('#modal textarea').value='Another question';
+  await submit();
+  assert.equal(find('.kb-parent').textContent,'In reply to Guest user');
+  find('.kb-parent').click();
+  assert.equal(document.activeElement,followUp);
+  window.confirm=()=>true;
+  followUp.querySelector('[data-delete]').click();await settle();
+  assert.equal(find('.kb-parent').textContent,'Comment deleted');
+  assert.equal(find('.kb-parent').parentElement.querySelector('p').textContent,'Another question');
+  find(root+' > .kb-message [data-delete]').click();await settle();
+  assert.ok(find(root+' > .kb-message .kb-deleted'));
+  assert.equal(find(root+' > .kb-message [data-reply]'),null);
+  assert.equal(answers().length,4);
+  assert.equal(find('[data-discussion]').textContent,'5 comments');
+  await action('knowledge-archive');
+  assert.ok(find(child));
+  assert.equal(find('.kb-discussion [data-reply],.kb-discussion [data-delete]'),null);
+  assert.deepEqual(calls.map(call=>call.route),['session']);
+});
+
+test('Knowledge targets the selected parent on every retry, keeps failed reply drafts and shows concurrent replies',async t=>{
+  const id='c'.repeat(32), path='knowledge/'+id, attempts=[];
+  const parent={id:'b'.repeat(32),author:'Ben',author_id:2,version:7,created:1234,comment:'Question',parentId:null,replyCount:0};
+  const other={...parent,id:'a'.repeat(32),parentId:parent.id,created:2000,author:'Ana',author_id:3,comment:'Answer'};
+  let posted;
+  const {find,submit,document}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path)return {id,title:'Checkout',kind:'module',body:'Press **Pay**.',version:7,created:1,updated:1,
+      author:'Ana',editor:'Ana',author_id:3,activity:{viewed:1,viewers:3,read:0,readers:0,labels:[],comments:1,reactions:[]}};
+    if(route!==path+'/comments')return;
+    if(method==='GET'){
+      if(!url.searchParams.has('parentId'))return {version:7,total:1,items:[parent]};
+      assert.equal(url.searchParams.get('parentId'),parent.id);
+      return {version:7,total:3,items:[posted,other]};
+    }
+    const input=JSON.parse(body);
+    attempts.push(input);
+    if(attempts.length===1)return {httpStatus:404,error:'Comment not found.'};
+    posted={...parent,id:input.requestId,parentId:parent.id,created:3000,author:'Dev',author_id:tester.id,comment:input.comment};
+    return {comment:posted,activity:{comments:3}};
+  });
+  find('.kb-discussion [data-reply]').click();
+  find('#modal textarea').value='Draft';
+  await submit();
+  assert.ok(find('#modal[open]'));
+  assert.match(find('.form-error').textContent,/Comment not found/);
+  assert.equal(find('#modal textarea').value,'Draft');
+  assert.equal(find('.kb-thread'),null);
+  await submit();
+  assert.deepEqual(attempts[0],{comment:'Draft',version:7,anchor:null,parentId:parent.id,requestId:attempts[1].requestId});
+  assert.deepEqual(attempts[1],attempts[0]);
+  assert.deepEqual([...document.querySelectorAll('.kb-thread strong')].map(el=>el.textContent),['Ana','Dev']);
+  assert.equal(find('.kb-thread li:last-child time').dateTime,new Date(posted.created).toISOString());
+  assert.equal(document.activeElement,find('.kb-thread li:last-child .kb-message'));
+  assert.equal(find('[data-discussion]').textContent,'3 comments');
+});
+
 test('Knowledge retains a comment draft and retry ID when a page changes before posting',async t=>{
   const id='c'.repeat(32),path='knowledge/'+id,attempts=[];
   const {action,find,submit}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,(route,method,body)=>{

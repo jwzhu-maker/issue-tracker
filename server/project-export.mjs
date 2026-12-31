@@ -57,7 +57,7 @@ const sources=[
   ['pageReaders','knowledge_readers r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility user_id read_version','p.workspace='+projectScope],
   ['pageLabels','knowledge_labels r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility key label','p.workspace='+projectScope],
   ['pageReactions','knowledge_reactions r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility reaction user_id','p.workspace='+projectScope],
-  ['pageComments','knowledge_comments r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility id author_id created version comment anchor','p.workspace='+projectScope],
+  ['pageComments','knowledge_comments r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility id parent_id author_id created version comment anchor','p.workspace='+projectScope],
   ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version bmp_source_id',issueScope],
   ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
   ['fixDays','reporter_fix_days r JOIN users u ON u.id=r.reporter_id','reporter_id day fixed_count seen_count retry_at',memberScope('u')],
@@ -141,7 +141,8 @@ export const attachmentFallback=(id,path)=>{
 // Version 15 preserves Knowledge, previous page versions and issue references.
 // Version 16 preserves which Knowledge pages and versions only administrators can see.
 // Version 17 keeps Knowledge readership, labels, reactions and discussion with their audience.
-const projectArchiveVersion=17;
+// Version 18 preserves direct replies and deleted parents with surviving replies.
+const projectArchiveVersion=18;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

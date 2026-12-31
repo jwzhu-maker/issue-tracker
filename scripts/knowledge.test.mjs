@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import MarkdownIt from 'markdown-it';
 import {guest,newDemo,cleanDemo,demoIssues} from '../public/demo.js';
@@ -80,6 +82,72 @@ test('Private demo activity is scoped to the page and audience and never mutates
   assert.equal(read(path).activity.comments,1);
   change('comments/'+comment.id,{version:3});
   assert.deepEqual(read(path+'/comments').items,[]);
+});
+
+test('Knowledge reply migration preserves flat comments and scopes the parent key to the same page and audience',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY);
+    CREATE TABLE knowledge_pages(id TEXT PRIMARY KEY);
+    INSERT INTO users VALUES(1);
+    INSERT INTO knowledge_pages VALUES('first'),('other');`);
+  const migrate=async name=>db.exec(await readFile('drizzle/'+name+'.sql','utf8'));
+  await migrate('0059_knowledge_activity');
+  db.exec(`INSERT INTO knowledge_comments(page_id,visibility,id,author_id,created,version,comment,anchor)
+    VALUES('first','members','parent',1,1234,7,'Original','{"start":0,"quote":"Hello"}');`);
+  const original=db.prepare('SELECT * FROM knowledge_comments').get();
+  await migrate('0060_knowledge_replies');
+  assert.deepEqual({...db.prepare('SELECT * FROM knowledge_comments').get()},{...original,parent_id:null});
+  const reply=db.prepare(`INSERT INTO knowledge_comments(page_id,visibility,id,author_id,created,version,comment,parent_id)
+    VALUES(?,?,'child',1,2000,7,'Reply','parent')`);
+  assert.throws(()=>reply.run('other','members'),/FOREIGN KEY/);
+  assert.throws(()=>reply.run('first','admins'),/FOREIGN KEY/);
+  reply.run('first','members');
+  db.exec("DELETE FROM knowledge_pages WHERE id='first'");
+  assert.deepEqual(db.prepare('SELECT * FROM knowledge_comments').all(),[]);
+});
+
+test('Private demo threads preserve old comments, paginate equal timestamps and prune only empty deleted branches',()=>{
+  const state=newDemo(), {id}=saveDemoPage(state,null,{title:'Testing',body:'Hi team.'},guest);
+  const path='knowledge/'+id+'/comments';
+  const read=(query='')=>readDemoKnowledge(state,[],path+query,links);
+  const change=(input,action='comments')=>saveDemoActivity(state,id,action,{version:1,...input},guest,body=>body,1234);
+  const remove=id=>change({},'comments/'+id);
+  const {comment:root}=change({comment:'Question',anchor:{start:3,quote:'team'}});
+  // Stored comments from before threading have no parentId.
+  delete state.pages.find(p=>p.id===id).activity.members.comments[0].parentId;
+  assert.deepEqual(read().items,[root]);
+  const parentId=root.id, query='?parentId='+parentId;
+  const draft={parentId,comment:'First reply',requestId:newPageId()};
+  for(const input of [{parentId:''},{parentId:42},{requestId:parentId},{anchor:root.anchor}]){
+    assert.throws(()=>change({...draft,...input}),{status:400});
+  }
+  assert.throws(()=>change({...draft,parentId:newPageId()}),{status:404});
+  const {comment:first}=change(draft);
+  assert.deepEqual(change(draft).comment,first);
+  assert.equal(first.created,1234);
+  assert.equal(first.author,guest.name);
+  assert.equal(first.parentId,parentId);
+  assert.throws(()=>change({...draft,parentId:null}),{status:409});
+  const {comment:nested}=change({parentId:first.id,comment:'Follow-up'});
+  const siblings=Array.from({length:pageSize},(_,i)=>change({parentId,comment:'Reply '+i}).comment);
+  const ids=[first,...siblings].map(row=>row.id).sort().reverse();
+  const batch=read(query);
+  assert.equal(batch.total,pageSize+3);
+  assert.deepEqual(read().items[0].replies.map(row=>row.id),ids.slice(0,3));
+  assert.deepEqual([...batch.items,...read(query+'&before='+batch.next).items].map(row=>row.id),ids);
+  assert.deepEqual(read('?parentId='+first.id).items,[nested]);
+  assert.deepEqual(remove(parentId).removed,[]);
+  assert.deepEqual(remove(first.id).removed,[]);
+  const [deleted]=read().items;
+  assert.equal(deleted.comment,null);
+  assert.equal(deleted.author,null);
+  assert.equal(deleted.anchor,null);
+  assert.throws(()=>change({parentId,comment:'Too late'}),{status:404});
+  assert.deepEqual(remove(nested.id).removed,[nested.id,first.id]);
+  assert.equal(read().total,pageSize);
+  for(const row of siblings)remove(row.id);
+  assert.deepEqual(read(),{items:[],next:null,total:0,version:1});
 });
 
 test('Knowledge targets are scoped, canonical destinations with a safe issue number or page ID',()=>{

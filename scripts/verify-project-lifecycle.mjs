@@ -72,6 +72,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const liveTar=Buffer.from(await liveBackup.arrayBuffer());
   assert.ok(liveTar.includes('Backups'));
   assert.ok(!liveTar.includes(published.token));
+  const {comment:reply}=await json('POST',pagePath+'/comments',{version:2,comment:'Confirmed',parentId:comment.id},admin,201);
+  const {comment:deleted}=await json('POST',pagePath+'/comments',{version:2,comment:'Remove this'},reporter,201);
+  const {comment:surviving}=await json('POST',pagePath+'/comments',{version:2,comment:'Keep this',parentId:deleted.id},admin,201);
+  await json('DELETE',pagePath+'/comments/'+deleted.id,{version:2},reporter);
   assert.equal((await json('GET',pagePath+'/share',undefined,reporter)).token,published.token);
   assert.equal((await json('GET','knowledge?issue='+issue.id,undefined,reporter)).items[0].id,page.id);
   assert.equal((await json('GET',pagePath+'/issues',undefined,reporter)).items[0].id,issue.id);
@@ -246,6 +250,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await restore(resign(savedTar,'"kind": "decision"','"kind": "unknown!"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"reaction": "like"','"reaction": "oops"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"read_version": 2','"read_version": 9'))).status,400);
+  const parent=id=>'"parent_id": "'+id+'"';
+  for(const invalid of ['0'.repeat(32),reply.id,deleted.id])
+    assert.equal((await restore(resign(savedTar,parent(comment.id),parent(invalid)))).status,400);
   // An unknown visibility must not restore an internal page as an open one.
   assert.equal((await restore(resign(savedTar,'"visibility": "admins"','"visibility": "owners"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"page_id": "'+page.id+'"','"page_id": "'+'0'.repeat(32)+'"'))).status,400);
@@ -282,16 +289,35 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal(await db.prepare('SELECT read_version FROM knowledge_readers WHERE page_id=?').bind(page.id).first('read_version'),2);
   assert.equal(await db.prepare('SELECT label FROM knowledge_labels WHERE page_id=?').bind(page.id).first('label'),'Operations');
   assert.equal(await db.prepare('SELECT reaction FROM knowledge_reactions WHERE page_id=?').bind(page.id).first('reaction'),'like');
-  const restoredComment=await db.prepare('SELECT * FROM knowledge_comments WHERE page_id=?').bind(page.id).first();
+  const storedMessage=id=>db.prepare('SELECT * FROM knowledge_comments WHERE page_id=? AND id=?').bind(page.id,id).first();
+  const restoredComment=await storedMessage(comment.id);
   assert.equal(restoredComment.author_id,comment.author_id);
   assert.equal(restoredComment.created,comment.created);
   assert.deepEqual(JSON.parse(restoredComment.anchor),comment.anchor);
+  const restoredReply=await storedMessage(reply.id);
+  assert.equal(restoredReply.parent_id,comment.id);
+  assert.equal(restoredReply.author_id,reply.author_id);
+  assert.equal(restoredReply.created,reply.created);
+  assert.equal(restoredReply.comment,'Confirmed');
+  assert.equal((await storedMessage(deleted.id)).comment,null);
+  assert.equal((await storedMessage(surviving.id)).parent_id,deleted.id);
   const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
   assert.equal(await (await bucket.get(restoredFile)).text(),bytes);
   await login(lead,401);
-  await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
-  await tick(now+3600000);await tick(now+3600000);
-  assert.equal(await row(),null);
+  async function expireRestoredProject(){
+    await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
+    await tick(now+3600000);await tick(now+3600000);
+    assert.equal(await row(),null);
+  }
+  await expireRestoredProject();
+  // Replay an archive made before threads. The original message and quote
+  // survive as a top-level comment, ready to receive new replies.
+  const field='"parent_id": null,';
+  const legacy=resign(resign(liveTar,'"formatVersion": 18','"formatVersion": 17'),field,' '.repeat(field.length));
+  const previous=await restore(legacy);
+  assert.equal(previous.status,201,await previous.text());
+  assert.deepEqual(await storedMessage(comment.id),restoredComment);
+  await expireRestoredProject();
   const createAgain=()=>json('POST','workspaces',{code:project,name:'Reuse test',admin:lead},owner,201);
   await createAgain();
   const newId=(await row()).id;

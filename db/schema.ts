@@ -1,4 +1,4 @@
-import { blob, integer, text, sqliteTable, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, integer, text, sqliteTable, foreignKey, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 const id = () => integer('id').primaryKey({autoIncrement:true});
 const workspace = () => text('workspace').notNull().default('uat');
@@ -196,14 +196,18 @@ export const knowledgeReactions=sqliteTable('knowledge_reactions',{
 export const knowledgeComments=sqliteTable('knowledge_comments',{
   ...knowledgeAudience(),
   id:text('id').notNull(),
+  parentId:text('parent_id'),
   authorId:integer('author_id').notNull().references(()=>users.id),
   created:integer('created').notNull(),
   version:integer('version').notNull(),
-  comment:text('comment').notNull(),
+  // A deleted message keeps its place only while it still has replies.
+  comment:text('comment'),
   anchor:text('anchor'),
 },t=>[
   primaryKey({columns:[t.pageId,t.visibility,t.id]}),
-  index('knowledge_discussion').on(t.pageId,t.visibility,t.created,t.id),
+  foreignKey({columns:[t.pageId,t.visibility,t.parentId],foreignColumns:[t.pageId,t.visibility,t.id]}),
+  index('knowledge_discussion').on(t.pageId,t.visibility,t.parentId,t.created,t.id),
+  index('knowledge_comment_count').on(t.pageId,t.visibility).where(sql`comment IS NOT NULL`),
   index('knowledge_comment_author').on(t.authorId),
 ]);
 

@@ -1,5 +1,6 @@
 // Line icons and dashboard artwork.
 const paths={
+ reply:'<path d="m9 5-6 6 6 6"/><path d="M3 11h10a8 8 0 0 1 8 8"/>',
  comment:'<path d="M20 14a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z"/><path d="M8 8h7m-7 4h4"/>',
  tag:'<path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1"/>',
  upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4"/>',

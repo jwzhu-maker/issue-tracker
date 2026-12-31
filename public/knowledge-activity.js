@@ -8,6 +8,8 @@ export const labelFull='A page can have up to 12 labels.';
 export const invalidLabel='Enter a label of up to 40 characters.';
 export const invalidPassage='Select text from this version of the page.';
 export const pageChanged='This page changed. Open the latest version before saving.';
+export const replyPreview=3;
+export const missingComment='Comment not found.';
 
 // In Unicode mode a surrogate pair is a single character. Reject isolated
 // halves before storing text or deriving an offset in the database.
@@ -79,12 +81,20 @@ export function locatePassage(text,{anchor,version},currentVersion){
 
 export function commentInput(input,text,fail){
   const {requestId=newPageId(),anchor=null}=input;
+  const parentId=commentParent(input.parentId,fail);
   const comment=typeof input.comment==='string'?input.comment.trim():'';
   if(!isPageId(requestId))fail(400,'Choose a page action.');
+  if(parentId&&(parentId===requestId||anchor!==null))fail(400,'Choose a page action.');
   if(!validComment(comment))fail(400,'Enter a valid comment (up to 4000 characters).');
   const selected=anchor===null?null:passage(text,anchor.start,anchor.quote);
   if(anchor!==null&&!selected)fail(400,invalidPassage);
-  return {id:requestId,comment,anchor:selected};
+  return {id:requestId,comment,anchor:selected,parentId};
+}
+
+export function commentParent(value,fail){
+  if(value==null)return null;
+  if(!isPageId(value))fail(400,'Choose a page action.');
+  return value;
 }
 
 export function commentCursor(value,fail){
@@ -94,9 +104,11 @@ export function commentCursor(value,fail){
   return {created:Number(time),id};
 }
 
+export const commentPosition=row=>row.created+'.'+row.id;
+
 export function commentBatch(rows){
   const items=rows.slice(0,pageSize), last=items.at(-1);
-  return {items,next:rows.length>pageSize?last.created+'.'+last.id:null};
+  return {items,next:rows.length>pageSize?commentPosition(last):null};
 }
 
 export function checkActivity(page,input,fail){
