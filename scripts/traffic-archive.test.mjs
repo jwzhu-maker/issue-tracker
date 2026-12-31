@@ -157,3 +157,34 @@ test('record pages constrain R2 reads to the selected hour and skip expired and 
   assert.deepEqual(reads,[gone.key,current.key]);
   assert.deepEqual(page,{date:'2026-08-12',records:[{status:200},{status:403}],nextCursor:'next'});
 });
+
+test('range scans list up to 1000 keys, validate batches and never re-list for record reads',async()=>{
+  const now=Date.parse('2026-09-12T12:00:00Z'),date='2026-08-12',hour='12';
+  const prefix='!traffic/v1/'+date+'/';
+  const files=Array.from({length:33},()=>hour+'0000000-'+crypto.randomUUID()+'.ndjson.gz');
+  const gets=[];
+  let lists=0;
+  const bucket={
+    async list(options){
+      lists++;
+      assert.deepEqual(options,{prefix:prefix+hour,limit:1000,cursor:'continue'});
+      return {objects:files.map(file=>({key:prefix+file,uploaded:new Date(now)})),truncated:true,cursor:'next'};
+    },
+    async get(key){
+      gets.push(key);
+      if(key===prefix+files[1])return null;
+      return {uploaded:new Date(key===prefix+files[0]?now-31*day:now),body:new Response(gzipSync('{"status":403}\n')).body};
+    },
+  };
+  const read=params=>readTraffic(bucket,new URLSearchParams({date,hour,...params}),now,
+    status=>{throw Error(String(status));},value=>value);
+  assert.deepEqual(await read({manifest:1,cursor:'continue'}),{date,files,nextCursor:'next'});
+  for(const batches of ['',files.join(','),files[0]+','+files[0],files[0]+',../bad','13'+files[0].slice(2)]){
+    await assert.rejects(read({batches}),/400/);
+  }
+  assert.equal(gets.length,0);
+  const page=await read({batches:files.slice(0,32).join(',')});
+  assert.equal(page.records.length,30);
+  assert.equal(lists,1);
+  assert.deepEqual(gets,files.slice(0,32).map(name=>prefix+name));
+});

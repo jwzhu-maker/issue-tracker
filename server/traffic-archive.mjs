@@ -111,17 +111,34 @@ export async function readTraffic(bucket, params, now, fail, json) {
   const hour = params.get('hour');
   if (hour !== null && !/^(?:[01]\d|2[0-3])$/.test(hour)) fail(400,'Invalid UTC archive hour.');
   const path = prefix + day + '/' + (hour ?? '');
+  // The range viewer lists keys once, then reads bounded sets of immutable
+  // batches. Validate every name before any get, including the day and hour.
+  const selection = params.get('batches');
+  if (selection !== null) {
+    const files = selection.split(',');
+    if (files.length > 32 || new Set(files).size !== files.length ||
+        files.some(name=>!filePattern.test(day+'/'+name) || !name.startsWith(hour ?? ''))) {
+      fail(400,'Invalid archive batches.');
+    }
+    const records = await readBatches(bucket,files.map(name=>day+'/'+name),cutoff);
+    return json({date:day,records});
+  }
+  const manifest = params.get('manifest') === '1';
   const view = params.get('records') === '1';
-  // Bound both R2 operations and decompressed data per interactive read.
-  const page = await bucket.list({prefix:path,limit:view ? 12 : 100,cursor:cursor??undefined});
+  const page = await bucket.list({prefix:path,limit:manifest ? 1000 : view ? 12 : 100,cursor:cursor??undefined});
   const items = page.objects.filter(o=>o.key.startsWith(path) && filePattern.test(o.key.slice(prefix.length)) &&
     o.uploaded.getTime()>cutoff).map(o=>({file:o.key.slice(prefix.length),size:o.size,uploaded:o.uploaded}));
   const nextCursor = page.truncated ? page.cursor : null;
+  if (manifest) return json({date:day,files:items.map(item=>item.file.slice(11)),nextCursor});
   if (!view) return json({date:day,items,nextCursor});
+  const records = await readBatches(bucket,items.map(item=>item.file),cutoff);
+  return json({date:day,records,nextCursor});
+}
 
+async function readBatches(bucket, files, cutoff) {
   const records = [];
-  for (let i = 0; i < items.length; i += 4) {
-    const batches = await Promise.all(items.slice(i,i+4).map(async ({file}) => {
+  for (let i = 0; i < files.length; i += 4) {
+    const batches = await Promise.all(files.slice(i,i+4).map(async file => {
       const object = await bucket.get(prefix + file);
       if (!object || object.uploaded.getTime() <= cutoff) return [];
       const stream = object.body.pipeThrough(new DecompressionStream('gzip'));
@@ -130,5 +147,5 @@ export async function readTraffic(bucket, params, now, fail, json) {
     }));
     for (const batch of batches) records.push(...batch);
   }
-  return json({date:day,records,nextCursor});
+  return records;
 }

@@ -161,6 +161,18 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   assert.match(rows.headers.get('Cache-Control'),/no-store/);
   assert.deepEqual(await rows.json(),{date:dayKey,records,nextCursor:null});
   assert.deepEqual((await (await logs('records=1&date='+dayKey+'&hour='+(hour==='00'?'01':'00'))).json()).records,[]);
+  const scope='date='+dayKey+'&hour='+hour;
+  const manifest=await logs(scope+'&manifest=1');
+  const names=[items[0].file.slice(11)];
+  assert.deepEqual(await manifest.json(),{date:dayKey,files:names,nextCursor:null});
+  const batches=scope+'&batches='+names[0];
+  assert.equal((await logs(batches,{})).status,401);
+  assert.equal((await logs(batches+'&workspace='+workspace,{cookie:'it_session_'+workspace+'='+projectSession})).status,403);
+  assert.equal((await logs(batches,{authorization:'Bearer '+ownerSession})).status,403);
+  assert.equal((await logs(scope+'&batches=../'+candidate)).status,400);
+  const selection=await logs(batches);
+  assert.match(selection.headers.get('Cache-Control'),/no-store/);
+  assert.deepEqual(await selection.json(),{date:dayKey,records});
   const download='file='+encodeURIComponent(items[0].file);
   assert.equal((await logs(download,{})).status,401);
   const file=await logs(download);
@@ -172,6 +184,7 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   await expireTraffic(bucket,stored.uploaded.getTime()+31*day);
   assert.equal(await bucket.head(stored.key),null);
   assert.equal((await logs(download)).status,404);
+  assert.deepEqual((await (await logs(batches)).json()).records,[]);
   assert.ok(await bucket.head(candidate));
   console.log('Passed: batched traffic archive, owner-only download and isolated 31-day expiry.');
   console.log('Passed: concurrent issue retries, evidence deduplication, legacy numbering, upload lease expiry, late R2 writes and export retention.');

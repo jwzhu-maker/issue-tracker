@@ -1891,8 +1891,6 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .traffic-table td:is(:nth-child(4),:last-child) { white-space: normal; overflow-wrap: anywhere; min-width: 120px; max-width: 200px; }
 .traffic-table td:last-child { font-family: monospace; }
 .traffic-pages { margin-top: 12px; justify-content: center; font-size: 13px; }
-.traffic [data-groups] { margin-top: 14px; justify-content: start; }
-.traffic [data-groups] p { flex: 1 1 240px; margin: 0; }
 @media (max-width: 760px) {
   .traffic { padding: 14px; margin-bottom: 16px; }
   .traffic form label, .traffic [data-filters] label:first-child { flex: 1 1 100%; }
