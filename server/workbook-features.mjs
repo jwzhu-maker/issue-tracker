@@ -1,16 +1,16 @@
 import {getCellAddress, getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings} from 'write-excel-file/utility';
 
 // Use the writer's extension API to keep these elements in Excel's required XML order.
-// The Issues sheet gets filter buttons on its header row.
-export function workbookFeatures(issueCount=null) {
+// Sheets opt into header filters independently from the shared Normal style.
+export function workbookFeatures(filter=null) {
   const sheetFile = 'xl/worksheets/sheet{id}.xml';
   const stylesFile = 'xl/styles.xml';
   const insertStyle = (xml, markup) => insertElementMarkupAccordingToOrderOfSiblings(
     xml, markup, getOrderOfSiblings(stylesFile, 'styleSheet'), 'styleSheet');
   return [{files: {transform: {
     [sheetFile]: {transform(xml, sheet) {
-      if (issueCount===null || sheet.sheet !== 'Issues') return xml;
-      const last = getCellAddress(issueCount, issueHeaders.length - 1);
+      if (!filter || sheet.sheet !== filter.name) return xml;
+      const last = getCellAddress(filter.rows, filter.columns - 1);
       return insertElementMarkupAccordingToOrderOfSiblings(xml, `<autoFilter ref="A1:${last}"/>`,
         getOrderOfSiblings(sheetFile, 'worksheet'), 'worksheet');
     }},

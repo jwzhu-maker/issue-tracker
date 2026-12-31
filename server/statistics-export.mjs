@@ -66,7 +66,9 @@ function excelWorkbook(project, snapshot, counts, priorities, metrics, details) 
           {value:time,format:excelTime},...values.map(value=>({value,wrap:true,alignVertical:'top'})),
         ])]},
     ] : []),
-  ].map(topAligned), {features: workbookFeatures(details?.issues.length ?? 0)}).toBlob();
+  ].map(topAligned), {features: workbookFeatures({
+    name:'Issues', rows:details?.issues.length ?? 0, columns:issueHeaders.length,
+  })}).toBlob();
 }
 
 function csvCell(value) {
