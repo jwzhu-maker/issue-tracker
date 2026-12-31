@@ -2196,6 +2196,7 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
     for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
       assert.equal(await press('b',{...keys,...extra}),false);
     for(const [key,label,format] of [['b','Bold','bold'],['I','Italic','italic'],['u','Underline','underline'],['h','Summary','heading']]){
+      const original=body.value;
       const start=body.value.indexOf(label);
       body.setSelectionRange(start,start+label.length);
       assert.ok(await press(key,keys));
@@ -2206,6 +2207,11 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
       assert.ok(button.hasAttribute('aria-keyshortcuts'));
       const value=body.value;
       assert.ok(await press(key,{...keys,repeat:true}));
+      assert.equal(body.value,value);
+      assert.ok(await press(key,keys));
+      assert.equal(body.value,original);
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),label);
+      assert.ok(await press(key,keys));
       assert.equal(body.value,value);
     }
     assert.equal(body.value,'Intro\n## Summary\n**Bold** *Italic* <u>Underline</u>');
@@ -2219,6 +2225,44 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
   });
 }
 
+test('Knowledge toggles selected Markdown, preserves other styles and keeps the selection active',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  for(const [format,source] of [['bold','**word**'],['italic','*word*'],['underline','<u>word</u>'],['heading','## word']]){
+    body.value='Before\n'+source+'\nAfter';
+    body.setSelectionRange(7,7+source.length);
+    find('[data-format='+format+']').click();
+    assert.equal(body.value,'Before\nword\nAfter');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'word');
+  }
+  for(const [key,expected] of [['b','**word**'],['i','***word***'],['u','***<u>word</u>***'],
+    ['i','**<u>word</u>**'],['b','<u>word</u>'],['u','word']]){
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,'Before\n'+expected+'\nAfter');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'word');
+  }
+  for(const key of ['b','i','u','h']){
+    const source='\n  First \n\nSecond \n';
+    body.value=source;
+    body.select();
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,source);
+  }
+  body.value='One **bold** word';
+  body.select();
+  await press('i',{ctrlKey:true});
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'One **bold** word');
+  body.value='*one*\n\ntwo';
+  body.select();
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'*one*\n\n*two*');
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'one\n\ntwo');
+});
+
 test('Knowledge formatting keeps adjacent text out of headings and treats raw HTML and code literally',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
@@ -2228,6 +2272,8 @@ test('Knowledge formatting keeps adjacent text out of headings and treats raw HT
   body.setSelectionRange(6,18);
   assert.ok(await press('h',{ctrlKey:true}));
   assert.equal(body.value,'Before\n## First\n## Second\nAfter');
+  assert.ok(await press('h',{ctrlKey:true}));
+  assert.equal(body.value,'BeforeFirst\nSecondAfter');
   body.value='First \n\nSecond ';
   body.select();
   assert.ok(await press('i',{ctrlKey:true}));

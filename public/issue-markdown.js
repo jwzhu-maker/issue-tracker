@@ -5,6 +5,7 @@ import {httpsLink,linkedIds,pageBodyLimit,knowledgeUnderline,trackerMarkdown,tra
 
 const markdown=trackerMarkdown(MarkdownIt).use(knowledgeUnderline);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
+export const pageInlineTokens=text=>markdown.parseInline(text,{knowledge:true})[0].children;
 // Keep image syntax inert even in the detached document parsed by the sanitizer.
 markdown.renderer.rules.image=(tokens,index)=>{
   const image=tokens[index];

@@ -106,7 +106,7 @@ Press **Alt+Enter** (**Option+Return** on Mac) to toggle full screen while writi
 - **From a page**, use **Insert issue** to search by issue key or title, or paste a URL from **Share issue**. **Insert page** links related documentation. Select text first to use it as the link label. **Report issue** opens a report with the page linked in the description.
 - A saved reference in either direction appears in both the issue’s **Knowledge** section and the page’s **Linked issues** list. Multiple references to the same pair appear once. Editing or deleting a comment removes its reference. The pair stays linked if a current description, page or other comment still mentions it. Examples in code blocks, old versions and deleted comments do not create links.
 
-Select text in **Page content** and press **Ctrl+B** for bold, **Ctrl+I** for italic, **Ctrl+U** for underline, or **Ctrl+H** for a level-two heading. On Mac, use **Cmd** in place of **Ctrl**. If your system reserves a shortcut, use the matching toolbar button.
+Select text in **Page content** and press **Ctrl+B** for bold, **Ctrl+I** for italic, **Ctrl+U** for underline, or **Ctrl+H** for a level-two heading. Press the same shortcut again to remove that style. On Mac, use **Cmd** in place of **Ctrl**. The matching toolbar buttons also toggle formatting.
 
 Use **Preview** to check the Markdown, then **Save page**. Members of this project can read and edit the page unless it is limited to admins. The team address stays the same when the title or folder changes.
 

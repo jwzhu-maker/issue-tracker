@@ -2,6 +2,7 @@ import {enableMarkdown} from './issue-markdown.js';
 import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
 import {appleKeyboard} from './shortcuts.js';
+import {toggleFormat} from './knowledge-formatting.js';
 import {t,translateTree} from './i18n.js';
 
 export function editMarkdown(field,value,options){
@@ -55,8 +56,7 @@ export function editMarkdown(field,value,options){
     picker.replaceChildren();
     if(focus)field.focus();
   }
-  function insert(text,selectStart=text.length,selectEnd=selectStart){
-    const start=field.selectionStart, end=field.selectionEnd;
+  function insert(text,selectStart=text.length,selectEnd=selectStart,start=field.selectionStart,end=field.selectionEnd){
     if(field.value.length+text.length-(end-start)>field.maxLength){
       toast('The link or formatting would exceed the character limit.','error');
       return;
@@ -66,6 +66,7 @@ export function editMarkdown(field,value,options){
     field.focus();
     field.setSelectionRange(start+selectStart,start+selectEnd);
     field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    return true;
   }
   // Everyone who can read this text sees the link label, so an admins-only title stays out of it.
   // Administrators still see the title: a "Knowledge page" label is filled in on the issue.
@@ -121,29 +122,34 @@ export function editMarkdown(field,value,options){
       }).catch(()=>{}); // A valid link can still be saved when the lookup is unavailable.
     }
   });
+  // A heading inserted mid-paragraph adds line breaks. Only undo those
+  // breaks when toggling the same unchanged selection back to plain text.
+  let splitHeading;
+  field.addEventListener('input',()=>{splitHeading=null;});
   tools.addEventListener('click',event=>{
     const button=event.target.closest('button');
     if(!button)return;
     if(button.dataset.insert)return trigger===button?close(true):open(button);
     const format=button.dataset.format;
-    const [before,placeholder,after]={
-      heading:['## ','Heading',''],bold:['**','Bold','**'],italic:['*','Italic','*'],
-      underline:['<u>','Underline','</u>'],list:['- ','List item',''],
-    }[format];
-    const text=selected()||t(placeholder);
-    if(!text.trim())return;
-    if(after){
-      // Inline markers cannot cross paragraph breaks or enclose boundary spaces.
-      const formatted=text.replace(/\S(?:[^\n]*\S)?/g,line=>before+line+after);
-      insert(formatted,formatted.search(/\S/)+before.length,formatted.trimEnd().length-after.length);
+    const {value,selectionStart:start,selectionEnd:end}=field;
+    if(format==='list'){
+      const prefix=start&&value[start-1]!=='\n'?'\n- ':'- ';
+      const text=selected()||t('List item');
+      insert(prefix+text,prefix.length,prefix.length+text.length);
       return;
     }
-    const {value,selectionStart,selectionEnd}=field;
-    const newline=selectionStart&&value[selectionStart-1]!=='\n'?'\n':'';
-    const heading=format==='heading';
-    const suffix=heading&&value[selectionEnd]&&value[selectionEnd]!=='\n'&&!text.endsWith('\n')?'\n':'';
-    const block=heading?text.replace(/^(?=[ \t]*\S)(?:#{1,6}[ \t]+)?/gm,before):before+text;
-    insert(newline+block+suffix,newline.length+block.indexOf(before)+before.length,newline.length+block.length);
+    if(format==='heading'&&splitHeading?.value===value&&splitHeading.from===start&&splitHeading.to===end){
+      const {text,originalStart,originalEnd,begin,finish}=splitHeading;
+      insert(text,originalStart-begin,originalEnd-begin,begin,finish);
+      return;
+    }
+    const edit=toggleFormat(value,start,end,format,button.getAttribute('aria-label'));
+    if(!edit)return;
+    if(insert(edit.text,edit.from,edit.to,edit.start,edit.end)&&edit.split&&start!==end){
+      splitHeading={value:field.value,from:field.selectionStart,to:field.selectionEnd,
+        originalStart:start,originalEnd:end,
+        begin:edit.start,finish:edit.start+edit.text.length,text:value.slice(edit.start,edit.end)};
+    }
   });
   function open(button){
     close();
