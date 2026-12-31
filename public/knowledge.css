@@ -1,9 +1,11 @@
 /* Project library */
+/* Size Knowledge against the workspace left after navigation and main padding. */
+main:has(> [data-knowledge]) { max-width: none; }
 [data-knowledge] {
   --kb-ink: #37283f;
   --kb-accent: #654082;
   --kb-inset: clamp(16px, 2vw, 26px);
-  max-width: 1260px;
+  max-width: clamp(1260px, 88%, 1920px);
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
@@ -105,7 +107,11 @@
 .kb-path button { font-size: inherit; padding-inline: 0; text-align: start; }
 .kb-back .icon { transform: scaleX(-1); }
 [dir=rtl] .kb-back .icon { transform: none; }
-.kb-reader { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) clamp(214px, 22vw, 310px); gap: clamp(18px, 2.4vw, 38px); }
+.kb-reader {
+  display: grid; align-items: start;
+  grid-template-columns: minmax(0, 1fr) clamp(214px, 22vw, max(310px, 24%));
+  gap: clamp(18px, 2.4vw, 38px);
+}
 .kb-reader article { padding: clamp(24px, 3.5vw, 54px); min-width: 0; }
 .kb-kind, .kb-byline { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; font-size: 12px; }
 .kb-kind { color: var(--kb-accent); font-weight: 650; }
