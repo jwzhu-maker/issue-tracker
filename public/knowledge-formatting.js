@@ -323,6 +323,15 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
   for(const [index,part] of parts.entries()){
     if(index)result+='\n';
     if(!part){result+=lines[index];continue;}
+    // ATX headings end at the first newline. A Setext H2 keeps a
+    // multiline inline construct in one block without editing its content.
+    if(heading&&lines[index].includes('\n')){
+      first??=result.length;
+      result+=lines[index];
+      last=result.length;
+      result+='\n---';
+      continue;
+    }
     const {styles}=part,prefix=part.heading||(heading?'## ':'');
     if(!heading&&!hasStyle(part))styles.push(markers[format]);
     result+=prefix+part.leading+opening(styles);
@@ -331,7 +340,9 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
     last=result.length;
     result+=closing(styles)+part.trailing;
   }
-  const before=heading&&start&&value[start-1]!=='\n'?'\n':'';
+  let before=heading&&start&&value[start-1]!=='\n'?'\n':'';
+  // Avoid including the preceding paragraph in the Setext heading.
+  if(heading&&lines[0].includes('\n')&&start&&!value.slice(0,start).endsWith('\n\n'))before+='\n';
   const after=heading&&end<value.length&&value[end]!=='\n'&&!result.endsWith('\n')?'\n':'';
   return {start,end,text:before+result+after,from:before.length+first,to:before.length+last,
     split:!!(before||after)};

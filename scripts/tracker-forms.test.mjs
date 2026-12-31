@@ -2342,6 +2342,27 @@ test('Knowledge removes a highlighted style from selected words or their heading
   }
 });
 
+test('Knowledge uses a single H2 for a multiline code span or link and keeps the preceding paragraph separate',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  for(const [source,tag] of [['Use `one\ntwo` here','code'],['Read [one\ntwo](?issue=2) here','a']]){
+    const draft='Before\n'+source+'\nAfter';
+    body.value=draft;
+    body.focus();
+    body.setSelectionRange(7,7+source.length);
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,'Before\n\n'+source+'\n---\nAfter');
+    find('#preview-tab').click();
+    assert.ok(find('#preview-panel h2 '+tag));
+    assert.equal(find('#preview-panel p').textContent,'Before');
+    find('#write-tab').click();
+    body.focus();
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,draft);
+  }
+});
+
 test('Knowledge clears repeated styles without changing literal markers in code',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
