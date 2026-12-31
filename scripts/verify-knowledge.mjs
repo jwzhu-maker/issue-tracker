@@ -119,6 +119,30 @@ export async function verifyKnowledge({db,json,call}){
   await get('knowledge?kind=missing',author,400);
   await get('knowledge?q='+'q'.repeat(513),author,400);
   await get('knowledge?issue=-1',author,400);
+  const send=(pages,status=201,token=editor,requestId='a'.repeat(32))=>
+    json('POST','knowledge/import',{pages,requestId},token,status);
+  const rows=[{...draft,title:'First sheet',body:'Related '+linked,shared:true},{...draft,title:'Second sheet'}];
+  await json('POST','knowledge/import',{pages:rows},undefined,401);
+  await send([],400);
+  await send(Array(51).fill(draft),400);
+  await send(Array(9).fill({...draft,body:large}),400);
+  await send([rows[0],null],400);
+  await send([rows[0],{...rows[1],title:''}],400);
+  assert.equal((await get('knowledge?q=First%20sheet')).items.length,0);
+  const imported=await send(rows);
+  assert.equal(imported.ids.length,2);
+  assert.deepEqual((await get('knowledge?folder=Checkout')).items.map(page=>page.id),imported.ids);
+  assert.equal((await get('knowledge/'+imported.ids[0])).shared,0);
+  assert.equal((await get('knowledge/'+imported.ids[0])).author,'Ben');
+  assert.ok((await byIssue()).includes(imported.ids[0]));
+  assert.ok(!(await byIssue()).includes(imported.ids[1]));
+  await get('knowledge/'+imported.ids[0],other,404);
+  assert.deepEqual(await send(rows),imported);
+  await send(rows.slice(0,1),409);
+  const independent=await send(rows,201,other);
+  assert.notEqual(independent.ids[0],imported.ids[0]);
+  assert.deepEqual(await byIssue(other),[independent.ids[0]]);
+  console.log('Passed: atomic article import, safe retries, issue references and team-only defaults.');
   await verifySharing({author,editor,admin,other,db,get,patch,post,json,call});
   console.log('Passed: Knowledge pages, versions, workspace isolation, concurrent edits, archiving and two-way Markdown links.');
 }

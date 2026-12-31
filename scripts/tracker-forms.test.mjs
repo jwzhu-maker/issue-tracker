@@ -9,9 +9,11 @@ import { attachmentField, enableAttachments } from '../public/attachments.js';
 import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n.js';
 import {clarificationStatus, handoffMessages} from '../public/issue-workflow.js';
 import {buildMarkdown} from './build-markdown.mjs';
+import {buildKnowledgeDocuments} from './build-knowledge-documents.mjs';
+import {verifyDocuments,sampleWorkbook} from './verify-knowledge-documents.mjs';
 import {buildDemoExport} from './build-demo-export.mjs';
 
-await buildMarkdown('public');
+await Promise.all([buildMarkdown('public'),buildKnowledgeDocuments('public')]);
 const {renderMarkdown}=await import('../public/issue-markdown.js');
 const {MarkdownIt}=await import('../public/vendor/markdown.js');
 // Import once. Unique module URLs keep every closed jsdom window in Node's module cache.
@@ -43,7 +45,7 @@ function browser(t,path='/',{build}={}) {
       if(form)form.dispatchEvent(Object.assign(new window.Event('formdata'),{formData:this}));
     }
   }
-  const globals={window,document,location:window.location,FormData};
+  const globals={window,document,location:window.location,FormData,DOMParser:window.DOMParser};
   const previous={};
   for(const [key,value] of Object.entries(globals)){previous[key]=globalThis[key];globalThis[key]=value;}
   const originalFetch=globalThis.fetch;
@@ -2018,11 +2020,94 @@ test('the localized demo previews and reopens Markdown comments without translat
   assert.deepEqual(calls.map(c=>c.route),['session']);
 });
 
+test('Knowledge document conversion',verifyDocuments);
+
 function knowledgeDemo(t,locale='en'){
   t.mock.getter(globalThis,'navigator',()=>({languages:[locale]}));
   return app(t,'/?workspace=issue-tracker',null,route=>route==='session'?
     {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
 }
+
+test('Knowledge reviews the local file, keeps edits between sheets and sends just the selected articles',async t=>{
+  const id='a'.repeat(32), path='knowledge/'+id;
+  let saved;
+  const {action,find,submit,window,drag,calls}=await app(t,'/?knowledge=all&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeImport:true,user:tester};
+    if(route==='knowledge'||route===path+'/issues')return {items:[],next:null,groups:[]};
+    if(route==='knowledge/import'){
+      assert.equal(method,'POST');
+      saved=JSON.parse(body);
+      return {ids:[id]};
+    }
+    if(route===path)return {id,...saved.pages[0],version:1,created:1,updated:1,author:'Dev',editor:'Dev',author_id:1};
+  });
+  await action('knowledge-import');
+  const initialCalls=calls.length;
+  const input=find('.kb-file-drop input');
+  Object.defineProperty(input,'files',{value:[sampleWorkbook()]});
+  input.dispatchEvent(new window.Event('change',{bubbles:true}));
+  for(let i=0;i<150&&!find('.kb-review');i++)await delay(10);
+  assert.equal(calls.length,initialCalls);
+  assert.ok(find('.kb-review'));
+  assert.equal(find('[name=folder]').value,'Rollout');
+  const title=find('[name=title]');
+  assert.equal(title.value,'Launch');
+  title.value='Launch plan';
+  title.dispatchEvent(new window.Event('input',{bubbles:true}));
+  const body=find('#issue-body');
+  body.value+='\n\nNew details';
+  body.dispatchEvent(new window.Event('input',{bubbles:true}));
+  find('[data-next]').click();
+  assert.equal(title.value,'Follow-up');
+  find('.kb-include input').click();
+  find('[data-prev]').click();
+  assert.equal(title.value,'Launch plan');
+  assert.equal(find('#issue-body').value,body.value);
+  find('.kb-resize').click();
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel td').textContent,'First | phase');
+  window.confirm=()=>false;
+  await action('dismiss');
+  assert.ok(find('.kb-fullscreen[open]'));
+  await submit();
+  assert.match(saved.requestId,/^[a-f0-9]{32}$/);
+  assert.deepEqual(saved.pages,[{title:'Launch plan',body:body.value,folder:'Rollout',kind:'note'}]);
+  assert.equal(find('.kb-reader h1').textContent,'Launch plan');
+  await action('knowledge-home');await action('knowledge-import');
+  drag(find('.kb-file-drop'),'drop',[new File(['invalid'],'wrong.docx')]);
+  for(let i=0;i<40&&find('.kb-transfer [role=alert]').hidden;i++)await delay(10);
+  assert.match(find('.kb-transfer [role=alert]').textContent,/readable DOCX/);
+  assert.equal(calls.filter(({route})=>route==='knowledge/import').length,1);
+});
+
+test('Knowledge imports a workbook locally, exports only chosen pages and never uploads the source',async t=>{
+  const {action,find,submit,window,drag,calls}=await knowledgeDemo(t);
+  await action('nav-knowledge');await action('knowledge-import');
+  drag(find('.kb-file-drop'),'drop',[sampleWorkbook()]);
+  for(let i=0;i<150&&!find('.kb-review');i++)await delay(10);
+  assert.ok(find('.kb-review'));
+  await submit();await settle();
+  assert.equal(find('.kb-list-heading h2').textContent,'Rollout');
+  assert.equal(window.document.querySelectorAll('.kb-row-title').length,2);
+  let blob,name;
+  t.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:test';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){name=this.download;});
+  await action('knowledge-export');
+  assert.equal(window.document.querySelectorAll('.kb-checklist input').length,2);
+  find('.kb-choose input').click();
+  assert.ok(find('[data-download]').disabled);
+  find('.kb-checklist input').click();
+  const title=find('.kb-checklist span').firstChild.textContent.trim();
+  find('[name=format][value=xlsx]').click();
+  find('[data-download]').click();
+  for(let i=0;i<150&&!blob;i++)await delay(10);
+  assert.equal(name,title+'.xlsx');
+  const {convertDocument}=await import('../public/knowledge-import.js');
+  const pages=await convertDocument(new File([blob],name));
+  assert.equal(pages.length,1);
+  assert.equal(pages[0].title,title);
+  assert.ok(!calls.some(call=>call.route.startsWith('knowledge')));
+});
 
 test('Knowledge keyboard navigation, templates, formatting, preview, editing and history stay inside the private demo',async t=>{
   const ui=await knowledgeDemo(t), {action,change,find,window,calls,submit}=ui, press=keyboard(ui);

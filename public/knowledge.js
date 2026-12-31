@@ -4,6 +4,7 @@ import {isWorkspaceAdmin} from './project-admins.js';
 import {markdownField,renderMarkdown} from './issue-markdown.js';
 import {editMarkdown} from './knowledge-editor.js';
 import {openSharing} from './knowledge-sharing.js';
+import {openImport,openExport} from './knowledge-files.js';
 import {pageBodyLimit,pageKinds,trackerLink} from './knowledge-model.js';
 
 const icons={note:'mine',project:'list',module:'layers',decision:'decision',resolution:'check',release:'release'};
@@ -51,13 +52,14 @@ function addSizeControl(form){
 }
 
 export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,demo,workspace,urlFor,
-  canShare,share,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
+  canShare,share,canImport,writeImport,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null;
   const reset=()=>{filters=emptyFilters();folders=[];current=null;};
   const pageAnchor=(page,content)=>`<a href="${esc(urlFor('knowledge',page.id))}" data-action="knowledge-page-${page.id}">${content}</a>`;
   const button=(name,label,icon,style='outline')=>`<button type="button" class="${style}" data-action="knowledge-${name}">${ic(icon,16)}${label}</button>`;
-  const shareButton=`<button type="button" data-action="knowledge-share" class="outline kb-share"
-    aria-label="Share" title="Share">${ic('share',16)}<span>Share</span></button>`;
+  const tool=(name,label,icon)=>`<button type="button" data-action="knowledge-${name}" class="outline kb-tool"
+    aria-label="${label}" title="${label}">${ic(icon,16)}<span>${label}</span></button>`;
+  const shareButton=tool('share','Share','share'), exportButton=tool('export','Export','download');
   const back=()=>button('home','All pages','arrow','text-btn kb-back');
   const rememberFolders=groups=>{
     if(groups)folders=[...new Set(groups.map(g=>g.folder).filter(Boolean))].sort((a,b)=>a.localeCompare(b,locale()));
@@ -101,10 +103,18 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       <div class="kb-templates">${Object.keys(templates).map(kind=>`<button type="button" data-action="knowledge-new-${kind}">
         ${typeIcon(kind)}<span>${kind==='note'?'Blank page':pageKinds[kind]}</span></button>`).join('')}</div></div>`;
   }
+  function query(offset){
+    const params=new URLSearchParams({offset});
+    if(filters.q)params.set('q',filters.q);
+    if(filters.folder!==null)params.set('folder',filters.folder);
+    if(filters.kind)params.set('kind',filters.kind);
+    if(filters.archived)params.set('archived','1');
+    return params;
+  }
   function library(host){
     host.innerHTML=`<div class="page-heading kb-heading"><div><h1>Knowledge</h1>
       <p>Project requirements, decisions and release notes</p></div>
-      <div class="kb-actions">${shareButton}
+      <div class="kb-actions">${shareButton}${canImport()?tool('import','Import','upload'):''}${exportButton}
       ${button('new','New page','plus','primary')}</div></div>
       <div class="kb-library"><nav class="kb-folders" aria-label="Folders"></nav>
         <section class="panel kb-results" aria-label="Knowledge pages">
@@ -146,11 +156,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       clearTimeout(timer);
       const request=++revision;
       const isCurrent=()=>active()&&request===revision;
-      const params=new URLSearchParams({offset});
-      if(filters.q)params.set('q',filters.q);
-      if(filters.folder!==null)params.set('folder',filters.folder);
-      if(filters.kind)params.set('kind',filters.kind);
-      if(filters.archived)params.set('archived','1');
+      const params=query(offset);
       heading.textContent=filters.q?t('Search results'):filters.archived?t('Archived'):
         filters.folder===null?t('Recently updated'):filters.folder||t('Unfiled');
       if(!offset)rows.replaceChildren();
@@ -263,7 +269,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     document.title=page.title+' · '+t('Knowledge')+' · '+t('Issue tracker');
     host.innerHTML=`<div class="kb-top"><div class="kb-path">${back()}${page.folder?
       `${ic('chev',13)}<button type="button" class="text-btn" data-action="knowledge-folder" data-no-i18n dir="auto">${esc(page.folder)}</button>`:''}</div>
-      <div class="kb-actions">${shareButton + button('history','Version history','clock')}
+      <div class="kb-actions">${shareButton + exportButton + tool('history','Version history','clock')}
         ${page.archived?'':button('edit','Edit page','edit','primary')}</div></div>
       <div class="kb-reader">
         <article class="panel">
@@ -365,6 +371,17 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     go(page.id);
     toast(page.archived?'Page reopened':'Page archived');
   }
+  async function saveImport(form){
+    const batch=form.reviewedImport();
+    form.inert=true;
+    try{
+      const {ids}=await writeImport(batch);
+      if(!form.isConnected||!form.closest('dialog').open)return;
+      filters={...emptyFilters(),folder:batch.pages[0].folder||null};
+      go(ids.length===1?ids[0]:null);
+      toast('Pages imported');
+    }finally{form.inert=false;}
+  }
   function shareLink(){
     const page=current;
     return openSharing({root,page,modal,read,update:share,toast,enabled:canShare(),demo:demo(),
@@ -435,10 +452,12 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     if(name==='history')return history();
     if(name==='archive')return archive();
     if(name==='share')return shareLink();
+    if(name==='import'&&canImport())return openImport({root,modal,esc,pageOptions,editField,addSizeControl,folder:filters.folder,folders});
+    if(name==='export')return openExport({root,modal,esc,page:current,read,query,urlFor,toast,workspace:workspace()});
     if(name==='report'){
       const reference=current&&!current.archived?trackerLink('knowledge',current.id,current.title)+'\n\n':'';
       return newIssue(null,reference);
     }
   }
-  return {reset,show,editField,link,issuePanel,refreshIssues,action,save};
+  return {reset,show,editField,link,issuePanel,refreshIssues,action,save,saveImport};
 }

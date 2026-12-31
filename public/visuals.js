@@ -1,5 +1,6 @@
 // Line icons and dashboard artwork.
 const paths={
+ upload:'<path d="M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4"/>',
  share:'<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/>',
  globe:'<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
  maximize:'<path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"/>',

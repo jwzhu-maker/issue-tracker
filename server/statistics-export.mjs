@@ -2,34 +2,12 @@ import {statusName} from '../public/issue-workflow.js';
 // Cloudflare Workers cannot spawn Web Workers to compress large XLSX entries.
 import writeExcelFile from 'write-excel-file/universal-single-thread';
 import {Zip,ZipDeflate} from 'fflate';
-import {getCellAddress, getOrderOfSiblings, insertElementMarkupAccordingToOrderOfSiblings} from 'write-excel-file/utility';
+import {workbookFeatures} from './workbook-features.mjs';
 
 const header = value => ({value, fontWeight: 'bold', textColor: '#FFFFFF', backgroundColor: '#4F377A', height: 24});
 const integer = '#,##0';
 const excelTime = 'yyyy-mm-dd hh:mm:ss';
 const widths = (...values) => values.map(width => ({width}));
-
-// Use the writer's extension API to keep these elements in Excel's required XML order.
-// The Issues sheet gets filter buttons on its header row.
-function workbookFeatures(issueCount) {
-  const sheetFile = 'xl/worksheets/sheet{id}.xml';
-  const stylesFile = 'xl/styles.xml';
-  const insertStyle = (xml, markup) => insertElementMarkupAccordingToOrderOfSiblings(
-    xml, markup, getOrderOfSiblings(stylesFile, 'styleSheet'), 'styleSheet');
-  return [{files: {transform: {
-    [sheetFile]: {transform(xml, sheet) {
-      if (sheet.sheet !== 'Issues') return xml;
-      const last = getCellAddress(issueCount, issueHeaders.length - 1);
-      return insertElementMarkupAccordingToOrderOfSiblings(xml, `<autoFilter ref="A1:${last}"/>`,
-        getOrderOfSiblings(sheetFile, 'worksheet'), 'worksheet');
-    }},
-    [stylesFile]: {transform(xml) {
-      // Supply Excel's named Normal style for spreadsheet readers that require it.
-      xml = insertStyle(xml, '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>');
-      return insertStyle(xml, '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>');
-    }},
-  }}}];
-}
 
 // One row per status with its priority counts, plus a total row. Both formats share it.
 function countTable(counts, priorities) {

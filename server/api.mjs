@@ -619,7 +619,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,knowledgeImport:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(developmentUpdates?{developmentUpdates:true}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
@@ -2107,8 +2107,8 @@ ${link.href}`
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
   if(p==='/api/knowledge'||p.startsWith('/api/knowledge/')){
     const guard={sql:`${currentCredential} AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,args:[...actorArgs,scope]};
-    return json(await knowledge({sql,db,fail,limit,user,method,path:p,params:url.searchParams,guard,now,
-      readBody:()=>readJSON(req,200000)}),method==='POST'?201:200);
+    return json(await knowledge({sql,db,fail,limit,user,method,path:p,params:url.searchParams,guard,now,digest,
+      readBody:()=>readJSON(req,p==='/api/knowledge/import'?1600000:200000)}),method==='POST'?201:200);
   }
   const savedView=p.match(/^\/api\/issue-views(?:\/([1-9]\d{0,15}))?$/);
   if(savedView){

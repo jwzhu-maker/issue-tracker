@@ -13,6 +13,7 @@
 /dist/
 /public/vendor/demo-export.js
 /public/vendor/markdown.js
+/public/vendor/knowledge/
 /.next/
 /.vinext/
 /out/

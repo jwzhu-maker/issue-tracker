@@ -142,7 +142,7 @@ function setWorkspaceCode(code){
 }
 let otherWorkspaces=[];
 let developmentUpdates=false, stopUpdates;
-let knowledgeSupported=false, knowledgeSharing=false, knowledgePage=null;
+let knowledgeSupported=false, knowledgeSharing=false, knowledgeImport=false, knowledgePage=null;
 const canUseKnowledge=()=>Boolean(demo||(me&&knowledgeSupported));
 // The home page spans every project this person is signed in to in this browser.
 let homeSupported=false, personalHome=null;
@@ -363,7 +363,7 @@ async function enterDemo(){
   syncDemo();
 }
 function clearAccount() {
-  knowledge.reset();knowledgePage=null;knowledgeSupported=false;knowledgeSharing=false;
+  knowledge.reset();knowledgePage=null;knowledgeSupported=false;knowledgeSharing=false;knowledgeImport=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
@@ -897,6 +897,7 @@ async function refresh(includeFixSummary=false){
   viewsSupported=session.savedViews===true;
   knowledgeSupported=session.knowledge===true;
   knowledgeSharing=session.knowledgeSharing===true;
+  knowledgeImport=session.knowledgeImport===true;
   homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
@@ -4312,6 +4313,7 @@ function mayLeaveIssue(dialog){
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
 const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"]';
 function formDraftChanged(container){
+  if(container?.querySelector('form[data-form="knowledge-import"][data-changed]'))return true;
   const form=container?.querySelector(draftForms);
   if(!form)return false;
   return Boolean(form.querySelector('.attachment-list li'))||
@@ -4588,6 +4590,9 @@ function issueEditor(field,value){
 const knowledge=createKnowledge({
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
   canShare:()=>!demo&&knowledgeSharing,share:(path,fields)=>send(path,fields,'PATCH'),
+  canImport:()=>Boolean(demo||knowledgeImport),
+  writeImport:batch=>demo?saveDemo(state=>({ids:batch.pages.map(fields=>saveDemoPage(state,null,fields,guest).id)})):
+    send('knowledge/import',batch),
   user:participant,demo:()=>Boolean(demo),workspace:()=>workspaceCode,
   go:openKnowledge,
   read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),
@@ -6061,6 +6066,8 @@ try{
    !window.confirm(t('Other sections have changes that are not saved. Save these settings and discard them?')))return;
  if(mode==='knowledge'){
    await knowledge.save(form,b);
+ }else if(mode==='knowledge-import'){
+   await knowledge.saveImport(form);
  }else if(mode==='bulk-edit'){
    await applyBulkEdit(form,b);
  }else if(mode==='save-view'){

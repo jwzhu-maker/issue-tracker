@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
     "dist/**",
     "public/vendor/demo-export.js",
     "public/vendor/markdown.js",
+    "public/vendor/knowledge/**",
     "coverage/**",
     ".vinext/**",
     ".wrangler/**",
