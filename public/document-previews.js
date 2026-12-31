@@ -1,0 +1,138 @@
+import {MiB} from './upload-limits.js';
+
+// Only render page one. Keep the raster small enough to share with the zoom viewer.
+async function firstPage(bytes,signal){
+  const {loadPdf}=await import('./knowledge-import.js');
+  if(signal.aborted)return null;
+  const task=await loadPdf(bytes,{disableFontFace:false,maxImageSize:16_000_000});
+  try{
+    const pdf=await task.promise;
+    if(signal.aborted)return null;
+    const page=await pdf.getPage(1);
+    if(signal.aborted)return null;
+    const {width,height}=page.getViewport({scale:1});
+    const viewport=page.getViewport({scale:1280/Math.max(width,height)});
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.ceil(viewport.width);
+    canvas.height=Math.ceil(viewport.height);
+    const render=page.render({canvas,viewport});
+    const cancel=()=>render.cancel();
+    signal.addEventListener('abort',cancel,{once:true});
+    try{await render.promise;}
+    finally{signal.removeEventListener('abort',cancel);}
+    const image=document.createElement('img');
+    image.alt='';
+    image.src=canvas.toDataURL('image/jpeg',.9);
+    return image;
+  }finally{await task.destroy();}
+}
+
+async function excerpt(bytes,format){
+  const {officePreview}=await import('./knowledge-import.js');
+  const data=await officePreview(bytes,format);
+  if(!data)return null;
+  const content=document.createElement('span');
+  content.className='document-excerpt';
+  const line=text=>{
+    const item=document.createElement('span');
+    item.dir='auto';
+    item.textContent=text;
+    content.append(item);
+    return item;
+  };
+  if(data.paragraphs){
+    for(const paragraph of data.paragraphs)line(paragraph);
+  }else{
+    line(data.title);
+    const width=Math.max(...data.rows.map(row=>row.length));
+    for(const row of data.rows){
+      const cells=line('');
+      cells.className='document-row';
+      for(let i=0;i<width;i++){
+        const cell=document.createElement('span');
+        cell.textContent=row[i]??'';
+        cells.append(cell);
+      }
+    }
+  }
+  return content;
+}
+
+async function preview(card,file,signal){
+  // Demo uploads already live in this tab. For saved files use the very same
+  // account- and workspace-scoped URL as the original download.
+  let source=file.blob;
+  if(!source){
+    source=await fetch(card.querySelector('a').href,{signal,mode:'same-origin'});
+    if(!source.ok || Number(source.headers.get('Content-Length'))>5*MiB)return null;
+  }
+  const bytes=new Uint8Array(await source.arrayBuffer());
+  if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
+  const format=card.dataset.format;
+  return format==='pdf'?firstPage(bytes,signal):excerpt(bytes,format);
+}
+
+// Both copies share one download and one render. A long issue can have many
+// uploads, so process only visible documents, one at a time, until dismissal.
+export function bindDocumentPreviews(details,files){
+  const cards=details.querySelectorAll('[data-issue-files] .document-card');
+  if(!cards.length)return;
+  const controller=new AbortController();
+  const {signal}=controller;
+  const originals=new Map(files.map(file=>[String(file.id),file]));
+  const links=new Map(Array.from(details.querySelectorAll('.history-attachments'),link=>[link.dataset.eventVersion,link]));
+  const copies=new Map();
+  const pending=new Set();
+  let running=false;
+  async function drain(){
+    if(running)return;
+    running=true;
+    while(pending.size&&!signal.aborted){
+      const first=pending.values().next().value;
+      const job=copies.get(first.dataset.fileId);
+      for(const card of job){
+        pending.delete(card);
+        observer?.unobserve(card);
+      }
+      const file=originals.get(first.dataset.fileId);
+      const content=await preview(first,file,signal).catch(()=>null);
+      if(signal.aborted)return;
+      for(const card of job){
+        const button=card.querySelector('button');
+        if(!content){button.remove();continue;}
+        button.replaceChildren(content.cloneNode(true));
+        button.disabled=false;
+      }
+    }
+    running=false;
+  }
+  const observer=window.IntersectionObserver&&new window.IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(isIntersecting)pending.add(target);
+      else pending.delete(target);
+    }
+    void drain();
+  });
+  for(const card of cards){
+    const job=[card];
+    const link=links.get(card.dataset.eventVersion);
+    if(link){
+      let group=link.parentElement.querySelector('.history-documents');
+      if(!group){
+        group=document.createElement('div');
+        group.className='history-documents';
+        link.after(group);
+      }
+      const copy=card.cloneNode(true);
+      group.append(copy);
+      job.push(copy);
+    }
+    copies.set(card.dataset.fileId,job);
+    for(const item of job){
+      if(observer)observer.observe(item);
+      else pending.add(item);
+    }
+  }
+  if(!observer)void drain();
+  return ()=>{observer?.disconnect();controller.abort();};
+}

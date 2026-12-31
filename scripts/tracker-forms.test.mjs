@@ -10,7 +10,7 @@ import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n
 import {clarificationStatus, handoffMessages} from '../public/issue-workflow.js';
 import {buildMarkdown} from './build-markdown.mjs';
 import {buildKnowledgeDocuments} from './build-knowledge-documents.mjs';
-import {verifyDocuments,sampleWorkbook} from './verify-knowledge-documents.mjs';
+import {verifyDocuments,sampleWorkbook,officeFile} from './verify-knowledge-documents.mjs';
 import {buildDemoExport} from './build-demo-export.mjs';
 
 await Promise.all([buildMarkdown('public'),buildKnowledgeDocuments('public')]);
@@ -4485,6 +4485,69 @@ test('pasted comment attachments get distinct names and history jumps to only th
   await action('delete-comment');
   assert.match(find('[data-message=warning]').textContent,/Attachments will remain visible/);
   assert.equal(find('.attachment-drop'),null);
+});
+
+test('comment document previews share gallery reads, preserve downloads and show only visible Office text',async t=>{
+  const files=['Report.DOCX','Launch.xlsx','empty.pdf','trace.txt'].map((name,i)=>({
+    name,id:String(i),event_version:i===1?2:3,type:'application/octet-stream',
+  }));
+  const history=[3,2].map(version=>({kind:version===3?'comment':'status',version,created:version,actor:'Dev',status:'Fixed',comment:'Updated'}));
+  const watched=new Set();
+  let notify;
+  const {find,calls,action,document}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:3,files,history};
+    if(route==='files/0')return new Response(officeFile('Report.docx',{
+      'word/document.xml':'<document><body><p><r><t>&lt;img src="bad"&gt; 项目</t></r><r><vanish/><t>Hidden</t></r></p></body></document>',
+    }));
+    if(route==='files/1')return new Response(sampleWorkbook());
+    if(route==='files/2')return new Response(null,{status:404});
+  },{prepare(window){
+    window.IntersectionObserver=class {
+      constructor(callback){notify=()=>callback([...watched].map(target=>({target,isIntersecting:true})));}
+      observe(target){watched.add(target);}
+      unobserve(target){watched.delete(target);}
+      disconnect(){watched.clear();}
+    };
+  }});
+  assert.equal(watched.size,6);
+  const reads=()=>calls.filter(c=>c.route.startsWith('files/')).map(c=>[c.route,c.workspace]);
+  assert.deepEqual(reads(),[]);
+  const groups=document.querySelectorAll('.history-documents');
+  assert.deepEqual([...groups].map(group=>[...group.querySelectorAll('a')].map(a=>a.download)),[['Report.DOCX','empty.pdf'],['Launch.xlsx']]);
+  notify();
+  for(let i=0;i<150&&find('.document-card button:disabled');i++)await delay(10);
+  assert.deepEqual(reads(),[['files/0','mobile'],['files/1','mobile'],['files/2','mobile']]);
+  assert.equal(find('.media .document-excerpt').textContent,'<img src="bad"> 项目');
+  const opener=groups[0].querySelector('button');
+  opener.click();await settle();
+  assert.equal(find('.attachment-viewer .document-excerpt').textContent,'<img src="bad"> 项目');
+  assert.equal(find('.attachment-viewer img'),null);
+  assert.equal(find('.attachment-viewer a').href,find('.media a').href);
+  find('.attachment-viewer [autofocus]').click();
+  assert.equal(document.activeElement,opener);
+  const sheet=groups[1].querySelector('.document-excerpt');
+  assert.match(sheet.textContent,/LaunchTask nameDueFirst \| phase/);
+  assert.doesNotMatch(sheet.textContent,/Hidden|Later|11\+3/);
+  assert.equal(sheet.querySelector('.document-row').children[1].textContent,'');
+  assert.equal(find('[data-format=pdf] button'),null);
+  assert.match(find('[data-format=pdf] a').href,/files\/2\?workspace=mobile$/);
+  assert.ok(find('.media > a[download]'));
+  await action('show-attachments');
+  assert.equal(document.activeElement,find('.media .document-card'));
+});
+
+test('closing an issue cancels pending document reads',async t=>{
+  const files=['one.pdf','two.pdf'].map(name=>({id:name,name,event_version:1}));
+  const pending=deferred();
+  const {action,calls,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,history:[],files};
+    if(route.startsWith('files/'))return pending.promise;
+  });
+  assert.ok(find('.document-card button:disabled'));
+  await action('dismiss');
+  pending.resolve(new Response(null,{status:404}));
+  await settle();
+  assert.equal(calls.filter(c=>c.route.startsWith('files/')).length,1);
 });
 
 test('a saved image whose preview fails to load shows the original once',async t=>{

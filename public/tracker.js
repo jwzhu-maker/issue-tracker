@@ -13,6 +13,7 @@ import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
 import {updateSettings,bindSubscription,watchUpdates} from './development-updates.js';
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
+import {bindDocumentPreviews} from './document-previews.js';
 import {enableImageZoom} from './image-zoom.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
@@ -3833,8 +3834,10 @@ function newIssue(previous=null,reference=''){
 }
 // These belong to the open issue, including when its dialog is reused.
 const demoFileUrls=[];
-let commentObserver,stopDevelopment;
+let commentObserver,stopDevelopment,stopDocumentPreviews;
 function releaseIssueResources(){
+  stopDocumentPreviews?.();
+  stopDocumentPreviews=null;
   stopDevelopment?.();
   stopDevelopment=null;
   commentObserver?.disconnect();
@@ -3860,6 +3863,13 @@ function attachmentView(file) {
     const thumbnail=image?`<img alt="" data-original="${url}" src="${demo?url:esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy" width="220" height="160">`:`<video muted playsinline ${poster?'preload="none" poster="/demo/'+poster+'"':'preload="metadata"'} src="${url}"></video>`;
     return `<button type="button" class="attachment-preview" ${identity} data-action="preview-attachment" aria-haspopup="dialog">${demo&&video?'<span class="demo-video">'+thumbnail+ic('play',24)+'</span>':thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
+  const format=/\.(pdf|docx|xlsx)$/i.exec(file.name)?.[1].toLowerCase();
+  if(format){
+    return `<div class="document-card" ${identity} tabindex="-1" data-format="${format}" data-no-i18n>
+      <button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>
+      <a href="${url}" download="${name}" aria-label="${esc(t('Download'))} · ${name}"><strong>${format.toUpperCase()}</strong><span>${name}</span>${ic('download',14)}</a>
+    </div>`;
+  }
   return `<a ${identity} href="${url}" download${demo?'="'+name+'"':''} data-no-i18n>${name}</a>`;
 }
 function showHistoryAttachments(trigger){
@@ -3872,15 +3882,28 @@ function showHistoryAttachments(trigger){
   first?.scrollIntoView({block:'start',inline:'nearest'});
 }
 function openAttachmentPreview(trigger){
-  const thumbnail=trigger.querySelector('img,video');
+  const card=trigger.closest('.document-card');
+  const thumbnail=trigger.querySelector('img,video,.document-excerpt');
   const filename=button=>button.getAttribute('aria-label')??button.querySelector('span[data-no-i18n]').textContent;
-  const name=filename(trigger);
+  const name=card?card.querySelector('a').download:filename(trigger);
   const viewer=document.createElement('dialog');
   viewer.className='attachment-viewer';
   viewer.setAttribute('aria-labelledby','attachment-viewer-title');
   viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
     <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const closeButton=viewer.querySelector('[autofocus]');
+  if(card){
+    const download=card.querySelector('a').cloneNode(false);
+    download.className='text-btn';
+    download.textContent=t('Download');
+    closeButton.before(download);
+    if(thumbnail.classList.contains('document-excerpt')){
+      const excerpt=thumbnail.cloneNode(true);
+      excerpt.tabIndex=0;
+      excerpt.dataset.noI18n='';
+      viewer.append(excerpt);
+    }
+  }
   const media=document.createElement(thumbnail.localName);
   if(demo && trigger.closest('[data-issue-files]'))media.setAttribute('aria-describedby','demo-description');
   if(media.localName==='video'){
@@ -3892,7 +3915,7 @@ function openAttachmentPreview(trigger){
   const saved=trigger.closest('[data-issue-files]');
   const group=saved||trigger.closest('.attachment-list');
   let current=trigger;
-  const imageButtons=()=>[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
+  const imageButtons=()=>card?[trigger]:[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
   let refreshImages;
   if(thumbnail.localName==='img'){
     const viewport=document.createElement('div');
@@ -3925,7 +3948,7 @@ function openAttachmentPreview(trigger){
         image.style.transform=angle ? `rotate(${angle}deg)` : '';
         viewport.scrollTop=0;
       };
-      image.alt=filename(current);
+      image.alt=card?name:filename(current);
       title.textContent=image.alt;
       image.hidden=true;
       const status=document.createElement('div');
@@ -3986,6 +4009,11 @@ function openAttachmentPreview(trigger){
   // Saved thumbnails can be replaced while the viewer stays open. Rebind
   // the displayed thumbnail and the opener as a fallback if it disappears.
   function refresh(){
+    if(card){
+      const replacement=Array.from(saved.querySelectorAll('.document-card')).find(item=>item.dataset.fileId===card.dataset.fileId);
+      trigger=replacement?.querySelector('a')??saved.closest('dialog').querySelector('.iconbtn');
+      return close();
+    }
     const buttons=[...saved.querySelectorAll('.attachment-preview')];
     const replacement=button=>buttons.find(item=>item.dataset.fileId===button.dataset.fileId);
     const updated=replacement(current);
@@ -4083,7 +4111,12 @@ function historyEntry(event,files,change) {
     ${event.fixed_in_build_version?`<p class="fix-note">${esc(t('Fixed in build version'))} <span class="issue-build-version" data-no-i18n>${esc(event.fixed_in_build_version)}</span></p>`:''}
     ${note}${comparison}${attachments}</div>`;
 }
-function renderHistory(region,{history,files,description,historyPending,historyFailed},roster){
+function renderHistory(region,issue,roster){
+  stopDocumentPreviews?.();
+  renderPosts(region,issue,roster);
+  stopDocumentPreviews=bindDocumentPreviews(region.closest('.details'),issue.files);
+}
+function renderPosts(region,{history,files,description,historyPending,historyFailed},roster){
   commentObserver?.disconnect();
   commentObserver=null;
   // A concurrent update can leave the old posts paired with a newer summary.
