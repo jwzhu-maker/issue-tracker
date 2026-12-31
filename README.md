@@ -100,7 +100,7 @@ Open **Knowledge** in the workspace menu or press **G** then **K**. The library 
 
 Choose **New page** for a blank note, or choose a page type to start with headings for project requirements, module requirements, a decision record, an issue resolution or release notes. Changing the type preserves anything you have written. Choose a folder or type a new name. A folder appears when its first page is saved. Edit the folder on a page to move it. Leave the folder blank to keep the page under **Unfiled**.
 
-Choose **Enter full screen** beside the editor’s close button to expand Write or Preview. Choose **Exit full screen** or press **Esc** to restore the editor without closing your draft.
+Choose **Enter full screen** beside the editor’s close button to expand Write or Preview. Press **F** on the toolbar or in Preview, or **Alt+Enter** while typing, to toggle full screen. Choose **Exit full screen** or press **Esc** to restore the editor without closing your draft. These shortcuts also work when reviewing an import. The issue list still uses **F** to filter by status.
 
 - **From an issue**, choose **Insert page** when writing or editing the description or a comment. Search for a page and select it. You can also paste a team link from **Share**. Use **Link to all pages** in the picker to share the project library itself. **Link page** in the issue’s Knowledge section starts a comment with the picker open. **New page** there starts an issue resolution with the issue already linked.
 - **From a page**, use **Insert issue** to search by issue key or title, or paste a URL from **Share issue**. **Insert page** links related documentation. Select text first to use it as the link label. **Report issue** opens a report with the page linked in the description.
@@ -216,7 +216,7 @@ Signed-in workspace members can PATCH `/api/issues/{id}/triage` with `version` a
 
 POST `/api/issues/{id}/links` with the current `version`, the other `issue` number and a `relation`: `blocks`, `blocked_by`, `duplicates`, `duplicated_by` or `relates_to`. DELETE `/api/issues/{id}/links/{other}` with `version` in the JSON body removes the link from either side. Two issues have at most one link. Both issues advance one version. Issue details return `links`, each with the other issue's `id`, `title`, `status` and the `relation` seen from this issue.
 
-The **Knowledge API** uses the same workspace credentials and project scope as issues. The browser uses `/api/v2/`. The corresponding routes under `/api/` also accept bearer tokens.
+Open **API access** and expand **Knowledge API** for endpoint and JSON examples. Knowledge uses the same workspace credentials and project scope as issues. The browser uses `/api/v2/`. The corresponding routes under `/api/` also accept bearer tokens.
 
 - GET `/api/knowledge` returns `{items, next, groups}`. Filter by `q`, `folder`, `kind` or `archived=1`. Use `offset` with a non-null `next` for the next 30 results. The first response includes folder counts. GET `/api/knowledge/{id}` includes the body.
 - POST `/api/knowledge` with a `title` (1–160 characters), Markdown `body` (1–32,000 characters), optional `folder` (up to 60 characters) and optional `kind` (`note`, `project`, `module`, `decision`, `resolution` or `release`). The response includes the page `id` and `version`.

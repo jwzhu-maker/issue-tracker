@@ -164,7 +164,7 @@ export function editMarkdown(field,value,options){
         event.preventDefault();
         event.stopPropagation();
         close(true);
-      }else if(event.key==='Enter'&&event.target===input){
+      }else if(event.key==='Enter'&&!event.altKey&&event.target===input){
         event.preventDefault();
         list.firstElementChild?.click();
       }else if(['ArrowDown','ArrowUp'].includes(event.key)){

@@ -1,4 +1,6 @@
 // Keep labels and key hints together so the help dialog and controls agree.
+export const editorScreenKeys={title:'F / Alt+Enter',aria:'f Alt+Enter'};
+
 export function trackerShortcuts(root,{isBusy,runAction,translate}) {
   const mac=/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
   const mod=mac?'Cmd':'Ctrl';
@@ -76,6 +78,14 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     if(!root.querySelector('.attachment-viewer[open],#modal.issue-detail-modal[open]')&&
       (root.querySelector('#modal[open]')||!root.querySelector('main .issue-link')))groups.unshift(general);
     else groups.push(general);
+    if(root.querySelector('.kb-editor[open],[data-action="nav-knowledge"]')){
+      const editor=['Knowledge',{
+        toggle:['Toggle full screen in the editor',editorScreenKeys.title],
+        restore:['Exit full screen','Esc'],
+      }];
+      if(root.querySelector('.kb-editor[open]'))groups.unshift(editor);
+      else groups.push(editor);
+    }
     groups.push(['Workspace',workspace],['Forms and help',forms]);
     const row=([label,keys])=>
       `<div><dt>${label}</dt><dd><kbd dir="ltr" data-no-i18n>${keys}</kbd></dd></div>`;
@@ -177,10 +187,23 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       navigate(event,directions.get(key));
       return;
     }
-    if(!key||event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||
+    if(!key||event.defaultPrevented||event.isComposing||event.keyCode===229||
       (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol)||isBusy()||
       root.querySelector('.shortcut-help[open],#workspace-navigation.shown'))return;
     const viewer=root.querySelector('.attachment-viewer[open]');
+    const dialog=root.querySelector('#modal[open]');
+    const modified=event.ctrlKey||event.metaKey;
+    // F remains a letter in the title, body, folder and picker. Alt+Enter
+    // also works while writing, without moving focus or changing selection.
+    if(!modified&&!viewer&&dialog?.matches('.kb-editor')&&!dialog.querySelector('dialog[open]')){
+      const typing=event.target.closest?.('input,textarea,select,[contenteditable]');
+      if((key==='f'&&!event.altKey&&!typing)||(key==='enter'&&event.altKey)){
+        event.preventDefault();
+        if(!event.repeat)dialog.querySelector('.kb-resize:enabled')?.click();
+        return;
+      }
+    }
+    if(event.altKey)return;
     if(viewer){
       if(!viewer.querySelector('img'))return;
       if(key==='r'&&!event.ctrlKey&&!event.metaKey&&!event.target.closest?.(nativeControls)){
@@ -190,8 +213,6 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       }
       if(key!=='?')return;
     }
-    const dialog=root.querySelector('#modal[open]');
-    const modified=event.ctrlKey||event.metaKey;
     if(modified&&key==='enter'){
       const form=event.target.closest?.('form')||dialog?.querySelector('form[data-form=update]')||dialog?.querySelector('form');
       const button=form?.querySelector('button[data-shortcut-submit]:enabled');

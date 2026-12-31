@@ -5,6 +5,7 @@ import {markdownField,renderMarkdown} from './issue-markdown.js';
 import {editMarkdown} from './knowledge-editor.js';
 import {openSharing} from './knowledge-sharing.js';
 import {openImport,openExport} from './knowledge-files.js';
+import {editorScreenKeys} from './shortcuts.js';
 import {pageBodyLimit,pageKinds,trackerLink} from './knowledge-model.js';
 
 const icons={note:'mine',project:'list',module:'layers',decision:'decision',resolution:'check',release:'release'};
@@ -37,11 +38,12 @@ function addSizeControl(form){
     dialog.classList.toggle('kb-fullscreen',full);
     const label=t(full?'Exit full screen':'Enter full screen');
     resize.setAttribute('aria-label',label);
-    resize.title=full?label+' ('+shortcut+')':label;
+    resize.title=label+' ('+editorScreenKeys.title+(full?' / '+shortcut:'')+')';
+    resize.setAttribute('aria-keyshortcuts',editorScreenKeys.aria+(full?' Escape':''));
     resize.innerHTML=ic(full?'restore':'maximize');
     close.title=full?t('Close'):shortcut;
-    (full?resize:close).setAttribute('aria-keyshortcuts','Escape');
-    (full?close:resize).removeAttribute('aria-keyshortcuts');
+    if(full)close.removeAttribute('aria-keyshortcuts');
+    else close.setAttribute('aria-keyshortcuts','Escape');
   }
   resize.onmousedown=event=>{
     if(event.button===0&&form.contains(document.activeElement))event.preventDefault();

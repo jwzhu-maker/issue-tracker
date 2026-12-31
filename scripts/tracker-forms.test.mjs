@@ -2063,7 +2063,7 @@ test('Knowledge reviews the local file, keeps edits between sheets and sends jus
   find('[data-prev]').click();
   assert.equal(title.value,'Launch plan');
   assert.equal(find('#issue-body').value,body.value);
-  find('.kb-resize').click();
+  assert.ok(await keyboard({window})('f',{},find('.kb-resize')));
   find('#preview-tab').click();
   assert.equal(find('#preview-panel td').textContent,'First | phase');
   window.confirm=()=>false;
@@ -2172,6 +2172,50 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.deepEqual(calls.map(c=>c.route),['session']);
 });
 
+test('Knowledge F resizes only the editor, preserves typing and lets Alt+Enter work in a field',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');
+  await action('knowledge-new');
+  const dialog=find('#modal'), toggle=find('.kb-resize');
+  const {title,kind,folder,body}=find('[data-form=knowledge]').elements;
+  for(const field of [title,kind,folder,body]){
+    assert.equal(await press('f',{},field),false);
+    assert.equal(dialog.classList.contains('kb-fullscreen'),false);
+  }
+  for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{shiftKey:true},{isComposing:true}]){
+    assert.equal(await press('f',options,toggle),false);
+  }
+  body.value='First draft';body.focus();body.setSelectionRange(0,5);
+  assert.equal(await press('Enter',{altKey:true},body),true);
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(document.activeElement,body);
+  assert.deepEqual([body.value,body.selectionStart,body.selectionEnd],['First draft',0,5]);
+  assert.equal(await press('f',{repeat:true},toggle),true);
+  assert.ok(find('.kb-fullscreen'));
+  assert.ok(await press('f',{},find('[data-format=bold]')));
+  assert.ok(!find('.kb-fullscreen'));
+  find('#preview-tab').click();
+  assert.ok(await press('f',{},find('#preview-panel')));
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(find('#preview-panel').textContent.trim(),'First draft');
+  await press('?',{},toggle);
+  assert.match(find('.shortcut-help section').textContent,/Toggle full screen in the editor/);
+  assert.match(find('.shortcut-help section').textContent,/F \/ Alt\+Enter/);
+  assert.equal(await press('f',{},find('.shortcut-help button')),false);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(find('.kb-fullscreen'));
+  assert.ok(await press('f',{},toggle));
+  assert.ok(!find('.kb-fullscreen'));
+  find('#write-tab').click();
+  find('[data-insert=issue]').click();await settle();
+  assert.equal(await press('f',{},find('.knowledge-picker input')),false);
+  assert.ok(!find('.kb-fullscreen'));
+  assert.ok(await press('Enter',{altKey:true},find('.knowledge-picker input')));
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(find('.knowledge-picker').hidden,false);
+  assert.equal(find('#issue-body').value,'First draft');
+});
+
 test('Knowledge full screen preserves the draft, selection, picker, preview and the usual save shortcut',async t=>{
   const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
@@ -2180,13 +2224,13 @@ test('Knowledge full screen preserves the draft, selection, picker, preview and 
   const expanded=()=>modal.classList.contains('kb-fullscreen');
   assert.equal(toggle.nextElementSibling,close);
   assert.equal(toggle.getAttribute('aria-label'),'Enter full screen');
-  assert.equal(toggle.title,'Enter full screen');
+  assert.equal(toggle.title,'Enter full screen (F / Alt+Enter)');
   title.value='Checkout retries';folder.value='Product';
   body.value='Check duplicate payments';body.focus();body.setSelectionRange(6,15);
   toggle.click();
   assert.ok(expanded());
   assert.equal(toggle.getAttribute('aria-label'),'Exit full screen');
-  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'Escape');
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'f Alt+Enter Escape');
   assert.ok(!close.hasAttribute('aria-keyshortcuts'));
   assert.equal(document.activeElement,body);
   assert.equal(find('#issue-body'),body);
@@ -2203,7 +2247,7 @@ test('Knowledge full screen preserves the draft, selection, picker, preview and 
   assert.equal(find('#preview-panel strong'),bold);
   assert.ok(!find('#preview-panel').hidden);
   assert.equal(close.getAttribute('aria-keyshortcuts'),'Escape');
-  assert.ok(!toggle.hasAttribute('aria-keyshortcuts'));
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'f Alt+Enter');
   toggle.click();
   await press('Enter',{ctrlKey:true},toggle);
   assert.equal(find('.kb-reader h1').textContent,title.value);
@@ -2218,7 +2262,7 @@ test('Knowledge Escape restores before dismissing, while Close still protects un
   const ui=await knowledgeDemo(t,'zh-CN'), {action,find,window}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
   const toggle=find('.kb-resize'), modal=find('#modal'), body=find('#issue-body');
-  assert.equal(toggle.title,'进入全屏');
+  assert.equal(toggle.title,'进入全屏 (F / Alt+Enter)');
   body.value='草稿';
   let prompts=0;
   window.confirm=()=>{prompts++;return false;};
@@ -3866,6 +3910,9 @@ test('API documentation descriptions are localized while endpoints stay unchange
   assert.match(find('.docs').textContent,/ページサイズを 1〜500 で指定します/);
   assert.match(find('.docs').textContent,/コーディングエージェントにはソフトウェアリポジトリ/);
   assert.match(find('.docs').textContent,/GET \/api\/issues\?status=Open/);
+  assert.equal(find('.kb-api summary').textContent,'ナレッジ API');
+  assert.match(find('.kb-api').textContent,/現在のバージョン/);
+  assert.match(find('.kb-api').textContent,/POST \/api\/knowledge\/import/);
   assert.doesNotMatch(find('.docs').textContent,/List open tickets|Choose a page size|Retrieve the description|Revoke the current token/);
 });
 
@@ -5314,6 +5361,33 @@ test('a project-admin sees only the project membership controls and approves a p
   await action('nav-api');assert.match(find('.docs').textContent,/\/api\/v2\/login\?workspace=mobile/);
   await action('switch-workspace');find('[name=code]').value='bad/code';await submit();
   assert.match(find('.form-error').textContent,/valid workspace code/);
+});
+
+test('API access documents Knowledge endpoints, team defaults and valid JSON without reading private data',async t=>{
+  const {action,find,calls}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='session')return {user:tester,knowledge:true,knowledgeSharing:true,knowledgeImport:true};
+    if(route==='tokens')return [];
+  });
+  await action('nav-api');
+  const docs=find('.docs .kb-api');
+  assert.equal(docs.querySelector('summary').textContent,'Knowledge API');
+  docs.querySelector('summary').click();
+  assert.ok(docs.open);
+  const routes=new Set([...docs.querySelectorAll('dt')].map(node=>node.textContent));
+  for(const route of ['GET /api/knowledge','GET /api/knowledge/{id}','POST /api/knowledge','PATCH /api/knowledge/{id}',
+    'GET /api/knowledge/{id}/versions','GET /api/knowledge/{id}/versions/{version}','GET /api/knowledge/{id}/issues',
+    'GET /api/knowledge?issue=15','GET /api/knowledge/{id}/share','PATCH /api/knowledge/{id}/share',
+    'POST /api/knowledge/resolve-share','POST /api/v2/shared-knowledge','POST /api/knowledge/import'])assert.ok(routes.has(route),route);
+  const [page,links,access,batch]=[...docs.querySelectorAll('pre')].map(node=>node.textContent);
+  assert.match(JSON.parse(page).body,/\(\?issue=15\)/);
+  assert.match(links,/\(\?knowledge=[a-f0-9]{32}\)/);
+  assert.match(links,/\(\?knowledge=all\)/);
+  assert.deepEqual(access.split('\n').map(line=>JSON.parse(line).audience),['anyone','team']);
+  assert.match(JSON.parse(batch).requestId,/^[a-f0-9]{32}$/);
+  assert.match(docs.textContent,/New pages are team-only/);
+  assert.match(docs.textContent,/shared=true/);
+  assert.match(docs.textContent,/conversion runs in the browser/);
+  assert.ok(!calls.some(call=>call.route.includes('knowledge')));
 });
 
 test('a reporter creates a named token with a custom expiry date and revokes it from API access',async t=>{

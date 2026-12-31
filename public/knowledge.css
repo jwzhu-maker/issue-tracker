@@ -250,6 +250,14 @@ dialog.kb-fullscreen[open] {
 .kb-public-list span { flex: 1; }
 .kb-public-list small { max-width: 32%; color: var(--muted); font-weight: 400; }
 
+.docs .kb-api summary { font-size: 15px; }
+.docs .kb-api h3 { margin: 22px 0 0; font-size: 15px; }
+.docs .kb-api dt, .docs .kb-api pre {
+  direction: ltr; text-align: left; overflow-wrap: anywhere; font-size: 13px;
+}
+.docs .kb-api dd { font-size: 14px; line-height: 1.55; }
+.docs .kb-api dd + dd { margin-top: -5px; }
+
 /* Document selection and review. The file input covers the drop target so
    keyboard, touch and desktop interactions use the same native control. */
 dialog.kb-transfer-dialog { width: min(562px, 95vw); }
