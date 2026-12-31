@@ -4,6 +4,7 @@ const markers={
   bold:{style:'bold',open:'**',close:'**'},
   italic:{style:'italic',open:'*',close:'*'},
   underline:{style:'underline',open:'<u>',close:'</u>'},
+  strike:{style:'strike',open:'~~',close:'~~'},
 };
 const opening=styles=>styles.map(marker=>marker.open).join('');
 const closing=styles=>styles.map(marker=>marker.close).reverse().join('');
@@ -11,7 +12,7 @@ const closing=styles=>styles.map(marker=>marker.close).reverse().join('');
 // Each position stores the active styles at the caret just before that
 // character. Ignore delimiter characters when checking a range of text.
 const bits={bold:1,italic:2,underline:4,heading:8}, syntax=16;
-const inlineBits={strong:bits.bold,em:bits.italic,u:bits.underline};
+const inlineBits={strong:bits.bold,em:bits.italic,u:bits.underline,s:32};
 function inlineStyles(block,base,spans){
   const result=new Uint8Array(block.content.length+1), stack=[];
   let current=base, pos=0;
@@ -57,7 +58,7 @@ function pageStyles(value){
   let heading=0, row=0, column=0;
   for(const block of pageEditorTokens(value)){
     if(block.type==='fence'||block.type==='code_block')
-      code.push([starts[block.map[0]],starts[block.map[1]]-1]);
+      code.push([starts[block.map[0]],starts[block.map[1]]-1,true]);
     if(block.type==='heading_open'){
       heading=bits.heading;
       headings.push(headingRange(block,lines,starts));
@@ -141,13 +142,13 @@ function readLine(line){
   let text=rest.trim();
   if(!text)return;
   const styles=[];
-  if(/^[*_<]/.test(text)){
+  if(/^[*_~<]/.test(text)){
     const tokens=pageInlineTokens(text).filter(token=>token.type!=='text'||token.content);
     const firstClose=[];
     for(const token of tokens)if(token.nesting===-1)firstClose[token.level]??=token;
     for(let i=0;i<tokens.length/2;i++){
       const first=tokens[i],last=tokens.at(-1-i);
-      const style={strong_open:'bold',em_open:'italic',u_open:'underline'}[first.type];
+      const style={strong_open:'bold',em_open:'italic',u_open:'underline',s_open:'strike'}[first.type];
       if(!style||firstClose[first.level]!==last)break;
       const marker=style==='underline'?markers.underline:{style,open:first.markup,close:last.markup};
       styles.push(marker);
@@ -191,7 +192,7 @@ function splitSpan(value,spans,span,start,end,units){
     const parent=stack.pop();
     // A cut can fall inside a word, where Markdown rejects underscore
     // emphasis. Use the toolbar's asterisk delimiters for split fragments.
-    const {open:left,close:right}=item.flag===bits.underline?markers.underline:
+    const {open:left,close:right}=item.flag===inlineBits.s?markers.strike:item.flag===bits.underline?markers.underline:
       item.flag===bits.bold?markers.bold:markers.italic;
     for(const [i,text] of parts.entries()){
       if(!text.trim()||i===1&&item.flag===span.flag)parent[i]+=text;
@@ -273,9 +274,9 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
     if(heading&&(sharedStyles(value,start,end,flags)&bits.heading))return removeHeadings(value,start,end,headings);
     // Markers inside code are literal. Avoid inserting Markdown in code
     // or interpreting a selected example as a formatted substring.
-    if(code.some(([left,right])=>start<right&&end>left))return;
-    const left=value.slice(0,start).match(/(?:\*|(?<![\p{L}\p{N}])_|<u>){1,4}$/u)?.[0]||'';
-    const right=value.slice(end).match(/^(?:\*|_(?![\p{L}\p{N}])|<\/u>){1,4}/u)?.[0]||'';
+    if(code.some(([left,right,block])=>start<right&&end>left&&(block||start>left||end<right)))return;
+    const left=value.slice(0,start).match(/(?:\*|~~|(?<![\p{L}\p{N}])_|<u>){1,5}$/u)?.[0]||'';
+    const right=value.slice(end).match(/^(?:\*|~~|_(?![\p{L}\p{N}])|<\/u>){1,5}/u)?.[0]||'';
     if(left||right){
       const lines=(left+source+right).split('\n');
       const first=readLine(lines[0]),last=lines.length===1?first:readLine(lines.at(-1));

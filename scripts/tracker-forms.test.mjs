@@ -2295,6 +2295,8 @@ test('Knowledge removes a highlighted style from selected words or their heading
     ['i','italic','_hello world_','lo wo','*hel*lo wo*rld*'],
     ['b','bold','**outer *inner* text**','inner','**outer** *inner* **text**'],
     ['b','bold','**outer *some inner content* text**','inner','**outer *some*** *inner* ***content* text**'],
+    ['b','bold','**outer ~~removed~~ text**','removed','**outer** ~~removed~~ **text**'],
+    ['b','bold','**outer ~~some old content~~ text**','old','**outer ~~some~~** ~~old~~ **~~content~~ text**'],
     ['i','italic','***hello world***','world','***hello*** **world**'],
     ['b','bold','**[hello world](https://example.com)**','world','[hello world](https://example.com)'],
     ['b','bold','**a `foo bar` z**','foo','**a** `foo bar` **z**'],
@@ -2347,6 +2349,12 @@ test('Knowledge clears repeated styles without changing literal markers in code'
   body.select();
   await press('u',{ctrlKey:true});
   assert.equal(body.value,'one two **three** four');
+  body.value='Use `foo` here';
+  body.select();
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,'**Use `foo` here**');
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,'Use `foo` here');
   for(const source of ['~~~\n**literal**\n~~~','    **literal**','Example `**literal**` here']){
     body.value=source;
     const start=source.indexOf('**');

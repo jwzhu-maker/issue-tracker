@@ -26,14 +26,22 @@ export function pageEditorTokens(text){
 
 // Markdown-it reports lines for blocks but no columns for inline tokens. Record
 // candidate offsets before pairing and keep only the markers the parser used.
-markdown.inline.ruler.before('emphasis','editor_offsets',(state,silent)=>{
+markdown.inline.ruler.before('strikethrough','editor_offsets',(state,silent)=>{
   if(silent||!state.env.trackMarkers)return false;
   const {src,pos}=state, char=src[pos];
-  if(char!=='*'&&char!=='_'&&!src.startsWith('<u>',pos)&&!src.startsWith('</u>',pos))return false;
+  if(!'*_~'.includes(char)&&!src.startsWith('<u>',pos)&&!src.startsWith('</u>',pos))return false;
   const offsets=state.editorOffsets??=[];
   // Pushing the next token first flushes pending text. Each star or underscore
   // in an emphasis run then gets its own token until fragments are joined.
   let index=state.tokens.length+Number(!!state.pending);
+  if(char==='~'){
+    // Tildes are paired into tokens. A single leftover tilde comes
+    // before the opening pairs and after the closing pairs.
+    const {length}=state.scanDelims(pos,true);
+    if(length<2)return false;
+    for(let i=0;i<length;i+=2)offsets[index++]={open:pos+i-length%2,close:pos+i};
+    return false;
+  }
   for(let i=pos;i<state.posMax&&src[i]===char;i++)offsets[index++]=i;
   return false;
 });
@@ -41,6 +49,7 @@ markdown.inline.ruler2.before('fragments_join','editor_offsets',state=>{
   state.editorOffsets?.forEach((offset,index)=>{
     const token=state.tokens[index];
     if(!token?.nesting)return;
+    if(typeof offset==='object')offset=token.nesting===1?offset.open:offset.close;
     // Strong emphasis uses the inner two tokens of the four delimiters.
     token.meta={offset:token.type==='strong_open'?offset-1:offset};
   });
