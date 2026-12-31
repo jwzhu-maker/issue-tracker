@@ -2022,10 +2022,10 @@ test('the localized demo previews and reopens Markdown comments without translat
 
 test('Knowledge document conversion',verifyDocuments);
 
-function knowledgeDemo(t,locale='en'){
+function knowledgeDemo(t,locale='en',page){
   t.mock.getter(globalThis,'navigator',()=>({languages:[locale]}));
   return app(t,'/?workspace=issue-tracker',null,route=>route==='session'?
-    {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined);
+    {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined,page);
 }
 
 test('Knowledge reviews the local file, keeps edits between sheets and sends just the selected articles',async t=>{
@@ -2063,7 +2063,10 @@ test('Knowledge reviews the local file, keeps edits between sheets and sends jus
   find('[data-prev]').click();
   assert.equal(title.value,'Launch plan');
   assert.equal(find('#issue-body').value,body.value);
-  assert.ok(await keyboard({window})('f',{},find('.kb-resize')));
+  const press=keyboard({window});
+  assert.equal(await press('f',{},find('.kb-resize')),false);
+  assert.ok(!find('.kb-fullscreen'));
+  assert.ok(await press('Enter',{altKey:true},find('#issue-body')));
   find('#preview-tab').click();
   assert.equal(find('#preview-panel td').textContent,'First | phase');
   window.confirm=()=>false;
@@ -2172,39 +2175,44 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.deepEqual(calls.map(c=>c.route),['session']);
 });
 
-test('Knowledge F resizes only the editor, preserves typing and lets Alt+Enter work in a field',async t=>{
+test('Knowledge uses Alt+Enter throughout the editor and leaves F and browser Find alone',async t=>{
   const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
   await action('nav-knowledge');
+  assert.equal(await press('Enter',{altKey:true},find('#knowledge-search')),false);
   await action('knowledge-new');
   const dialog=find('#modal'), toggle=find('.kb-resize');
   const {title,kind,folder,body}=find('[data-form=knowledge]').elements;
-  for(const field of [title,kind,folder,body]){
-    assert.equal(await press('f',{},field),false);
+  for(const field of [title,kind,folder,body,toggle,find('[data-format=bold]')]){
+    for(const options of [{},{ctrlKey:true},{metaKey:true}]){
+      assert.equal(await press('f',options,field),false);
+    }
     assert.equal(dialog.classList.contains('kb-fullscreen'),false);
   }
-  for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{shiftKey:true},{isComposing:true}]){
-    assert.equal(await press('f',options,toggle),false);
+  for(const options of [{ctrlKey:true},{metaKey:true},{shiftKey:true},{isComposing:true}]){
+    assert.equal(await press('Enter',{altKey:true,...options},body),false);
+    assert.ok(!find('.kb-fullscreen'));
   }
   body.value='First draft';body.focus();body.setSelectionRange(0,5);
   assert.equal(await press('Enter',{altKey:true},body),true);
   assert.ok(find('.kb-fullscreen'));
   assert.equal(document.activeElement,body);
   assert.deepEqual([body.value,body.selectionStart,body.selectionEnd],['First draft',0,5]);
-  assert.equal(await press('f',{repeat:true},toggle),true);
+  assert.equal(await press('Enter',{altKey:true,repeat:true},body),true);
   assert.ok(find('.kb-fullscreen'));
-  assert.ok(await press('f',{},find('[data-format=bold]')));
+  assert.ok(await press('Enter',{altKey:true},find('[data-format=bold]')));
   assert.ok(!find('.kb-fullscreen'));
   find('#preview-tab').click();
-  assert.ok(await press('f',{},find('#preview-panel')));
+  assert.equal(await press('f',{},find('#preview-panel')),false);
+  assert.ok(await press('Enter',{altKey:true},find('#preview-panel')));
   assert.ok(find('.kb-fullscreen'));
   assert.equal(find('#preview-panel').textContent.trim(),'First draft');
   await press('?',{},toggle);
   assert.match(find('.shortcut-help section').textContent,/Toggle full screen in the editor/);
-  assert.match(find('.shortcut-help section').textContent,/F \/ Alt\+Enter/);
-  assert.equal(await press('f',{},find('.shortcut-help button')),false);
+  assert.equal(find('.shortcut-help section kbd').textContent,'Alt+Enter');
+  assert.equal(await press('Enter',{altKey:true},find('.shortcut-help button')),false);
   await press('Escape',{},find('.shortcut-help button'));
   assert.ok(find('.kb-fullscreen'));
-  assert.ok(await press('f',{},toggle));
+  assert.ok(await press('Enter',{altKey:true},toggle));
   assert.ok(!find('.kb-fullscreen'));
   find('#write-tab').click();
   find('[data-insert=issue]').click();await settle();
@@ -2216,6 +2224,31 @@ test('Knowledge F resizes only the editor, preserves typing and lets Alt+Enter w
   assert.equal(find('#issue-body').value,'First draft');
 });
 
+test('Knowledge shows Option+Return on Mac and preserves Command+F and Command+Enter',async t=>{
+  const ui=await knowledgeDemo(t,'en',{prepare(window){
+    Object.defineProperty(window.navigator,'platform',{value:'MacIntel'});
+  }});
+  const {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const toggle=find('.kb-resize'), body=find('#issue-body');
+  find('[data-form=knowledge] [name=title]').value='Release notes';
+  body.value='Feature details';
+  assert.equal(toggle.title,'Enter full screen (Option+Return)');
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'Alt+Enter');
+  assert.equal(await press('f',{metaKey:true},toggle),false);
+  assert.ok(await press('Enter',{altKey:true},body));
+  assert.equal(toggle.title,'Exit full screen (Option+Return / Esc)');
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'Alt+Enter Escape');
+  await press('?',{},toggle);
+  assert.equal(find('.shortcut-help section kbd').textContent,'Option+Return');
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(await press('Enter',{altKey:true},toggle));
+  assert.ok(!find('.kb-fullscreen'));
+  assert.ok(await press('Enter',{metaKey:true},body));
+  assert.equal(find('.kb-reader h1').textContent,'Release notes');
+  assert.equal(find('.kb-body').textContent.trim(),'Feature details');
+});
+
 test('Knowledge full screen preserves the draft, selection, picker, preview and the usual save shortcut',async t=>{
   const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
@@ -2224,13 +2257,13 @@ test('Knowledge full screen preserves the draft, selection, picker, preview and 
   const expanded=()=>modal.classList.contains('kb-fullscreen');
   assert.equal(toggle.nextElementSibling,close);
   assert.equal(toggle.getAttribute('aria-label'),'Enter full screen');
-  assert.equal(toggle.title,'Enter full screen (F / Alt+Enter)');
+  assert.equal(toggle.title,'Enter full screen (Alt+Enter)');
   title.value='Checkout retries';folder.value='Product';
   body.value='Check duplicate payments';body.focus();body.setSelectionRange(6,15);
   toggle.click();
   assert.ok(expanded());
   assert.equal(toggle.getAttribute('aria-label'),'Exit full screen');
-  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'f Alt+Enter Escape');
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'Alt+Enter Escape');
   assert.ok(!close.hasAttribute('aria-keyshortcuts'));
   assert.equal(document.activeElement,body);
   assert.equal(find('#issue-body'),body);
@@ -2247,7 +2280,7 @@ test('Knowledge full screen preserves the draft, selection, picker, preview and 
   assert.equal(find('#preview-panel strong'),bold);
   assert.ok(!find('#preview-panel').hidden);
   assert.equal(close.getAttribute('aria-keyshortcuts'),'Escape');
-  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'f Alt+Enter');
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'Alt+Enter');
   toggle.click();
   await press('Enter',{ctrlKey:true},toggle);
   assert.equal(find('.kb-reader h1').textContent,title.value);
@@ -2262,7 +2295,7 @@ test('Knowledge Escape restores before dismissing, while Close still protects un
   const ui=await knowledgeDemo(t,'zh-CN'), {action,find,window}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
   const toggle=find('.kb-resize'), modal=find('#modal'), body=find('#issue-body');
-  assert.equal(toggle.title,'进入全屏 (F / Alt+Enter)');
+  assert.equal(toggle.title,'进入全屏 (Alt+Enter)');
   body.value='草稿';
   let prompts=0;
   window.confirm=()=>{prompts++;return false;};

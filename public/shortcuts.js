@@ -1,8 +1,13 @@
-// Keep labels and key hints together so the help dialog and controls agree.
-export const editorScreenKeys={title:'F / Alt+Enter',aria:'f Alt+Enter'};
+const appleKeyboard=()=>/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
+
+// Option+Return sends Alt+Enter. ARIA uses the same key names on every platform.
+export const editorScreenKeys={
+  aria:'Alt+Enter',
+  get title(){return appleKeyboard()?'Option+Return':this.aria;},
+};
 
 export function trackerShortcuts(root,{isBusy,runAction,translate}) {
-  const mac=/Mac|iPhone|iPad|iPod/.test(window.navigator.platform);
+  const mac=appleKeyboard();
   const mod=mac?'Cmd':'Ctrl';
   const list={
     nextRow:['Select next issue','J / ↓'],
@@ -193,17 +198,13 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const viewer=root.querySelector('.attachment-viewer[open]');
     const dialog=root.querySelector('#modal[open]');
     const modified=event.ctrlKey||event.metaKey;
-    // F remains a letter in the title, body, folder and picker. Alt+Enter
-    // also works while writing, without moving focus or changing selection.
-    if(!modified&&!viewer&&dialog?.matches('.kb-editor')&&!dialog.querySelector('dialog[open]')){
-      const typing=event.target.closest?.('input,textarea,select,[contenteditable]');
-      if((key==='f'&&!event.altKey&&!typing)||(key==='enter'&&event.altKey)){
+    if(event.altKey){
+      if(key==='enter'&&!modified&&!viewer&&dialog?.matches('.kb-editor')&&!dialog.querySelector('dialog[open]')){
         event.preventDefault();
         if(!event.repeat)dialog.querySelector('.kb-resize:enabled')?.click();
-        return;
       }
+      return;
     }
-    if(event.altKey)return;
     if(viewer){
       if(!viewer.querySelector('img'))return;
       if(key==='r'&&!event.ctrlKey&&!event.metaKey&&!event.target.closest?.(nativeControls)){
