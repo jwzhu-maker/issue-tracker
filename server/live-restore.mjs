@@ -102,6 +102,7 @@ function validateLinks(rows,project){
   for(const row of rows.pageLinks){
     check(pages.has(row.page_id)&&issues.has(row.issue_id)&&(row.source<=0||issues.get(row.issue_id).has(row.source)));
   }
+  for(const row of rows.pageFiles)check(row.version<=pages.get(row.page_id));
   for(const row of rows.files)check(issues.get(row.issue_id)?.has(row.event_version));
   for(const row of rows.fixDays)check(members.has(row.reporter_id));
   for(const row of rows.deadlineEmails)check(members.has(row.user_id));
@@ -134,7 +135,7 @@ function publish(db,project,rows,currentCredential,actorArgs){
       now,threeMonthsAfter(now)-14*86400000,workspace),
   ];
   // Apply quotas last, since historical usage can exceed today's limits.
-  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','knowledge','pageHistory','pageLinks','files','fixDays','deadlineEmails','settings']){
+  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','knowledge','pageHistory','pageLinks','pageFiles','files','fixDays','deadlineEmails','settings']){
     if(section==='fixDays'){
       // Event triggers reconstructed counts. Replace them with the saved acknowledgements.
       commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));
@@ -205,7 +206,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
           check(Object.values(row).every(value=>value===null || typeof value==='string' || Number.isSafeInteger(value)));
           check(validRecord(section,row));
           if(section==='aliases')check(validCode(row.code));
-          if(section==='files'){
+          if(section==='files'||section==='pageFiles'){
             check(typeof row.id==='string' && !fileIds.has(row.id) && typeof row.type==='string' &&
               /^[\w.+-]+\/[\w.+-]+$/.test(row.type));
             fileIds.add(row.id);

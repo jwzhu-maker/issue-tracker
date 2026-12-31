@@ -1,3 +1,4 @@
+import {checkReferences,commitPage,withPageFiles} from './knowledge-files.mjs';
 import MarkdownIt from 'markdown-it';
 import {importLimitMessage,importPageLimit,importTextLimit,isPageId,positiveInteger,linkedIds,newPageId,pageBatch,pageError,pageFields,pageKinds,pageSize,
   pageValues,trackerMarkdown} from '../public/knowledge-model.js';
@@ -94,12 +95,12 @@ async function readPage(context,id,section,version){
     if(!version)return {items:(await sql(select+' ORDER BY h.version DESC',workspace,id).all()).results};
     const snapshot=await sql(select+' AND h.version=?',workspace,id,version).first();
     if(!snapshot)fail(404,'Page version not found.');
-    return snapshot;
+    return withPageFiles(context,id,snapshot);
   }
   const page=await sql(`SELECT ${metadata},p.body,a.name AS author${pages}
     JOIN users a ON a.id=p.author_id WHERE p.workspace=? AND p.id=?${readable(user)}`,workspace,id).first();
   if(!page)fail(404,missing);
-  return page;
+  return withPageFiles(context,id,page);
 }
 
 // The browser submits only the reviewed articles. One guarded insert and its
@@ -147,7 +148,7 @@ async function importPages({method,sql,db,fail,limit,user,readBody,guard,now,dig
 }
 
 export async function knowledge(context){
-  const {method,path,sql,db,fail,limit,user,readBody,guard,now}=context;
+  const {method,path,sql,fail,limit,user,readBody,guard,now}=context;
   if(path==='/api/knowledge/import')return importPages(context);
   if(path==='/api/knowledge/resolve-share')return resolveShare(context);
   const share=/^\/api\/knowledge\/(all|[a-f0-9]{32})\/share$/.exec(path);
@@ -160,6 +161,7 @@ export async function knowledge(context){
   await limit('knowledge-write:'+user.id,120,600000);
   const input=await readBody(), workspace=user.workspace;
   const page=pageValues(input), pageId=id??newPageId();
+  if(context.files&&Object.hasOwn(input,'archived'))fail(400,'Choose a page action.');
   let write, next=1, archived=0;
   if(id){
     const current=await sql(`SELECT * FROM knowledge_pages p WHERE workspace=? AND id=?${readable(user)}`,workspace,id).first();
@@ -175,7 +177,7 @@ export async function knowledge(context){
       if(current.archived)fail(409,'Reopen this page before editing.');
       for(const key of pageFields)if(!Object.hasOwn(input,key))page[key]=current[key];
     }
-    if(current.archived===archived&&pageFields.every(key=>page[key]===current[key]))return {id,version:current.version};
+    if(!context.files&&current.archived===archived&&pageFields.every(key=>page[key]===current[key]))return {id,version:current.version};
     next=current.version+1;
   }else if(Object.hasOwn(input,'archived'))fail(400,'Choose a page action.');
   const error=pageError(page,hasHiddenCharacters);
@@ -195,8 +197,8 @@ export async function knowledge(context){
     write=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,visibility,archived,editor_id,updated)
       SELECT ?,?,?,?,1,?,?,?,?,?,?,?,? WHERE ${guard.sql}`,pageId,workspace,user.id,now,...values,...guard.args);
   }
+  await checkReferences(context,id,page.body,input.uploads);
   const links=indexPageIssues(sql,workspace,pageId,page.body);
-  const [changed]=await db.batch(links?[write,links]:[write]);
-  if(!changed.meta.changes)fail(409,conflict);
+  await commitPage(context,write,links,pageId,next,input.uploads,conflict);
   return {id:pageId,version:next};
 }

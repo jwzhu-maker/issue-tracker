@@ -2116,6 +2116,114 @@ test('Knowledge imports a workbook locally, exports only chosen pages and never 
   assert.ok(!calls.some(call=>call.route.startsWith('knowledge')));
 });
 
+test('Knowledge suggests localized page types and existing folders without choosing one',async t=>{
+  const {action,find}=await knowledgeDemo(t,'zh-CN');
+  await action('nav-knowledge');
+  await action('knowledge-new');
+  const {folder,kind}=find('form[data-form=knowledge]').elements;
+  const names=[...folder.list.options].map(option=>option.value);
+  assert.deepEqual(names.slice(0,6),[...kind.options].map(option=>option.textContent));
+  assert.ok(names.includes('Engineering'));
+  assert.equal(new Set(names).size,names.length);
+  assert.equal(folder.value,'');
+  folder.value='Extra';
+  kind.value='project';
+  kind.dispatchEvent(new window.Event('change'));
+  assert.equal(folder.value,'Extra');
+});
+
+test('Knowledge inserts and removes files at the cursor, previews media and saves only referenced files',async t=>{
+  const id='b'.repeat(32), path='knowledge/'+id;
+  let page,posted;
+  const urls=new Set();
+  const {action,find,drag,window,document,submit,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,data)=>{
+    if(route==='session')return {user:tester,workspace:{code:'mobile',videoMiB:1},knowledge:true,knowledgeAttachments:true};
+    if(route==='knowledge'&&method==='POST'){
+      posted=data;
+      const fields=JSON.parse(data.get('page'));
+      const files=data.getAll('files').map(({name,type,size},i)=>({name,type,size,ref:fields.uploads[i]}));
+      page={...fields,files,id,version:1,editor:'Dev',author:'Dev',author_id:1,updated:1,created:1};
+      return {id,version:1};
+    }
+    if(route==='knowledge'||route===path+'/issues')return {items:[],groups:[]};
+    if(route===path)return page;
+    if(route.startsWith(path+'/files/'))return new Response(sampleWorkbook());
+  },{prepare(window){
+    window.URL.createObjectURL=()=>{const url='blob:'+crypto.randomUUID();urls.add(url);return url;};
+    window.URL.revokeObjectURL=url=>urls.delete(url);
+  }});
+  await action('knowledge-new');
+  const form=find('form[data-form=knowledge]'),{title,body}=form.elements;
+  assert.equal(find('[data-insert=file]').textContent,'Insert file');
+  assert.match(find('.kb-file-help').textContent,/videos up to 1 MB/);
+  title.value='Instructions';
+  body.value='BeforeAfter';
+  body.setSelectionRange(6,6);
+  const file=(name,type,data='test')=>new window.File([data],name,{type});
+  drag(body,'drop',[file('big.mov','video/quicktime',new Uint8Array(1048577))]);
+  assert.equal(body.value,'BeforeAfter');
+  const pasted=Object.assign(new window.Event('paste',{bubbles:true,cancelable:true}),
+    {clipboardData:{files:[file('photo [1].png','image/png')],types:['Files'],getData:()=>''}});
+  body.dispatchEvent(pasted);
+  assert.ok(pasted.defaultPrevented);
+  const input=find('#write-panel input[type=file]');
+  Object.defineProperty(input,'files',{value:[file('demo.webm','video/webm'),file('events.zip','application/zip'),file('table.xlsx','application/octet-stream')]});
+  input.dispatchEvent(new window.Event('change'));
+  assert.equal(document.querySelectorAll('.kb-file-strip .document-card').length,4);
+  assert.ok(find('.kb-file-strip img'));
+  assert.ok(find('.kb-file-strip video'));
+  assert.ok(find('.kb-file-strip [data-format=zip] .file-placeholder'));
+  find('[aria-label="Remove events.zip"]').click();
+  assert.doesNotMatch(body.value,/events.zip/);
+  assert.match(body.value,/^Before[\s\S]*attachment=[a-f0-9]{32}[\s\S]*After$/);
+  find('#preview-tab').click();
+  await settle();
+  assert.ok(find('#preview-panel img'));
+  assert.ok(find('#preview-panel video'));
+  assert.equal(calls.filter(call=>call.method==='POST').length,0);
+  find('#preview-panel [data-format=png] button').click();
+  await settle();
+  assert.equal(find('.attachment-viewer h2').textContent,'photo [1].png');
+  find('.attachment-viewer [autofocus]').click();
+  await submit();
+  assert.deepEqual(posted.getAll('files').map(file=>file.name),['photo [1].png','demo.webm','table.xlsx']);
+  assert.equal(urls.size,0);
+  assert.match(find('.kb-body img').src,/knowledge\/[a-f0-9]+\/files\/[a-f0-9]+\?workspace=mobile/);
+  assert.equal(find('.kb-body video').src,find('.kb-body [data-format=webm] a').href);
+  for(let i=0;i<150&&find('.kb-body .document-card button:disabled');i++)await delay(10);
+  assert.match(find('.kb-body .document-excerpt').textContent,/Launch/);
+  await action('knowledge-edit');
+  assert.equal(document.querySelectorAll('.kb-file-strip .document-card').length,3);
+  assert.deepEqual(find('form[data-form=knowledge]').pageUploads(),[]);
+});
+
+test('Knowledge keeps demo files local through edits, history and restore',async t=>{
+  const {action,find,submit,drag,change,calls}=await knowledgeDemo(t,'en',{prepare(window){
+    window.URL.createObjectURL=URL.createObjectURL;
+    window.URL.revokeObjectURL=URL.revokeObjectURL;
+  }});
+  await action('nav-knowledge');
+  await action('knowledge-new');
+  find('[name=title]').value='Local design';
+  drag(find('[name=body]'),'drop',[new File(['image'],'draft.png',{type:'image/png'})]);
+  await submit();
+  assert.equal(find('.kb-body a').download,'draft.png');
+  assert.match(find('.kb-body img').src,/^blob:/);
+  await action('knowledge-edit');
+  find('.kb-file-strip .text-btn').click();
+  find('[name=body]').value='Revised';
+  await submit();
+  assert.equal(find('.kb-body img'),null);
+  await action('knowledge-history');
+  change(find('.kb-history select'),'1');await settle();
+  assert.equal(find('.kb-snapshot .document-card a').download,'draft.png');
+  find('.kb-snapshot > button').click();
+  assert.equal(find('.kb-file-strip .document-card a').download,'draft.png');
+  await submit();
+  assert.match(find('.kb-body img').src,/^blob:/);
+  assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
 test('Knowledge keyboard navigation, templates, formatting, preview, editing and history stay inside the private demo',async t=>{
   const ui=await knowledgeDemo(t), {action,change,find,window,calls,submit}=ui, press=keyboard(ui);
   await press('g');await press('k');

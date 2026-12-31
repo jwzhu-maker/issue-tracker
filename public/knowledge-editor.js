@@ -1,3 +1,4 @@
+import {enablePageFiles} from './knowledge-attachments.js';
 import {enableMarkdown} from './issue-markdown.js';
 import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
@@ -5,7 +6,8 @@ import {t,translateTree} from './i18n.js';
 
 export function editMarkdown(field,value,options){
   const {read,findIssues,code,issueText,link,esc,toast,workspace,demo}=options;
-  enableMarkdown(field,value,(a,target)=>link(a,target,true));
+  let fileLink;
+  enableMarkdown(field,value,(a,target)=>link(a,target,true),(a,ref)=>fileLink?fileLink(a,ref):a.replaceWith(...a.childNodes));
   const editor=field.closest('.markdown-editor'), page=field.name==='body';
   const tools=document.createElement('div');
   tools.className='knowledge-tools';
@@ -51,6 +53,7 @@ export function editMarkdown(field,value,options){
   // Everyone who can read this text sees the link label, so an admins-only title stays out of it.
   // Administrators still see the title: a "Knowledge page" label is filled in on the issue.
   const pageLabel=page=>page.visibility==='admins'&&field.form.elements.visibility?.value!=='admins'?t('Knowledge page'):page.title;
+  if(options.attachments)fileLink=enablePageFiles(field,tools,insert,options.attachments);
   const selected=()=>field.value.slice(field.selectionStart,field.selectionEnd);
   function insertLink(type,id,label){
     const text=selected().trim()||label;
@@ -104,7 +107,7 @@ export function editMarkdown(field,value,options){
   });
   tools.addEventListener('click',event=>{
     const button=event.target.closest('button');
-    if(!button)return;
+    if(!button||button.dataset.insert==='file')return;
     if(button.dataset.insert)return trigger===button?close(true):open(button);
     const format=button.dataset.format;
     const [before,placeholder,after]={

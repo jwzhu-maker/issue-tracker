@@ -363,3 +363,14 @@ export const scmSeen=sqliteTable('scm_seen',{
   pull:integer('pull').notNull().references(()=>scmPulls.id,{onDelete:'cascade'}),
   topic:text('topic').notNull(), stamp:text('stamp').notNull(),
 },t=>[primaryKey({columns:[t.user,t.pull,t.topic]}),index('scm_seen_pull').on(t.pull)]);
+
+// A page-local reference survives project restore, which assigns new bucket keys.
+export const knowledgeFiles=sqliteTable('knowledge_files',{
+  id:text('id').primaryKey().notNull(),
+  pageId:text('page_id').notNull().references(()=>knowledgePages.id,{onDelete:'cascade'}),
+  ref:text('ref').notNull(),
+  version:integer('version').notNull(),
+  name:text('name').notNull(),
+  type:text('type').notNull(),
+  size:integer('size').notNull(),
+},t=>[uniqueIndex('knowledge_file_ref').on(t.pageId,t.ref)]);

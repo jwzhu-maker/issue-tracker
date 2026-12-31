@@ -38,7 +38,7 @@ export function pageValues(input){
 export function pageExcerpt(source){
   return source.replace(/^(?:#{1,6} .*|\|.*|(?:`{3}|~{3}).*|[-*+] +|> ?)/gm,'')
     .replace(/(^|[^\\])\[((?:\\.|[^\]\\\n])*)(?:\]\([^)\s]*)?$/,'$1$2')
-    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:\?(?:knowledge|issue)=|https:\/\/)[^)\s]*\)/g,'$1')
+    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:\?(?:knowledge|issue|attachment)=|https:\/\/)[^)\s]*\)/g,'$1')
     // Keep escaped punctuation and the underscores inside names such as order_id.
     .replace(/\\([\\`*_[\]<>|~&])|([^\W_]_+(?=[^\W_]))|[*`_]+/g,(match,escaped,name)=>escaped??name??'')
     .replace(/\s+/g,' ').trim();
@@ -94,7 +94,7 @@ export function httpsLink(value){
 
 export function trackerMarkdown(MarkdownIt){
   const markdown=new MarkdownIt({html:false,breaks:true,linkify:false});
-  markdown.validateLink=value=>Boolean(trackerTarget(value))||httpsLink(value);
+  markdown.validateLink=value=>Boolean(trackerTarget(value))||/^\?attachment=[a-f0-9]{32}$/.test(value)||httpsLink(value);
   return markdown;
 }
 

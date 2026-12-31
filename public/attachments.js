@@ -45,12 +45,12 @@ export function attachmentField(videoMiB = defaultVideoMiB, helpId = 'attachment
   </div>
 </fieldset>`; }
 
-export function selectionError(files, videoMiB = defaultVideoMiB) {
+export function selectionError(files, videoMiB = defaultVideoMiB, isVideo = type=>videoTypes.includes(type)) {
   if (files.length > 10) return t('Choose up to 10 files per upload.');
   for (const file of files) {
     if (!file.size) return tf('{name} is empty.', {name:file.name});
 
-    const limit = videoTypes.includes(file.type) ? videoMiB : 5;
+    const limit = isVideo(file.type) ? videoMiB : 5;
     if (file.size > limit * MiB) return tf('{name} exceeds the {limit} MB limit.', {name:file.name,limit});
   }
   if (files.reduce((sum, file) => sum + file.size, 0) > batchMiB(videoMiB) * MiB) return tf('Attachments exceed {limit} MB combined.', {limit:batchMiB(videoMiB)});

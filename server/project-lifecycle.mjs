@@ -30,6 +30,12 @@ export async function purgeProject(env,row,now){
   // Removing each visible manifest row enqueues its object in the same D1
   // transaction. Export leases keep the R2 bytes until readers finish.
   const {results:files}=await scoped('DELETE FROM files WHERE id IN (SELECT id FROM files WHERE issue_id IN ('+issues+') LIMIT 250) RETURNING id').all();
+  if(files.length<250){
+    const {results}=await scoped(`DELETE FROM knowledge_files WHERE id IN (
+      SELECT f.id FROM knowledge_files f JOIN knowledge_pages p ON p.id=f.page_id
+      WHERE p.workspace=${workspace} LIMIT ${250-files.length}) RETURNING id`).all();
+    files.push(...results);
+  }
   if(files.length){
     await reclaimPendingUploads(env,now,files.map(file=>file.id));
     return;

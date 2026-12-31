@@ -145,6 +145,7 @@ export async function verifyKnowledge({db,json,call}){
   console.log('Passed: atomic article import, safe retries, issue references and team-only defaults.');
   await verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other});
   await verifySharing({author,editor,admin,other,db,get,patch,post,json,call});
+  await verifyPageFiles({db,call,get,patch,author:await member('Dan'),admin,other});
   console.log('Passed: Knowledge pages, versions, workspace isolation, admins-only pages, concurrent edits, archiving and two-way Markdown links.');
 }
 
@@ -341,4 +342,51 @@ async function verifySharing({author,editor,admin,other,db,get,patch,post,json,c
   await external(index,404);
   await external(last.items[0].token,404);
   console.log('Passed: team-only defaults, public page and board grants, private edits, cross-workspace isolation and revocation.');
+}
+
+async function verifyPageFiles({db,call,get,patch,author,admin,other}){
+  const ref='e'.repeat(32), body=trackerLink('attachment',ref,'clip.webm'), bytes=Uint8Array.of(26,69,223,163,0,1);
+  const upload=async(type,fields={},id='',content=bytes)=>{
+    const data=new FormData();
+    data.append('page',JSON.stringify({title:'Clips',body,uploads:[ref],...fields}));
+    data.append('files',new Blob([content],{type}),'clip.webm');
+    const request=new Request('http://localhost/api/v2/knowledge',{method:'POST',body:data});
+    return call('v2/knowledge'+(id?'/'+id:''),{method:id?'PATCH':'POST',
+      headers:{Authorization:'Bearer '+admin,'Content-Type':request.headers.get('Content-Type')},body:await request.arrayBuffer()});
+  };
+  assert.equal((await upload('image/png')).status,400);
+  assert.equal((await upload('video/webm',{body:'Missing reference'})).status,400);
+  await db.prepare("INSERT INTO workspace_limits(workspace,video_mib,storage_mib) VALUES('docs',1,1) ON CONFLICT(workspace) DO UPDATE SET video_mib=1,storage_mib=1").run();
+  const full=new Uint8Array(1024*1024+1);
+  full.set(bytes);
+  assert.equal((await upload('video/webm',{},'',full)).status,400);
+  const response=await upload('video/webm',{visibility:'admins'});
+  const saved=await response.json();
+  assert.equal(response.status,201,saved.error);
+  const path='knowledge/'+saved.id, file=path+'/files/'+ref;
+  const nextRef='d'.repeat(32);
+  const update={version:1,body:trackerLink('attachment',nextRef,'new.webm'),uploads:[nextRef]};
+  assert.equal((await upload('video/webm',update,saved.id,full.subarray(0,-1))).status,413);
+  assert.equal((await get(path,admin)).version,1);
+  const download=(token,headers={})=>call('v2/'+file,{headers:{Authorization:'Bearer '+token,...headers}});
+  assert.deepEqual((await get(path,admin)).files,[{ref,name:'clip.webm',type:'video/webm',size:bytes.length}]);
+  assert.equal((await download(other)).status,404);
+  assert.equal((await download(author)).status,404);
+  const part=await download(admin,{Range:'bytes=2-4'});
+  assert.equal(part.status,206);
+  assert.equal(part.headers.get('content-type'),'video/webm');
+  assert.deepEqual(new Uint8Array(await part.arrayBuffer()),bytes.slice(2,5));
+  await patch(saved.id,{version:1,visibility:'members',body:'A clean copy'},admin);
+  assert.equal((await download(author)).status,404);
+  await patch(saved.id,{version:2,body},author,400);
+  assert.equal((await get(path+'/versions/1',admin)).files[0].ref,ref);
+  assert.equal((await download(admin)).status,200);
+  await patch(saved.id,{version:2,body},admin);
+  assert.equal((await download(author)).status,200);
+  const key=await db.prepare('SELECT id FROM knowledge_files WHERE page_id=?').bind(saved.id).first('id');
+  assert.equal((await call('files/'+key,{headers:{Authorization:'Bearer '+author}})).status,404);
+  await db.batch(Array.from({length:21},()=>db.prepare("UPDATE knowledge_pages SET version=version+1,body='Removed' WHERE id=?").bind(saved.id)));
+  assert.equal((await download(admin)).status,404);
+  assert.equal(await db.prepare('SELECT expires FROM pending_uploads WHERE id=?').bind(key).first('expires'),0);
+  console.log('Passed: Knowledge uploads, signature checks, media seeking, page and version visibility and file retention.');
 }
