@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {resolveObjectURL} from 'node:buffer';
 import {once} from 'node:events';
 import {Worker} from 'node:worker_threads';
 import {readdirSync, readFileSync} from 'node:fs';
@@ -4591,8 +4592,51 @@ test('PPT and PPTX cards share each read with history and retain the download if
   assert.equal(find('.media [data-format=txt] bdi').textContent,'other.ppt.txt');
 });
 
+test('animated GIFs keep the same original bytes in the gallery, comment and viewer until dismissal',async t=>{
+  // Two frames with a 120 ms delay and a loop extension.
+  const gif=Buffer.from('R0lGODlhCAAGAPAAAAAA/wAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAACAAGAAACBoSPqct9BQAh+QQADAAAACwAAAAACAAGAIAAgAAAAAACBoSPqct9BQA7','base64');
+  const files=[{name:'1797861806411.GIF',id:'gif',type:'application/octet-stream',event_version:2}];
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Recording'}];
+  const {find,calls,action}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route==='files/gif')return new Response(gif);
+  },{prepare(window){
+    window.HTMLImageElement.prototype.decode=async()=>{};
+  }});
+  const url=find('.media [data-format=gif] img').src;
+  const blob=resolveObjectURL(url);
+  assert.equal(blob.type,'image/gif');
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()),gif);
+  assert.equal(find('.history-documents img').src,url);
+  find('.history-documents button').click();await settle();
+  assert.equal(find('.attachment-viewer img').src,url);
+  assert.match(find('.attachment-viewer a').href,/files\/gif\?workspace=mobile$/);
+  assert.equal(calls.filter(c=>c.route==='files/gif').length,1);
+  find('.attachment-viewer [autofocus]').click();
+  assert.ok(resolveObjectURL(url));
+  await action('dismiss');
+  assert.equal(resolveObjectURL(url),undefined);
+});
+
+test('invalid, oversized and undecodable GIFs retain download cards and release failed previews',async t=>{
+  const payloads=['not a GIF','GIF89a\xff\xff\xff\xffabc','GIF87a\x02\0\x02\0abc'];
+  const files=payloads.map((_,i)=>({id:String(i),name:i+'.gif',type:'application/octet-stream',event_version:1}));
+  const decoded=[];
+  const {document}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files,history:[]};
+    if(route.startsWith('files/'))return new Response(Buffer.from(payloads[Number(route.slice(6))],'latin1'));
+  },{prepare(window){
+    window.HTMLImageElement.prototype.decode=async function(){decoded.push(this.src);throw Error('Broken GIF');};
+  }});
+  await settle();
+  assert.equal(decoded.length,1);
+  assert.equal(resolveObjectURL(decoded[0]),undefined);
+  assert.equal(document.querySelectorAll('.media .file-placeholder').length,3);
+  assert.equal(document.querySelector('.media button'),null);
+});
+
 test('download-only cards show file icons in the gallery and matching comment without preview requests',async t=>{
-  const names=['1797861806411.GIF','资料.zip','音频.mp3','log.json','data.csv','unknown.bin','README','<tag>.gif'];
+  const names=['1797861806411.TIFF','资料.zip','音频.mp3','log.json','data.csv','unknown.bin','README','<tag>.heic'];
   const files=names.map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
   const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
   const {find,calls,document,action,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
@@ -4608,7 +4652,7 @@ test('download-only cards show file icons in the gallery and matching comment wi
       assert.ok(card.querySelector('a .file-placeholder svg'));
       assert.equal(window.getComputedStyle(card.querySelector('.file-placeholder')).height,'110px');
     }
-    assert.equal(cards[0].querySelector('strong').textContent,'GIF');
+    assert.equal(cards[0].querySelector('strong').textContent,'TIFF');
     assert.match(cards[0].querySelector('a').href,/files\/0\?workspace=mobile$/);
   }
   await action('show-attachments');

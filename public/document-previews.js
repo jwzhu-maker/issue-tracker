@@ -100,6 +100,40 @@ async function excerpt(bytes,format){
   return content;
 }
 
+// Existing GIFs are served as generic downloads. Retain the original frames
+// and timing, and only give the image decoder bytes with a valid GIF header.
+async function gifPreview(bytes,signal){
+  if(bytes.length<13||!/^GIF8[79]a$/.test(String.fromCharCode(...bytes.subarray(0,6))))return null;
+  const header=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const width=header.getUint16(6,true),height=header.getUint16(8,true);
+  if(!width||!height||width*height>8_500_000)return null;
+
+  const image=document.createElement('img');
+  image.alt='';
+  const url=URL.createObjectURL(new Blob([bytes],{type:'image/gif'}));
+  const release=()=>URL.revokeObjectURL(url);
+  try{
+    image.src=url;
+    await image.decode();
+    if(signal.aborted){release();return null;}
+    if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+      // Show a still in both cards. Opening the viewer explicitly plays the GIF.
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(1,368/width,220/height);
+      canvas.width=Math.max(1,Math.round(width*scale));
+      canvas.height=Math.max(1,Math.round(height*scale));
+      canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+      image.src=canvas.toDataURL();
+      image.dataset.original=url;
+    }
+    signal.addEventListener('abort',release,{once:true});
+    return image;
+  }catch(error){
+    release();
+    throw error;
+  }
+}
+
 async function preview(card,file,signal){
   // Demo uploads already live in this tab. For saved files use the very same
   // account- and workspace-scoped URL as the original download.
@@ -111,6 +145,7 @@ async function preview(card,file,signal){
   const bytes=new Uint8Array(await source.arrayBuffer());
   if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
   const format=card.dataset.format;
+  if(format==='gif')return gifPreview(bytes,signal);
   if(format==='ppt'||format==='pptx')return firstSlide(bytes,signal);
   return format==='pdf'?firstPage(bytes,signal):excerpt(bytes,format);
 }

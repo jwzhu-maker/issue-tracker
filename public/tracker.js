@@ -3897,7 +3897,7 @@ function fileIcon(format){
 function documentCard(filename,id,version,source,allowPreview=true){
   const format=/\.([a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
   const icon=fileIcon(format),name=esc(filename);
-  const preview=allowPreview&&['pdf','docx','xlsx','ppt','pptx'].includes(format);
+  const preview=allowPreview&&['gif','pdf','docx','xlsx','ppt','pptx'].includes(format);
   return `<div class="document-card" data-file-id="${esc(id)}" data-event-version="${esc(version)}" data-format="${format}" data-icon="${icon}" data-no-i18n>
     ${preview?`<button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>`:''}
     <a href="${esc(source)}" download="${name}" title="${name}" aria-label="${esc(t('Download'))} · ${name}">
