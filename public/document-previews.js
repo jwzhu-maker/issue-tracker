@@ -31,10 +31,10 @@ function snapshot(canvas){
   return image;
 }
 
-// Isolate the presentation parser and stop a slow file from blocking the queue.
-async function firstSlide(bytes,signal){
-  const worker=new window.Worker(new URL('./powerpoint-worker.js',import.meta.url),{type:'module'});
-  const result=await new Promise(resolve=>{
+// Stop a slow decoder from blocking the rest of the preview queue.
+function renderInWorker(path,bytes,signal){
+  const worker=new window.Worker(new URL(path,import.meta.url),{type:'module'});
+  return new Promise(resolve=>{
     function finish(value){
       clearTimeout(timer);
       signal.removeEventListener('abort',stop);
@@ -49,6 +49,10 @@ async function firstSlide(bytes,signal){
     try{worker.postMessage(bytes,[bytes.buffer]);}
     catch{stop();}
   });
+}
+
+async function firstSlide(bytes,signal){
+  const result=await renderInWorker('./powerpoint-worker.js',bytes,signal);
   if(!result||signal.aborted)return null;
 
   // Decode SVG only as an image. Never insert presentation markup into the page.
@@ -100,6 +104,58 @@ async function excerpt(bytes,format){
   return content;
 }
 
+export const previewImageFormats=['gif','svg','ico','avif','tif','tiff','heic','heif'];
+
+// Keep SVG in an isolated image context. Only the rasterized pixels reach
+// the page and viewer, never the uploaded markup or a navigable SVG blob.
+async function stillPreview(bytes,format,signal){
+  let source,width,height,orientation=1;
+  if(['tif','tiff','heic','heif'].includes(format)){
+    const result=await renderInWorker('./image-worker.js',bytes,signal);
+    if(!result||signal.aborted)return null;
+    ({width,height,orientation=1}=result);
+    source=await createImageBitmap(new ImageData(result.data,width,height));
+  }else{
+    source=document.createElement('img');
+    if(format==='svg'){
+      source.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new TextDecoder().decode(bytes));
+      await source.decode();
+    }else{
+      const type=format==='ico'?'image/x-icon':'image/avif';
+      const url=URL.createObjectURL(new Blob([bytes],{type}));
+      try{
+        source.src=url;
+        await source.decode();
+      }finally{URL.revokeObjectURL(url);}
+    }
+    width=source.naturalWidth;
+    height=source.naturalHeight;
+  }
+
+  const canvas=document.createElement('canvas');
+  try{
+    if(signal.aborted||!width||!height)return null;
+    const scale=Math.min(format==='svg'?Infinity:1,1600/Math.max(width,height));
+    const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
+    canvas.width=orientation>=5?h:w;
+    canvas.height=orientation>=5?w:h;
+    const context=canvas.getContext('2d');
+    // TIFF orientation includes mirrored scans and quarter turns.
+    const transforms=[null,null,[-1,0,0,1,w,0],[-1,0,0,-1,w,h],[1,0,0,-1,0,h],
+      [0,1,1,0,0,0],[0,1,-1,0,h,0],[0,-1,-1,0,h,w],[0,-1,1,0,0,w]];
+    if(transforms[orientation])context.transform(...transforms[orientation]);
+    context.drawImage(source,0,0,w,h);
+  }finally{source.close?.();}
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+  if(!blob||signal.aborted)return null;
+  const image=document.createElement('img');
+  image.alt='';
+  const url=URL.createObjectURL(blob);
+  signal.addEventListener('abort',()=>URL.revokeObjectURL(url),{once:true});
+  image.src=url;
+  return image;
+}
+
 // Existing GIFs are served as generic downloads. Retain the original frames
 // and timing, and only give the image decoder bytes with a valid GIF header.
 async function gifPreview(bytes,signal){
@@ -146,6 +202,7 @@ async function preview(card,file,signal){
   if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
   const format=card.dataset.format;
   if(format==='gif')return gifPreview(bytes,signal);
+  if(previewImageFormats.includes(format))return stillPreview(bytes,format,signal);
   if(format==='ppt'||format==='pptx')return firstSlide(bytes,signal);
   return format==='pdf'?firstPage(bytes,signal):excerpt(bytes,format);
 }

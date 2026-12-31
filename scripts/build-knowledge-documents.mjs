@@ -7,8 +7,11 @@ import {build} from 'esbuild';
 export async function buildKnowledgeDocuments(directory){
   const output=join(directory,'vendor/knowledge');
   await mkdir(output,{recursive:true});
-  const packages=new Set(['node_modules/pdfjs-dist']);
+  const packages=new Set(['node_modules/pdfjs-dist','node_modules/libheif-js','node_modules/libheif-js/libheif-wasm']);
+  // Keep the self-contained WASM decoder separate so only HEIC/HEIF previews load it.
+  await copyFile('node_modules/libheif-js/libheif-wasm/libheif-bundle.mjs',join(output,'heif.js'));
   const writers={
+    tiff:"export {default} from 'utif2';",
     archive:"export {Unzip,UnzipInflate} from 'fflate';",
     word:`export {Document,HeadingLevel,Packer,Paragraph,TextRun,Table,TableCell,
       TableRow,WidthType,ExternalHyperlink} from 'docx';`,

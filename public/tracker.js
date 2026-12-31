@@ -13,7 +13,7 @@ import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
 import {updateSettings,bindSubscription,watchUpdates} from './development-updates.js';
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
-import {bindDocumentPreviews,copyHistoryCard} from './document-previews.js';
+import {bindDocumentPreviews,copyHistoryCard,previewImageFormats} from './document-previews.js';
 import {enableImageZoom} from './image-zoom.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
@@ -3884,7 +3884,7 @@ function attachmentView(file) {
   return documentCard(file.name,file.id,file.event_version,source);
 }
 function fileIcon(format){
-  if(['gif','jpg','jpeg','png','webp','svg','bmp','tif','tiff','heic','avif','ico'].includes(format))return 'images';
+  if(['jpg','jpeg','png','webp','bmp',...previewImageFormats].includes(format))return 'images';
   if(['zip','rar','7z','gz','tgz','tar','bz2','xz'].includes(format))return 'archive';
   if(['mp4','mov','webm','mkv','avi','m4v'].includes(format))return 'play';
   if(['mp3','aac','wav','flac','m4a','ogg'].includes(format))return 'audio';
@@ -3897,7 +3897,7 @@ function fileIcon(format){
 function documentCard(filename,id,version,source,allowPreview=true){
   const format=/\.([a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
   const icon=fileIcon(format),name=esc(filename);
-  const preview=allowPreview&&['gif','pdf','docx','xlsx','ppt','pptx'].includes(format);
+  const preview=allowPreview&&[...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
   return `<div class="document-card" data-file-id="${esc(id)}" data-event-version="${esc(version)}" data-format="${format}" data-icon="${icon}" data-no-i18n>
     ${preview?`<button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>`:''}
     <a href="${esc(source)}" download="${name}" title="${name}" aria-label="${esc(t('Download'))} · ${name}">

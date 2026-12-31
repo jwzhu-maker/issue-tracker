@@ -4541,6 +4541,21 @@ test('comment document previews share gallery reads, preserve downloads and show
   assert.equal(document.activeElement,find('.media .document-card button'));
 });
 
+function previewWorker(t,module){
+  // Run the real browser worker module in isolation with Node's message bridge.
+  const worker=new Worker(`
+    const {parentPort,workerData}=require('node:worker_threads');
+    globalThis.postMessage=value=>parentPort.postMessage(value);
+    import(workerData).then(()=>parentPort.on('message',data=>globalThis.onmessage({data})));
+  `,{eval:true,workerData:new URL('../public/'+module,import.meta.url).href});
+  t.after(()=>worker.terminate());
+  return async bytes=>{
+    const result=once(worker,'message');
+    worker.postMessage(bytes);
+    return (await result)[0];
+  };
+}
+
 test('PowerPoint thumbnails skip hidden slides, later slides and notes',async t=>{
   const {default:PowerPoint}=await import('../public/vendor/knowledge/slides.js');
   const deck=new PowerPoint();
@@ -4552,18 +4567,7 @@ test('PowerPoint thumbnails skip hidden slides, later slides and notes',async t=
   slide.addNotes('Speaker secret');
   deck.addSlide().addText('Later');
 
-  // Run the real browser worker module in isolation with Node's message bridge.
-  const worker=new Worker(`
-    const {parentPort,workerData}=require('node:worker_threads');
-    globalThis.postMessage=value=>parentPort.postMessage(value);
-    import(workerData).then(()=>parentPort.on('message',data=>globalThis.onmessage({data})));
-  `,{eval:true,workerData:new URL('../public/powerpoint-worker.js',import.meta.url).href});
-  t.after(()=>worker.terminate());
-  async function render(bytes){
-    const result=once(worker,'message');
-    worker.postMessage(bytes);
-    return (await result)[0];
-  }
+  const render=previewWorker(t,'powerpoint-worker.js');
   const {svg,width,height}=await render(await deck.write({outputType:'arraybuffer'}));
   assert.ok(width>height&&height>0);
   assert.match(svg,/Release review/);
@@ -4635,8 +4639,70 @@ test('invalid, oversized and undecodable GIFs retain download cards and release 
   assert.equal(document.querySelector('.media button'),null);
 });
 
+test('image worker decodes the first TIFF page and primary HEIC photo and rejects damaged or excessive images',async t=>{
+  const render=previewWorker(t,'image-worker.js');
+  const {default:tiff}=await import('../public/vendor/knowledge/tiff.js');
+  const pixels=[251,23,42,255,40,50,60,255];
+  const scan=new Uint8Array(tiff.encodeImage(pixels,2,1,{t274:[6]}));
+  const page=await render(scan);
+  assert.deepEqual([page.width,page.height,page.orientation],[2,1,6]);
+  assert.deepEqual([...page.data],pixels);
+  assert.equal(await render(scan.slice(0,-1)),null);
+  assert.equal(await render(new Uint8Array(tiff.encodeImage(pixels,2,1,{t256:[8192],t257:[8192]}))),null);
+  // A 64x48 solid red HEVC image with a clean aperture crop.
+  const photo=new Uint8Array(Buffer.from('AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAX1tZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAABoQABAAAAAAAAAB8AAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAA5waXRtAAAAAAABAAAA/WlwcnAAAADdaXBjbwAAAHZodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQGEAAQAqQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbq5Ka5uAhoMCAAAAMDIAAAAwAhYgABAAZEAcFzwIkAAAATY29scm5jbHgAAQANAAaAAAAAFGlzcGUAAAAAAAAAQAAAAEAAAAAoY2xhcAAAAEAAAAABAAAAMAAAAAEAAAAAAAAAAv////AAAAACAAAAEHBpeGkAAAAAAwgICAAAABhpcG1hAAAAAAAAAAEAAQWBAgMFhAAAACdtZGF0AAAAGygBrwU4eKPJu3+ODn//6Ri3Q/2XXsMoWa1b/g==','base64'));
+  const decoded=await render(photo);
+  assert.deepEqual([decoded.width,decoded.height,decoded.data.length],[64,48,64*48*4]);
+  assert.ok(decoded.data[0]>220&&decoded.data[1]<40&&decoded.data[2]<40&&decoded.data[3]===255);
+  assert.equal(await render(photo.slice(0,24)),null);
+});
+
+test('still image cards share raster previews and preserve original downloads in comments and the viewer',async t=>{
+  const files=['scan.TIF','photo.tiff','camera.HEIC','camera.heif','one.AVIF','diagram.svg','icon.ico'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Images'}];
+  const sources=[];
+  let stopped=0;
+  const {document,find,calls,action}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response('<svg><script>bad()</script></svg>');
+  },{prepare(window){
+    window.Worker=class {
+      postMessage(){this.onmessage({data:null});}
+      terminate(){stopped++;}
+    };
+    window.HTMLImageElement.prototype.decode=async function(){
+      sources.push(resolveObjectURL(this.src)?.type??this.src.split(',')[0]);
+      Object.defineProperties(this,{naturalWidth:{value:80},naturalHeight:{value:40}});
+    };
+    window.HTMLCanvasElement.prototype.getContext=()=>({drawImage(){}});
+    window.HTMLCanvasElement.prototype.toBlob=callback=>callback(new Blob(['pixels'],{type:'image/png'}));
+  }});
+  await settle();
+  assert.equal(stopped,4);
+  assert.equal(calls.filter(c=>c.route.startsWith('files/')).length,files.length);
+  assert.deepEqual(sources,['image/avif','data:image/svg+xml;charset=utf-8','image/x-icon']);
+  for(const group of ['.media','.history-documents']){
+    const cards=[...find(group).querySelectorAll('.document-card')];
+    assert.deepEqual(cards.map(c=>c.querySelector('a').download),files.map(f=>f.name));
+    assert.ok(cards.every(c=>c.dataset.icon==='images'));
+    assert.ok(cards.slice(0,4).every(c=>!c.querySelector('button')&&c.querySelector('.file-placeholder')));
+    assert.ok(cards.slice(4).every(c=>resolveObjectURL(c.querySelector('img').src).type==='image/png'));
+    assert.equal(document.querySelector(group+' script'),null);
+  }
+  const url=find('.media [data-format=svg] img').src;
+  assert.equal(find('.history-documents [data-format=svg] img').src,url);
+  find('.history-documents [data-format=svg] button').click();await settle();
+  assert.equal(find('.attachment-viewer img').src,url);
+  assert.match(find('.attachment-viewer a').href,/files\/5\?workspace=mobile$/);
+  find('.attachment-viewer [autofocus]').click();
+  await action('dismiss');
+  assert.equal(resolveObjectURL(url),undefined);
+});
+
 test('download-only cards show file icons in the gallery and matching comment without preview requests',async t=>{
-  const names=['1797861806411.TIFF','资料.zip','音频.mp3','log.json','data.csv','unknown.bin','README','<tag>.heic'];
+  const names=['1797861806411.BMP','资料.zip','音频.mp3','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
   const files=names.map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
   const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
   const {find,calls,document,action,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
@@ -4652,7 +4718,7 @@ test('download-only cards show file icons in the gallery and matching comment wi
       assert.ok(card.querySelector('a .file-placeholder svg'));
       assert.equal(window.getComputedStyle(card.querySelector('.file-placeholder')).height,'110px');
     }
-    assert.equal(cards[0].querySelector('strong').textContent,'TIFF');
+    assert.equal(cards[0].querySelector('strong').textContent,'BMP');
     assert.match(cards[0].querySelector('a').href,/files\/0\?workspace=mobile$/);
   }
   await action('show-attachments');
