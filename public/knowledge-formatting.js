@@ -287,15 +287,11 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
     // Markers inside code are literal. Avoid inserting Markdown in code
     // or interpreting a selected example as a formatted substring.
     if(code.some(([left,right,block])=>start<right&&end>left&&(block||start>left||end<right)))return;
-    const left=value.slice(0,start).match(/(?:\*|~~|(?<![\p{L}\p{N}])_|<u>){1,5}$/u)?.[0]||'';
-    const right=value.slice(end).match(/^(?:\*|~~|_(?![\p{L}\p{N}])|<\/u>){1,5}/u)?.[0]||'';
-    if(left||right){
-      const lines=(left+source+right).split('\n');
-      const first=readLine(lines[0]),last=lines.length===1?first:readLine(lines.at(-1));
-      if(opening(first?.styles||[]).startsWith(left)&&closing(last?.styles||[]).endsWith(right)){
-        start-=left.length;
-        end+=right.length;
-      }
+    // Spans arrive in closing order, so inner pairs expand before their
+    // parents. Only adopt actual delimiters, never escaped lookalikes.
+    for(const span of spans){
+      if(span.start===start&&span.end<=end)start=span.open;
+      if(span.end===end&&span.start>=start)end=span.close;
     }
     const prefix=value.slice(value.lastIndexOf('\n',start-1)+1,start);
     if(heading&&/^#{1,6}[ \t]+$/.test(prefix))start-=prefix.length;
