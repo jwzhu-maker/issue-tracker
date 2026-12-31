@@ -2338,6 +2338,24 @@ test('Knowledge removes a highlighted style from selected words or their heading
   }
 });
 
+test('Knowledge clears repeated styles without changing literal markers in code',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  body.value='<u>one <u>two</u> <u>**three**</u> four</u>';
+  body.select();
+  await press('u',{ctrlKey:true});
+  assert.equal(body.value,'one two **three** four');
+  for(const source of ['~~~\n**literal**\n~~~','    **literal**','Example `**literal**` here']){
+    body.value=source;
+    const start=source.indexOf('**');
+    body.setSelectionRange(start,start+'**literal**'.length);
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
+});
+
 test('Knowledge toggles selected Markdown, preserves other styles and keeps the selection active',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');

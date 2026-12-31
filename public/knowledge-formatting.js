@@ -53,9 +53,11 @@ function headingRange(block,lines,starts){
 function pageStyles(value){
   const result=new Uint8Array(value.length+1), lines=value.split('\n'), starts=[0];
   for(const line of lines)starts.push(starts.at(-1)+line.length+1);
-  const spans=[],headings=[],units=[];
+  const spans=[],headings=[],units=[],code=[];
   let heading=0, row=0, column=0;
   for(const block of pageEditorTokens(value)){
+    if(block.type==='fence'||block.type==='code_block')
+      code.push([starts[block.map[0]],starts[block.map[1]]-1]);
     if(block.type==='heading_open'){
       heading=bits.heading;
       headings.push(headingRange(block,lines,starts));
@@ -85,10 +87,13 @@ function pageStyles(value){
         spans.push({flag,open:positions[open],start:positions[start],end:positions[end],close:positions[close]});
     }
     for(const [start,end] of block.units||[]){
-      if(positions[start]>=0&&positions[end]>=0)units.push([positions[start],positions[end]]);
+      if(positions[start]<0||positions[end]<0)continue;
+      const range=[positions[start],positions[end]];
+      units.push(range);
+      if(block.content[start]==='`')code.push(range);
     }
   }
-  return {styles:result,spans,headings,units};
+  return {styles:result,spans,headings,units,code};
 }
 
 function sharedStyles(value,start,end,styles){
@@ -218,7 +223,7 @@ function removeHeadings(value,start,end,headings){
 
 // The editor keeps just the words selected. Include adjacent Markdown when
 // the first opening and last closing markers are outside that selection.
-function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,headings,units}){
+function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,headings,units,code}){
   const heading=format==='heading';
   let source=value.slice(start,end);
   if(source){
@@ -234,12 +239,25 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
         // original separators and only split spans cut by a selection edge.
         const begin=matches[0].open;
         let text='',from,to,pos=begin;
-        for(const span of matches){
+        for(let i=0;i<matches.length;i++){
+          const span=matches[i];
           if(span.open<pos)continue;
           text+=value.slice(pos,span.open);
           if(first<=span.start&&last>=span.end){
             from??=text.length;
-            text+=value.slice(span.start,span.end);
+            // Strip every nested pair of this style, preserving unrelated
+            // markers and the original text between them.
+            const cuts=[];
+            while(matches[i+1]?.open<span.close){
+              const nested=matches[++i];
+              cuts.push([nested.open,nested.start],[nested.end,nested.close]);
+            }
+            let cursor=span.start;
+            for(const [left,right] of cuts.sort((a,b)=>a[0]-b[0])){
+              text+=value.slice(cursor,left);
+              cursor=right;
+            }
+            text+=value.slice(cursor,span.end);
             to=text.length;
           }else{
             const edit=splitSpan(value,spans,span,first,last,units);
@@ -253,6 +271,9 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
       }
     }
     if(heading&&(sharedStyles(value,start,end,flags)&bits.heading))return removeHeadings(value,start,end,headings);
+    // Markers inside code are literal. Avoid inserting Markdown in code
+    // or interpreting a selected example as a formatted substring.
+    if(code.some(([left,right])=>start<right&&end>left))return;
     const left=value.slice(0,start).match(/(?:\*|(?<![\p{L}\p{N}])_|<u>){1,4}$/u)?.[0]||'';
     const right=value.slice(end).match(/^(?:\*|_(?![\p{L}\p{N}])|<\/u>){1,4}/u)?.[0]||'';
     if(left||right){
@@ -272,23 +293,20 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
   const active=parts.filter(Boolean);
   if(!active.length)return;
   const hasStyle=part=>heading?part.heading:part.styles.some(marker=>marker.style===format);
-  const remove=active.every(hasStyle);
   let first,last,result='';
   for(const [index,part] of parts.entries()){
     if(index)result+='\n';
     if(!part){result+=lines[index];continue;}
-    let {heading:prefix,styles}=part;
-    if(heading)prefix=remove?'':prefix||'## ';
-    else if(remove)styles=styles.filter(marker=>marker.style!==format);
-    else if(!hasStyle(part))styles.push(markers[format]);
+    const {styles}=part,prefix=part.heading||(heading?'## ':'');
+    if(!heading&&!hasStyle(part))styles.push(markers[format]);
     result+=prefix+part.leading+opening(styles);
     first??=result.length;
     result+=part.text;
     last=result.length;
     result+=closing(styles)+part.trailing;
   }
-  const before=heading&&!remove&&start&&value[start-1]!=='\n'?'\n':'';
-  const after=heading&&!remove&&end<value.length&&value[end]!=='\n'&&!result.endsWith('\n')?'\n':'';
+  const before=heading&&start&&value[start-1]!=='\n'?'\n':'';
+  const after=heading&&end<value.length&&value[end]!=='\n'&&!result.endsWith('\n')?'\n':'';
   return {start,end,text:before+result+after,from:before.length+first,to:before.length+last,
     split:!!(before||after)};
 }
