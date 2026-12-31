@@ -129,9 +129,9 @@ main:has(> [data-knowledge]) { max-width: none; }
 .kb-body.markdown h3 { font-size: 1.14em; }
 .kb-body.markdown li + li { margin-top: 4px; }
 .kb-body.markdown table { font-size: 14px; }
-.kb-body.markdown :is(th,td) { overflow-wrap: break-word; }
 /* The editor preview matches the saved page. */
 :is(.kb-body,.kb-editor) .markdown-table > table { width: 100%; }
+:is(.kb-body,.kb-editor) .markdown-table :is(th,td) { overflow-wrap: break-word; }
 :is(.kb-body,.kb-editor) .markdown-table th { text-align: start; }
 :is(.kb-body,.kb-editor) .kb-key-column { width: 1%; }
 .kb-body.markdown blockquote { margin-inline: 0; }
