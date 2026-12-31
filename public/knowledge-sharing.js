@@ -13,12 +13,16 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
     <strong dir="auto" data-no-i18n></strong><div class="kb-share-options" role="status">Loading…</div>
     <div class="kb-copy"><input aria-label="Page link" dir="ltr" readonly>
       <button type="button" class="primary">${ic('copy',15)}Copy link</button></div>
-    <button type="button" class="text-btn" data-team hidden>Copy team link</button>
+    <div class="kb-share-links" hidden>
+      <a class="text-btn" target="_blank" rel="noopener noreferrer">${ic('eye',16)}Open public link</a>
+      <button type="button" class="text-btn" data-team>Copy team link</button>
+    </div>
     <input data-manual aria-label="Copy team link" dir="ltr" readonly hidden>
     <p role="alert" data-message="error" hidden></p>
   </div>`);
   const box=root.querySelector('.kb-sharing'), panel=box.querySelector('.kb-share-options');
   const field=box.querySelector('input'), copy=box.querySelector('.kb-copy button'), team=box.querySelector('[data-team]');
+  const links=box.querySelector('.kb-share-links'), preview=links.querySelector('a');
   const error=box.querySelector('[role=alert]'), manual=box.querySelector('[data-manual]');
   const active=()=>box.isConnected&&box.closest('dialog').open;
   box.querySelector('strong').textContent=page?.title??t('Knowledge');
@@ -65,7 +69,9 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
       field.parentElement.hidden=pending;
       field.value=publicAccess?publicUrl(token):teamUrl;
       manual.hidden=true;
-      team.hidden=pending||!publicAccess;
+      links.hidden=pending||!publicAccess;
+      if(links.hidden)preview.removeAttribute('href');
+      else preview.href=field.value;
       apply.hidden=!pending;
       apply.textContent=t(anyone?'Create public link':'Turn off public link');
       description.textContent=t(anyone?
@@ -74,6 +80,8 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
         pending?(page?'This link will stop working and the page will leave the public library.':
           'This library link will stop working. Individual public page links will still work.'):
           'Project members must sign in to use this link.');
+      if(anyone&&pending&&page?.body?.includes(']('))
+        description.append(' '+t('Link labels are visible. Check them for private information before sharing.'));
       if(demo)description.textContent=t('Demo links work in this browser only.');
       else if(enabled&&!manage&&!page?.archived)description.append(' '+t(page?
         'Only the author or a project administrator can change access.':'Only a project administrator can change access.'));

@@ -230,7 +230,11 @@ dialog.kb-fullscreen[open] {
 .kb-sharing [hidden] { display: none; }
 .kb-copy:not([hidden]) { display: flex; gap: 8px; align-items: center; }
 .kb-copy button { flex: none; max-width: 46%; }
-.kb-sharing [data-team] { margin-top: 8px; }
+.kb-share-links:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 8px;
+}
+.kb-share-links a { text-decoration: none; }
+.kb-share-links a:hover { text-decoration: underline; }
 .kb-public[data-knowledge] { max-width: 900px; padding: 0 16px 48px; }
 .kb-public header { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; padding: 22px 0; }
 .kb-public header .brand { margin: 0; padding: 0; }

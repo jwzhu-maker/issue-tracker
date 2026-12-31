@@ -2346,7 +2346,7 @@ test('Knowledge has a shareable library address and a link to all pages in the i
 
 test('Knowledge sharing is explicit, keeps a team link, warns on edits and can revoke a public URL',async t=>{
   const id='c'.repeat(32), token='a'.repeat(64), path='knowledge/'+id, url='/?knowledge='+id+'&workspace=mobile';
-  const page={id,version:2,title:'Release checklist',kind:'release',folder:'Dev',body:'Check links',author_id:1,editor:'Dev',updated:3,created:1};
+  const page={id,version:2,title:'Release checklist',kind:'release',folder:'Dev',body:'Check [links](?issue=1)',author_id:1,editor:'Dev',updated:3,created:1};
   const changes=[];
   let grant=null;
   const {action,find,window}=await app(t,url,tester,(route,method,body)=>{
@@ -2367,10 +2367,14 @@ test('Knowledge sharing is explicit, keeps a team link, warns on edits and can r
   assert.ok(find('[name=audience][value=team]').checked);
   find('[value=anyone]').click();
   assert.equal(changes.length,0);
+  assert.match(find('.kb-share-options .help').textContent,/Link labels are visible/);
+  assert.equal(find('.kb-share-links a[href]'),null);
   assert.ok(find('.kb-copy').hidden);
   find('.kb-share-options button').click();await settle();
   assert.deepEqual(changes,[{audience:'anyone',version:2,token:null}]);
   assert.equal(find('.kb-copy input').value,'https://tracker.test/?share=knowledge#'+token);
+  assert.equal(find('.kb-share-links a').href,find('.kb-copy input').value);
+  assert.equal(find('.kb-share-links a').target,'_blank');
   assert.ok(!find('[data-shared]').hidden);
   await action('dismiss');
   await action('knowledge-edit');
@@ -2382,7 +2386,34 @@ test('Knowledge sharing is explicit, keeps a team link, warns on edits and can r
   assert.deepEqual(changes[1],{audience:'team',version:2,token});
   assert.ok(find('[data-shared]').hidden);
   assert.equal(find('.kb-copy input').value,'https://tracker.test'+url);
+  assert.equal(find('.kb-share-links a[href]'),null);
   assert.equal(window.location.search,url.slice(1));
+});
+
+test('Knowledge library sharing creates only the board link and keeps the signed-in team address',async t=>{
+  const token='b'.repeat(64), user={...tester,role:'project-admin'}, writes=[];
+  const {action,find}=await app(t,'/?knowledge=all&workspace=mobile',user,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,knowledgeSharing:true,user};
+    if(route==='knowledge')return {items:[],groups:[],next:null};
+    if(route==='knowledge/all/share'){
+      if(method==='GET')return {token:null,manage:true};
+      writes.push(JSON.parse(body));
+      return {token,manage:true};
+    }
+  });
+  await action('knowledge-share');
+  const team=find('.kb-copy input').value;
+  assert.equal(team,'https://tracker.test/?knowledge=all&workspace=mobile');
+  find('[value=anyone]').click();
+  assert.match(find('.kb-share-options .help').textContent,/Private pages stay hidden/);
+  assert.deepEqual(writes,[]);
+  find('.kb-share-options button').click();await settle();
+  assert.deepEqual(writes,[{audience:'anyone',token:null}]);
+  assert.equal(find('.kb-share-links a').href,'https://tracker.test/?share=knowledge#'+token);
+  find('[data-team]').click();await settle();
+  assert.equal(find('[data-manual]').value,team);
+  find('[value=team]').click();
+  assert.match(find('.kb-share-options .help').textContent,/Individual public page links will still work/);
 });
 
 test('Public Knowledge shows only the anonymous reader and never resolves internal links or a signed-in account',async t=>{
