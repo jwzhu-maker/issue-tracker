@@ -2291,10 +2291,15 @@ test('Knowledge removes a highlighted style from selected words or their heading
     ['b','bold','**hello world**','world','**hello** world'],
     ['i','italic','*hello world*','hello','hello *world*'],
     ['b','bold','**one two three**','two','**one** two **three**'],
+    ['b','bold','__hello world__','lo wo','**hel**lo wo**rld**'],
+    ['i','italic','_hello world_','lo wo','*hel*lo wo*rld*'],
     ['b','bold','**outer *inner* text**','inner','**outer** *inner* **text**'],
     ['b','bold','**outer *some inner content* text**','inner','**outer *some*** *inner* ***content* text**'],
     ['i','italic','***hello world***','world','***hello*** **world**'],
     ['h','heading','## The **new** title','title','The **new** title'],
+    ['h','heading','> ## Title','Title','> Title'],
+    ['h','heading','- ### Title ###','Title','- Title'],
+    ['h','heading','1. ## Title','Title','1. Title'],
   ]){
     body.value='Start\n'+source+'\nEnd';
     const offset=body.value.indexOf(selected);
@@ -2307,6 +2312,18 @@ test('Knowledge removes a highlighted style from selected words or their heading
     assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
     assert.equal(button.getAttribute('aria-pressed'),'false');
     if(selected==='inner')assert.equal(find('[data-format=italic]').getAttribute('aria-pressed'),'true');
+  }
+  for(const [source,expected] of [['Title\n=====','Title'],['> Title\n> ---','> Title'],['- Title\n  ===','- Title']]){
+    body.value=source+'\n\nEnd';
+    const offset=body.value.indexOf('Title');
+    body.setSelectionRange(offset,offset+5);
+    body.dispatchEvent(new window.Event('select'));
+    const button=find('[data-format=heading]');
+    assert.equal(button.getAttribute('aria-pressed'),'true');
+    button.click();
+    assert.equal(body.value,expected+'\n\nEnd');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+    assert.equal(button.getAttribute('aria-pressed'),'false');
   }
   for(const [key,source] of [['u','<u>one\ntwo</u>'],['i','*one\ntwo*'],['b','**one\ntwo**'],
     ['b','**one** **two**'],['u','<u>one</u> <u>two</u>']]){

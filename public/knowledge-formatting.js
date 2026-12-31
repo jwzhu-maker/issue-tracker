@@ -34,14 +34,31 @@ function inlineStyles(block,base,spans){
   return result;
 }
 
+// Keep the actual heading markers separate from quote and list prefixes.
+function headingRange(block,lines,starts){
+  const [first,after]=block.map, start=starts[first],end=starts[after]-1;
+  if(!block.markup.startsWith('#')){
+    // Setext headings use a separate underline. Drop that line with its
+    // preceding newline, leaving the original paragraph in its container.
+    return {start,end,cuts:[[starts[after-1]-1,end]]};
+  }
+  const line=lines[first], marker=line.indexOf(block.markup);
+  const next=marker+block.markup.length;
+  const cuts=[[start+marker,start+next+Number(/[ \t]/.test(line[next]||''))]];
+  const trailing=line.match(/[ \t]+#+[ \t]*$/);
+  if(trailing&&trailing.index>=next)cuts.push([Math.max(cuts[0][1],start+trailing.index),end]);
+  return {start,end,cuts};
+}
+
 function pageStyles(value){
   const result=new Uint8Array(value.length+1), lines=value.split('\n'), starts=[0];
   for(const line of lines)starts.push(starts.at(-1)+line.length+1);
-  const spans=[];
+  const spans=[],headings=[];
   let heading=0, row=0, column=0;
   for(const block of pageEditorTokens(value)){
     if(block.type==='heading_open'){
       heading=bits.heading;
+      headings.push(headingRange(block,lines,starts));
       result.fill(heading|syntax,starts[block.map[0]],starts[block.map[1]]);
     }
     if(block.type==='heading_close')heading=0;
@@ -68,7 +85,7 @@ function pageStyles(value){
         spans.push({flag,open:positions[open],start:positions[start],end:positions[end],close:positions[close]});
     }
   }
-  return {styles:result,spans};
+  return {styles:result,spans,headings};
 }
 
 function sharedStyles(value,start,end,styles){
@@ -155,7 +172,10 @@ function splitSpan(value,spans,span,start,end){
       continue;
     }
     const parent=stack.pop();
-    const left=value.slice(item.open,item.start),right=value.slice(item.end,item.close);
+    // A cut can fall inside a word, where Markdown rejects underscore
+    // emphasis. Use the toolbar's asterisk delimiters for split fragments.
+    const {open:left,close:right}=item.flag===bits.underline?markers.underline:
+      item.flag===bits.bold?markers.bold:markers.italic;
     for(const [i,text] of parts.entries()){
       if(!text.trim()||i===1&&item.flag===span.flag)parent[i]+=text;
       else if(item.flag===bits.underline)parent[i]+=left+text+right;
@@ -169,9 +189,23 @@ function splitSpan(value,spans,span,start,end){
   return {start:span.open,end:span.close,text:before+selected+after,from,to:from+middle.text.length};
 }
 
+function removeHeadings(value,start,end,headings){
+  const cuts=headings.filter(h=>h.start<end&&start<h.end).flatMap(h=>h.cuts);
+  if(!cuts.length)return;
+  const begin=Math.min(start,cuts[0][0]),finish=Math.max(end,cuts.at(-1)[1]);
+  let pos=begin,text='',from=start-begin,to=end-begin;
+  for(const [left,right] of cuts){
+    text+=value.slice(pos,left);
+    from-=Math.max(0,Math.min(right,start)-left);
+    to-=Math.max(0,Math.min(right,end)-left);
+    pos=right;
+  }
+  return {start:begin,end:finish,text:text+value.slice(pos,finish),from,to};
+}
+
 // The editor keeps just the words selected. Include adjacent Markdown when
 // the first opening and last closing markers are outside that selection.
-function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans}){
+function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,headings}){
   const heading=format==='heading';
   let source=value.slice(start,end);
   if(source){
@@ -205,15 +239,7 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans}){
         return {start:begin,end:pos,text,from,to};
       }
     }
-    // A heading belongs to the line, even when only one word is selected.
-    if(heading&&(flags[start]&bits.heading)&&!source.includes('\n')){
-      const begin=value.lastIndexOf('\n',start-1)+1;
-      const prefix=value.slice(begin,start).match(/^ {0,3}#{1,6}[ \t]/)?.[0];
-      if(prefix){
-        const text=value.slice(begin+prefix.length,end);
-        return {start:begin,end,text,from:start-begin-prefix.length,to:text.length};
-      }
-    }
+    if(heading&&(sharedStyles(value,start,end,flags)&bits.heading))return removeHeadings(value,start,end,headings);
     const left=value.slice(0,start).match(/(?:\*|(?<![\p{L}\p{N}])_|<u>){1,4}$/u)?.[0]||'';
     const right=value.slice(end).match(/^(?:\*|_(?![\p{L}\p{N}])|<\/u>){1,4}/u)?.[0]||'';
     if(left||right){
