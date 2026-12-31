@@ -126,7 +126,8 @@ async function importPages({method,sql,db,fail,limit,user,readBody,guard,now,dig
   const statements=[insert];
   if(links.length)statements.push(sql(`INSERT INTO knowledge_links(page_id,issue_id,source)
     SELECT json_extract(ref.value,'$[0]'),i.id,-1 FROM json_each(?) ref
-    JOIN issues i ON i.workspace=? AND COALESCE(i.number,i.id)=json_extract(ref.value,'$[1]')
+    JOIN issues i ON i.workspace=? AND (i.number=json_extract(ref.value,'$[1]')
+      OR (i.number IS NULL AND i.id=json_extract(ref.value,'$[1]')))
     WHERE changes()=?`,JSON.stringify(links),user.workspace,rows.length));
   const [result]=await db.batch(statements);
   if(!result.meta.changes){

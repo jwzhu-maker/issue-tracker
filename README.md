@@ -120,11 +120,11 @@ Use **Preview** to check the Markdown, then **Save page**. Members of this proje
 
 Choose **Import** in the library to select a Word (.docx), Excel (.xlsx), PowerPoint (.pptx) or PDF file up to 20 MB. Conversion runs in the browser. Review the extracted text and tables, select the pages to include, change titles and page types, and choose the destination folder. You can use **Insert issue** or **Insert page** when reviewing. Confirm with **Import page** or **Import pages**. Until then, closing the dialog leaves the library unchanged.
 
-- Word and PDF text becomes an editable article. Long articles split at the 32,000-character page limit. PDFs must have a text layer. Run text recognition on scans first.
+- Word and PDF text becomes an editable article. Word paragraphs with the Title style start new articles. Long articles split at the 32,000-character page limit. PDFs need a text layer and can have up to 200 pages. Run text recognition on scans first.
 - Each visible Excel sheet and PowerPoint slide with content becomes a page. Spreadsheets use saved cell values. Hidden rows, columns, sheets, slides and speaker notes are skipped. Check the preview before saving, especially for columns, special number formats and complex layouts.
 - The browser does not upload the original file or import pictures, macros or embedded objects. Save password-protected documents as an unlocked copy first. One import can create up to 50 team-only pages and 256,000 characters. For larger files, split the source document. The demo keeps imported pages in the current browser.
 
-Choose **Export** while reading to download the displayed page. From the library, choose a folder or search first, then **Export** to select from the matching pages. Choose Word, Excel, PowerPoint or PDF and **Download**. The browser saves the file using your normal download settings. Each file contains the selected content, without issue history or sharing permissions. Exports support up to 100 pages and 512,000 characters per file.
+Choose **Export** while reading to download the displayed page. From the library, choose a folder or search first, then **Export** to select from the matching pages. Choose Word, Excel, PowerPoint or PDF and **Download**. The browser saves the file using your normal download settings. Each file contains the selected content, without issue history or sharing permissions. Excel creates a sheet for each article. PowerPoint and PDF repeat table headers when a table continues, and show very wide tables or tall cells as text. Exports support up to 100 articles and 512,000 characters per file, with a limit of 400 slides or PDF pages.
 
 ## Reporting
 

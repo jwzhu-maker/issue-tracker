@@ -63,6 +63,12 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await json('PATCH',pagePath,{version:1,body:'See [the report](?issue='+issue.id+')'},admin);
   const published=await json('PATCH',pagePath+'/share',{version:2,token:null,audience:'anyone'},reporter);
   assert.equal((await json('POST','shared-knowledge',{token:published.token})).title,'Backups');
+  const liveBackup=await exported(admin);
+  assert.equal(liveBackup.status,200);
+  const liveTar=Buffer.from(await liveBackup.arrayBuffer());
+  assert.ok(liveTar.includes('Backups'));
+  assert.ok(!liveTar.includes(published.token));
+  assert.equal((await json('GET',pagePath+'/share',undefined,reporter)).token,published.token);
   assert.equal((await json('GET','knowledge?issue='+issue.id,undefined,reporter)).items[0].id,page.id);
   assert.equal((await json('GET',pagePath+'/issues',undefined,reporter)).items[0].id,issue.id);
   const file=crypto.randomUUID(), bytes='attachment bytes';

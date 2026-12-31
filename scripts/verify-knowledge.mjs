@@ -213,9 +213,20 @@ async function verifySharing({author,editor,admin,other,db,get,patch,post,json,c
   await db.prepare("UPDATE users SET blocked=0 WHERE workspace='docs' AND name='Ana'").run();
   await external(fresh,404);
   const index=(await change(library,enable,admin)).token;
+  const published=new Set();
+  const releases=await db.prepare("SELECT id FROM knowledge_pages WHERE workspace='docs' AND kind='release'").all();
+  for(const {id} of releases.results)published.add((await change('knowledge/'+id+'/share',enable,admin)).token);
+  const first=await external(index);
+  assert.equal(first.items.length,pageSize);
+  assert.equal(first.next,pageSize);
+  const last=await external(index,200,first.next);
+  assert.equal(last.next,null);
+  assert.equal(last.items.length,1);
+  assert.deepEqual(new Set([...first.items,...last.items].map(item=>item.token)),published);
   const archived=await db.prepare("UPDATE workspace_lifecycle SET delete_at=3 WHERE workspace='docs' RETURNING workspace").first();
   assert.equal(archived.workspace,'docs');
   await db.prepare("UPDATE workspace_lifecycle SET delete_at=NULL WHERE workspace='docs'").run();
   await external(index,404);
+  await external(last.items[0].token,404);
   console.log('Passed: team-only defaults, public page and board grants, private edits, cross-workspace isolation and revocation.');
 }

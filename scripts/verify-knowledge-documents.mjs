@@ -52,14 +52,37 @@ export async function verifyDocuments(t){
           assert.doesNotMatch(xml,/<f[ >]/);
           assert.match(strFromU8(parts['xl/workbook.xml']),/Project review \(2\)/);
           assert.ok(parts['xl/worksheets/sheet2.xml']);
-        }else assert.ok(parts['ppt/slides/slide2.xml']);
+        }else{
+          assert.ok(parts['ppt/slides/slide2.xml']);
+          assert.match(strFromU8(parts['ppt/slides/slide1.xml']),/<a:tbl>/);
+        }
       }
       const pages=await convertDocument(file);
       const body=pages.map(page=>page.body).join('\n');
       assert.match(body,/Checkout/);assert.match(body,/café staff/);assert.match(body,/End of document/);
-      assert.match(body,/2\+3/);assert.doesNotMatch(body,/\*\*clear\*\*/);
+      assert.match(body,/2\+3/);
+      if(extension==='docx'){
+        assert.equal(pages.length,2);
+        assert.match(body,/\*\*clear\*\*/);
+      }else assert.doesNotMatch(body,/\*\*clear\*\*/);
+      if(extension==='pptx'){
+        assert.equal(pages[0].title,article.title);
+        assert.match(body,/\| Item \| Total \|/);
+      }
+      if(extension==='pptx'||extension==='pdf')assert.doesNotMatch(body,/Knowledge/);
     });
   }
+  await t.test('Long PowerPoint and PDF tables repeat headers and keep all rows',async()=>{
+    const data=Array.from({length:48},(_,i)=>'| Task '+(i+1)+' | Scheduled for milestone '+(i+1)+' |');
+    const article={title:'Plan',body:['| Task name | Status |','| --- | --- |',...data].join('\n')};
+    for(const ext of ['pptx','pdf']){
+      const file=new File([await exportDocument([article],ext)],'Plan.'+ext);
+      const pages=await convertDocument(file), text=pages.map(page=>page.body).join('\n');
+      assert.ok((text.match(/Task name/g)??[]).length>=2);
+      assert.equal((text.match(/Scheduled for milestone/g)??[]).length,48);
+      assert.match(text,/Task 48/);
+    }
+  });
   await t.test('Excel preserves relationship order, visible sparse columns, stored results and dates',async()=>{
     const pages=await convertDocument(sampleWorkbook());
     assert.deepEqual(pages.map(p=>p.title),['Launch','Follow-up']);
@@ -91,7 +114,9 @@ export async function verifyDocuments(t){
       'ppt/presentation.xml':'<presentation xmlns:r="urn:rel"><sldIdLst><sldId id="4" r:id="r2"/><sldId id="7" r:id="r1"/></sldIdLst></presentation>',
       'ppt/_rels/presentation.xml.rels':'<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/></Relationships>',
       'ppt/slides/slide1.xml':'<sld show="0"><sp><p><t>Hidden</t></p></sp></sld>',
-      'ppt/slides/slide2.xml':'<sld><sp><ph type="title"/><p><t>Welcome</t></p></sp><sp><p><t>Start here</t></p></sp></sld>',
+      'ppt/slides/slide2.xml':`<sld><sp><ph type="title"/><p><t>Welcome</t></p></sp><sp><p><t>Start here</t></p></sp>
+        <grpSp><nvGrpSpPr><cNvPr hidden="true"/></nvGrpSpPr><sp><p><t>Hidden group</t></p></sp></grpSp>
+        <graphicFrame><cNvPr hidden="1"/><tbl><tr><tc><t>Hidden table</t></tc></tr></tbl></graphicFrame></sld>`,
       'ppt/notesSlides/notesSlide2.xml':'<sld><sp><p><t>Notes</t></p></sp></sld>',
     });
     assert.deepEqual(await convertDocument(file),[{title:'Welcome',body:'Start here'}]);

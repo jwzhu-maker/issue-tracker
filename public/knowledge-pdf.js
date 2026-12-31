@@ -12,7 +12,7 @@ function searchableLine(doc,page,text,x,y,size,lineWidth){
   const ctx=doc.context, code=n=>n.toString(16).padStart(2,'0');
   // PDF extraction applies the Unicode bidirectional algorithm to glyphs in
   // visual order. Canvas already places the visible glyphs in that order.
-  const chars=Array.from(text.replace(/[\p{Script=Arabic}\p{Script=Hebrew}\p{M}]+/gu,
+  const chars=Array.from(text.replace(/[\p{Script=Arabic}\p{Script=Hebrew}][\p{Script=Arabic}\p{Script=Hebrew}\p{M}]*/gu,
     part=>Array.from(part).reverse().join('')));
   const blank=ctx.register(ctx.stream('1000 0 d0'));
   const advance=lineWidth/chars.length;
@@ -44,7 +44,7 @@ function localFont(size,bold,color){
   ctx.font=font;
   return {
     measure:text=>ctx.measureText(text).width,
-    async draw(doc,page,text,y){
+    async draw(doc,page,text,x,y){
       const lineWidth=Math.max(1,ctx.measureText(text).width), scale=2;
       canvas.width=Math.ceil((lineWidth+4)*scale);
       canvas.height=Math.ceil(size*1.6*scale);
@@ -54,8 +54,8 @@ function localFont(size,bold,color){
       ctx.fillText(text,2,size*1.15);
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
       const image=await doc.embedPng(await blob.arrayBuffer());
-      page.drawImage(image,{x:margin-2,y:y-size*.45,width:canvas.width/scale,height:canvas.height/scale});
-      searchableLine(doc,page,text,margin,y,size,lineWidth);
+      page.drawImage(image,{x:x-2,y:y-size*.45,width:canvas.width/scale,height:canvas.height/scale});
+      searchableLine(doc,page,text,x,y,size,lineWidth);
     },
   };
 }
@@ -65,32 +65,66 @@ export async function pdfDocument(articles,wrap){
   doc.setTitle(articles[0].title);doc.setCreator('Issue tracker');
   const regular=await doc.embedFont(StandardFonts.Helvetica), bold=await doc.embedFont(StandardFonts.HelveticaBold);
   const latin=new Set(regular.getCharacterSet());
+  const fonts=new Map();
   let page,y;
-  function start(){
-    if(doc.getPageCount()>=400)throw Error('Choose fewer pages to export.');
-    page=doc.addPage([width,height]);y=height-margin-13;
-    page.drawRectangle({x:margin,y:height-margin+8,width:42,height:3,color:accent});
+  function finish(){
     page.drawLine({start:{x:margin,y:47},end:{x:width-margin,y:47},thickness:.6,color:rgb(.84,.80,.89)});
     page.drawText('Knowledge',{x:margin,y:30,font:bold,size:9,color:accent});
     const number=String(doc.getPageCount());
     page.drawText(number,{x:width-margin-regular.widthOfTextAtSize(number,9),y:30,font:regular,size:9,color:muted});
   }
-  async function write({text,level,quote,header},title=false){
+  function start(){
+    if(doc.getPageCount()>=400)throw Error('Choose fewer pages to export.');
+    if(page)finish();
+    page=doc.addPage([width,height]);y=height-margin-13;
+    page.drawRectangle({x:margin,y:height-margin+8,width:42,height:3,color:accent});
+  }
+  function layout(text,face,size,color,width){
+    const drawable=Array.from(text).every(c=>latin.has(c.codePointAt(0))||/[\r\n\t]/.test(c));
+    let fallback;
+    if(!drawable){
+      const key=[size,face===bold,color===accent,color===muted].join(':');
+      if(!fonts.has(key))fonts.set(key,localFont(size,face===bold,color));
+      fallback=fonts.get(key);
+    }
+    const lines=wrap(text,width,fallback?.measure??(line=>face.widthOfTextAtSize(line,size)));
+    return {lines,draw:(line,x,y)=>fallback?fallback.draw(doc,page,line,x,y):page.drawText(line,{x,y,size,font:face,color})};
+  }
+  async function drawTable(table){
+    const cellWidth=available/table[0].length;
+    const rows=table.map((cells,i)=>{
+      const items=cells.map(text=>layout(text,i?regular:bold,10,i?ink:accent,cellWidth-14));
+      return {items,height:10+14*Math.max(...items.map(item=>item.lines.length))};
+    });
+    async function drawRow(index){
+      const {items,height}=rows[index];
+      for(const [column,cell] of items.entries()){
+        const x=margin+column*cellWidth;
+        page.drawRectangle({x,y:y-height,width:cellWidth,height,borderWidth:.5,borderColor:rgb(.85,.82,.9),
+          color:index===0?rgb(.93,.9,.97):index%2?rgb(1,1,1):rgb(.98,.97,.99)});
+        for(const [n,line] of cell.lines.entries())if(line)await cell.draw(line,x+7,y-16-14*n);
+      }
+      y-=height;
+    }
+    if(y-rows[0].height-(rows[1]?.height??0)<62)start();
+    for(const [i,row] of rows.entries()){
+      if(y-row.height<62){start();await drawRow(0);}
+      await drawRow(i);
+    }
+    y-=10;
+  }
+  async function write({text,level,quote,header,table},title=false){
+    if(table)return drawTable(table);
     const size=title?23:level?Math.max(12,18-level*1.5):11;
     const face=title||level||header?bold:regular;
     const color=level||header?accent:quote?muted:ink;
-    const drawable=Array.from(text).every(c=>latin.has(c.codePointAt(0))||/[\r\n\t]/.test(c));
-    const fallback=drawable?null:localFont(size,face===bold,color);
-    const rows=wrap(text,available,fallback?.measure??(line=>face.widthOfTextAtSize(line,size)));
+    const {lines,draw}=layout(text,face,size,color,available);
     if(level)y-=5;
-    if(level&&y-size*1.42*rows.length<83)start();
-    for(const line of rows){
+    if(level&&y-size*1.42*lines.length<83)start();
+    for(const line of lines){
       if(y-size<62)start();
       y-=size;
-      if(line){
-        if(fallback)await fallback.draw(doc,page,line,y);
-        else page.drawText(line,{x:margin,y,size,font:face,color});
-      }
+      if(line)await draw(line,margin,y);
       y-=size*.42;
     }
     y+=title?-12:-6;
@@ -100,5 +134,6 @@ export async function pdfDocument(articles,wrap){
     await write({text:article.title},true);
     for(const line of article.lines)await write(line);
   }
+  finish();
   return new Blob([await doc.save()],{type:'application/pdf'});
 }

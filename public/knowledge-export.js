@@ -141,7 +141,18 @@ async function excel(articles){
 function* linesOf(blocks){
   for(const block of blocks){
     if(block.table){
-      for(const [n,row] of block.table.entries())yield {text:row.join('     |     '),header:n===0};
+      // Keep compact tables editable in a presentation. For very wide grids
+      // or tall cells, let text flow across as many slides or pages as needed.
+      const table=block.table, columns=table[0].length;
+      if(columns<=6){
+        const width=(11.7/columns-.22)*72/15;
+        const heights=table.map(row=>Math.max(...row.map(text=>wrapText(text,width,units).length)));
+        if(heights.every(height=>height<=7)){
+          yield {table,heights};
+          continue;
+        }
+      }
+      for(const [n,row] of table.entries())yield {text:row.join('     |     '),header:n===0};
     }else yield {text:plain(block.runs),level:block.level,quote:block.quote};
   }
 }
@@ -182,14 +193,36 @@ async function slides(articles){
       slide=deck.addSlide();
       slide.background={color:'FFFFFF'};
       slide.addShape(deck.ShapeType.rect,{x:0,y:0,w:.15,h:7.5,fill:{color:accent},line:{transparency:100}});
-      slide.addText(title,{...base,x:.73,y:.33,w:11.92,h:.92,fontSize:29,bold:true,wrap:true});
+      const fontSize=Math.min(29,Math.max(10,Math.floor(1610/Math.max(1,units(title)))));
+      slide.addText(title,{...base,x:.73,y:.33,w:11.92,h:.92,fontSize,bold:true,wrap:true,objectName:'KnowledgeTitle'});
       slide.addShape(deck.ShapeType.line,{x:.73,y:1.41,w:11.86,h:0,line:{color:'D7C8E2',width:1}});
-      slide.addText('Knowledge',{...base,x:.73,y:7.02,w:9,h:.23,fontSize:11,bold:true,color:accent});
-      slide.addText(String(count),{...base,x:11.34,y:7.02,w:1.25,h:.23,fontSize:11,align:'right',color:quiet});
+      slide.addText('Knowledge',{...base,x:.73,y:7.02,w:9,h:.23,fontSize:11,bold:true,color:accent,objectName:'KnowledgeFooter'});
+      slide.addText(String(count),{...base,x:11.34,y:7.02,w:1.25,h:.23,fontSize:11,align:'right',color:quiet,objectName:'KnowledgeFooter'});
       y=1.68;
     }
     start();
-    for(const {text,level,header,quote} of linesOf(blocks)){
+    for(const {text,level,header,quote,table,heights} of linesOf(blocks)){
+      if(table){
+        const sizes=heights.map(lines=>.13+lines*.3);
+        let next=1;
+        do{
+          if(y+sizes[0]+(sizes[next]??0)>6.8)start();
+          const top=y, indices=[0];
+          y+=sizes[0];
+          while(next<table.length&&y+sizes[next]<=6.8){
+            indices.push(next);
+            y+=sizes[next++];
+          }
+          const cells=indices.map(i=>table[i].map(text=>({text,options:{
+            bold:i===0,color:i===0?'FFFFFF':ink,fill:{color:i===0?accent:i%2?'F5F2F9':'FFFFFF'},
+          }})));
+          slide.addTable(cells,{x:.76,y:top,w:11.82,h:y-top,rowH:indices.map(i=>sizes[i]),autoPage:false,
+            border:{color:'DBD2E5',pt:.6},margin:[.04,.09,.04,.09],fontFace:'Calibri',fontSize:15,
+            align:'left',valign:'middle'});
+          y+=.16;
+        }while(next<table.length);
+        continue;
+      }
       const size=level?21:header?17:18, height=level?.43:.36;
       const rows=wrapText(text,11.55*72/size,units);
       if(level&&y+height+.48>6.8)start();
