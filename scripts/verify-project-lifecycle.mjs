@@ -71,6 +71,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET',pagePath+'/share',undefined,reporter)).token,published.token);
   assert.equal((await json('GET','knowledge?issue='+issue.id,undefined,reporter)).items[0].id,page.id);
   assert.equal((await json('GET',pagePath+'/issues',undefined,reporter)).items[0].id,issue.id);
+  const internal=await json('POST','knowledge',{title:'Handover plan',body:'Keep internal',visibility:'admins'},admin,201);
+  await json('PATCH','knowledge/'+internal.id,{version:1,body:'Shared summary',visibility:'members'},admin);
+  await json('PATCH','knowledge/'+internal.id,{version:2,body:'Internal again',visibility:'admins'},admin);
   const file=crypto.randomUUID(), bytes='attachment bytes';
   await bucket.put(file,bytes);
   await db.prepare("INSERT INTO files(id,issue_id,name,type,size) SELECT ?,id,'notes.txt','text/plain',? FROM issues WHERE workspace=? AND number=?")
@@ -234,6 +237,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   // A link needs a known kind, one direction and two issues of this archive.
   assert.equal((await restore(resign(savedTar,'"kind": "blocks"','"kind": "blockz"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"kind": "decision"','"kind": "unknown!"'))).status,400);
+  // An unknown visibility must not restore an internal page as an open one.
+  assert.equal((await restore(resign(savedTar,'"visibility": "admins"','"visibility": "owners"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"page_id": "'+page.id+'"','"page_id": "'+'0'.repeat(32)+'"'))).status,400);
   const [{source,target}]=linksBefore, pair=(a,b)=>`"source": ${a},\n    "target": ${b}`;
   assert.equal((await restore(resign(savedTar,pair(source,target),pair(target,source)))).status,400);
@@ -258,6 +263,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.deepEqual((await json('GET',path+'/issues',undefined,owner)).items.map(item=>item.title),['Linked ticket','Backup ticket']);
   assert.deepEqual(await savedLinks(),linksBefore);
   assert.equal(await db.prepare('SELECT body FROM knowledge_history WHERE page_id=?').bind(page.id).first('body'),'First draft');
+  assert.deepEqual((await db.prepare(`SELECT version,visibility FROM knowledge_history WHERE page_id=?1
+    UNION ALL SELECT version,visibility FROM knowledge_pages WHERE id=?1 ORDER BY version`).bind(internal.id).all()).results,
+    [{version:1,visibility:'admins'},{version:2,visibility:'members'},{version:3,visibility:'admins'}]);
   assert.ok(!savedTar.includes(published.token));
   await json('POST','shared-knowledge',{token:published.token},undefined,404);
   assert.equal(await db.prepare('SELECT token FROM knowledge_shares WHERE workspace=?').bind(project).first(),null);

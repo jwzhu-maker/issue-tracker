@@ -1,6 +1,6 @@
 import {t,translateTree} from './i18n.js';
 import {ic,brand} from './visuals.js';
-import {pageBodyLimit,pageKinds} from './knowledge-model.js';
+import {isTicketNumber,pageBodyLimit,pageKinds,pageVisibilities} from './knowledge-model.js';
 import {renderMarkdown} from './issue-markdown.js';
 
 // The fragment stays out of access logs and referrers. Only the anonymous
@@ -48,10 +48,12 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
     error.textContent=t(message);
   }
   function render({manage,token}){
-    const publicAccess=Boolean(token);
+    const publicAccess=Boolean(token), restricted=page?.visibility==='admins';
     if(page)onAccess(publicAccess);
     panel.removeAttribute('role');
     panel.innerHTML=`<fieldset><legend>Who can view</legend>
+      ${restricted?`<label><input type="radio" name="audience" value="admins">
+        <span>${ic('lock',18)}${pageVisibilities.admins}</span></label>`:''}
       <label><input type="radio" name="audience" value="team">
         <span>${ic('users',18)}Team members only</span></label>
       <label><input type="radio" name="audience" value="anyone">
@@ -60,7 +62,7 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
       <button type="button" class="primary" hidden></button>`;
     translateTree(panel);
     const radios=panel.querySelector('fieldset'), description=panel.querySelector('.help'), apply=panel.querySelector('button');
-    const choice=panel.querySelector('[value='+(publicAccess?'anyone':'team')+']');
+    const choice=panel.querySelector('[value='+(restricted?'admins':publicAccess?'anyone':'team')+']');
     choice.checked=true;
     radios.disabled=!manage;
     function updateChoice(){
@@ -74,7 +76,7 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
       else preview.href=field.value;
       apply.hidden=!pending;
       apply.textContent=t(anyone?'Create public link':'Turn off public link');
-      description.textContent=t(anyone?
+      description.textContent=t(restricted?'Only administrators can open this link. To share the page, first change who can see it.':anyone?
         page?'Anyone with a public page or library link can read this page and future edits. Linked issues stay private.':
           'Only pages shared with anyone appear here. Private pages stay hidden.':
         pending?(page?'This link will stop working and the page will leave the public library.':
@@ -83,7 +85,7 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
       if(anyone&&pending&&page?.body?.includes(']('))
         description.append(' '+t('Link labels are visible. Check them for private information before sharing.'));
       if(demo)description.textContent=t('Demo links work in this browser only.');
-      else if(enabled&&!manage&&!page?.archived)description.append(' '+t(page?
+      else if(enabled&&!manage&&!restricted&&!page?.archived)description.append(' '+t(page?
         'Only the author or a project administrator can change access.':'Only a project administrator can change access.'));
       error.hidden=true;
     }
@@ -120,6 +122,14 @@ export async function openSharing({root,page,modal,read,update,teamUrl,enabled,d
   }finally{copy.disabled=false;}
 }
 
+// Internal links are plain text in public. Ticket numbers still stay on one line.
+function publicLabel(link,{type}){
+  const label=document.createElement('span');
+  if(type==='issue'&&link.textContent&&isTicketNumber(link.textContent))label.className='kb-key';
+  label.append(...link.childNodes);
+  link.replaceWith(label);
+}
+
 // A public URL always renders an isolated read-only view, even for a signed-in
 // member. Do not open a project, resolve references, or load the issue tracker.
 export function showPublicKnowledge(root){
@@ -149,7 +159,7 @@ export function showPublicKnowledge(root){
           host.querySelector('.kb-kind').textContent=t(pageKinds[data.kind]);
           host.querySelector('h1').textContent=data.title;
           document.title=data.title+' · '+t('Shared Knowledge');
-          renderMarkdown(host.querySelector('.kb-body'),data.body,pageBodyLimit);
+          renderMarkdown(host.querySelector('.kb-body'),data.body,pageBodyLimit,publicLabel);
           return;
         }
         if(!offset){

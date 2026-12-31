@@ -619,7 +619,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,knowledgeImport:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,knowledgeImport:true,knowledgeVisibility:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(developmentUpdates?{developmentUpdates:true}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),

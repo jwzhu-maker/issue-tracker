@@ -407,6 +407,13 @@
       "when": 1798652885025,
       "tag": "0057_knowledge_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1798691870812,
+      "tag": "0058_knowledge_visibility",
+      "breakpoints": true
     }
   ]
 }

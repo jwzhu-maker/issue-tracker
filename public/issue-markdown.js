@@ -50,6 +50,20 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink){
       destination.textContent='('+link.host+')';
       link.append(' ',destination);
     }
+    // Scroll a wide table inside its own box, so the table itself can still fill the page.
+    for(const table of content.querySelectorAll('table')){
+      const scroller=doc.createElement('div');
+      scroller.className='markdown-table';
+      table.replaceWith(scroller);
+      scroller.append(table);
+      // A column of ticket numbers needs no more room than they do.
+      const [head,...rows]=table.rows;
+      for(const heading of head.cells){
+        const cells=rows.map(row=>row.cells[heading.cellIndex]).filter(cell=>cell?.hasChildNodes());
+        if(cells.length&&cells.every(cell=>cell.childNodes.length===1&&cell.querySelector(':scope > .kb-key')))
+          heading.classList.add('kb-key-column');
+      }
+    }
     host.replaceChildren(content);
     host.classList.add('markdown');
   }catch{

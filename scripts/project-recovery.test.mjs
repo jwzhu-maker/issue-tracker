@@ -103,7 +103,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("INSERT INTO issue_links(source,target,kind) VALUES(1,2,'blocks')"),
     db.prepare(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,archived,editor_id,updated)
       VALUES(?,'fixture',1,1,1,'Design','Checkout','module','Original',0,1,1)`).bind(pageId),
-    db.prepare("UPDATE knowledge_pages SET body='[Issue 1](?issue=1)',version=2,updated=2 WHERE id=?").bind(pageId),
+    db.prepare("UPDATE knowledge_pages SET body='[Issue 1](?issue=1)',version=2,updated=2,visibility='admins' WHERE id=?").bind(pageId),
     db.prepare('INSERT INTO knowledge_links(page_id,issue_id,source) VALUES(?,1,-1)').bind(pageId),
     ...extra.map(([id,name,type,data])=>db.prepare('INSERT INTO files(id,issue_id,name,type,size) VALUES(?,1,?,?,?)').bind(id,name,type,data.length)),
     db.prepare('UPDATE files SET bmp_source_id=? WHERE id=?').bind(originalBmp,extra[1][0]),
@@ -121,10 +121,12 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,resolution_label:'Fixed',statuses:'["Open","Review","Fixed","Closed"]'}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit],[2,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,15);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,16);
   assert.deepEqual(records('links'),[{source:1,target:2,kind:'blocks'}]);
   assert.equal(records('knowledge')[0].id,pageId);
   assert.equal(records('pageHistory')[0].body,'Original');
+  assert.equal(records('knowledge')[0].visibility,'admins');
+  assert.equal(records('pageHistory')[0].visibility,'members');
   assert.deepEqual(records('pageLinks'),[{page_id:pageId,issue_id:1,source:-1}]);
   assert.equal(records('files')[2].bmp_source_id,originalBmp);
   assert.deepEqual(records('events').map(r=>[r.issue_id,r.comment_version]),[[1,null],[1,null],[1,2],[2,null]]);
@@ -187,6 +189,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       if(!archived){
         const previous=await (await call('knowledge/'+pageId+'/versions/1','GET',undefined,headers)).json();
         assert.equal(previous.body,'Original');
+        assert.equal(previous.visibility,'members');
+        assert.equal(pages.items[0].visibility,'admins');
       }
       const download=await call('files/'+key,'GET',undefined,headers);
       assert.equal(download.status,200);
@@ -220,6 +224,26 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   await writeFile(olderArchive,legacyArchive(entries,{keepBuilds:true}));
   await assert.rejects(restoreProject(olderArchive,join(temp,'mislabelled')),/Unexpected record fields in issues/);
   await assert.rejects(restoreProject(archive,dest),{code:'EEXIST'});
+  // Version 15 archives predate the visibility setting. Their pages were open to every member.
+  const relabel=change=>{
+    const copy=Buffer.from(change(payload.toString('latin1').replace('"formatVersion": 16','"formatVersion": 15')),'latin1');
+    assert.equal(copy.length,payload.length);
+    const {length,sha256}=JSON.parse(readTar(copy).get('integrity.json'));
+    copy.write(createHash('sha256').update(copy.subarray(0,length)).digest('hex'),copy.indexOf(sha256));
+    return copy;
+  };
+  const priorArchive=join(temp,'version-15.tar'),priorDestination=join(temp,'version-15');
+  await writeFile(priorArchive,relabel(text=>text.replace(/,\s+"visibility": "\w+"/g,field=>' '.repeat(field.length))));
+  assert.equal((await restoreProject(priorArchive,priorDestination)).formatVersion,15);
+  const prior=new Miniflare(convertV4MiniflareOptions({...bindings,script:'export default {fetch(){return new Response()}}',
+    resourcePersistencePath:join(priorDestination,'state/v3')}));
+  try{
+    const {results}=await (await prior.getD1Database('DB')).prepare(`SELECT version,visibility FROM knowledge_pages
+      UNION ALL SELECT version,visibility FROM knowledge_history ORDER BY version`).all();
+    assert.deepEqual(results,[{version:1,visibility:'members'},{version:2,visibility:'members'}]);
+  }finally{await prior.dispose();}
+  await writeFile(priorArchive,relabel(text=>text));
+  await assert.rejects(restoreProject(priorArchive,join(temp,'mislabelled-15')),/Unexpected record fields in knowledge/);
   const modified=Buffer.from(payload);
   modified[modified.indexOf(bytes)]^=1;
   await writeFile(archive,modified);

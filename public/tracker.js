@@ -143,7 +143,7 @@ function setWorkspaceCode(code){
 }
 let otherWorkspaces=[];
 let developmentUpdates=false, stopUpdates;
-let knowledgeSupported=false, knowledgeSharing=false, knowledgeImport=false, knowledgePage=null;
+let knowledgeSupported=false, knowledgeSharing=false, knowledgeImport=false, knowledgeVisibility=false, knowledgePage=null;
 const canUseKnowledge=()=>Boolean(demo||(me&&knowledgeSupported));
 // The home page spans every project this person is signed in to in this browser.
 let homeSupported=false, personalHome=null;
@@ -364,7 +364,7 @@ async function enterDemo(){
   syncDemo();
 }
 function clearAccount() {
-  knowledge.reset();knowledgePage=null;knowledgeSupported=false;knowledgeSharing=false;knowledgeImport=false;
+  knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeSharing=knowledgeImport=knowledgeVisibility=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
@@ -899,6 +899,7 @@ async function refresh(includeFixSummary=false){
   knowledgeSupported=session.knowledge===true;
   knowledgeSharing=session.knowledgeSharing===true;
   knowledgeImport=session.knowledgeImport===true;
+  knowledgeVisibility=session.knowledgeVisibility===true;
   homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
@@ -4598,6 +4599,8 @@ const knowledge=createKnowledge({
   writeImport:batch=>demo?saveDemo(state=>({ids:batch.pages.map(fields=>saveDemoPage(state,null,fields,guest).id)})):
     send('knowledge/import',batch),
   user:participant,demo:()=>Boolean(demo),workspace:()=>workspaceCode,
+  // An older Worker would ignore the choice and save the page for everyone.
+  canRestrict:()=>Boolean(demo)||(knowledgeVisibility&&isWorkspaceAdmin(me)),
   go:openKnowledge,
   read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),
   write:(id,fields)=>demo?saveDemo(state=>saveDemoPage(state,id,fields,guest)):

@@ -101,8 +101,9 @@ Password reset messages may arrive after the link expires. Track delivery in ${i
 }
 
 function summary(page){
-  const {id,title,folder,kind,archived,version,updated,editor,editor_id,author_id,created}=page;
-  return {id,title,folder,kind,archived,version,updated,editor,editor_id,author_id,created};
+  // Pages saved by an earlier demo have no visibility.
+  const {id,title,folder,kind,archived,visibility='members',version,updated,editor,editor_id,author_id,created}=page;
+  return {id,title,folder,kind,archived,visibility,version,updated,editor,editor_id,author_id,created};
 }
 
 export function readDemoKnowledge(state,issues,path,links){
@@ -152,6 +153,7 @@ export function saveDemoPage(state,id,fields,guest,now=Date.now()){
   const current=state.pages.find(p=>p.id===id);
   if(id&&(!current||current.version!==fields.version))
     throw Object.assign(Error('This page changed. Open the latest version before saving.'),{status:409});
+  if(current)current.visibility??='members';
   const values=pageValues({...current,...fields}), error=pageError(values);
   if(error)throw Error(error);
   if(current?.archived&&fields.archived!==false)throw Error('Reopen this page before editing.');

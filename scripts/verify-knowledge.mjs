@@ -143,8 +143,120 @@ export async function verifyKnowledge({db,json,call}){
   assert.notEqual(independent.ids[0],imported.ids[0]);
   assert.deepEqual(await byIssue(other),[independent.ids[0]]);
   console.log('Passed: atomic article import, safe retries, issue references and team-only defaults.');
+  await verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other});
   await verifySharing({author,editor,admin,other,db,get,patch,post,json,call});
-  console.log('Passed: Knowledge pages, versions, workspace isolation, concurrent edits, archiving and two-way Markdown links.');
+  console.log('Passed: Knowledge pages, versions, workspace isolation, admins-only pages, concurrent edits, archiving and two-way Markdown links.');
+}
+
+// Every route a member can use must behave as if an admins-only page did not exist.
+async function verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other}){
+  assert.equal((await get('session')).knowledgeVisibility,true);
+  const draft={title:'Vendor escalation',folder:'Internal',kind:'project',body:'Call the zebra hotline.'};
+  await post({...draft,visibility:'admins'},author,403);
+  for(const visibility of ['owners','',null,1,'__proto__'])await post({...draft,visibility},admin,400);
+  const issue=await report('Unrelated report');
+  const mention=trackerLink('issue',issue.id,'DOCS-'+issue.id);
+  const {id}=await post({...draft,body:draft.body+' '+mention,visibility:'admins'},admin);
+  const path='knowledge/'+id;
+  const listed=async (query,token)=>(await get('knowledge?'+query,token)).items.some(page=>page.id===id);
+  const folders=async token=>(await get('knowledge',token)).groups.map(group=>group.folder);
+  const queries=['','q=zebra','q=Vendor','folder=Internal','kind=project','picker=1','q=zebra&picker=1','issue='+issue.id];
+  assert.equal((await get(path,admin)).visibility,'admins');
+  for(const query of queries)assert.equal(await listed(query,admin),true,query);
+  assert.ok((await folders(admin)).includes('Internal'));
+  async function hidden(version){
+    for(const token of [author,editor]){
+      for(const query of queries)assert.equal(await listed(query,token),false,query);
+      assert.equal(await listed('archived=1',token),false);
+      assert.ok(!(await folders(token)).includes('Internal'));
+      await get(path,token,404);
+      await get(path+'/versions/1',token,404);
+      assert.deepEqual((await get(path+'/versions',token)).items,[]);
+      assert.deepEqual((await get(path+'/issues',token)).items,[]);
+      // The same answer as an address that was never used, even with the right version.
+      for(const fields of [{title:'Taken over'},{visibility:'members'},{archived:true}])await patch(id,{version,...fields},token,404);
+    }
+  }
+  await hidden(1);
+  await get(path,other,404);
+  // A member who has the address can mention it. Only administrators see the pair.
+  const mentioned=await report('See '+trackerLink('knowledge',id,'this page'),editor);
+  assert.equal(await listed('issue='+mentioned.id,editor),false);
+  assert.equal(await listed('issue='+mentioned.id,admin),true);
+  await patch(id,{version:1,archived:true},admin);
+  assert.equal((await get(path,admin)).visibility,'admins');
+  await hidden(2);
+  await patch(id,{version:2,archived:false},admin);
+  // A client that predates the setting leaves it alone.
+  await patch(id,{version:3,title:'Escalation contacts'},admin);
+  await hidden(4);
+  // Opening the page shares its current text. The internal drafts stay with administrators.
+  await patch(id,{version:4,visibility:'members',body:'Ask an administrator.'},admin);
+  assert.equal((await get(path,author)).body,'Ask an administrator.');
+  assert.deepEqual((await get(path+'/versions',author)).items,[]);
+  for(const version of [1,2,3,4])await get(path+'/versions/'+version,author,404);
+  assert.deepEqual((await get(path+'/versions',admin)).items.map(v=>[v.version,v.visibility]),[4,3,2,1].map(v=>[v,'admins']));
+  await patch(id,{version:5,body:'Ask in the channel.',visibility:'members'},author);
+  assert.deepEqual((await get(path+'/versions',author)).items.map(v=>v.version),[5]);
+  await patch(id,{version:6,visibility:'admins'},author,403);
+  // An administrator can also restrict a page that a member wrote, including its open versions.
+  await patch(id,{version:6,visibility:'admins'},admin);
+  await get(path+'/versions/5',author,404);
+  await hidden(7);
+  // Losing the role ends the session, so the next request needs a new sign-in as a reporter.
+  const leaver=await member('Fay','docs','project-admin');
+  assert.equal((await get(path,leaver)).version,7);
+  await db.prepare("UPDATE users SET role='reporter' WHERE workspace='docs' AND name='Fay'").run();
+  await get(path,leaver,401);
+  // Imports apply the same rule to every page and keep the choice when a response is lost.
+  const sheets=['One','Two'].map(title=>({title:'Payroll '+title,body:'Confidential',visibility:'admins'}));
+  await send([{...sheets[0],visibility:'members'},sheets[1]],403,author,'b'.repeat(32));
+  await send([sheets[0],{...sheets[1],visibility:'owners'}],400,admin,'b'.repeat(32));
+  const {ids}=await send(sheets,201,admin,'b'.repeat(32));
+  assert.deepEqual(await send(sheets,201,admin,'b'.repeat(32)),{ids});
+  await send(sheets.map(page=>({...page,visibility:'members'})),409,admin,'b'.repeat(32));
+  assert.deepEqual((await get('knowledge?q=Payroll',admin)).items.map(page=>page.visibility),['admins','admins']);
+  assert.deepEqual((await get('knowledge?q=Payroll',author)).items,[]);
+  await verifyRestrictedLinks({db,get,post,patch,json,author,admin});
+}
+
+// A public link must not outlive the decision to keep a page internal.
+async function verifyRestrictedLinks({db,get,post,patch,json,author,admin}){
+  const {id}=await post({title:'Status page',body:'Public text'}), page='knowledge/'+id, access=page+'/share', library='knowledge/all/share';
+  const enable=version=>({audience:'anyone',token:null,version});
+  const change=(path,body,who,status=200)=>json('PATCH',path,body,who,status);
+  const external=(token,status=200)=>json('POST','v2/shared-knowledge',{token},undefined,status);
+  const resolve=(token,who,status=200)=>json('POST','knowledge/resolve-share',{token},who,status);
+  const board=(await change(library,enable(),admin)).token;
+  const {token}=await change(access,enable(1),author);
+  assert.equal((await external(token)).body,'Public text');
+  assert.equal((await external(board)).items.length,1);
+  // Restricting needs no acknowledgement of public visibility, because it ends it.
+  await patch(id,{version:1,visibility:'admins',body:'Internal text'},admin);
+  async function closed(){
+    await external(token,404);
+    assert.deepEqual((await external(board)).items,[]);
+    for(const who of [author,admin])await resolve(token,who,404);
+  }
+  await closed();
+  assert.equal((await get(page,admin)).shared,0);
+  // The author lost access too, and an administrator has to open the page before publishing it.
+  await get(access,author,404);
+  await change(access,enable(2),author,404);
+  assert.deepEqual(await get(access,admin),{manage:false,token:null});
+  await change(access,enable(2),admin,403);
+  // Even a stray grant, such as one from a partly restored database, reveals nothing.
+  await db.prepare(`INSERT INTO knowledge_shares(token,workspace,page_id,created_by,created)
+    SELECT ?,workspace,id,author_id,1 FROM knowledge_pages WHERE id=?`).bind(token,id).run();
+  await closed();
+  await db.prepare('DELETE FROM knowledge_shares WHERE token=?').bind(token).run();
+  await patch(id,{version:2,visibility:'members'},admin);
+  await closed();
+  assert.deepEqual(await get(access,author),{manage:true,token:null});
+  const next=(await change(access,enable(3),author)).token;
+  assert.equal((await external(next)).body,'Internal text');
+  await change(access,{audience:'team',token:next},author);
+  await change(library,{audience:'team',token:board},admin);
 }
 
 async function verifySharing({author,editor,admin,other,db,get,patch,post,json,call}){

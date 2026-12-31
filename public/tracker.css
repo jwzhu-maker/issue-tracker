@@ -1478,7 +1478,7 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 }
 .markdown h1 { font-size: 1.3em; }
 .markdown h2 { font-size: 1.18em; }
-.markdown :is(p,ul,ol,blockquote,pre,table) { margin: .65em 0; }
+.markdown :is(p,ul,ol,blockquote,pre) { margin: .65em 0; }
 .markdown :is(ol,ul) { padding-inline-start: 1.65em; }
 .markdown li > :is(ol,ul) { margin: 0; }
 .markdown blockquote { border-inline-start: 3px solid #c8b3dc; padding-inline-start: 12px; color: #655e6c; }
@@ -1486,7 +1486,8 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .markdown code { font: .92em/1.5 Consolas, monospace; padding: .1em .3em; background: #f2eef6; border-radius: 4px; }
 .markdown pre { padding: 12px; border-radius: 6px; background: #f7f5f9; white-space: pre-wrap; direction: ltr; }
 .markdown pre code { background: none; padding: 0; font-size: 13px; }
-.markdown table { display: block; overflow-x: auto; white-space: normal; text-align: start; }
+.markdown .markdown-table { margin: .65em 0; overflow-x: auto; }
+.markdown table { width: auto; white-space: normal; text-align: start; }
 .markdown :is(th,td) {
   padding: 5px 9px; border: 1px solid var(--line); font-size: 13px; text-transform: none; letter-spacing: normal;
 }

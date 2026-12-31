@@ -4,6 +4,11 @@ import {isWorkspaceAdmin} from '../public/project-admins.js';
 const unavailable='This public link is unavailable.';
 const changed='Sharing changed. Open Share again to review access.';
 const active=`NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=s.workspace AND l.delete_at IS NOT NULL)`;
+// Every read of a page goes through this. To anyone else an admins-only page is missing: a
+// refusal would confirm that the address exists.
+export const readable=(user,table='p')=>isWorkspaceAdmin(user)?'':` AND ${table}.visibility='members'`;
+// Limiting a page to admins deletes its public link. Check again wherever a link is read.
+const published="p.archived=0 AND p.visibility='members'";
 const validToken=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 
 // A signed-in editor can convert a pasted public URL from the same project
@@ -14,7 +19,7 @@ export async function resolveShare({method,sql,readBody,user,limit,fail}){
   const {token}=await readBody();
   if(!validToken(token))fail(404,unavailable);
   const row=await sql(`SELECT s.page_id,p.title FROM knowledge_shares s
-    LEFT JOIN knowledge_pages p ON p.id=s.page_id AND p.workspace=s.workspace AND p.archived=0
+    LEFT JOIN knowledge_pages p ON p.id=s.page_id AND p.workspace=s.workspace AND ${published}
     WHERE s.token=? AND s.workspace=? AND ${active}`,token,user.workspace).first();
   if(!row||row.page_id&&!row.title)fail(404,unavailable);
   return row.page_id?{id:row.page_id,title:row.title}:{id:'all'};
@@ -27,7 +32,7 @@ export async function sharedKnowledge(sql,fail,{token,offset=0}){
   if(!validToken(token))fail(404,unavailable);
   if(!Number.isSafeInteger(offset)||offset<0)fail(400,'Invalid page offset.');
   const item=await sql(`SELECT s.page_id,p.title,p.kind,p.body,p.updated FROM knowledge_shares s
-    LEFT JOIN knowledge_pages p ON p.id=s.page_id AND p.workspace=s.workspace AND p.archived=0
+    LEFT JOIN knowledge_pages p ON p.id=s.page_id AND p.workspace=s.workspace AND ${published}
     WHERE s.token=? AND ${active}`,token).first();
   if(!item)fail(404,unavailable);
   if(item.page_id){
@@ -40,17 +45,18 @@ export async function sharedKnowledge(sql,fail,{token,offset=0}){
   const {results}=await sql(`SELECT grant_page.token,p.title,p.kind,p.updated FROM knowledge_shares s
     JOIN knowledge_shares grant_page ON grant_page.workspace=s.workspace
     JOIN knowledge_pages p ON p.id=grant_page.page_id AND p.workspace=s.workspace
-    WHERE s.token=? AND s.page_id IS NULL AND p.archived=0 AND ${active}
+    WHERE s.token=? AND s.page_id IS NULL AND ${published} AND ${active}
     ORDER BY p.updated DESC,p.id DESC LIMIT ? OFFSET ?`,token,pageSize+1,offset).all();
   return {type:'library',...pageBatch(results,offset)};
 }
 
 export async function shareKnowledge({method,user,sql,readBody,limit,guard,now,fail},id){
   const workspace=user.workspace;
-  const page=id?await sql('SELECT author_id,archived,version FROM knowledge_pages WHERE workspace=? AND id=?',
+  const page=id?await sql(`SELECT author_id,archived,visibility,version FROM knowledge_pages p WHERE workspace=? AND id=?${readable(user)}`,
     workspace,id).first():null;
   if(id&&!page)fail(404,'Knowledge page not found.');
-  const manage=!page?.archived&&(isWorkspaceAdmin(user)||page?.author_id===user.id);
+  // An archived or admins-only page has to be opened to the team before it can go public.
+  const manage=!page?.archived&&(!page||page.visibility==='members')&&(isWorkspaceAdmin(user)||page?.author_id===user.id);
   if(method==='GET'){
     const share=await sql('SELECT token FROM knowledge_shares WHERE workspace=? AND page_id IS ?',workspace,id).first();
     return {manage,token:share?.token??null};
@@ -70,7 +76,7 @@ export async function shareKnowledge({method,user,sql,readBody,limit,guard,now,f
   if(audience!=='anyone'||token!==null)fail(400,'Choose a sharing option.');
   if(page&&(!positiveInteger(version)||version!==page.version))fail(409,'This page changed. Open the latest version before sharing.');
   const next=newPageId()+newPageId();
-  const condition=page?'AND EXISTS (SELECT 1 FROM knowledge_pages WHERE workspace=? AND id=? AND archived=0 AND version=?)':'';
+  const condition=page?`AND EXISTS (SELECT 1 FROM knowledge_pages p WHERE p.workspace=? AND p.id=? AND ${published} AND p.version=?)`:'';
   const result=await sql(`INSERT OR IGNORE INTO knowledge_shares(token,workspace,page_id,created_by,created)
     SELECT ?,?,?,?,? WHERE ${guard.sql} ${condition}`,
     next,workspace,id,user.id,now,...guard.args,...(page?[workspace,id,version]:[])).run();

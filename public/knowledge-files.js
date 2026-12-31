@@ -2,7 +2,7 @@ import {t,tf,translateTree} from './i18n.js';
 import {ic} from './visuals.js';
 import {markdownField} from './issue-markdown.js';
 import {documentTitle,downloadName,formats,short} from './knowledge-documents.js';
-import {newPageId,pageError,pageValues,importTextLimit,importLimitMessage} from './knowledge-model.js';
+import {newPageId,pageError,pageValues,pageVisibilities,importTextLimit,importLimitMessage} from './knowledge-model.js';
 
 const active=host=>host.isConnected&&host.closest('dialog').open;
 const message=(node,text)=>{
@@ -53,10 +53,12 @@ export function openImport(options){
   input.focus();
 }
 
-function reviewImport({root,modal,esc,pageOptions,editField,addSizeControl,folder,folders},name,pages){
+function reviewImport({root,modal,esc,kindOptions,visibilityField,editField,addSizeControl,folder,folders},name,pages){
+  // One choice for the whole file, so no sheet or slide is left open to the team by mistake.
+  const access=visibilityField(pages.length>1?'Who can see these pages':'Who can see this page');
   const multiple=pages.length>1, group=folder??(multiple?short(documentTitle(name),60):'');
   modal('Review import',`<form data-form="knowledge-import" novalidate>
-    <div class="kb-source"><span dir="auto" data-no-i18n>${esc(name)}</span><small>Team members only</small></div>
+    <div class="kb-source"><span dir="auto" data-no-i18n>${esc(name)}</span>${access?'':'<small>Team members only</small>'}</div>
     ${multiple?`<div class="kb-sequence">
       <select data-article aria-label="Choose a page" data-no-i18n>${pages.map((_,i)=>`<option value="${i}"></option>`).join('')}</select>
       <button type="button" class="iconbtn" data-prev aria-label="Previous" title="Previous">${ic('chev',17)}</button>
@@ -65,9 +67,9 @@ function reviewImport({root,modal,esc,pageOptions,editField,addSizeControl,folde
     </div>`:''}
     <div class="kb-fields">
       <label>Page title<input name="title" dir="auto" maxlength="160" required></label>
-      <div class="form-grid"><label>Page type<select name="kind">${pageOptions('note')}</select></label>
+      <div class="form-grid"><label>Page type<select name="kind">${kindOptions}</select></label>
       <label>${multiple?'Folder for all pages':'Folder'}<input name="folder" maxlength="60" dir="auto" autocomplete="off"
-        list="kb-folders" placeholder="Choose or type a folder" value="${esc(group)}"></label></div>
+        list="kb-folders" placeholder="Choose or type a folder" value="${esc(group)}"></label>${access}</div>
     </div>
     <datalist id="kb-folders" data-no-i18n>${folders.map(f=>`<option value="${esc(f)}"></option>`).join('')}</datalist>
     <div class="kb-review-body"></div>
@@ -132,7 +134,7 @@ function reviewImport({root,modal,esc,pageOptions,editField,addSizeControl,folde
     const chosen=[];
     for(const [i,draft] of drafts.entries()){
       if(!draft.include)continue;
-      const page=pageValues({...draft,folder:fields.folder.value}), problem=pageError(page);
+      const page=pageValues({...draft,folder:fields.folder.value,visibility:fields.visibility?.value}), problem=pageError(page);
       if(problem){
         show(i);
         if(!page.title)fields.title.focus();
@@ -196,7 +198,8 @@ export function openExport({root,modal,page,read,query,urlFor,toast,workspace,es
           list.insertAdjacentHTML('beforeend',`<label>
             <input type="checkbox" value="${esc(item.id)}" checked>
             <span data-no-i18n dir="auto">${esc(item.title)}
-              ${item.folder?`<small>${esc(item.folder)}</small>`:''}</span></label>`);
+              ${item.folder?`<small>${esc(item.folder)}</small>`:''}${
+                item.visibility==='admins'?`<small>${esc(t(pageVisibilities.admins))}</small>`:''}</span></label>`);
         }
         offset=result.next;
       }while(offset!=null);

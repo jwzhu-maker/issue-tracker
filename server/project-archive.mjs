@@ -62,7 +62,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -134,6 +134,10 @@ function normalizeRecord(section,row,project){
     const time=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000;
     if(project.formatVersion<15||!row||!isPageId(section==='knowledge'?row.id:row.page_id))
       throw Error('Invalid Knowledge record');
+    if(project.formatVersion<16&&section!=='pageLinks'){
+      if(Object.hasOwn(row,'visibility'))throw Error('Unexpected record fields in '+section);
+      row={...row,visibility:'members'};
+    }
     if(section==='pageLinks'){
       if(!positiveInteger(row.issue_id)||!Number.isSafeInteger(row.source)||row.source< -1)
         throw Error('Invalid Knowledge link');

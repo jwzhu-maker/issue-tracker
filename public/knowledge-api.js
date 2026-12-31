@@ -17,6 +17,7 @@ export const knowledgeApiReference=`<details class="kb-api">
   "folder": "Product",
   "body": "See [Issue 15](?issue=15)."
 }</pre><code dir="ltr">kind: ${Object.keys(pageKinds).join(', ')}</code></dd>
+    <dd>Administrators can send visibility as admins or members. Limiting a page to admins revokes its public link.</dd>
     <dt>PATCH /api/knowledge/{id}</dt>
     <dd>Send version and the changed fields. For public edits include shared=true. On HTTP 409, reload and compare before retrying.</dd>
     <dd>To archive or reopen, send only version and archived. Archiving revokes the public link.</dd>

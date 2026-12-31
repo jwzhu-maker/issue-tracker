@@ -7,6 +7,7 @@ export const pageKinds={
   resolution:'Issue resolution',
   release:'Release notes',
 };
+export const pageVisibilities={members:'Team members only',admins:'Admins only'};
 export const pageBodyLimit=32000, pageSize=30, previousVersions=20;
 export const importPageLimit=50, importTextLimit=256000;
 export const importLimitMessage='Import up to 50 pages and 256,000 characters at a time.';
@@ -14,21 +15,33 @@ export const isPageId=id=>typeof id==='string' && /^[a-f0-9]{32}$/.test(id);
 export const isKnowledgeTarget=id=>id==='all'||isPageId(id);
 export const positiveInteger=id=>Number.isSafeInteger(id) && id>0;
 export const newPageId=()=>crypto.randomUUID().replaceAll('-','');
-export const pageFields=['title','folder','kind','body'];
+export const pageFields=['title','folder','kind','body','visibility'];
 
-export function pageError({title,folder,kind,body},hasHiddenCharacters){
+export function pageError({title,folder,kind,body,visibility},hasHiddenCharacters){
   const label=value=>typeof value==='string' && value===value.trim() && !/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(value);
   if(!label(title)||!title||title.length>160)return 'Enter a page title of up to 160 characters.';
   if(!label(folder)||folder.length>60)return 'Use up to 60 characters for the folder name.';
   if(hasHiddenCharacters?.(title)||hasHiddenCharacters?.(folder))return 'Enter a valid title and folder name.';
   if(typeof kind!=='string'||!Object.hasOwn(pageKinds,kind))return 'Choose a page type.';
+  if(typeof visibility!=='string'||!Object.hasOwn(pageVisibilities,visibility))return 'Choose who can see this page.';
   if(typeof body!=='string'||!body.trim()||body.length>pageBodyLimit||body.includes('\0'))return 'Enter page content of up to 32,000 characters.';
 }
 
 export function pageValues(input){
   const clean=value=>typeof value==='string'?value.trim():value;
-  const {title,folder='',kind='note',body}=input;
-  return {title:clean(title),folder:clean(folder),kind,body};
+  const {title,folder='',kind='note',body,visibility='members'}=input;
+  return {title:clean(title),folder:clean(folder),kind,body,visibility};
+}
+
+// A plain-text preview of the first lines. The source is usually cut off part way,
+// so the last link can be incomplete.
+export function pageExcerpt(source){
+  return source.replace(/^(?:#{1,6} .*|\|.*|(?:`{3}|~{3}).*|[-*+] +|> ?)/gm,'')
+    .replace(/(^|[^\\])\[((?:\\.|[^\]\\\n])*)(?:\]\([^)\s]*)?$/,'$1$2')
+    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:\?(?:knowledge|issue)=|https:\/\/)[^)\s]*\)/g,'$1')
+    // Keep escaped punctuation and the underscores inside names such as order_id.
+    .replace(/\\([\\`*_[\]<>|~&])|([^\W_]_+(?=[^\W_]))|[*`_]+/g,(match,escaped,name)=>escaped??name??'')
+    .replace(/\s+/g,' ').trim();
 }
 
 export function pageBatch(rows,offset){
@@ -46,6 +59,9 @@ export function trackerTarget(href){
   }
   return null;
 }
+
+// A label such as SHOP-012 or #12, or none, rather than a sentence or a page title.
+export const isTicketNumber=label=>/^[#\w-]{0,40}$/.test(label.trim());
 
 // Only convert a share URL generated for this site and project. A number alone
 // from another project could silently point to a different issue.

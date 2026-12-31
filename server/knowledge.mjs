@@ -5,12 +5,15 @@ import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {substringMatch} from './issue-browser.mjs';
 import {issueStatus,publicNumber} from './issue-reads.mjs';
-import {resolveShare,shareKnowledge} from './knowledge-sharing.mjs';
+import {readable,resolveShare,shareKnowledge} from './knowledge-sharing.mjs';
 
 const markdown=trackerMarkdown(MarkdownIt);
 const missing='Knowledge page not found.';
 const conflict='This page changed. Open the latest version before saving.';
-const metadata=`p.id,p.title,p.folder,p.kind,p.archived,p.version,p.updated,p.created,p.author_id,
+function checkVisibility({visibility},user,fail){
+  if(visibility!=='members'&&!isWorkspaceAdmin(user))fail(403,'Only an administrator can limit a page to admins.');
+}
+const metadata=`p.id,p.title,p.folder,p.kind,p.archived,p.visibility,p.version,p.updated,p.created,p.author_id,
   p.editor_id,u.name AS editor,EXISTS(SELECT 1 FROM knowledge_shares s WHERE s.page_id=p.id) AS shared`;
 const pages=' FROM knowledge_pages p JOIN users u ON u.id=p.editor_id';
 const recent=' ORDER BY p.updated DESC,p.id DESC LIMIT ? OFFSET ?';
@@ -42,7 +45,7 @@ async function library({sql,db,limit,fail,params,user},offset){
     const number=Number(params.get('issue'));
     if(!positiveInteger(number))fail(400,'Invalid issue number.');
     // Multiple comments, the description and the page itself can refer to the same pair.
-    const {results}=await sql(`SELECT ${metadata}${pages} WHERE p.workspace=? AND p.id IN (
+    const {results}=await sql(`SELECT ${metadata}${pages} WHERE p.workspace=?${readable(user)} AND p.id IN (
       SELECT l.page_id FROM knowledge_links l JOIN issues i ON i.id=l.issue_id
       WHERE i.workspace=? AND (i.number=? OR (i.number IS NULL AND i.id=?)))${recent}`,
       workspace,workspace,number,number,pageSize+1,offset).all();
@@ -54,6 +57,7 @@ async function library({sql,db,limit,fail,params,user},offset){
   if(folder?.length>60)fail(400,'Use up to 60 characters for the folder name.');
   const values=[workspace,Number(params.get('archived')==='1')], where=['p.workspace=?1','p.archived=?2'];
   const bind=value=>'?'+values.push(value);
+  if(!isWorkspaceAdmin(user))where.push("p.visibility='members'");
   if(folder!==null)where.push('p.folder='+bind(folder));
   if(kind)where.push('p.kind='+bind(kind));
   if(query){
@@ -63,8 +67,8 @@ async function library({sql,db,limit,fail,params,user},offset){
   const statements=[sql(`SELECT ${metadata},substr(p.body,1,240) AS excerpt${pages}
     WHERE ${where.join(' AND ')}${recent}`,...values,pageSize+1,offset)];
   if(!offset&&!params.has('picker')){
-    statements.push(sql(`SELECT folder,archived,count(*) AS count FROM knowledge_pages
-      WHERE workspace=? GROUP BY archived,folder ORDER BY folder COLLATE NOCASE`,workspace));
+    statements.push(sql(`SELECT folder,archived,count(*) AS count FROM knowledge_pages p
+      WHERE workspace=?${readable(user)} GROUP BY archived,folder ORDER BY folder COLLATE NOCASE`,workspace));
   }
   const [list,groups]=await db.batch(statements);
   return {...pageBatch(list.results,offset),groups:groups?.results};
@@ -78,21 +82,22 @@ async function readPage(context,id,section,version){
   if(section==='issues'){
     const {results}=await sql(`SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status
       FROM issues i WHERE i.workspace=? AND i.id IN (
-        SELECT l.issue_id FROM knowledge_links l JOIN knowledge_pages p ON p.id=l.page_id WHERE p.workspace=? AND p.id=?)
+        SELECT l.issue_id FROM knowledge_links l JOIN knowledge_pages p ON p.id=l.page_id WHERE p.workspace=? AND p.id=?${readable(user)})
       ORDER BY i.updated DESC,i.id DESC LIMIT ? OFFSET ?`,workspace,workspace,id,pageSize+1,offset).all();
     return pageBatch(results,offset);
   }
   if(section==='versions'){
-    const select=`SELECT h.version,h.title,h.kind,h.folder,h.archived,h.editor_id,u.name AS editor,h.updated
+    // An older version stays with administrators if it was written before the page was opened to members.
+    const select=`SELECT h.version,h.title,h.kind,h.folder,h.archived,h.visibility,h.editor_id,u.name AS editor,h.updated
       ${version?',h.body':''} FROM knowledge_history h JOIN knowledge_pages p ON p.id=h.page_id
-      JOIN users u ON u.id=h.editor_id WHERE p.workspace=? AND p.id=?`;
+      JOIN users u ON u.id=h.editor_id WHERE p.workspace=? AND p.id=?${readable(user)}${readable(user,'h')}`;
     if(!version)return {items:(await sql(select+' ORDER BY h.version DESC',workspace,id).all()).results};
     const snapshot=await sql(select+' AND h.version=?',workspace,id,version).first();
     if(!snapshot)fail(404,'Page version not found.');
     return snapshot;
   }
   const page=await sql(`SELECT ${metadata},p.body,a.name AS author${pages}
-    JOIN users a ON a.id=p.author_id WHERE p.workspace=? AND p.id=?`,workspace,id).first();
+    JOIN users a ON a.id=p.author_id WHERE p.workspace=? AND p.id=?${readable(user)}`,workspace,id).first();
   if(!page)fail(404,missing);
   return page;
 }
@@ -112,14 +117,15 @@ async function importPages({method,sql,db,fail,limit,user,readBody,guard,now,dig
     if(!input||typeof input!=='object'||Array.isArray(input))fail(400,'Choose a page action.');
     const page=pageValues(input), error=pageError(page,hasHiddenCharacters);
     if(error)fail(400,error);
+    checkVisibility(page,user,fail);
     length+=page.body.length;
     if(length>importTextLimit)fail(400,importLimitMessage);
     return {...page,id:prefix+(255-index).toString(16)};
   });
   const range=[prefix+'00',prefix+'ff'];
-  const insert=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,archived,editor_id,updated)
+  const insert=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,visibility,archived,editor_id,updated)
     SELECT json_extract(value,'$.id'),?,?,?,1,json_extract(value,'$.title'),json_extract(value,'$.folder'),
-      json_extract(value,'$.kind'),json_extract(value,'$.body'),0,?,? FROM json_each(?)
+      json_extract(value,'$.kind'),json_extract(value,'$.body'),json_extract(value,'$.visibility'),0,?,? FROM json_each(?)
     WHERE ${guard.sql} AND NOT EXISTS (SELECT 1 FROM knowledge_pages WHERE id BETWEEN ? AND ?)`,
     user.workspace,user.id,now,user.id,now,JSON.stringify(rows),...guard.args,...range);
   const links=rows.flatMap(page=>linkedIds(markdown,page.body,'issue').map(number=>[page.id,number]));
@@ -131,7 +137,7 @@ async function importPages({method,sql,db,fail,limit,user,readBody,guard,now,dig
     WHERE changes()=?`,JSON.stringify(links),user.workspace,rows.length));
   const [result]=await db.batch(statements);
   if(!result.meta.changes){
-    const {results}=await sql(`SELECT id,title,folder,kind,body FROM knowledge_pages
+    const {results}=await sql(`SELECT id,title,folder,kind,body,visibility FROM knowledge_pages
       WHERE id BETWEEN ? AND ? AND workspace=? AND author_id=? AND version=1 AND ${guard.sql} ORDER BY id DESC`,
       ...range,user.workspace,user.id,...guard.args).all();
     if(results.length!==rows.length||rows.some((row,i)=>Object.keys(row).some(key=>row[key]!==results[i][key])))
@@ -156,7 +162,7 @@ export async function knowledge(context){
   const page=pageValues(input), pageId=id??newPageId();
   let write, next=1, archived=0;
   if(id){
-    const current=await sql('SELECT * FROM knowledge_pages WHERE workspace=? AND id=?',workspace,id).first();
+    const current=await sql(`SELECT * FROM knowledge_pages p WHERE workspace=? AND id=?${readable(user)}`,workspace,id).first();
     if(!current)fail(404,missing);
     if(!positiveInteger(input.version))fail(400,'Provide the current page version.');
     if(input.version!==current.version)fail(409,conflict);
@@ -174,17 +180,20 @@ export async function knowledge(context){
   }else if(Object.hasOwn(input,'archived'))fail(400,'Choose a page action.');
   const error=pageError(page,hasHiddenCharacters);
   if(error)fail(400,error);
-  const values=[page.title,page.folder,page.kind,page.body,archived,user.id,now];
+  checkVisibility(page,user,fail);
+  const values=[page.title,page.folder,page.kind,page.body,page.visibility,archived,user.id,now];
   if(id){
     // An editor that opened a private draft must not silently publish it if
-    // someone turns on a public link meanwhile. Archiving always revokes it.
-    const consent=Object.hasOwn(input,'archived')?'':' AND (NOT EXISTS (SELECT 1 FROM knowledge_shares WHERE page_id=knowledge_pages.id) OR ?)';
-    write=sql(`UPDATE knowledge_pages SET title=?,folder=?,kind=?,body=?,archived=?,editor_id=?,updated=?,version=version+1
+    // someone turns on a public link meanwhile. Archiving a page or limiting it to
+    // admins always revokes the link.
+    const consent=Object.hasOwn(input,'archived')||page.visibility!=='members'?'':
+      ' AND (NOT EXISTS (SELECT 1 FROM knowledge_shares WHERE page_id=knowledge_pages.id) OR ?)';
+    write=sql(`UPDATE knowledge_pages SET title=?,folder=?,kind=?,body=?,visibility=?,archived=?,editor_id=?,updated=?,version=version+1
       WHERE workspace=? AND id=? AND version=? AND ${guard.sql}${consent}`,
       ...values,workspace,id,input.version,...guard.args,...(consent?[Number(input.shared===true)]:[]));
   }else{
-    write=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,archived,editor_id,updated)
-      SELECT ?,?,?,?,1,?,?,?,?,?,?,? WHERE ${guard.sql}`,pageId,workspace,user.id,now,...values,...guard.args);
+    write=sql(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,visibility,archived,editor_id,updated)
+      SELECT ?,?,?,?,1,?,?,?,?,?,?,?,? WHERE ${guard.sql}`,pageId,workspace,user.id,now,...values,...guard.args);
   }
   const links=indexPageIssues(sql,workspace,pageId,page.body);
   const [changed]=await db.batch(links?[write,links]:[write]);

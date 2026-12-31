@@ -116,6 +116,8 @@ main:has(> [data-knowledge]) { max-width: none; }
 .kb-kind, .kb-byline { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; font-size: 12px; }
 .kb-kind { color: var(--kb-accent); font-weight: 650; }
 .kb-kind strong { background: #f1edf4; color: #605667; border-radius: 5px; padding: 5px 8px; }
+.kb-private, .kb-row-title small .kb-private { display: inline-flex; align-items: center; gap: 4px; color: #8a4b12; font-weight: 600; }
+.kb-kind .kb-private { background: #fdf1e2; border-radius: 5px; padding: 4px 8px; }
 .kb-reader h1 { margin: 18px 0 12px; font-size: clamp(26px, 2.4vw, 37px); line-height: 1.22; letter-spacing: -.85px; color: var(--kb-ink); }
 .kb-byline { color: #6f6377; padding-bottom: 25px; border-bottom: 1px solid var(--line); margin-bottom: 25px; }
 .kb-byline > * + * { padding-inline-start: 12px; border-inline-start: 1px solid #d9d1df; }
@@ -127,7 +129,11 @@ main:has(> [data-knowledge]) { max-width: none; }
 .kb-body.markdown h3 { font-size: 1.14em; }
 .kb-body.markdown li + li { margin-top: 4px; }
 .kb-body.markdown table { font-size: 14px; }
-.kb-body.markdown :is(th,td) { overflow-wrap: break-word; }
+/* The editor preview matches the saved page. */
+:is(.kb-body,.kb-editor) .markdown-table > table { width: 100%; }
+:is(.kb-body,.kb-editor) .markdown-table :is(th,td) { overflow-wrap: break-word; }
+:is(.kb-body,.kb-editor) .markdown-table th { text-align: start; }
+:is(.kb-body,.kb-editor) .kb-key-column { width: 1%; }
 .kb-body.markdown blockquote { margin-inline: 0; }
 .kb-body.markdown pre { overflow: auto; }
 .kb-reader footer { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
@@ -153,6 +159,7 @@ main:has(> [data-knowledge]) { max-width: none; }
   padding: 2px 5px; background: #f1ebf8; border-radius: 5px; font-size: .94em;
   text-decoration: none; font-weight: 600; color: #633988; box-decoration-break: clone;
 }
+.markdown .kb-key { white-space: nowrap; }
 .markdown .kb-reference .icon { vertical-align: -.14em; margin-inline-end: 4px; }
 .markdown .kb-reference[data-target-type=issue] { background: #e9f0fb; color: #305c93; }
 .markdown .kb-reference:hover { text-decoration: underline; }
@@ -195,6 +202,8 @@ dialog.kb-fullscreen[open] {
   .kb-fullscreen .kb-fields {
     display: grid; grid-template-columns: minmax(0,1fr) minmax(445px,1fr); align-items: end; gap: 16px;
   }
+  /* Administrators also choose who can see the page. Keep all three choices on one row. */
+  .kb-fullscreen .kb-fields:has([name=visibility]) { grid-template-columns: minmax(0,1fr) minmax(510px,1.3fr); }
 }
 @media (max-width: 760px) {
   .kb-editor .dialog-head { padding: 8px 12px; }
