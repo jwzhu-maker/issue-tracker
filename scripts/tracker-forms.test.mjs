@@ -2291,6 +2291,8 @@ test('Knowledge removes a highlighted style from selected words or their heading
     ['b','bold','**hello world**','world','**hello** world'],
     ['i','italic','*hello world*','hello','hello *world*'],
     ['b','bold','**one two three**','two','**one** two **three**'],
+    ['b','bold','**hello(world)**','world','**hello**(world)'],
+    ['i','italic','*before “word” after*','word','*before* “word” *after*'],
     ['b','bold','__hello world__','lo wo','**hel**lo wo**rld**'],
     ['i','italic','_hello world_','lo wo','*hel*lo wo*rld*'],
     ['b','bold','**outer *inner* text**','inner','**outer** *inner* **text**'],

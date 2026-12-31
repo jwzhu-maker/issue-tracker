@@ -161,10 +161,22 @@ function readLine(line){
 // Split a formatted selection into before, selected and after. Each nested
 // span needs balanced delimiters on each side of a cut. Use a stack rather
 // than recursing through arbitrarily deep emphasis in pasted Markdown.
-function splitSpan(value,spans,span,start,end,units){
+function splitSpan(value,spans,span,start,end,units,flags){
   // A link or inline code inside this style must stay intact. Move cuts
   // outside the construct, then restore the user's original selection.
   const selectedStart=start,selectedEnd=end;
+  // Markdown cannot close emphasis between punctuation and a word, or
+  // open it between a word and punctuation. Keep adjacent punctuation
+  // with the word, without crossing other formatting delimiters.
+  if(span.flag!==bits.underline){
+    const punctuation=/[\p{P}\p{S}]/u, word=/[^\s\p{P}\p{S}]/u;
+    if(word.test(value[start])){
+      while(start>span.start&&!(flags[start-1]&syntax)&&punctuation.test(value[start-1]))start--;
+    }
+    if(word.test(value[end-1])){
+      while(end<span.end&&!(flags[end]&syntax)&&punctuation.test(value[end]))end++;
+    }
+  }
   for(const [left,right] of units){
     if(left<span.start||right>span.end)continue;
     if(left<start&&start<right)start=left;
@@ -261,7 +273,7 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
             text+=value.slice(cursor,span.end);
             to=text.length;
           }else{
-            const edit=splitSpan(value,spans,span,first,last,units);
+            const edit=splitSpan(value,spans,span,first,last,units,flags);
             from??=text.length+edit.from;
             to=text.length+edit.to;
             text+=edit.text;
