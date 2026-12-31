@@ -44,7 +44,7 @@ const issueScope='i.workspace='+projectScope;
 const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}='uat' AND ${user}.workspace=':feedback' AND ${user}.email='' AND ${user}.blocked=3
   AND EXISTS (SELECT 1 FROM issues i WHERE ${issueScope} AND i.reporter_id=${user}.id)))`;
 const sources=[
-  ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail digest_zone digest_hour digest_day digest_retry created first_admin',memberScope('r')],
+  ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail knowledge_mail digest_zone digest_hour digest_day digest_retry created first_admin',memberScope('r')],
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
   ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule statuses resolution_label','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
@@ -142,7 +142,9 @@ export const attachmentFallback=(id,path)=>{
 // Version 16 preserves which Knowledge pages and versions only administrators can see.
 // Version 17 keeps Knowledge readership, labels, reactions and discussion with their audience.
 // Version 18 preserves direct replies and deleted parents with surviving replies.
-const projectArchiveVersion=18;
+// Version 19 keeps the Knowledge email preference. Inboxes are personal and
+// restoring a project must not trigger any notifications.
+const projectArchiveVersion=19;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

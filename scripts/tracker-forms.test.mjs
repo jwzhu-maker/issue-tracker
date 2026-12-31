@@ -2210,6 +2210,129 @@ test('Knowledge targets the selected parent on every retry, keeps failed reply d
   assert.equal(find('[data-discussion]').textContent,'3 comments');
 });
 
+test('Knowledge notifications open the exact reply with its context and let readers return to all comments',async t=>{
+  const id='a'.repeat(32), path='knowledge/'+id, user={...tester,knowledgeMail:true};
+  const parent={id:'b'.repeat(32),version:2,author_id:user.id,author:user.name,created:1,comment:'What changed?',replyCount:5};
+  const reply={...parent,id:'c'.repeat(32),parentId:parent.id,author_id:2,author:'Ana <QA>',comment:'Added <button>Pay</button>',replyCount:0};
+  const alert={id:42,pageId:id,author:reply.author,title:'Checkout <b>',reply:1,excerpt:reply.comment,created:2345,readAt:null};
+  let unread=2;
+  const updates=[];
+  const {action,submit,find,window,document}=await app(t,'/?workspace=mobile',user,(route,method,body,url)=>{
+    if(route==='session')return {user,knowledge:true,knowledgeUnread:unread};
+    if(route==='knowledge/notifications'){
+      if(method==='PATCH'){
+        const fields=JSON.parse(body);
+        updates.push(fields);
+        unread=fields.id?1:0;
+        alert.readAt=12345;
+        return {unread};
+      }
+      if(url.searchParams.get('count'))return {unread};
+      if(url.searchParams.get('before'))return {unread,items:[{...alert,id:40,reply:0}],next:null};
+      return {unread,items:[alert],next:42};
+    }
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path)return {id,title:'Checkout',kind:'module',body:'Pay',version:2,created:1,updated:2,author:'Ana',
+      editor:'Ana',author_id:2,activity:{viewed:1,viewers:2,read:0,readers:0,labels:[],comments:6,reactions:[]}};
+    if(route===path+'/comments'){
+      if(url.searchParams.get('notification')==='42')return {version:2,total:6,thread:[parent,reply]};
+      return {version:2,total:6,items:[{...parent,comment:'Full discussion'}],next:null};
+    }
+    if(route==='account/settings')return {user:{...user,knowledgeMail:JSON.parse(body).knowledgeMail}};
+  });
+  assert.match(find('.kb-bell').getAttribute('aria-label'),/2 unread/);
+  find('.kb-bell').click();await settle();
+  assert.equal(find('.kb-inbox strong').textContent,'Ana <QA> replied to your comment');
+  assert.equal(find('.kb-inbox bdi').textContent,'Checkout <b>');
+  assert.equal(find('.kb-alert-body > span').textContent,reply.comment);
+  assert.equal(find('.kb-alert-body button'),null);
+  assert.equal(find('.kb-alert-body time').dateTime,new Date(alert.created).toISOString());
+  find('.kb-alert-status button').click();await settle();
+  assert.equal(find('.kb-inbox li:last-child strong').textContent,'Ana <QA> commented on your article');
+  assert.equal(document.activeElement,find('.kb-inbox li:last-child a'));
+  assert.deepEqual(updates,[]);
+  find('.kb-inbox .kb-unread').click();await settle();
+  assert.equal(new URLSearchParams(window.location.search).get('notification'),'42');
+  assert.equal(find('.kb-highlight > p').textContent,reply.comment);
+  assert.equal(find('.kb-discussion li > .kb-message > p').textContent,parent.comment);
+  assert.equal(document.activeElement,find('.kb-highlight'));
+  assert.equal(find('.kb-bell b').textContent,'1');
+  assert.deepEqual(updates,[{id:42}]);
+  find('.kb-all-comments').click();await settle();
+  assert.equal(new URLSearchParams(window.location.search).get('notification'),null);
+  assert.equal(find('.kb-highlight'),null);
+  assert.equal(find('.kb-discussion li p').textContent,'Full discussion');
+  find('.kb-bell').click();await settle();
+  find('.kb-inbox [data-read-all]').click();await settle();
+  assert.deepEqual(updates,[{id:42},{through:42}]);
+  assert.equal(document.activeElement,find('.kb-inbox [data-reload]'));
+  assert.equal(find('.kb-bell b').hidden,true);
+  await action('dismiss');
+  await action('settings');
+  assert.ok(find('[name=knowledgeMail]').checked);
+  find('[name=knowledgeMail]').click();
+  await submit();
+  await action('settings');
+  assert.equal(find('[name=knowledgeMail]').checked,false);
+  await action('dismiss');
+  unread=3;
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  assert.equal(find('.kb-bell b').textContent,'3');
+  assert.equal(find('.kb-bell b').hidden,false);
+});
+
+test('Knowledge notification checks pause in hidden tabs and discard stale responses after opening the inbox or signing out',async t=>{
+  const old=deferred(),expired=deferred();
+  let polls=0;
+  const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true,knowledgeUnread:2};
+    if(route==='knowledge/notifications'){
+      if(url.searchParams.has('count'))return ++polls===1?old.promise:expired.promise;
+      return {unread:0,items:[],next:null};
+    }
+    if(route==='logout')return {ok:true};
+  });
+  function visibility(hidden){
+    Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
+    document.dispatchEvent(new window.Event('visibilitychange'));
+  }
+  visibility(true);
+  assert.equal(polls,0);
+  visibility(false);
+  visibility(false);
+  assert.equal(polls,1);
+  find('.kb-bell').click();await settle();
+  assert.match(find('.kb-inbox').textContent,/No Knowledge notifications yet/);
+  assert.equal(find('.kb-inbox [data-read-all]').hidden,true);
+  old.resolve({unread:2});await settle();
+  assert.equal(find('.kb-bell b').hidden,true);
+  await action('dismiss');
+  visibility(false);
+  await action('logout');
+  expired.resolve({error:'Expired',httpStatus:401});await settle();
+  visibility(false);
+  assert.equal(polls,2);
+  assert.equal(find('.kb-bell'),null);
+  assert.equal(find('dialog').open,false);
+});
+
+test('a deleted Knowledge notification falls back to the article without acknowledging another message',async t=>{
+  const id='d'.repeat(32), path='knowledge/'+id;
+  const {find,calls,window}=await app(t,'/?workspace=mobile&knowledge='+id+'&notification=99',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true,knowledgeUnread:0};
+    if(route===path)return {id,title:'Guide',kind:'module',body:'Guide',version:1,created:1,updated:1,author:'Dev',
+      editor:'Dev',author_id:1,activity:{viewed:1,viewers:1,read:0,readers:0,labels:[],comments:0,reactions:[]}};
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path+'/comments')return url.searchParams.has('notification')?{httpStatus:404,error:'Comment not found.'}:
+      {version:1,total:0,items:[],next:null};
+  });
+  assert.match(find('.toast').textContent,/Comment not found/);
+  assert.equal(find('.kb-all-comments'),null);
+  assert.equal(new URLSearchParams(window.location.search).get('notification'),null);
+  assert.ok(!calls.some(c=>c.route==='knowledge/notifications'));
+});
+
 test('Knowledge retains a comment draft and retry ID when a page changes before posting',async t=>{
   const id='c'.repeat(32),path='knowledge/'+id,attempts=[];
   const {action,find,submit}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,(route,method,body)=>{
@@ -5774,6 +5897,7 @@ test('API access documents Knowledge endpoints, team defaults and valid JSON wit
     'GET /api/knowledge/{id}/versions','GET /api/knowledge/{id}/versions/{version}','GET /api/knowledge/{id}/issues',
     'GET /api/knowledge?issue=15','GET /api/knowledge/{id}/share','PATCH /api/knowledge/{id}/share',
     'GET /api/knowledge/{id}/comments','POST /api/knowledge/{id}/comments','DELETE /api/knowledge/{id}/comments/{commentId}',
+    'GET /api/knowledge/{id}/comments?notification={notificationId}','GET /api/knowledge/notifications','PATCH /api/knowledge/notifications',
     'PATCH /api/knowledge/{id}/readership','PATCH /api/knowledge/{id}/labels','PATCH /api/knowledge/{id}/reactions',
     'POST /api/knowledge/resolve-share','POST /api/v2/shared-knowledge','POST /api/knowledge/import'])assert.ok(routes.has(route),route);
   const [page,links,access,batch]=[...docs.querySelectorAll('pre')].map(node=>node.textContent);
@@ -5785,6 +5909,7 @@ test('API access documents Knowledge endpoints, team defaults and valid JSON wit
   const examples=[...docs.querySelectorAll('dd code')].map(node=>node.textContent).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
   const {anchor}=examples.find(example=>example.anchor);
   assert.deepEqual(anchor,{start:4,quote:'Issue 15'});
+  assert.deepEqual(examples.filter(example=>example.id||example.through),[{id:42},{through:42}]);
   assert.match(docs.textContent,/New pages are team-only/);
   assert.match(docs.textContent,/shared=true/);
   assert.match(docs.textContent,/conversion runs in the browser/);

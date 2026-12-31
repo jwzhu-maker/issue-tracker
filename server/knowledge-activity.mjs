@@ -1,6 +1,7 @@
 import {articleText,checkActivity,commentBatch,commentCursor,commentInput,commentParent,invalidLabel,labelFull,labelKey,
   labelLimit,missingComment,pageChanged,reactions,replyPreview,validLabel} from '../public/knowledge-activity.js';
-import {pageSize} from '../public/knowledge-model.js';
+import {pageSize,positiveInteger} from '../public/knowledge-model.js';
+import {addNotification} from './knowledge-notifications.mjs';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {readable} from './knowledge-sharing.mjs';
@@ -31,6 +32,27 @@ const withAnchor=row=>row.comment===null?{...row,author:null,author_id:null}:
 async function discussion({db,sql,user,params,fail},id){
   const cursor=commentCursor(params.get('before'),fail), parent=commentParent(params.get('parentId'),fail);
   const scope=`p.workspace=? AND p.id=?${readable(user)}`, args=[user.workspace,id];
+  if(params.has('notification')){
+    const notification=Number(params.get('notification'));
+    if(parent||cursor||!positiveInteger(notification))fail(400,'Choose a page action.');
+    // A notification may point beyond the first page or several levels deep.
+    // Fetch just the selected message and its closest ancestors, in one read.
+    const [page,thread]=await db.batch([
+      sql(`SELECT p.version,${commentTotal} AS total FROM knowledge_pages p WHERE ${scope}`,...args),
+      sql(`WITH RECURSIVE path AS (
+        SELECT a.*,0 AS depth FROM knowledge_notifications n
+        JOIN knowledge_pages p ON p.id=n.page_id AND p.visibility=n.visibility
+        JOIN knowledge_comments a ON ${audience} AND a.id=n.comment_id
+        WHERE ${scope} AND p.archived=0 AND n.recipient_id=? AND n.id=? AND a.comment IS NOT NULL
+        UNION ALL
+        SELECT b.*,c.depth+1 FROM path c JOIN knowledge_comments b
+          ON b.page_id=c.page_id AND b.visibility=c.visibility AND b.id=c.parent_id WHERE c.depth<?
+      ) SELECT ${commentFields} FROM path a JOIN users u ON u.id=a.author_id ORDER BY a.depth DESC`,
+      ...args,user.id,notification,pageSize-1),
+    ]);
+    if(!thread.results.length)fail(404,missingComment);
+    return {...page.results[0],thread:thread.results.map(withAnchor)};
+  }
   // Page each set of siblings independently. Include the latest few replies
   // per item in one query, without walking entire subtrees on article open.
   const [page,comments]=await db.batch([
@@ -121,7 +143,8 @@ export async function knowledgeActivity(context,id,section,commentId,markdown){
   }
   const statements=[write];
   if(commentId)statements.push(sql(prune,id,page.visibility,commentId));
-  if(comment)statements.push(sql(`SELECT ${commentFields} FROM knowledge_comments a JOIN users u ON u.id=a.author_id
+  if(comment)statements.push(addNotification(sql,id,page.visibility,comment.id),
+    sql(`SELECT ${commentFields} FROM knowledge_comments a JOIN users u ON u.id=a.author_id
     JOIN knowledge_pages p ON ${audience} WHERE ${scope} AND a.id=?`,...args,comment.id));
   statements.push(sql(`SELECT ${pageActivity} ${from}`,user.id,...bindings));
   const results=await db.batch(statements), status=results.at(-1);
@@ -135,9 +158,10 @@ export async function knowledgeActivity(context,id,section,commentId,markdown){
   if(!comment)return {activity};
   // A lost response can be retried with the same ID. A different draft or
   // another member must not be mistaken for the comment just submitted.
-  const row=results[1].results[0];
+  const notification=results[1].results[0], row=results[2].results[0];
   if(!row&&comment.parentId)fail(404,missingComment);
   if(!row||row.author_id!==user.id||row.version!==page.version||row.comment!==comment.comment||row.parentId!==comment.parentId||
     row.anchor!==(comment.anchor&&JSON.stringify(comment.anchor)))fail(409,pageChanged);
+  if(notification)await context.notify(notification.id);
   return {activity,comment:withAnchor(row)};
 }

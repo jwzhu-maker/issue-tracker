@@ -569,3 +569,55 @@ dialog.kb-comment-editor { width: min(540px,94vw); }
   .kb-reader .kb-on-selection { position: fixed; left: 50% !important; transform: translateX(-50%); top: auto !important; bottom: max(18px,env(safe-area-inset-bottom)); min-height: 40px; }
   .kb-tag button { padding: 5px; }
 }
+
+/* Signed-in Knowledge notifications */
+.topright .kb-bell { position: relative; width: 34px; height: 36px; flex: none; }
+.kb-bell b {
+  position: absolute; top: 0; inset-inline-start: 18px; padding: 1px 4px; min-width: 17px;
+  border-radius: 10px; background: #714696; color: white;
+  font-size: 10px; font-weight: 700; line-height: 15px; box-shadow: 0 0 0 2px white;
+}
+dialog.kb-inbox { width: min(510px, 94vw); overflow-wrap: anywhere; }
+.kb-inbox .dialog-head { border: none; padding-bottom: 8px; }
+.kb-alert-tools {
+  display: flex; align-items: center; gap: 8px; padding: 0 18px 12px 23px;
+  color: #6a5b74; font-size: 13px; border-bottom: 1px solid var(--line);
+}
+.kb-alert-tools > span { margin-inline-end: auto; max-width: 42%; flex: none; }
+.kb-alert-tools [data-read-all] { min-width: 0; text-wrap: balance; }
+.kb-alert-tools [data-reload] { flex: none; }
+.kb-alert-tools [hidden], .kb-bell [hidden], .kb-alert-status:empty { display: none; }
+.kb-inbox ol { list-style: none; padding: 0; margin: 0; }
+.kb-inbox li + li { border-top: 1px solid var(--line); }
+.kb-inbox li a {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 8px; gap: 13px;
+  padding: 17px 23px; color: #40364b; text-decoration: none; line-height: 1.45;
+}
+.kb-inbox li .kb-unread { background: #faf7fe; }
+.kb-inbox li a:is(:hover,:focus-visible) { background: #f2ebfa; outline-offset: -3px; }
+.kb-alert-icon {
+  display: grid; place-items: center; color: #6c438e; background: #eee5f5;
+  border-radius: 50%; width: 34px; height: 34px;
+}
+.kb-alert-body { display: grid; gap: 3px; font-size: 13px; }
+.kb-alert-body strong { font-size: 14px; font-weight: 650; }
+.kb-alert-body bdi { color: #6c438e; font-weight: 550; }
+.kb-alert-body > span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; white-space: pre-line; color: #5b4e66;
+}
+.kb-alert-body time { color: #75677f; font-size: 12px; margin-top: 3px; }
+.kb-alert-dot { display: none; }
+.kb-unread .kb-alert-dot { display: block; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: #8049ad; }
+.kb-alert-status { padding: 26px 18px; text-align: center; font-size: 13px; color: var(--muted); }
+.kb-all-comments { margin-top: 10px; }
+.kb-message.kb-highlight { background: #faf6fe; box-shadow: 0 0 0 6px #faf6fe; outline: 2px solid #c5a7df; outline-offset: 5px; }
+form .kb-mail-choice { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; cursor: pointer; }
+form .kb-mail-choice input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--purple); }
+@media (max-width: 550px) {
+  .kb-inbox li a { gap: 10px; padding: 16px; }
+  .kb-alert-tools { padding-inline: 16px; }
+  .kb-inbox .dialog-head { padding-inline: 16px; }
+  .kb-bell { margin-inline-end: 4px; }
+  .main > header:has(.kb-bell) .mobilebrand { font-size: 0; }
+}

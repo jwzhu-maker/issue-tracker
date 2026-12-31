@@ -8,6 +8,7 @@ import {issueStatus,publicNumber} from './issue-reads.mjs';
 import {readable,resolveShare,shareKnowledge} from './knowledge-sharing.mjs';
 import {articleText,pageChanged,readingMinutes} from '../public/knowledge-activity.js';
 import {audience,knowledgeActivity,listActivity,pageActivity,withActivity} from './knowledge-activity.mjs';
+import {knowledgeNotifications} from './knowledge-notifications.mjs';
 
 const markdown=trackerMarkdown(MarkdownIt);
 const missing='Knowledge page not found.';
@@ -154,6 +155,7 @@ async function importPages({method,sql,db,fail,limit,user,readBody,guard,now,dig
 export async function knowledge(context){
   const {method,path,sql,db,fail,limit,user,readBody,guard,now}=context;
   if(path==='/api/knowledge/import')return importPages(context);
+  if(path==='/api/knowledge/notifications')return knowledgeNotifications(context);
   if(path==='/api/knowledge/resolve-share')return resolveShare(context);
   const share=/^\/api\/knowledge\/(all|[a-f0-9]{32})\/share$/.exec(path);
   if(share)return shareKnowledge(context,share[1]==='all'?null:share[1]);

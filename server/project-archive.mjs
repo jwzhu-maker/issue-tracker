@@ -65,7 +65,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -101,6 +101,11 @@ function normalizeRecord(section,row,project){
     row={...row,...defaults};
   }
   if(section==='members'){
+    if(project.formatVersion<19){
+      if(Object.hasOwn(row,'knowledge_mail'))throw Error('Unexpected record fields in members');
+      row={...row,knowledge_mail:null};
+    }
+    if(![null,0,1].includes(row.knowledge_mail))throw Error('Invalid Knowledge email preference');
     if(project.formatVersion<13){
       if(Object.hasOwn(row,'first_admin'))throw Error('Unexpected record fields in members');
       row={...row,first_admin:0};

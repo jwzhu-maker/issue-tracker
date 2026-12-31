@@ -106,7 +106,7 @@ function feedback(host,page,change,toast){
   };
 }
 
-export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,toast,stamp,displayPerson}){
+export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,toast,stamp,displayPerson,notification}){
   const article=host.querySelector('article'), body=article.querySelector('.kb-body');
   const archived=Boolean(page.archived);
   const active=()=>article.isConnected;
@@ -172,7 +172,7 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
     if(positions===undefined)positions=body.classList.contains('markdown')?indexPassages(body,pageText(page.body),page.version):null;
     return positions;
   }
-  const insert=mountThreads({section,page,user,read,change,onReply:parent=>compose(null,parent),
+  const insert=mountThreads({section,page,user,read,change,notification,onReply:parent=>compose(null,parent),
     count,markers,passages,displayPerson,stamp,esc,toast});
 
   function compose(anchor,parent){

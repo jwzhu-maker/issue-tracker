@@ -6,12 +6,28 @@ import {revealPassage} from './knowledge-passages.js';
 
 // Each list pages independently. Article comments are newest first. Replies
 // read in conversation order, with earlier messages available above them.
-export function mountThreads({section,page,user,read,change,onReply,count,markers,passages,displayPerson,stamp,esc,toast}){
+export function mountThreads({section,page,user,read,change,onReply,count,markers,passages,displayPerson,stamp,esc,toast,notification}){
   const list=section.querySelector('ol'), entries=new WeakMap();
   const find=id=>entries.get(list.querySelector('[data-comment-id="'+id+'"]'));
   const main=group(list,section.querySelector('[role=status]'));
   section.querySelector('[data-refresh]').onclick=()=>main.load();
-  if(page.activity.comments)void main.load();
+  if(notification){
+    const all=document.createElement('button');
+    all.type='button';
+    all.className='text-btn kb-all-comments';
+    all.textContent=t('Show all comments');
+    all.onclick=showAll;
+    list.before(all);
+  }
+  if(page.activity.comments||notification)void main.load();
+
+  function showAll(){
+    notification.clear();
+    notification=null;
+    section.querySelector('.kb-all-comments').remove();
+    section.querySelector('h2').focus();
+    return main.load();
+  }
 
   function group(ol,notice,parent=null){
     let request=0,loading=false;
@@ -37,6 +53,7 @@ export function mountThreads({section,page,user,read,change,onReply,count,marker
       const current=++request, valid=()=>ol.isConnected&&current===request;
       const params=new URLSearchParams();
       if(parent)params.set('parentId',parent.row.id);
+      else if(notification)params.set('notification',notification.id);
       if(cursor)params.set('before',cursor);
       loading=true;
       notice.textContent=t('Loading…');
@@ -44,6 +61,22 @@ export function mountThreads({section,page,user,read,change,onReply,count,marker
         const batch=await read('knowledge/'+page.id+'/comments'+(params.size?'?'+params:''),valid);
         if(!valid())return;
         if(batch.version!==page.version)throw Error(pageChanged);
+        if(!parent&&notification){
+          // The selected message may be older than any loaded page. Show
+          // its ancestry without pretending other replies are earlier pages.
+          const selected=batch.thread.at(-1);
+          const branch=batch.thread.slice(0,-1).reduceRight((child,row)=>
+            ({...row,replyCount:1,replies:[child]}),selected);
+          ol.replaceChildren();
+          render([branch],null);
+          count(batch.total);
+          const target=find(selected.id).post;
+          target.classList.add('kb-highlight');
+          target.focus({preventScroll:true});
+          target.scrollIntoView({block:'center'});
+          void notification.seen();
+          return;
+        }
         const focused=!cursor&&ol.contains(document.activeElement)&&document.activeElement.closest('[data-comment-id]');
         if(!cursor)ol.replaceChildren();
         render(batch.items,batch.next);
@@ -57,6 +90,10 @@ export function mountThreads({section,page,user,read,change,onReply,count,marker
         }
       }catch(error){
         if(!valid())return;
+        if(!parent&&notification&&error.status===404){
+          toast(error.message,'error');
+          return showAll();
+        }
         notice.innerHTML=esc(t(error.message))+' <button type="button" class="text-btn">'+esc(t('Retry'))+'</button>';
         notice.querySelector('button').onclick=event=>load(cursor,event.detail===0);
       }finally{if(valid())loading=false;}
@@ -125,6 +162,7 @@ export function mountThreads({section,page,user,read,change,onReply,count,marker
       const {activity,removed=[row.id]}=await change('comments/'+row.id,{},'DELETE');
       if(!section.isConnected)return;
       count(activity.comments);
+      if(notification)return void showAll();
       // A deleted parent retains its replies. Deleting the last child can
       // also remove one or more empty ancestors in the same transaction.
       const entry=find(row.id);
@@ -187,6 +225,7 @@ export function mountThreads({section,page,user,read,change,onReply,count,marker
   }
 
   return (row,changed)=>{
+    if(notification&&!row.parentId)return void showAll();
     if(!row.parentId){main.insert(row,changed);return;}
     const parent=find(row.parentId);
     if(!parent)return void main.load();

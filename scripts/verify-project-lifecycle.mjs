@@ -215,7 +215,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers','knowledge_pages','knowledge_shares']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE workspace=?').bind(project).first(),null);
   }
-  for(const name of ['knowledge_comments','knowledge_reactions','knowledge_readers','knowledge_labels']){
+  for(const name of ['knowledge_comments','knowledge_notifications','knowledge_reactions','knowledge_readers','knowledge_labels']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE page_id=?').bind(page.id).first(),null);
   }
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
@@ -291,6 +291,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal(await db.prepare('SELECT reaction FROM knowledge_reactions WHERE page_id=?').bind(page.id).first('reaction'),'like');
   const storedMessage=id=>db.prepare('SELECT * FROM knowledge_comments WHERE page_id=? AND id=?').bind(page.id,id).first();
   const restoredComment=await storedMessage(comment.id);
+  assert.equal(await db.prepare('SELECT 1 FROM knowledge_notifications WHERE page_id=?').bind(page.id).first(),null);
   assert.equal(restoredComment.author_id,comment.author_id);
   assert.equal(restoredComment.created,comment.created);
   assert.deepEqual(JSON.parse(restoredComment.anchor),comment.anchor);
@@ -312,8 +313,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await expireRestoredProject();
   // Replay an archive made before threads. The original message and quote
   // survive as a top-level comment, ready to receive new replies.
-  const field='"parent_id": null,';
-  const legacy=resign(resign(liveTar,'"formatVersion": 18','"formatVersion": 17'),field,' '.repeat(field.length));
+  let legacy=resign(liveTar,'"formatVersion": 19','"formatVersion": 17');
+  for(const field of ['"parent_id": null,','"knowledge_mail": null,']){
+    while(legacy.includes(field))legacy=resign(legacy,field,' '.repeat(field.length));
+  }
   const previous=await restore(legacy);
   assert.equal(previous.status,201,await previous.text());
   assert.deepEqual(await storedMessage(comment.id),restoredComment);

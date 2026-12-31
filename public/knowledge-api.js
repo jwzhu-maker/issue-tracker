@@ -44,6 +44,17 @@ export const knowledgeApiReference=`<details class="kb-api">
     <dt>PATCH /api/knowledge/{id}/reactions</dt>
     <dd><code>{"version":1,"reaction":"like","active":true}</code></dd>
   </dl>
+  <h3>Knowledge notifications</h3>
+  <dl>
+    <dt>GET /api/knowledge/notifications</dt>
+    <dd>Use count=1 for the unread count or pass next as before to load older notifications.</dd>
+    <dt>GET /api/knowledge/{id}/comments?notification={notificationId}</dt>
+    <dd>Read the selected message and its parent comments.</dd>
+    <dt>PATCH /api/knowledge/notifications</dt>
+    <dd>Use id to mark one notification as read or through to include all earlier notifications.</dd>
+    <dd><code>{"id":42}</code></dd>
+    <dd><code>{"through":42}</code></dd>
+  </dl>
   <h3>Linked issues</h3>
   <dl>
     <dt>GET /api/knowledge/{id}/issues</dt>

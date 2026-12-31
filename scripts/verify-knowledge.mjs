@@ -3,12 +3,15 @@ import {createHash,randomBytes} from 'node:crypto';
 import {pageBodyLimit,pageSize,trackerLink} from '../public/knowledge-model.js';
 
 // Run against the real Worker, including the issue writer and D1 transaction guards.
-export async function verifyKnowledge({db,json,call}){
+export async function verifyKnowledge({db,json,call,knowledgeAttempts}){
   const now=Date.now();
   for(const code of ['docs','other-docs'])await db.prepare('INSERT INTO workspaces(code,name,created) VALUES(?,?,?)').bind(code,code,now).run();
   async function member(name,workspace='docs',role='reporter'){
     const {id}=await db.prepare(`INSERT INTO users(workspace,name,email,role,password,salt,created)
       VALUES(?,?,?,?,'','',?) RETURNING id`).bind(workspace,name,name+'@example.invalid',role,now).first();
+    return sessionFor(id);
+  }
+  async function sessionFor(id){
     const token=randomBytes(32).toString('hex');
     await db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'api')")
       .bind(createHash('sha256').update(token).digest('hex'),id,now+3600000).run();
@@ -146,8 +149,140 @@ export async function verifyKnowledge({db,json,call}){
   await verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other});
   await verifyActivity({db,get,post,patch,json,author,editor,admin,other});
   await verifyReplies({db,get,post,patch,json,author,editor,reader:await member('Chris'),admin,other});
+  await verifyNotifications({db,get,post,patch,json,member,sessionFor,other,knowledgeAttempts});
   await verifySharing({author,editor,admin,other,db,get,patch,post,json,call});
   console.log('Passed: Knowledge pages, versions, workspace isolation, admins-only pages, concurrent edits, archiving and two-way Markdown links.');
+}
+
+async function verifyNotifications({db,get,post,patch,json,member,sessionFor,other,knowledgeAttempts}){
+  await db.prepare("INSERT INTO workspaces(code,name,created) VALUES('alerts','Alerts',?)").bind(Date.now()).run();
+  const author=await member('Dina','alerts'), commenter=await member('Evan','alerts'), reader=await member('Fran','alerts');
+  const admin=await member('Gia','alerts','project-admin');
+  const title='Review <notes> & updates';
+  const {id}=await post({title,body:'Please check.'},author);
+  const comments='knowledge/'+id+'/comments', inbox='knowledge/notifications';
+  const add=(actor,body,status=201)=>json('POST',comments,{version:1,...body},actor,status);
+  const read=(actor,fields,status=200)=>json('PATCH',inbox,fields,actor,status);
+  const thread=(actor,notice,status=200)=>get(comments+'?notification='+notice.id,actor,status);
+  const attempts=(page=id)=>knowledgeAttempts.filter(entry=>entry.key.startsWith('knowledge/'+page+'/'));
+  const delivered=async (address,number=1,page=id)=>{
+    for(let i=0;i<200;i++){
+      const sent=attempts(page).filter(item=>item.mail.to[0]===address)[number-1];
+      if(sent)return sent.mail;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.fail('Missing Knowledge alert for '+address);
+  };
+  await get(inbox,null,401);
+  await add(author,{comment:'My own note'});
+  assert.deepEqual(await get(inbox,author),{unread:0,items:[],next:null});
+  const draft={comment:'Private question',anchor:{start:0,quote:'Please'},requestId:'9'.repeat(32),recipient_id:1};
+  const {comment:b}=await add(commenter,draft);
+  await add(commenter,draft);
+  await add(reader,draft,409);
+  const notices=await get(inbox,author);
+  assert.equal(notices.unread,1);
+  assert.equal(notices.items.length,1);
+  const [notice]=notices.items;
+  assert.deepEqual(notice,{id:notice.id,readAt:null,pageId:id,title,created:b.created,reply:0,excerpt:b.comment,author:'Evan'});
+  assert.equal((await get('session',author)).knowledgeUnread,1);
+  assert.deepEqual((await thread(author,notice)).thread.map(c=>c.id),[b.id]);
+  await thread(commenter,notice,404);
+  await thread(other,notice,404);
+  await read(reader,{id:notice.id});
+  assert.equal((await get(inbox+'?count=1',author)).unread,1);
+  const mail=await delivered('Dina@example.invalid');
+  assert.deepEqual(mail.to,['Dina@example.invalid']);
+  assert.match(mail.text,/Evan commented on your article/);
+  assert.doesNotMatch(mail.text+mail.html,/Private question|Please/);
+  assert.match(mail.html,/Review &lt;notes&gt; &amp; updates/);
+  assert.doesNotMatch(mail.html,/<notes>/);
+  const link=new URL(mail.text.split('\n').find(line=>line.startsWith('http')));
+  assert.ok(mail.html.includes('href="'+link.href.replaceAll('&','&amp;')+'"'));
+  assert.equal(link.searchParams.get('workspace'),'alerts');
+  assert.equal(link.searchParams.get('knowledge'),id);
+  assert.equal(link.searchParams.get('notification'),String(notice.id));
+  assert.equal((await read(author,{id:notice.id})).unread,0);
+  assert.ok((await get(inbox,author)).items[0].readAt);
+  const replies=await Promise.all([add(author,{parentId:b.id,comment:'First reply'}),add(reader,{parentId:b.id,comment:'Second reply'})]);
+  const evan=await get(inbox,commenter);
+  assert.equal(evan.unread,2);
+  assert.deepEqual(evan.items.map(n=>n.author).sort(),['Dina','Fran']);
+  for(const item of evan.items){
+    assert.equal(item.reply,1);
+    const chain=(await thread(commenter,item)).thread;
+    assert.equal(chain[0].id,b.id);
+    assert.equal(chain[1].comment,item.excerpt);
+  }
+  assert.equal((await get(inbox,author)).unread,0);
+  assert.equal((await get(inbox,reader)).unread,0);
+  assert.match((await delivered('Evan@example.invalid',2)).text,/replied to your comment/);
+  const nested=await add(commenter,{parentId:replies[1].comment.id,comment:'Thanks'});
+  const [deep]=(await get(inbox,reader)).items;
+  assert.deepEqual((await thread(reader,deep)).thread.map(c=>c.id),[b.id,replies[1].comment.id,nested.comment.id]);
+  await delivered('Fran@example.invalid');
+  assert.deepEqual(attempts().map(a=>a.mail.to[0]).sort(),['Dina','Evan','Evan','Fran'].map(name=>name+'@example.invalid'));
+  assert.equal(new Set(attempts().map(a=>a.key)).size,4);
+  await read(commenter,{through:-1},400);
+  await read(commenter,{id:1,through:2},400);
+  assert.equal((await json('PATCH','account/settings',{locale:null,knowledgeMail:'false'},commenter,400)).error,
+    'Knowledge emails must be on or off.');
+  await json('PATCH','account/settings',{locale:null,knowledgeMail:false},commenter);
+  assert.equal((await get('session',commenter)).user.knowledgeMail,false);
+  await add(reader,{parentId:b.id,comment:'Arrived during mark all'});
+  assert.equal((await read(commenter,{through:evan.items[0].id})).unread,1);
+  await json('DELETE',comments+'/'+b.id,{version:1},commenter);
+  assert.equal((await get(inbox,author)).items.length,0);
+  await thread(author,notice,404);
+  assert.equal((await thread(reader,deep)).thread[0].comment,null);
+  await patch(id,{version:1,visibility:'admins'},admin);
+  assert.equal((await get(inbox,reader)).unread,0);
+  await thread(reader,deep,404);
+  await add(admin,{version:2,comment:'Restricted'});
+  assert.equal((await get(inbox,author)).unread,0);
+  await patch(id,{version:2,visibility:'members'},admin);
+  assert.equal((await get(inbox,reader)).unread,1);
+  await db.prepare("UPDATE users SET blocked=1 WHERE workspace='alerts' AND name='Dina'").run();
+  await add(reader,{version:3,comment:'Blocked recipient'});
+  await db.prepare("UPDATE users SET blocked=0,issue_mail='off' WHERE workspace='alerts' AND name='Dina'").run();
+  assert.equal((await get('session',author)).user.knowledgeMail,false);
+  for(let i=0;i<22;i++)await add(reader,{version:3,comment:'More '+i});
+  const page=await get(inbox,author), older=await get(inbox+'?before='+page.next,author);
+  assert.equal(page.unread,22);
+  assert.equal(page.items.length,20);
+  assert.deepEqual(older.items.map(i=>i.excerpt),['More 1','More 0']);
+  assert.equal(older.next,null);
+  assert.equal((await read(author,{through:page.items[0].id})).unread,0);
+  await json('PATCH','account/settings',{locale:null,knowledgeMail:true},author);
+  await db.prepare("UPDATE users SET email='notice-failure@example.invalid' WHERE workspace='alerts' AND name='Dina'").run();
+  await add(reader,{version:3,comment:'Still saved'});
+  for(let i=0;i<200&&attempts().length<6;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(attempts().length,6);
+  assert.equal(attempts()[4].key,attempts()[5].key);
+  assert.equal((await get(inbox,author)).unread,1);
+  await patch(id,{version:3,archived:true},author);
+  assert.equal((await get(inbox,author)).items.length,0);
+  const colleague=await member('Holly','alerts','project-admin');
+  const secret=await post({title:'Private roadmap',body:'Confidential.',visibility:'admins'},admin);
+  const restricted='knowledge/'+secret.id+'/comments';
+  await json('POST',restricted,{comment:'Private feedback',version:1},colleague,201);
+  const internal=(await get(inbox,admin)).items[0];
+  assert.equal(internal.author,'Holly');
+  assert.equal(internal.excerpt,'Private feedback');
+  const copy=await delivered('Gia@example.invalid',1,secret.id);
+  assert.doesNotMatch(copy.subject+copy.text+copy.html,/Holly|Private roadmap|Private feedback|Confidential/);
+  assert.match(copy.text,/Sign in to read/);
+  const gia=await db.prepare("UPDATE users SET role='reporter' WHERE workspace='alerts' AND name='Gia' RETURNING id").first();
+  await get(inbox,admin,401); // Changing roles revokes existing sessions.
+  const demoted=await sessionFor(gia.id);
+  assert.deepEqual(await get(inbox,demoted),{unread:0,items:[],next:null});
+  await get(restricted+'?notification='+internal.id,demoted,404);
+  await read(demoted,{through:internal.id});
+  await db.prepare("UPDATE users SET role='project-admin',issue_mail='daily' WHERE workspace='alerts' AND name='Gia'").run();
+  const promoted=await sessionFor(gia.id);
+  assert.equal((await get('session',promoted)).user.knowledgeMail,false);
+  assert.equal((await get(inbox,promoted)).unread,1);
+  console.log('Passed: Knowledge inbox, author and parent recipients, scoped links, read state, email preferences, retries and provider failures.');
 }
 
 async function verifyReplies({db,get,post,patch,json,author,editor,reader,admin,other}){

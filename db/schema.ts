@@ -16,6 +16,7 @@ export const workspaceCodes = sqliteTable('workspace_codes', {
   workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
 });
 export const users = sqliteTable('users', {
+  knowledgeMail:integer('knowledge_mail'),
   issueMail:text('issue_mail'), digestZone:text('digest_zone').notNull().default('UTC'),
   digestHour:integer('digest_hour').notNull().default(9), digestDay:text('digest_day'),
   digestRetry:integer('digest_retry').notNull().default(0),
@@ -209,6 +210,23 @@ export const knowledgeComments=sqliteTable('knowledge_comments',{
   index('knowledge_discussion').on(t.pageId,t.visibility,t.parentId,t.created,t.id),
   index('knowledge_comment_count').on(t.pageId,t.visibility).where(sql`comment IS NOT NULL`),
   index('knowledge_comment_author').on(t.authorId),
+]);
+
+// Notifications point to the live discussion. There is no private copy of the
+// comment or its quote to keep in sync when visibility changes or text is erased.
+export const knowledgeNotifications=sqliteTable('knowledge_notifications',{
+  id:id(),
+  recipientId:integer('recipient_id').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  pageId:text('page_id').notNull(),
+  visibility:text('visibility').notNull(),
+  commentId:text('comment_id').notNull(),
+  readAt:integer('read_at'),
+},t=>[
+  foreignKey({columns:[t.pageId,t.visibility,t.commentId],
+    foreignColumns:[knowledgeComments.pageId,knowledgeComments.visibility,knowledgeComments.id]}).onDelete('cascade'),
+  uniqueIndex('knowledge_notice_message').on(t.pageId,t.visibility,t.commentId),
+  index('knowledge_notice_inbox').on(t.recipientId,t.id),
+  index('knowledge_notice_unread').on(t.recipientId,t.id).where(sql`read_at IS NULL`),
 ]);
 
 // The source is -1 for the page body, 0 for the issue description or the original

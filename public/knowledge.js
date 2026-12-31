@@ -57,7 +57,7 @@ function addSizeControl(form){
   close.before(resize);
 }
 
-export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toast,hint,user,demo,workspace,urlFor,
+export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toast,hint,user,demo,workspace,urlFor,inbox,
   canShare,share,resolveShare,canImport,writeImport,canRestrict,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null, discussion=null;
   const reset=()=>{filters=emptyFilters();folders=[];current=discussion=null;};
@@ -309,7 +309,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     translateTree(host);
     renderMarkdown(host.querySelector('.kb-body'),page.body,pageBodyLimit,link);
     outline(host);
-    if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:writeActivity,
+    if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:writeActivity,notification:inbox.selection(id),
       esc,hint,toast,stamp,displayPerson});
     void related(host.querySelector('.kb-related'),'knowledge/'+id+'/issues');
   }
