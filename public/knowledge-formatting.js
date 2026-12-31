@@ -53,7 +53,7 @@ function headingRange(block,lines,starts){
 function pageStyles(value){
   const result=new Uint8Array(value.length+1), lines=value.split('\n'), starts=[0];
   for(const line of lines)starts.push(starts.at(-1)+line.length+1);
-  const spans=[],headings=[];
+  const spans=[],headings=[],units=[];
   let heading=0, row=0, column=0;
   for(const block of pageEditorTokens(value)){
     if(block.type==='heading_open'){
@@ -65,7 +65,7 @@ function pageStyles(value){
     if(block.type==='tr_open'){row=block.map[0];column=0;}
     if(block.type!=='inline'||!block.content)continue;
     const local=[],styles=inlineStyles(block,heading,local);
-    const positions=local.length?new Int32Array(styles.length).fill(-1):null;
+    const positions=local.length||block.units?.length?new Int32Array(styles.length).fill(-1):null;
     // The parser strips heading, quote and list prefixes. Table cells
     // share the row's line number and appear in source order.
     if(block.map){row=block.map[0];column=0;}
@@ -84,8 +84,11 @@ function pageStyles(value){
       if(positions[open]>=0&&positions[close]>=0)
         spans.push({flag,open:positions[open],start:positions[start],end:positions[end],close:positions[close]});
     }
+    for(const [start,end] of block.units||[]){
+      if(positions[start]>=0&&positions[end]>=0)units.push([positions[start],positions[end]]);
+    }
   }
-  return {styles:result,spans,headings};
+  return {styles:result,spans,headings,units};
 }
 
 function sharedStyles(value,start,end,styles){
@@ -152,10 +155,19 @@ function readLine(line){
 // Split a formatted selection into before, selected and after. Each nested
 // span needs balanced delimiters on each side of a cut. Use a stack rather
 // than recursing through arbitrarily deep emphasis in pasted Markdown.
-function splitSpan(value,spans,span,start,end){
+function splitSpan(value,spans,span,start,end,units){
+  // A link or inline code inside this style must stay intact. Move cuts
+  // outside the construct, then restore the user's original selection.
+  const selectedStart=start,selectedEnd=end;
+  for(const [left,right] of units){
+    if(left<span.start||right>span.end)continue;
+    if(left<start&&start<right)start=left;
+    if(left<end&&end<right)end=right;
+  }
   const events=[];
   for(const item of spans){
     if(item.open<span.open||item.close>span.close)continue;
+    if(units.some(([a,b])=>span.start<=a&&a<=item.open&&item.close<=b&&b<=span.end))continue;
     events.push({at:item.open,next:item.start,item,open:true},{at:item.end,next:item.close,item,open:false});
   }
   events.sort((a,b)=>a.at-b.at);
@@ -186,7 +198,8 @@ function splitSpan(value,spans,span,start,end){
   const [before,selected,after]=parts;
   const middle=readLine(selected);
   const from=before.length+middle.leading.length+opening(middle.styles).length;
-  return {start:span.open,end:span.close,text:before+selected+after,from,to:from+middle.text.length};
+  return {start:span.open,end:span.close,text:before+selected+after,
+    from:from+selectedStart-start,to:from+middle.text.length-(end-selectedEnd)};
 }
 
 function removeHeadings(value,start,end,headings){
@@ -205,7 +218,7 @@ function removeHeadings(value,start,end,headings){
 
 // The editor keeps just the words selected. Include adjacent Markdown when
 // the first opening and last closing markers are outside that selection.
-function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,headings}){
+function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,headings,units}){
   const heading=format==='heading';
   let source=value.slice(start,end);
   if(source){
@@ -229,7 +242,7 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
             text+=value.slice(span.start,span.end);
             to=text.length;
           }else{
-            const edit=splitSpan(value,spans,span,first,last);
+            const edit=splitSpan(value,spans,span,first,last,units);
             from??=text.length+edit.from;
             to=text.length+edit.to;
             text+=edit.text;

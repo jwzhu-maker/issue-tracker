@@ -6,7 +6,23 @@ import {httpsLink,linkedIds,pageBodyLimit,knowledgeUnderline,trackerMarkdown,tra
 const markdown=trackerMarkdown(MarkdownIt).use(knowledgeUnderline);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
 export const pageInlineTokens=text=>markdown.parseInline(text,{knowledge:true})[0].children;
-export const pageEditorTokens=text=>markdown.parse(text,{knowledge:true,trackMarkers:true,tableCellBudget:512});
+export function pageEditorTokens(text){
+  const env={knowledge:true,trackMarkers:true,tableCellBudget:512};
+  const blocks=markdown.parse(text,env);
+  for(const block of blocks){
+    if(!block.children?.some(t=>['link_open','code_inline','image'].includes(t.type)))continue;
+    // Use the parser's own link, reference and backtick rules to locate
+    // complete source ranges, including escaped brackets and nested URLs.
+    const state=new markdown.inline.State(block.content,markdown,env,[]);
+    block.units=[];
+    while(state.pos<state.posMax){
+      const start=state.pos;
+      markdown.inline.skipToken(state);
+      if(state.pos>start+1&&'[<!`'.includes(state.src[start]))block.units.push([start,state.pos]);
+    }
+  }
+  return blocks;
+}
 
 // Markdown-it reports lines for blocks but no columns for inline tokens. Record
 // candidate offsets before pairing and keep only the markers the parser used.
