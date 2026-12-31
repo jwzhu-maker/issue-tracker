@@ -1,5 +1,6 @@
 import {isRelation} from '../public/issue-links.js';
 import {isPageId,pageError,positiveInteger} from '../public/knowledge-model.js';
+import {labelKey,reactions,validAnchor,validComment,validLabel} from '../public/knowledge-activity.js';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {statusListError,resolutionLabels} from '../public/issue-workflow.js';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
@@ -7,8 +8,10 @@ import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
 
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const parseJSON=data=>JSON.parse(decoder.decode(data));
+const activityTables={pageReaders:'knowledge_readers',pageLabels:'knowledge_labels',
+  pageReactions:'knowledge_reactions',pageComments:'knowledge_comments'};
 export const tables={members:'users',aliases:'workspace_codes',workAreas:'workspace_work_areas',
-  knowledge:'knowledge_pages',pageHistory:'knowledge_history',pageLinks:'knowledge_links',
+  knowledge:'knowledge_pages',pageHistory:'knowledge_history',pageLinks:'knowledge_links',...activityTables,
   reviews:'project_reviews',issues:'issues',events:'events',links:'issue_links',files:'files',settings:'workspace_limits',
   fixDays:'reporter_fix_days',deadlineEmails:'deadline_emails',lifecycle:'workspace_lifecycle'};
 const block=512;
@@ -62,9 +65,19 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
+}
+
+const time=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000;
+function validActivity(section,row){
+  if(!isPageId(row?.page_id)||!['members','admins'].includes(row.visibility))return false;
+  if(section==='pageReaders')return positiveInteger(row.user_id)&&(row.read_version===0||positiveInteger(row.read_version));
+  if(section==='pageLabels')return validLabel(row.label,hasHiddenCharacters)&&row.key===labelKey(row.label);
+  if(section==='pageReactions')return positiveInteger(row.user_id)&&typeof row.reaction==='string'&&Object.hasOwn(reactions,row.reaction);
+  return isPageId(row.id)&&positiveInteger(row.author_id)&&positiveInteger(row.version)&&time(row.created)&&
+    validComment(row.comment)&&(row.anchor===null||typeof row.anchor==='string'&&validAnchor(JSON.parse(row.anchor)));
 }
 
 function normalizeRecord(section,row,project){
@@ -130,8 +143,9 @@ function normalizeRecord(section,row,project){
   }
   if(section==='links' && (project.formatVersion<14 || !isRelation(row?.kind) || !(row.source<row.target)))
     throw Error('Invalid issue link');
+  if(Object.hasOwn(activityTables,section)&&(project.formatVersion<17||!validActivity(section,row)))
+    throw Error('Invalid Knowledge activity');
   if(['knowledge','pageHistory','pageLinks'].includes(section)){
-    const time=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000;
     if(project.formatVersion<15||!row||!isPageId(section==='knowledge'?row.id:row.page_id))
       throw Error('Invalid Knowledge record');
     if(project.formatVersion<16&&section!=='pageLinks'){

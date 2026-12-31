@@ -1,4 +1,6 @@
-import {newPageId,pageBatch,pageError,pageFields,pageValues,previousVersions,trackerLink} from './knowledge-model.js';
+import {newPageId,pageBatch,pageError,pageFields,pageSize,pageValues,previousVersions,trackerLink} from './knowledge-model.js';
+import {checkActivity,commentBatch,commentCursor,commentInput,labelFull,labelKey,labelLimit,invalidLabel,
+  pageChanged,reactions,validLabel} from './knowledge-activity.js';
 
 const hour=3600000;
 const sampleId=n=>String(n).padStart(32,'0');
@@ -106,6 +108,61 @@ function summary(page){
   return {id,title,folder,kind,archived,visibility,version,updated,editor,editor_id,author_id,created};
 }
 
+// The private demo has one local reader. Activity is never copied into page history.
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+const audience=page=>page.visibility??'members';
+const savedActivity=page=>page.activity?.[audience(page)]??{labels:[],comments:[],reactions:[]};
+function activity(page){
+  const data=savedActivity(page), read=Number(data.readVersion===page.version);
+  return {viewers:Number(!!data.viewed),viewed:Number(!!data.viewed),readers:read,read,comments:data.comments.length,
+    labels:data.labels.slice(),reactions:data.reactions.map(reaction=>({reaction,count:1,mine:1}))};
+}
+
+export function saveDemoActivity(state,id,action,input,guest,pageText,now=Date.now()){
+  const page=state.pages.find(p=>p.id===id);
+  checkActivity(page,input,fail);
+  const data=savedActivity(page);
+  let comment;
+  if(action==='readership'){
+    data.viewed=true;
+    if(Object.hasOwn(input,'read'))data.readVersion=input.read?page.version:0;
+  }else if(action==='labels'){
+    const label=input.label.trim().normalize('NFC');
+    if(!validLabel(label))fail(400,invalidLabel);
+    const matches=value=>labelKey(value)===labelKey(label);
+    if(!input.active)data.labels=data.labels.filter(value=>!matches(value));
+    else if(!data.labels.some(matches)){
+      if(data.labels.length>=labelLimit)fail(409,labelFull);
+      data.labels.push(label);
+      data.labels.sort((a,b)=>labelKey(a).localeCompare(labelKey(b)));
+    }
+  }else if(action==='reactions'){
+    if(!Object.hasOwn(reactions,input.reaction))fail(400,'Choose a reaction.');
+    const choices=new Set(data.reactions);
+    if(input.active)choices.add(input.reaction);
+    else choices.delete(input.reaction);
+    data.reactions=[...choices];
+  }else if(action==='comments'){
+    const draft=commentInput(input,input.anchor?pageText(page.body):'',fail);
+    comment=data.comments.find(c=>c.id===draft.id);
+    if(comment){
+      if(comment.comment!==draft.comment||comment.version!==page.version||
+        JSON.stringify(draft.anchor)!==JSON.stringify(comment.anchor))fail(409,pageChanged);
+    }else{
+      comment={...draft,version:page.version,author_id:guest.id,author:guest.name,created:now};
+      data.comments.push(comment);
+      data.comments.sort((a,b)=>b.created-a.created||b.id.localeCompare(a.id));
+    }
+  }else if(action.startsWith('comments/')){
+    const at=data.comments.findIndex(c=>c.id===action.slice(9));
+    if(at===-1)fail(404,'Comment not found.');
+    data.comments.splice(at,1);
+  }
+  page.activity??={};
+  page.activity[audience(page)]=data;
+  return {activity:activity(page),comment};
+}
+
 export function readDemoKnowledge(state,issues,path,links){
   const {pathname,searchParams:params}=new URL(path,'https://demo.invalid/');
   const [,id,section,version]=pathname.slice(1).split('/');
@@ -116,6 +173,11 @@ export function readDemoKnowledge(state,issues,path,links){
   if(id){
     const page=pages.find(p=>p.id===id);
     if(!page)return missing();
+    if(section==='comments'){
+      const {comments}=savedActivity(page), cursor=commentCursor(params.get('before'),fail);
+      const rows=cursor?comments.filter(c=>c.created<cursor.created||c.created===cursor.created&&c.id<cursor.id):comments;
+      return {version:page.version,total:comments.length,...commentBatch(rows)};
+    }
     if(section==='versions'){
       if(!version)return {items:page.history.map(summary)};
       return page.history.find(v=>v.version===Number(version))??missing();
@@ -125,7 +187,7 @@ export function readDemoKnowledge(state,issues,path,links){
       const rows=issues.filter(issue=>referenced.has(issue.id)||mentions(issue).has(id));
       return pageBatch(rows.slice(offset),offset);
     }
-    return {...summary(page),author:page.author,body:page.body};
+    return {...summary(page),author:page.author,body:page.body,activity:activity(page)};
   }
   const recent=[...pages].sort((a,b)=>b.updated-a.updated||b.id.localeCompare(a.id));
   if(params.has('issue')){
@@ -144,15 +206,16 @@ export function readDemoKnowledge(state,issues,path,links){
   const q=params.get('q')?.trim().toLowerCase()??'';
   const filtered=recent.filter(page=>page.archived===Number(params.get('archived')==='1')&&
     (!params.has('folder')||params.get('folder')===page.folder)&&(!params.get('kind')||params.get('kind')===page.kind)&&
-    [page.title,page.folder,page.body].some(value=>value.toLowerCase().includes(q)));
-  return {...pageBatch(filtered.slice(offset).map(p=>({...summary(p),excerpt:p.body.slice(0,240)})),offset),groups};
+    ([page.title,page.folder,page.body].some(value=>value.toLowerCase().includes(q))||
+      savedActivity(page).labels.some(label=>labelKey(label).includes(labelKey(q)))));
+  return {...pageBatch(filtered.slice(offset,offset+pageSize+1).map(p=>({...summary(p),excerpt:p.body.slice(0,240),activity:activity(p)})),offset),groups};
 }
 
 // The demo store applies this callback to its most recent copy in one IndexedDB transaction.
 export function saveDemoPage(state,id,fields,guest,now=Date.now()){
   const current=state.pages.find(p=>p.id===id);
   if(id&&(!current||current.version!==fields.version))
-    throw Object.assign(Error('This page changed. Open the latest version before saving.'),{status:409});
+    fail(409,pageChanged);
   if(current)current.visibility??='members';
   const values=pageValues({...current,...fields}), error=pageError(values);
   if(error)throw Error(error);

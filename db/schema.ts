@@ -171,6 +171,42 @@ export const knowledgeHistory=sqliteTable('knowledge_history',{
   pageId:text('page_id').notNull().references(()=>knowledgePages.id,{onDelete:'cascade'}),
   ...knowledgeFields(),
 },t=>[primaryKey({columns:[t.pageId,t.version]}),index('knowledge_history_editor').on(t.editorId)]);
+
+// Keep the two audiences separate. Opening a draft to the team must never
+// publish the discussion (including quoted text) from its admins-only versions.
+const knowledgeAudience=()=>({
+  pageId:text('page_id').notNull().references(()=>knowledgePages.id,{onDelete:'cascade'}),
+  visibility:text('visibility').notNull(),
+});
+export const knowledgeReaders=sqliteTable('knowledge_readers',{
+  ...knowledgeAudience(),
+  userId:integer('user_id').notNull().references(()=>users.id),
+  readVersion:integer('read_version').notNull().default(0),
+},t=>[primaryKey({columns:[t.pageId,t.visibility,t.userId]}),index('knowledge_reader').on(t.userId)]);
+export const knowledgeLabels=sqliteTable('knowledge_labels',{
+  ...knowledgeAudience(),
+  key:text('key').notNull(),
+  label:text('label').notNull(),
+},t=>[primaryKey({columns:[t.pageId,t.visibility,t.key]})]);
+export const knowledgeReactions=sqliteTable('knowledge_reactions',{
+  ...knowledgeAudience(),
+  reaction:text('reaction').notNull(),
+  userId:integer('user_id').notNull().references(()=>users.id),
+},t=>[primaryKey({columns:[t.pageId,t.visibility,t.reaction,t.userId]}),index('knowledge_reactor').on(t.userId)]);
+export const knowledgeComments=sqliteTable('knowledge_comments',{
+  ...knowledgeAudience(),
+  id:text('id').notNull(),
+  authorId:integer('author_id').notNull().references(()=>users.id),
+  created:integer('created').notNull(),
+  version:integer('version').notNull(),
+  comment:text('comment').notNull(),
+  anchor:text('anchor'),
+},t=>[
+  primaryKey({columns:[t.pageId,t.visibility,t.id]}),
+  index('knowledge_discussion').on(t.pageId,t.visibility,t.created,t.id),
+  index('knowledge_comment_author').on(t.authorId),
+]);
+
 // The source is -1 for the page body, 0 for the issue description or the original
 // comment version. Removing one mention must leave the other sources intact.
 export const knowledgeLinks=sqliteTable('knowledge_links',{

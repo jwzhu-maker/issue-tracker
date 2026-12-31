@@ -6,10 +6,12 @@ import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {substringMatch} from './issue-browser.mjs';
 import {issueStatus,publicNumber} from './issue-reads.mjs';
 import {readable,resolveShare,shareKnowledge} from './knowledge-sharing.mjs';
+import {articleText,pageChanged,readingMinutes} from '../public/knowledge-activity.js';
+import {audience,knowledgeActivity,listActivity,pageActivity,withActivity} from './knowledge-activity.mjs';
 
 const markdown=trackerMarkdown(MarkdownIt);
 const missing='Knowledge page not found.';
-const conflict='This page changed. Open the latest version before saving.';
+const conflict=pageChanged;
 function checkVisibility({visibility},user,fail){
   if(visibility!=='members'&&!isWorkspaceAdmin(user))fail(403,'Only an administrator can limit a page to admins.');
 }
@@ -62,16 +64,19 @@ async function library({sql,db,limit,fail,params,user},offset){
   if(kind)where.push('p.kind='+bind(kind));
   if(query){
     await limit('knowledge-search:'+user.id,300,600000,1,'Too many searches. Try again in a few minutes.');
-    where.push(substringMatch(['p.title','p.folder','p.body'],query,bind,fail));
+    const content=substringMatch(['p.title','p.folder','p.body'],query,bind,fail);
+    where.push(`(${content} OR EXISTS(SELECT 1 FROM knowledge_labels a WHERE ${audience}
+      AND instr(a.key,${bind(query.normalize('NFC').toLowerCase())})>0))`);
   }
-  const statements=[sql(`SELECT ${metadata},substr(p.body,1,240) AS excerpt${pages}
+  const picker=params.has('picker');
+  const statements=[sql(`SELECT ${metadata},substr(p.body,1,240) AS excerpt${picker?'':','+listActivity}${pages}
     WHERE ${where.join(' AND ')}${recent}`,...values,pageSize+1,offset)];
-  if(!offset&&!params.has('picker')){
+  if(!offset&&!picker){
     statements.push(sql(`SELECT folder,archived,count(*) AS count FROM knowledge_pages p
       WHERE workspace=?${readable(user)} GROUP BY archived,folder ORDER BY folder COLLATE NOCASE`,workspace));
   }
   const [list,groups]=await db.batch(statements);
-  return {...pageBatch(list.results,offset),groups:groups?.results};
+  return {...pageBatch(picker?list.results:list.results.map(withActivity),offset),groups:groups?.results};
 }
 
 async function readPage(context,id,section,version){
@@ -96,10 +101,10 @@ async function readPage(context,id,section,version){
     if(!snapshot)fail(404,'Page version not found.');
     return snapshot;
   }
-  const page=await sql(`SELECT ${metadata},p.body,a.name AS author${pages}
-    JOIN users a ON a.id=p.author_id WHERE p.workspace=? AND p.id=?${readable(user)}`,workspace,id).first();
+  const page=await sql(`SELECT ${metadata},p.body,a.name AS author,${pageActivity}${pages}
+    JOIN users a ON a.id=p.author_id WHERE p.workspace=? AND p.id=?${readable(user)}`,user.id,workspace,id).first();
   if(!page)fail(404,missing);
-  return page;
+  return {...withActivity(page),minutes:readingMinutes(articleText(markdown,page.body))};
 }
 
 // The browser submits only the reviewed articles. One guarded insert and its
@@ -152,6 +157,8 @@ export async function knowledge(context){
   if(path==='/api/knowledge/resolve-share')return resolveShare(context);
   const share=/^\/api\/knowledge\/(all|[a-f0-9]{32})\/share$/.exec(path);
   if(share)return shareKnowledge(context,share[1]==='all'?null:share[1]);
+  const activity=/^\/api\/knowledge\/([a-f0-9]{32})\/(readership|labels|reactions|comments)(?:\/([a-f0-9]{32}))?$/.exec(path);
+  if(activity&&(!activity[3]||activity[2]==='comments'))return knowledgeActivity(context,activity[1],activity[2],activity[3],markdown);
   const match=/^\/api\/knowledge(?:\/([a-f0-9]{32})(?:\/(issues|versions)(?:\/([1-9]\d{0,15}))?)?)?$/.exec(path);
   if(!match||(match[3]&&match[2]!=='versions'))fail(404,missing);
   const [,id,section,version]=match;

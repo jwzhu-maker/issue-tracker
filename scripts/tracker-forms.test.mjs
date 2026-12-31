@@ -2028,6 +2028,108 @@ function knowledgeDemo(t,locale='en',page){
     {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined,page);
 }
 
+test('Knowledge counts a visible reader once and keeps selected text, attribution and feedback in the private demo',async t=>{
+  const {action,find,submit,window,document,calls}=await knowledgeDemo(t);
+  // jsdom has selections but no layout. Supply one line for the margin button.
+  window.Range.prototype.getClientRects=()=>[{top:123,height:18}];
+  const open='knowledge-page-'+'2'.padStart(32,'0');
+  await action('nav-knowledge');
+  await action(open);
+  assert.match(find('.kb-stats').textContent,/1 min read/);
+  assert.equal(find('[data-viewers]').textContent,'0 viewers');
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  await settle();
+  assert.equal(find('[data-viewers]').textContent,'1 viewer');
+  find('[data-read]').click();await settle();
+  assert.equal(find('[data-readers]').textContent,'1 marked as read');
+  find('[data-reaction=idea]').click();await settle();
+  assert.equal(find('[data-reaction=idea]').getAttribute('aria-pressed'),'true');
+  find('[data-add-label]').click();
+  find('.kb-label-form input').value='Mobile <QA>';
+  find('.kb-label-form').requestSubmit();await settle();
+  assert.equal(find('.kb-tag bdi').textContent,'Mobile <QA>');
+  const pay=find('.kb-body p strong'), range=document.createRange(), selection=window.getSelection();
+  range.setStart(pay.firstChild,0);
+  range.setEnd(pay.nextSibling,7);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  assert.equal(selection.toString(),'Pay button');
+  document.dispatchEvent(new window.Event('selectionchange'));
+  assert.equal(find('.kb-on-selection').hidden,false);
+  find('.kb-on-selection').click();
+  assert.equal(find('#modal .kb-quote span').textContent,'Pay button');
+  const now=Date.now();
+  find('#modal textarea').value='Should this say <b>Confirm</b>?';
+  await submit();
+  assert.equal(find('.kb-author strong').textContent,'Guest user');
+  const created=Date.parse(find('.kb-author time').dateTime);
+  assert.ok(created>=now&&created<=Date.now());
+  assert.equal(find('.kb-discussion li p').textContent,'Should this say <b>Confirm</b>?');
+  assert.equal(find('.kb-discussion li p b'),null);
+  assert.equal(find('[data-discussion]').textContent,'1 comment');
+  await action('knowledge-home');
+  assert.equal(find('.kb-row-title .kb-tag').textContent,'Mobile <QA>');
+  await action(open);
+  assert.equal(find('[data-viewers]').textContent,'1 viewer');
+  assert.equal(find('[data-read]').getAttribute('aria-pressed'),'true');
+  assert.equal(find('[data-reaction=idea] b').textContent,'1');
+  assert.equal(Date.parse(find('.kb-author time').dateTime),created);
+  find('.kb-marker').click();
+  assert.equal(document.activeElement,find('.kb-discussion .kb-quote button'));
+  find('.kb-discussion .kb-quote button').click();
+  assert.equal(selection.toString(),'Pay button');
+  selection.removeAllRanges();
+  document.dispatchEvent(new window.Event('selectionchange'));
+  await action('knowledge-comment');
+  assert.equal(find('#modal blockquote'),null);
+  find('#modal textarea').value='Whole page';
+  await submit();
+  assert.equal(find('[data-discussion]').textContent,'2 comments');
+  window.confirm=()=>true;
+  await action('knowledge-archive');
+  assert.equal(find('[data-discussion]').textContent,'2 comments');
+  assert.equal(find('[data-action=knowledge-comment],[data-delete],[data-read],[data-add-label],.kb-on-selection'),null);
+  assert.ok(find('[data-reaction=idea]').disabled);
+  await action('knowledge-archive');
+  find('.kb-discussion [data-delete]').click();await settle();
+  assert.equal(find('[data-discussion]').textContent,'1 comment');
+  find('.kb-discussion [data-delete]').click();await settle();
+  assert.equal(find('.kb-marker'),null);
+  assert.equal(find('.kb-discussion li'),null);
+  find('.kb-tag button').click();await settle();
+  assert.equal(find('.kb-tag'),null);
+  find('[data-reaction=idea]').click();await settle();
+  assert.equal(find('[data-reaction=idea]').getAttribute('aria-pressed'),'false');
+  assert.deepEqual(calls.map(call=>call.route),['session']);
+});
+
+test('Knowledge retains a comment draft and retry ID when a page changes before posting',async t=>{
+  const id='c'.repeat(32),path='knowledge/'+id,attempts=[];
+  const {action,find,submit}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path)return {id,title:'Checkout',kind:'module',body:'Press **Pay**.',version:7,created:1,updated:1,
+      author:'Dev',editor:'Dev',author_id:1,activity:{viewed:1,viewers:2,read:0,readers:1,labels:[],comments:0,reactions:[]}};
+    if(route===path+'/comments'&&method==='POST'){
+      attempts.push(JSON.parse(body));
+      return {httpStatus:409,error:'This page changed. Open the latest version before saving.'};
+    }
+  });
+  await action('knowledge-comment');
+  find('#modal textarea').value='Keep my draft.';
+  await submit();
+  assert.ok(find('#modal[open]'));
+  assert.match(find('.form-error').textContent,/This page changed/);
+  assert.ok(find('.form-error a').href.includes(id));
+  assert.equal(find('#modal textarea').value,'Keep my draft.');
+  await submit();
+  assert.equal(attempts.length,2);
+  assert.match(attempts[0].requestId,/^[a-f0-9]{32}$/);
+  assert.deepEqual(attempts[0],{comment:'Keep my draft.',version:7,anchor:null,requestId:attempts[1].requestId});
+  assert.equal(find('.kb-discussion li'),null);
+});
+
 test('Knowledge reviews the local file, keeps edits between sheets and sends just the selected articles',async t=>{
   const id='a'.repeat(32), path='knowledge/'+id;
   let saved;
@@ -2510,6 +2612,8 @@ test('Public Knowledge shows only the anonymous reader and never resolves intern
   await new Promise(resolve=>window.addEventListener('hashchange',resolve,{once:true}));
   await settle();
   assert.equal(find('article h1').textContent,'<Private> & public');
+  assert.equal(find('.kb-stats').textContent,'1 min read');
+  assert.equal(find('.kb-marker,.kb-discussion,[data-viewers],[data-reaction],[data-read],[data-add-label]'),null);
   assert.equal(find('.kb-body strong').textContent,'Verified');
   assert.equal(find('.kb-body a').href,'https://example.com/');
   assert.equal(find('.kb-body .kb-key').textContent,'issue');
@@ -5563,6 +5667,8 @@ test('API access documents Knowledge endpoints, team defaults and valid JSON wit
   for(const route of ['GET /api/knowledge','GET /api/knowledge/{id}','POST /api/knowledge','PATCH /api/knowledge/{id}',
     'GET /api/knowledge/{id}/versions','GET /api/knowledge/{id}/versions/{version}','GET /api/knowledge/{id}/issues',
     'GET /api/knowledge?issue=15','GET /api/knowledge/{id}/share','PATCH /api/knowledge/{id}/share',
+    'GET /api/knowledge/{id}/comments','POST /api/knowledge/{id}/comments','DELETE /api/knowledge/{id}/comments/{commentId}',
+    'PATCH /api/knowledge/{id}/readership','PATCH /api/knowledge/{id}/labels','PATCH /api/knowledge/{id}/reactions',
     'POST /api/knowledge/resolve-share','POST /api/v2/shared-knowledge','POST /api/knowledge/import'])assert.ok(routes.has(route),route);
   const [page,links,access,batch]=[...docs.querySelectorAll('pre')].map(node=>node.textContent);
   assert.match(JSON.parse(page).body,/\(\?issue=15\)/);
@@ -5570,6 +5676,9 @@ test('API access documents Knowledge endpoints, team defaults and valid JSON wit
   assert.match(links,/\(\?knowledge=all\)/);
   assert.deepEqual(access.split('\n').map(line=>JSON.parse(line).audience),['anyone','team']);
   assert.match(JSON.parse(batch).requestId,/^[a-f0-9]{32}$/);
+  const examples=[...docs.querySelectorAll('dd code')].map(node=>node.textContent).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+  const {anchor}=examples.find(example=>example.anchor);
+  assert.deepEqual(anchor,{start:4,quote:'Issue 15'});
   assert.match(docs.textContent,/New pages are team-only/);
   assert.match(docs.textContent,/shared=true/);
   assert.match(docs.textContent,/conversion runs in the browser/);

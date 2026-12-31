@@ -1,12 +1,12 @@
 import {demoWork,workActionFilters,workPeriod} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
-import {markdownField,enableMarkdown,markdownLinks,renderMarkdown} from './issue-markdown.js';
+import {markdownField,enableMarkdown,markdownLinks,pageText,renderMarkdown} from './issue-markdown.js';
 import {createKnowledge} from './knowledge.js';
 import {knowledgeApiReference} from './knowledge-api.js';
 import {showPublicKnowledge} from './knowledge-sharing.js';
 import {isKnowledgeTarget,isPageId} from './knowledge-model.js';
-import {readDemoKnowledge,saveDemoPage} from './knowledge-demo.js';
+import {readDemoKnowledge,saveDemoActivity,saveDemoPage} from './knowledge-demo.js';
 import {bindRepositories,repositorySettings} from './repositories.js';
 import {watchDevelopment} from './development.js';
 import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
@@ -4315,7 +4315,7 @@ function mayLeaveIssue(dialog){
   return !issueDraftChanged(dialog)||window.confirm(t('Discard unsaved changes and close this issue?'));
 }
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
-const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"]';
+const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"],form[data-form="knowledge-comment"]';
 function formDraftChanged(container){
   if(container?.querySelector('form[data-form="knowledge-import"][data-changed]'))return true;
   const form=container?.querySelector(draftForms);
@@ -4605,6 +4605,8 @@ const knowledge=createKnowledge({
   read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),
   write:(id,fields)=>demo?saveDemo(state=>saveDemoPage(state,id,fields,guest)):
     send(id?'knowledge/'+id:'knowledge',fields,id?'PATCH':'POST'),
+  writeActivity:(id,action,fields,method)=>demo?saveDemo(state=>saveDemoActivity(state,id,action,fields,guest,pageText)):
+    send('knowledge/'+id+'/'+action,fields,method),
   async findIssues(text,isCurrent){
     const number=issueReference(text,workspaceCode);
     if(number&&!workspaceLoad?.paged)return issues.filter(issue=>issue.id===number);
@@ -6073,6 +6075,8 @@ try{
    !window.confirm(t('Other sections have changes that are not saved. Save these settings and discard them?')))return;
  if(mode==='knowledge'){
    await knowledge.save(form,b);
+ }else if(mode==='knowledge-comment'){
+   await form.postComment();
  }else if(mode==='knowledge-import'){
    await knowledge.saveImport(form);
  }else if(mode==='bulk-edit'){
@@ -6578,7 +6582,7 @@ try{
     link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login')+(accounts.enabled?'?account=new':'');link.textContent=t('Sign in in a new tab');
     el.append(' ',link);
   }
-  if(mode==='knowledge'&&error.status===409&&form.dataset.id){
+  if((mode==='knowledge'||mode==='knowledge-comment')&&error.status===409&&form.dataset.id){
     const link=document.createElement('a');
     link.href=referenceUrl('knowledge',form.dataset.id);
     link.target='_blank';link.rel='noopener';link.className='text-btn';

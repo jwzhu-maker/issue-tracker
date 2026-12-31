@@ -144,8 +144,120 @@ export async function verifyKnowledge({db,json,call}){
   assert.deepEqual(await byIssue(other),[independent.ids[0]]);
   console.log('Passed: atomic article import, safe retries, issue references and team-only defaults.');
   await verifyVisibility({db,member,get,post,patch,report,send,json,author,editor,admin,other});
+  await verifyActivity({db,get,post,patch,json,author,editor,admin,other});
   await verifySharing({author,editor,admin,other,db,get,patch,post,json,call});
   console.log('Passed: Knowledge pages, versions, workspace isolation, admins-only pages, concurrent edits, archiving and two-way Markdown links.');
+}
+
+async function verifyActivity({db,get,post,patch,json,author,editor,admin,other}){
+  const {id}=await post({title:'A page to discuss',body:'First **sentence**. Next [step](?issue=1).\n\nNext step.'});
+  const path='knowledge/'+id;
+  const update=(section,fields={},who=editor,status=200)=>json('PATCH',path+'/'+section,{version:1,...fields},who,status);
+  const add=(fields,who=editor,status=201)=>json('POST',path+'/comments',{version:1,...fields},who,status);
+  const remove=(id,who,status=200)=>json('DELETE',path+'/comments/'+id,{version:1},who,status);
+  const initial=await get(path);
+  assert.equal(initial.minutes,1);
+  assert.deepEqual(initial.activity,{viewers:0,readers:0,read:0,viewed:0,comments:0,labels:[],reactions:[]});
+  // Fetching metadata, exporting a body or revisiting the page cannot inflate the audience.
+  await Promise.all([author,editor,editor].map(who=>update('readership',{},who)));
+  const read=await update('readership',{read:true});
+  assert.equal(read.activity.viewers,2);
+  assert.equal(read.activity.readers,1);
+  assert.equal((await update('readership')).activity.read,1);
+  assert.equal((await get(path)).activity.read,0);
+  assert.equal((await update('readership',{read:false})).activity.readers,0);
+  await update('readership',{read:true});
+  await update('readership',{read:1},editor,400);
+  for(const label of [' ','\u202etest','a'.repeat(41),false])await update('labels',{label,active:true},author,400);
+  await Promise.all([' Testing ','testing'].map(label=>update('labels',{label,active:true})));
+  assert.equal((await get(path)).activity.labels.length,1);
+  assert.equal((await get('knowledge?q=TeStInG')).items[0].id,id);
+  await update('labels',{label:'TESTING',active:false});
+  assert.deepEqual((await get(path)).activity.labels,[]);
+  const labels=Array.from({length:12},(_,i)=>'Label '+i);
+  for(const label of labels)await update('labels',{label,active:true});
+  await update('labels',{label:'Extra',active:true},editor,409);
+  await update('labels',{label:'LABEL 0',active:true});
+  assert.equal((await get(path)).activity.labels.length,12);
+  for(const label of labels)await update('labels',{label,active:false},author);
+  await update('reactions',{reaction:'constructor',active:true},editor,400);
+  await update('reactions',{reaction:'like',active:'yes'},editor,400);
+  await Promise.all([author,author,editor].map(who=>update('reactions',{reaction:'like',active:true},who)));
+  assert.deepEqual((await get(path)).activity.reactions,[{reaction:'like',count:2,mine:1}]);
+  await update('reactions',{reaction:'like',active:false});
+  assert.deepEqual((await get(path,editor)).activity.reactions,[{reaction:'like',count:1,mine:0}]);
+  const input={requestId:'d'.repeat(32),comment:' Follow up here. ',anchor:{start:16,quote:'Next step.'},author:'Ana',author_id:1,created:1};
+  for(const bad of [{comment:' '},{comment:'c'.repeat(4001)},{anchor:{}},{anchor:{start:0,quote:'**sentence**'}},
+    {anchor:{start:-1,quote:'First'}},{anchor:{start:0,quote:'Fake quote'}},{requestId:'a'}])await add({...input,...bad},editor,400);
+  const before=Date.now(), {comment}=await add(input);
+  assert.equal(comment.author,'Ben');
+  assert.equal(comment.comment,'Follow up here.');
+  assert.equal(comment.version,1);
+  assert.ok(comment.created>=before&&comment.created<=Date.now());
+  assert.deepEqual(comment.anchor,{...input.anchor,repeated:true,before:'First sentence. ',after:'\nNext step.'});
+  assert.deepEqual((await add(input)).comment,comment);
+  await add({...input,comment:'A different message'},editor,409);
+  await add(input,author,409);
+  const whole=await add({comment:'Whole article'},author);
+  assert.equal(whole.comment.anchor,null);
+  assert.equal((await get(path)).activity.comments,2);
+  await remove(comment.id,author,404);
+  await remove(whole.comment.id,admin);
+  // A request ID is scoped to one article. Removing a comment must not
+  // touch another page even when both posts have the same client ID.
+  const another='knowledge/'+(await post({title:'Other discussion',body:'Notes'})).id;
+  await json('POST',another+'/comments',{version:1,requestId:comment.id,comment:'Separate post'},editor,201);
+  await remove(comment.id,editor);
+  assert.equal((await get(another+'/comments')).items[0].comment,'Separate post');
+  assert.equal((await get(path)).activity.comments,0);
+  // Equal timestamps and a new comment between batches must not duplicate or skip a row.
+  await db.prepare(`INSERT INTO knowledge_comments(page_id,visibility,id,author_id,created,version,comment)
+    SELECT ?, 'members',value,?,1,1,'Saved' FROM json_each(?)`)
+    .bind(id,comment.author_id,JSON.stringify(Array.from({length:pageSize+1},(_,i)=>i.toString(16).padStart(32,'0')))).run();
+  const first=await get(path+'/comments');
+  assert.equal(first.items.length,pageSize);
+  assert.equal(first.total,pageSize+1);
+  await add({comment:'Newer'});
+  const last=await get(path+'/comments?before='+first.next);
+  assert.equal(last.items.length,1);
+  assert.equal(last.next,null);
+  assert.equal(new Set([...first.items,...last.items].map(c=>c.id)).size,pageSize+1);
+  await get(path+'/comments?before=oops',editor,400);
+  const after=await get(path);
+  assert.equal(after.version,1);
+  assert.equal(after.updated,initial.updated);
+  assert.equal((await get(path+'/versions')).items.length,0);
+  await get(path+'/comments',other,404);
+  await add(input,other,404);
+  await add(input,null,401);
+  await patch(id,{version:1,body:'Revised'});
+  assert.equal((await get(path,editor)).activity.readers,0);
+  assert.equal((await get(path,editor)).activity.viewers,2);
+  await add(input,editor,409);
+  await patch(id,{version:2,visibility:'admins',body:'Restricted'},admin);
+  await get(path+'/comments',author,404);
+  for(const section of ['labels','readership','reactions']){
+    await update(section,{version:3},other,404);
+    await update(section,{version:3},author,404);
+  }
+  await add({version:3,comment:'Private',anchor:{start:0,quote:'Restricted'}},author,404);
+  await add({version:3,comment:'Private',anchor:{start:0,quote:'Restricted'}},admin);
+  await update('labels',{version:3,label:'Private label',active:true},admin);
+  await update('reactions',{version:3,reaction:'love',active:true},admin);
+  await update('readership',{version:3,read:true},admin);
+  assert.equal((await get(path+'/comments',admin)).items[0].comment,'Private');
+  await patch(id,{version:3,visibility:'members',body:'Published'},admin);
+  const opened=await get(path,editor);
+  assert.equal(opened.activity.viewers,2);
+  assert.equal(opened.activity.comments,pageSize+2);
+  assert.equal(opened.activity.reactions.length,1);
+  assert.deepEqual(opened.activity.labels,[]);
+  assert.ok(!(await get(path+'/comments')).items.some(c=>c.comment==='Private'));
+  assert.equal((await get('knowledge?q=Private%20label')).items.length,0);
+  await patch(id,{version:4,archived:true});
+  await add({version:5,comment:'Archived'},admin,409);
+  for(const section of ['labels','readership','reactions'])await update(section,{version:5},editor,409);
+  console.log('Passed: distinct viewers, confirmed reads per version, labels, reactions and signed, scoped discussion.');
 }
 
 // Every route a member can use must behave as if an admins-only page did not exist.
@@ -288,6 +400,9 @@ async function verifySharing({author,editor,admin,other,db,get,patch,post,json,c
   await resolve(token,undefined,401);
   assert.equal((await get(access,editor)).token,token);
   assert.equal((await get(page)).shared,1);
+  await change(page+'/labels',{version:1,label:'Internal discussion',active:true},editor);
+  await change(page+'/reactions',{version:1,reaction:'idea',active:true},editor);
+  await json('POST',page+'/comments',{version:1,comment:'Members only'},editor,201);
   const listing=await external(board);
   assert.deepEqual(listing.items.map(p=>p.token),[token]);
   assert.deepEqual(Object.keys(listing.items[0]).sort(),['kind','title','token','updated']);
@@ -297,6 +412,7 @@ async function verifySharing({author,editor,admin,other,db,get,patch,post,json,c
   const read=await call('shared-knowledge',{method:'POST',body:JSON.stringify({token})});
   assert.equal(read.headers.get('Cache-Control'),'no-store');
   await read.text();
+  assert.equal((await get(page)).activity.viewers,0);
   await change(access,enable,admin,409);
   await patch(id,{version:1,body:'From a private draft'},editor,409);
   await patch(id,{version:1,body:'New public revision',shared:true},editor);

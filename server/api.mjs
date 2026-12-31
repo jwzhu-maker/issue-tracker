@@ -1582,6 +1582,10 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT COALESCE(SUM(length(CAST(title||folder||kind||body AS BLOB))+80),0) FROM knowledge_pages ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(h.title||h.folder||h.kind||h.body AS BLOB))+64),0) FROM knowledge_history h JOIN knowledge_pages p ON p.id=h.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT count(*)*48 FROM knowledge_links k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT count(*)*56 FROM knowledge_readers k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT count(*)*64 FROM knowledge_reactions k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(k.key||k.label AS BLOB))+48),0) FROM knowledge_labels k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(k.comment||COALESCE(k.anchor,'') AS BLOB))+104),0) FROM knowledge_comments k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT count(*)*144 FROM knowledge_shares ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
