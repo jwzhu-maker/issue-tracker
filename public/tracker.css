@@ -68,7 +68,7 @@
   text-underline-offset: 2px;
 }
 .media a[download] { align-self: start; scroll-margin-block-start: 5rem; }
-.media:has(.history-match:focus) .history-match {
+.media:has(.history-match:focus-within) .history-match {
   background: var(--lav);
   box-shadow: 0 0 0 3px var(--lav), 0 0 0 4px var(--purple);
   border-radius: 4px;
@@ -882,10 +882,14 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   scroll-margin-block-start: 5rem;
   font-size: 12px;
 }
+.document-card[data-icon="images"] { --badge: #7043ac; }
+.document-card[data-icon="archive"] { --badge: #94600f; }
+.document-card[data-icon="audio"], .document-card[data-icon="play"] { --badge: #9c3972; }
+.document-card[data-icon="file"], .document-card[data-icon="code"] { --badge: #506177; }
 .document-card[data-format="pdf"] { --badge: #ad352d; }
 .document-card:is([data-format="ppt"],[data-format="pptx"]) { --badge: #b54719; }
-.document-card[data-format="xlsx"] { --badge: #187047; }
-.document-card button {
+.document-card[data-icon="table"] { --badge: #187047; }
+.document-card button, .document-card .file-placeholder {
   display: block;
   width: 100%;
   height: 110px;
@@ -894,19 +898,26 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   background: #f7f7fa;
   border-radius: 6px 6px 0 0;
   border-bottom: 1px solid var(--line);
-  cursor: zoom-in;
 }
+.document-card .file-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--badge);
+  background: color-mix(in srgb, var(--badge) 6%, white);
+}
+.document-card button + a .file-placeholder { display: none; }
+.document-card button { cursor: zoom-in; }
 .document-card button:enabled:hover { outline: 2px solid var(--purple); outline-offset: -2px; }
 .document-card button img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.document-card a {
+.document-card a { display: block; color: var(--purple); text-decoration: none; }
+.document-card .file-caption {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--purple);
+  height: 48px;
   padding: 8px;
-  text-decoration: none;
 }
-.document-card a:hover span { text-decoration: underline; }
+.document-card a:hover bdi { text-decoration: underline; }
 .document-card strong {
   background: var(--badge);
   color: white;
@@ -914,7 +925,16 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   font: 700 9px/1.1 Arial, sans-serif;
   border-radius: 3px;
 }
-.document-card a span { flex: 1; overflow-wrap: anywhere; line-height: 1.35; }
+.document-card bdi {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .document-excerpt {
   display: block;
   text-align: start;
@@ -941,8 +961,8 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 }
 .attachment-viewer .document-row span { min-width: 6em; }
 @media (max-width: 420px) {
-  .document-card a { gap: 4px; padding: 6px; }
-  .document-card a .icon { display: none; }
+  .document-card .file-caption { gap: 4px; padding: 6px; }
+  .document-card .file-caption .icon { display: none; }
 }
 
 .attachment-preview img[loading="lazy"] { object-fit: contain; }

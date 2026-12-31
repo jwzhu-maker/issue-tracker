@@ -13,7 +13,7 @@ import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
 import {updateSettings,bindSubscription,watchUpdates} from './development-updates.js';
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
-import {bindDocumentPreviews} from './document-previews.js';
+import {bindDocumentPreviews,copyHistoryCard} from './document-previews.js';
 import {enableImageZoom} from './image-zoom.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
@@ -102,8 +102,26 @@ document.addEventListener('paste',pasteAttachments);
 // A saved image's preview can be unavailable: too large to decode, damaged, or not generated yet.
 // Show the original instead of a broken image. Error events do not bubble, so listen in the capture phase.
 document.addEventListener('error',event=>{
-  const image=event.target, original=image.dataset?.original;
-  if(image.localName==='img' && original && image.getAttribute('src')!==original) image.src=original;
+  const media=event.target, original=media.dataset?.original;
+  if(media.localName==='img' && original && media.getAttribute('src')!==original){
+    media.src=original;
+    return;
+  }
+  const button=media.closest?.('[data-issue-files] .attachment-preview');
+  if(!button||(!original&&media.localName!=='video'))return;
+  const gallery=button.closest('[data-issue-files]');
+  const name=button.querySelector('[data-no-i18n]').textContent;
+  const {fileId,eventVersion}=button.dataset;
+  const focused=button===document.activeElement;
+  button.insertAdjacentHTML('afterend',documentCard(name,fileId,eventVersion,original||media.src,false));
+  const card=button.nextElementSibling;
+  const links=gallery.closest('.details').querySelectorAll('.history-attachments');
+  const link=Array.from(links).find(item=>item.dataset.eventVersion===eventVersion);
+  if(link)copyHistoryCard(card,link);
+  if(button.classList.contains('history-match'))card.classList.add('history-match');
+  button.remove();
+  if(focused)card.querySelector('a').focus({preventScroll:true});
+  gallery.dispatchEvent(new window.Event('attachments-refreshed'));
 },true);
 setLocale(null);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -3853,24 +3871,40 @@ function demoFileUrl(file,preview){
   return url;
 }
 function attachmentView(file) {
-  const name=esc(file.name);
-  const identity=`data-file-id="${esc(file.id)}" data-event-version="${esc(file.event_version)}"`;
   const image=['image/png','image/jpeg','image/webp'].includes(file.type);
   const video=['video/mp4','video/webm'].includes(file.type);
-  const url=esc(demo?demoFileUrl(file,image||video):workspaceUrl('/api/v2/files/'+file.id));
+  const source=demo?demoFileUrl(file,image||video):workspaceUrl('/api/v2/files/'+file.id);
   if(image||video){
+    const name=esc(file.name),url=esc(source);
+    const identity=`data-file-id="${esc(file.id)}" data-event-version="${esc(file.event_version)}"`;
     const poster=demo&&!file.blob&&video?Object.values(sampleMedia).find(names=>names.includes(file.name))?.[0]:null;
     const thumbnail=image?`<img alt="" data-original="${url}" src="${demo?url:esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy" width="220" height="160">`:`<video muted playsinline ${poster?'preload="none" poster="/demo/'+poster+'"':'preload="metadata"'} src="${url}"></video>`;
     return `<button type="button" class="attachment-preview" ${identity} data-action="preview-attachment" aria-haspopup="dialog">${demo&&video?'<span class="demo-video">'+thumbnail+ic('play',24)+'</span>':thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
-  const format=/\.(pdf|docx|xlsx|pptx?)$/i.exec(file.name)?.[1].toLowerCase();
-  if(format){
-    return `<div class="document-card" ${identity} tabindex="-1" data-format="${format}" data-no-i18n>
-      <button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>
-      <a href="${url}" download="${name}" aria-label="${esc(t('Download'))} · ${name}"><strong>${format.toUpperCase()}</strong><span>${name}</span>${ic('download',14)}</a>
-    </div>`;
-  }
-  return `<a ${identity} href="${url}" download${demo?'="'+name+'"':''} data-no-i18n>${name}</a>`;
+  return documentCard(file.name,file.id,file.event_version,source);
+}
+function fileIcon(format){
+  if(['gif','jpg','jpeg','png','webp','svg','bmp','tif','tiff','heic','avif','ico'].includes(format))return 'images';
+  if(['zip','rar','7z','gz','tgz','tar','bz2','xz'].includes(format))return 'archive';
+  if(['mp4','mov','webm','mkv','avi','m4v'].includes(format))return 'play';
+  if(['mp3','aac','wav','flac','m4a','ogg'].includes(format))return 'audio';
+  if(['xls','xlsx','csv','tsv','ods'].includes(format))return 'table';
+  if(['ppt','pptx','odp','key'].includes(format))return 'monitor';
+  if(['js','ts','html','css','xml','json','py','sql','yml','yaml'].includes(format))return 'code';
+  if(['pdf','doc','docx','txt','rtf','md','log','odt'].includes(format))return 'mine';
+  return 'file';
+}
+function documentCard(filename,id,version,source,allowPreview=true){
+  const format=/\.([a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
+  const icon=fileIcon(format),name=esc(filename);
+  const preview=allowPreview&&['pdf','docx','xlsx','ppt','pptx'].includes(format);
+  return `<div class="document-card" data-file-id="${esc(id)}" data-event-version="${esc(version)}" data-format="${format}" data-icon="${icon}" data-no-i18n>
+    ${preview?`<button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>`:''}
+    <a href="${esc(source)}" download="${name}" title="${name}" aria-label="${esc(t('Download'))} · ${name}">
+      <i class="file-placeholder" aria-hidden="true">${ic(icon,40)}</i>
+      <span class="file-caption">${format?`<strong>${format.toUpperCase()}</strong>`:''}<bdi>${name}</bdi>${ic('download',14)}</span>
+    </a>
+  </div>`;
 }
 function showHistoryAttachments(trigger){
   const gallery=trigger.closest('.details').querySelector('[data-issue-files]');
@@ -3878,7 +3912,7 @@ function showHistoryAttachments(trigger){
     item.classList.toggle('history-match',item.dataset.eventVersion===trigger.dataset.eventVersion);
   }
   const first=gallery.querySelector('.history-match');
-  first?.focus({preventScroll:true});
+  (first?.querySelector('button:enabled,a')??first)?.focus({preventScroll:true});
   first?.scrollIntoView({block:'start',inline:'nearest'});
 }
 function openAttachmentPreview(trigger){
@@ -3894,6 +3928,7 @@ function openAttachmentPreview(trigger){
   const closeButton=viewer.querySelector('[autofocus]');
   if(card){
     const download=card.querySelector('a').cloneNode(false);
+    download.removeAttribute('title');
     download.className='text-btn';
     download.textContent=t('Download');
     closeButton.before(download);
@@ -4010,6 +4045,7 @@ function openAttachmentPreview(trigger){
   // the displayed thumbnail and the opener as a fallback if it disappears.
   function refresh(){
     if(card){
+      if(card.isConnected)return;
       const replacement=Array.from(saved.querySelectorAll('.document-card')).find(item=>item.dataset.fileId===card.dataset.fileId);
       trigger=replacement?.querySelector('a')??saved.closest('dialog').querySelector('.iconbtn');
       return close();
@@ -4017,7 +4053,8 @@ function openAttachmentPreview(trigger){
     const buttons=[...saved.querySelectorAll('.attachment-preview')];
     const replacement=button=>buttons.find(item=>item.dataset.fileId===button.dataset.fileId);
     const updated=replacement(current);
-    trigger=replacement(trigger)??updated??buttons[0]??saved.closest('dialog').querySelector('.iconbtn');
+    const fallback=Array.from(saved.querySelectorAll('.document-card')).find(item=>item.dataset.fileId===current.dataset.fileId);
+    trigger=replacement(trigger)??updated??fallback?.querySelector('a')??buttons[0]??saved.closest('dialog').querySelector('.iconbtn');
     if(!updated)return close();
     current=updated;
     refreshImages?.();

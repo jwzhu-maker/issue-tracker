@@ -115,6 +115,18 @@ async function preview(card,file,signal){
   return format==='pdf'?firstPage(bytes,signal):excerpt(bytes,format);
 }
 
+export function copyHistoryCard(card,link){
+  let group=link.parentElement.querySelector('.history-documents');
+  if(!group){
+    group=document.createElement('div');
+    group.className='history-documents';
+    link.after(group);
+  }
+  const copy=card.cloneNode(true);
+  group.append(copy);
+  return copy;
+}
+
 // Both copies share one download and one render. A long issue can have many
 // uploads, so process only visible documents, one at a time, until dismissal.
 export function bindDocumentPreviews(details,files){
@@ -159,17 +171,9 @@ export function bindDocumentPreviews(details,files){
   for(const card of cards){
     const job=[card];
     const link=links.get(card.dataset.eventVersion);
-    if(link){
-      let group=link.parentElement.querySelector('.history-documents');
-      if(!group){
-        group=document.createElement('div');
-        group.className='history-documents';
-        link.after(group);
-      }
-      const copy=card.cloneNode(true);
-      group.append(copy);
-      job.push(copy);
-    }
+    if(link)job.push(copyHistoryCard(card,link));
+    // Download-only cards belong in history too, but need no network request.
+    if(!card.querySelector('button'))continue;
     copies.set(card.dataset.fileId,job);
     for(const item of job){
       if(observer)observer.observe(item);

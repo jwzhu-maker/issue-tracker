@@ -927,7 +927,7 @@ test('a concurrent attachment appears with its history count without replacing t
       {kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**'}]});
   await settle();
   assert.equal(find('.history .fix-note strong').textContent,'Checking');
-  assert.equal(find('.media a[download]').textContent,'trace.log');
+  assert.equal(find('.media a[download] bdi').textContent,'trace.log');
   assert.equal(find('.history-attachments').textContent,'1 attachment');
   await action('show-attachments');
   assert.equal(document.activeElement,find('.media a[download]'));
@@ -936,7 +936,7 @@ test('a concurrent attachment appears with its history count without replacing t
   draft.value='';
   await action('comment');find('[name=comment]').value='Done';await submit();
   assert.equal(reads,2);
-  assert.equal(find('.media a[download]').textContent,'trace.log');
+  assert.equal(find('.media a[download] bdi').textContent,'trace.log');
 });
 
 test('comments, evidence and triage preserve deletion until a later status change',async t=>{
@@ -4515,7 +4515,7 @@ test('comment document previews share gallery reads, preserve downloads and show
   const reads=()=>calls.filter(c=>c.route.startsWith('files/')).map(c=>[c.route,c.workspace]);
   assert.deepEqual(reads(),[]);
   const groups=document.querySelectorAll('.history-documents');
-  assert.deepEqual([...groups].map(group=>[...group.querySelectorAll('a')].map(a=>a.download)),[['Report.DOCX','empty.pdf'],['Launch.xlsx']]);
+  assert.deepEqual([...groups].map(group=>[...group.querySelectorAll('a')].map(a=>a.download)),[['Report.DOCX','empty.pdf','trace.txt'],['Launch.xlsx']]);
   notify();
   for(let i=0;i<150&&find('.document-card button:disabled');i++)await delay(10);
   assert.deepEqual(reads(),[['files/0','mobile'],['files/1','mobile'],['files/2','mobile']]);
@@ -4533,9 +4533,11 @@ test('comment document previews share gallery reads, preserve downloads and show
   assert.equal(sheet.querySelector('.document-row').children[1].textContent,'');
   assert.equal(find('[data-format=pdf] button'),null);
   assert.match(find('[data-format=pdf] a').href,/files\/2\?workspace=mobile$/);
-  assert.ok(find('.media > a[download]'));
+  assert.ok(find('.media [data-format=pdf] a .file-placeholder'));
+  assert.ok(groups[0].querySelector('[data-format=pdf] a .file-placeholder'));
+  assert.ok(find('.media [data-format=txt] a[download]'));
   await action('show-attachments');
-  assert.equal(document.activeElement,find('.media .document-card'));
+  assert.equal(document.activeElement,find('.media .document-card button'));
 });
 
 test('PowerPoint thumbnails skip hidden slides, later slides and notes',async t=>{
@@ -4584,9 +4586,34 @@ test('PPT and PPTX cards share each read with history and retain the download if
   await settle();
   assert.equal(stopped,2);
   assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>c.route),['files/0','files/1']);
-  assert.deepEqual([...document.querySelectorAll('.history-documents a')].map(a=>a.download),['Plan.PPT','Release.pptx']);
+  assert.deepEqual([...document.querySelectorAll('.history-documents a')].map(a=>a.download),['Plan.PPT','Release.pptx','other.ppt.txt']);
   assert.equal(find('.document-card button'),null);
-  assert.equal(find('.media > a').textContent,'other.ppt.txt');
+  assert.equal(find('.media [data-format=txt] bdi').textContent,'other.ppt.txt');
+});
+
+test('download-only cards show file icons in the gallery and matching comment without preview requests',async t=>{
+  const names=['1797861806411.GIF','资料.zip','音频.mp3','log.json','data.csv','unknown.bin','README','<tag>.gif'];
+  const files=names.map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
+  const {find,calls,document,action,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+  });
+  for(const group of ['.media','.history-documents']){
+    const cards=[...find(group).querySelectorAll('.document-card')];
+    assert.deepEqual(cards.map(c=>c.dataset.icon),['images','archive','audio','code','table','file','file','images']);
+    assert.deepEqual(cards.map(c=>c.querySelector('a').download),names);
+    assert.equal(find(group+' button'),null);
+    assert.equal(find(group+' tag'),null);
+    for(const card of cards){
+      assert.ok(card.querySelector('a .file-placeholder svg'));
+      assert.equal(window.getComputedStyle(card.querySelector('.file-placeholder')).height,'110px');
+    }
+    assert.equal(cards[0].querySelector('strong').textContent,'GIF');
+    assert.match(cards[0].querySelector('a').href,/files\/0\?workspace=mobile$/);
+  }
+  await action('show-attachments');
+  assert.equal(document.activeElement,find('.media a'));
+  assert.ok(!calls.some(c=>c.route.startsWith('files/')));
 });
 
 test('closing an issue cancels pending document reads',async t=>{
@@ -4613,11 +4640,24 @@ test('a saved image whose preview fails to load shows the original once',async t
   assert.match(image.src,/files\/big\/thumbnail\?workspace=mobile$/);
   image.dispatchEvent(new window.Event('error'));
   assert.match(image.src,/files\/big\?workspace=mobile$/);
-  // If the original fails too, keep it rather than retrying in a loop.
+  // If the original fails too, keep the download and stop retrying.
   image.dispatchEvent(new window.Event('error'));
-  assert.match(image.src,/files\/big\?workspace=mobile$/);
-  find('.media .attachment-preview').click();
-  assert.match(find('.attachment-viewer img').src,/files\/big\?workspace=mobile$/);
+  assert.equal(find('.media img'),null);
+  assert.ok(find('.media [data-icon=images] .file-placeholder'));
+  assert.match(find('.media a').href,/files\/big\?workspace=mobile$/);
+});
+
+test('unplayable videos turn into download cards in the gallery and their own activity',async t=>{
+  const files=[{name:'clip.mp4',id:'clip',type:'video/mp4',event_version:2}];
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Clip'}];
+  const {window,document,find,action}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,version:2,files,history}:undefined);
+  await action('show-attachments');
+  find('.media video').dispatchEvent(new window.Event('error'));
+  assert.equal(find('.media video'),null);
+  assert.equal(document.activeElement,find('.media .history-match a'));
+  assert.equal(find('.history-documents [data-icon=play] a').download,'clip.mp4');
+  assert.match(find('.history-documents a').href,/files\/clip\?workspace=mobile$/);
 });
 
 test('only the selected original image can finish loading in the viewer',async t=>{
@@ -6772,7 +6812,7 @@ test('names people chose for accounts, tokens and files are shown as typed, neve
   await action('dismiss');await action('nav-api');
   await action('revoke-token-31');assert.equal(find('dialog p b').textContent,'Settings');
   await action('dismiss');await action('nav-issues');await action('issue-1');
-  assert.deepEqual([...document.querySelectorAll('.media span,.media small,.media a[download]')].map(e=>e.textContent),['Overview','Reporter','Remove']);
+  assert.deepEqual([...document.querySelectorAll('.media .attachment-preview span,.media a[download] bdi')].map(e=>e.textContent),['Overview','Reporter','Remove']);
   await action('delete-issue');assert.equal(find('dialog p b').textContent,'Closed');
 });
 
