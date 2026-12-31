@@ -154,6 +154,7 @@ const knowledgeFields=()=>({
   archived:integer('archived').notNull(),
   editorId:integer('editor_id').notNull().references(()=>users.id),
   updated:integer('updated').notNull(),
+  visibility:text('visibility').notNull().default('members'),
 });
 export const knowledgePages=sqliteTable('knowledge_pages',{
   id:text('id').primaryKey().notNull(),

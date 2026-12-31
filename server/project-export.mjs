@@ -51,8 +51,8 @@ const sources=[
   ['issues','issues r','id workspace number ref request_hash title description priority area status reporter_id assignee_id assigned_at due_date due_time web_commit api_commit build_version fixed_in_build_version created updated version','r.workspace='+projectScope],
   ['events','events r JOIN issues i ON i.id=r.issue_id','id issue_id actor_id status created version comment kind fixed_in_build_version comment_version',issueScope],
   ['links','issue_links r JOIN issues i ON i.id=r.source','source target kind',issueScope],
-  ['knowledge','knowledge_pages r','id workspace author_id created version title folder kind body archived editor_id updated','r.workspace='+projectScope],
-  ['pageHistory','knowledge_history r JOIN knowledge_pages p ON p.id=r.page_id','page_id version title folder kind body archived editor_id updated','p.workspace='+projectScope],
+  ['knowledge','knowledge_pages r','id workspace author_id created version title folder kind body archived editor_id updated visibility','r.workspace='+projectScope],
+  ['pageHistory','knowledge_history r JOIN knowledge_pages p ON p.id=r.page_id','page_id version title folder kind body archived editor_id updated visibility','p.workspace='+projectScope],
   ['pageLinks','knowledge_links r JOIN knowledge_pages p ON p.id=r.page_id JOIN issues i ON i.id=r.issue_id AND i.workspace=p.workspace','page_id issue_id source',issueScope],
   ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version bmp_source_id',issueScope],
   ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
@@ -135,7 +135,8 @@ export const attachmentFallback=(id,path)=>{
 // Version 13 records which administrator is the first administrator.
 // Version 14 adds links between issues.
 // Version 15 preserves Knowledge, previous page versions and issue references.
-const projectArchiveVersion=15;
+// Version 16 preserves which Knowledge pages and versions only administrators can see.
+const projectArchiveVersion=16;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 

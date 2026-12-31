@@ -119,5 +119,67 @@ export async function verifyKnowledge({db,json,call}){
   await get('knowledge?kind=missing',author,400);
   await get('knowledge?q='+'q'.repeat(513),author,400);
   await get('knowledge?issue=-1',author,400);
-  console.log('Passed: Knowledge pages, versions, workspace isolation, concurrent edits, archiving and two-way Markdown links.');
+  await verifyVisibility({db,get,post,patch,report,author,editor,admin,other});
+  console.log('Passed: Knowledge pages, versions, workspace isolation, admins-only pages, concurrent edits, archiving and two-way Markdown links.');
+}
+
+// Every route a member can use must behave as if an admins-only page did not exist.
+async function verifyVisibility({db,get,post,patch,report,author,editor,admin,other}){
+  assert.equal((await get('session')).knowledgeVisibility,true);
+  const draft={title:'Vendor escalation',folder:'Internal',kind:'project',body:'Call the zebra hotline.'};
+  await post({...draft,visibility:'admins'},author,403);
+  for(const visibility of ['owners','',null,1,'__proto__'])await post({...draft,visibility},admin,400);
+  const issue=await report('Unrelated report');
+  const mention=trackerLink('issue',issue.id,'DOCS-'+issue.id);
+  const {id}=await post({...draft,body:draft.body+' '+mention,visibility:'admins'},admin);
+  const path='knowledge/'+id;
+  const listed=async (query,token)=>(await get('knowledge?'+query,token)).items.some(page=>page.id===id);
+  const folders=async token=>(await get('knowledge',token)).groups.map(group=>group.folder);
+  const queries=['','q=zebra','q=Vendor','folder=Internal','kind=project','picker=1','q=zebra&picker=1','issue='+issue.id];
+  assert.equal((await get(path,admin)).visibility,'admins');
+  for(const query of queries)assert.equal(await listed(query,admin),true,query);
+  assert.ok((await folders(admin)).includes('Internal'));
+  async function hidden(version){
+    for(const token of [author,editor]){
+      for(const query of queries)assert.equal(await listed(query,token),false,query);
+      assert.equal(await listed('archived=1',token),false);
+      assert.ok(!(await folders(token)).includes('Internal'));
+      await get(path,token,404);
+      await get(path+'/versions/1',token,404);
+      assert.deepEqual((await get(path+'/versions',token)).items,[]);
+      assert.deepEqual((await get(path+'/issues',token)).items,[]);
+      // The same answer as an address that was never used, even with the right version.
+      for(const fields of [{title:'Taken over'},{visibility:'members'},{archived:true}])await patch(id,{version,...fields},token,404);
+    }
+  }
+  await hidden(1);
+  await get(path,other,404);
+  // A member who has the address can mention it. Only administrators see the pair.
+  const mentioned=await report('See '+trackerLink('knowledge',id,'this page'),editor);
+  assert.equal(await listed('issue='+mentioned.id,editor),false);
+  assert.equal(await listed('issue='+mentioned.id,admin),true);
+  await patch(id,{version:1,archived:true},admin);
+  assert.equal((await get(path,admin)).visibility,'admins');
+  await hidden(2);
+  await patch(id,{version:2,archived:false},admin);
+  // A client that predates the setting leaves it alone.
+  await patch(id,{version:3,title:'Escalation contacts'},admin);
+  await hidden(4);
+  // Opening the page shares its current text. The internal drafts stay with administrators.
+  await patch(id,{version:4,visibility:'members',body:'Ask an administrator.'},admin);
+  assert.equal((await get(path,author)).body,'Ask an administrator.');
+  assert.deepEqual((await get(path+'/versions',author)).items,[]);
+  for(const version of [1,2,3,4])await get(path+'/versions/'+version,author,404);
+  assert.deepEqual((await get(path+'/versions',admin)).items.map(v=>[v.version,v.visibility]),[4,3,2,1].map(v=>[v,'admins']));
+  await patch(id,{version:5,body:'Ask in the channel.',visibility:'members'},author);
+  assert.deepEqual((await get(path+'/versions',author)).items.map(v=>v.version),[5]);
+  await patch(id,{version:6,visibility:'admins'},author,403);
+  // An administrator can also restrict a page that a member wrote, including its open versions.
+  await patch(id,{version:6,visibility:'admins'},admin);
+  await get(path+'/versions/5',author,404);
+  await hidden(7);
+  // Losing the role ends the session, so the next request needs a new sign-in as a reporter.
+  assert.equal((await get(path,admin)).version,7);
+  await db.prepare("UPDATE users SET role='reporter' WHERE workspace='docs' AND name='Eli'").run();
+  await get(path,admin,401);
 }

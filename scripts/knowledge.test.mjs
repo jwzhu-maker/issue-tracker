@@ -3,7 +3,7 @@ import test from 'node:test';
 import MarkdownIt from 'markdown-it';
 import {guest,newDemo,cleanDemo,demoIssues} from '../public/demo.js';
 import {readDemoKnowledge,saveDemoPage} from '../public/knowledge-demo.js';
-import {linkedIds,newPageId,pageBatch,pageError,pageSize,pageValues,previousVersions,sharedTarget,
+import {linkedIds,newPageId,pageBatch,pageError,pageExcerpt,pageSize,pageValues,previousVersions,sharedTarget,
   trackerLink,trackerMarkdown,trackerTarget} from '../public/knowledge-model.js';
 
 const markdown=trackerMarkdown(MarkdownIt);
@@ -57,10 +57,10 @@ test('References use the same Markdown tokens as rendering and ignore code, exam
 
 test('Knowledge field limits, defaults and batch offsets preserve data at their boundaries',()=>{
   const input=pageValues({title:'  Notes   ',body:'  a\n'});
-  assert.deepEqual(input,{title:'Notes',kind:'note',folder:'',body:'  a\n'});
+  assert.deepEqual(input,{title:'Notes',kind:'note',folder:'',body:'  a\n',visibility:'members'});
   assert.equal(pageError(input),undefined);
   assert.equal(pageError({...input,title:'a'.repeat(160),folder:'b'.repeat(60),body:'x'.repeat(32000)}),undefined);
-  for(const bad of [{title:''},{folder:'\n'},{title:'\u202eExample'},{kind:'__proto__'},{kind:0},
+  for(const bad of [{title:''},{folder:'\n'},{title:'\u202eExample'},{kind:'__proto__'},{kind:0},{visibility:'owners'},{visibility:'__proto__'},{visibility:null},
     {body:'\0'},{body:'\n'},{body:'x'.repeat(32001)}])assert.ok(pageError({...input,...bad}));
   const items=Array.from({length:pageSize},(_,i)=>i);
   assert.deepEqual(pageBatch(items,0),{items,next:null});
@@ -99,4 +99,33 @@ test('Demo pages survive upgrades and edits, keep bounded history and index each
   cleanDemo(state,Date.now());
   assert.equal(read(path).version,27);
   assert.equal(read('knowledge?folder=QA').items[0].id,id);
+});
+
+test('Library previews read as plain text, including links that the 240-character limit cuts in half',()=>{
+  const page=trackerLink('knowledge',pageId,'Order [v2] rules');
+  for(const [source,expected] of [
+    ['## Context\n\nGroup by order_id before _adding_ **amounts**.','Group by order_id before adding amounts.'],
+    ['See the [checklist](https://example.com/a?b=3) and '+trackerLink('issue',2,'TOA-SIT-002')+'.','See the checklist and TOA-SIT-002.'],
+    ['See '+page+' first.','See Order [v2] rules first.'],
+    ['Start from [Knowledge](?knowledge=all).','Start from Knowledge.'],
+    ['Then check [TOA-SIT-0','Then check TOA-SIT-0'],
+    ['Then check [TOA-SIT-022](?iss','Then check TOA-SIT-022'],
+    [('See '+page).slice(0,40),'See Order [v2] rules'],
+    ['| Ticket | Note |\n| --- | --- |\n| 1 | Done |\n\nA > B, a list [note]','A > B, a list [note]'],
+    ['> Quoted\n```js\nrun()\n```\n- Done','Quoted run() Done'],
+    ['| Ticket |\n| --- |',''],
+  ])assert.equal(pageExcerpt(source),expected,source);
+});
+
+test('Demo pages saved before the visibility setting stay open to members, and a change is kept as a version',()=>{
+  const state=newDemo(), [page]=state.pages, path='knowledge/'+page.id;
+  const read=path=>readDemoKnowledge(state,[],path,links);
+  delete page.visibility;
+  assert.equal(read(path).visibility,'members');
+  assert.equal(saveDemoPage(state,page.id,{version:1,title:page.title},guest).version,1);
+  assert.equal(saveDemoPage(state,page.id,{version:1,visibility:'admins'},guest).version,2);
+  assert.equal(read(path).visibility,'admins');
+  assert.equal(read('knowledge').items.find(row=>row.id===page.id).visibility,'admins');
+  assert.equal(read(path+'/versions/1').visibility,'members');
+  assert.throws(()=>saveDemoPage(state,page.id,{version:2,visibility:'owners'},guest),/who can see/);
 });

@@ -2242,6 +2242,92 @@ test('Knowledge history picks up a newer revision and restores against the versi
   assert.match(find('.kb-byline').textContent,/v3/);
 });
 
+test('Knowledge tables fill the page, keep ticket numbers whole and leave long labels free to wrap',async t=>{
+  const id='d'.repeat(32), other='e'.repeat(32), path='knowledge/'+id;
+  const body=['| Ticket | Summary | Related |','| --- | --- | --- |',
+    '| [MOBILE-022](?issue=22) | [MOBILE-021](?issue=21) and more | [Storefront launch requirements](?knowledge='+other+') |',
+    '| [](?issue=5) | Text | [the slow checkout report](?issue=4) |','| | | |','','| Note |','| --- |'].join('\n');
+  const page={id,version:1,title:'Release',kind:'release',folder:'',body,author_id:2,author:'Jo',editor:'Jo',updated:3,created:1};
+  const {find}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,route=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route===path)return page;
+    if(route===path+'/issues')return {items:[],next:null};
+  });
+  const [table,empty]=find('.kb-body').querySelectorAll('.markdown-table > table');
+  assert.deepEqual([...table.querySelectorAll('.kb-key')].map(link=>link.textContent),['MOBILE-022','MOBILE-021','MOBILE-005']);
+  assert.equal(table.querySelectorAll('.kb-reference').length,5);
+  // Only a column made up entirely of ticket numbers shrinks to fit them.
+  assert.deepEqual([...table.querySelectorAll('.kb-key-column')].map(cell=>cell.textContent),['Ticket']);
+  assert.equal(empty.querySelector('.kb-key-column'),null);
+});
+
+test('Knowledge rows drop a folder that repeats the page type, in English or the current language',async t=>{
+  const rows=[['release','Release notes'],['release','发布说明'],['release','RELEASE NOTES'],['release','Mobile'],['note','Release notes']];
+  const user={...tester,locale:'zh-CN'};
+  const {find}=await app(t,'/?knowledge=all&workspace=mobile',user,route=>{
+    if(route==='session')return {knowledge:true,user};
+    if(route==='knowledge')return {next:null,groups:[{folder:'Release notes',archived:0,count:3}],
+      items:rows.map(([kind,folder],n)=>({id:String(n).repeat(32),title:'Page '+n,kind,folder,excerpt:'',editor:'Jo',updated:1}))};
+  });
+  assert.deepEqual([...find('.kb-results ul').querySelectorAll('.kb-row-title small')].map(row=>row.textContent.trim()),
+    ['发布说明','发布说明','发布说明','发布说明Mobile','常规笔记Release notes']);
+  assert.ok(find('[data-folder="Release notes"]'));
+});
+
+test('Knowledge lets only administrators on a current Worker limit a page to admins and keeps its title out of shared text',async t=>{
+  const id='f'.repeat(32), path='knowledge/'+id, admin={...tester,role:'project-admin'};
+  const page={id,version:2,title:'Vendor escalation',kind:'note',folder:'',body:'Internal',visibility:'admins',
+    author_id:1,author:'Dev',editor:'Dev',updated:3,created:1};
+  const saved=[];
+  const open=(user,supported,url='/?knowledge='+id+'&workspace=mobile')=>app(t,url,user,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,...(supported?{knowledgeVisibility:true}:{}),user};
+    if(method==='PATCH'||method==='POST'){
+      saved.push(JSON.parse(body));
+      return {id,version:3};
+    }
+    if(route===path)return page;
+    if(route===path+'/versions')return {items:[{...page,version:1,visibility:'members'}]};
+    if(route===path+'/versions/1')return {...page,version:1,visibility:'members',body:'Public draft'};
+    if(route==='issues/1')return {...ticket,history:[],files:[]};
+    if(route==='knowledge')return {items:[page],next:null,groups:[]};
+    if(route===path+'/issues')return {items:[],next:null};
+  });
+  for(const [user,supported] of [[tester,true],[admin,false]]){
+    const {action,find}=await open(user,supported);
+    await action('knowledge-edit');
+    assert.equal(find('[name=visibility]'),null);
+  }
+  const {action,change,find,submit,window}=await open(admin,true);
+  assert.equal(find('.kb-kind .kb-private').textContent,'Admins only');
+  await action('knowledge-edit');
+  assert.equal(find('[name=visibility]').value,'admins');
+  // Within another internal page the title is safe. It is replaced once the page is open to members.
+  const insert=async()=>{find('[data-insert=knowledge]').click();await settle();find('.knowledge-suggestions button').click();};
+  const body=find('[name=body]');
+  body.value='';await insert();
+  assert.equal(body.value,'[Vendor escalation](?knowledge='+id+')');
+  change(find('[name=visibility]'),'members');
+  body.value='';await insert();
+  assert.equal(body.value,'[Knowledge page](?knowledge='+id+')');
+  await submit();
+  assert.equal(saved.at(-1).visibility,'members');
+  // Restoring a version from when the page was open keeps the page internal.
+  await action('knowledge-history');
+  change(find('.kb-history select'),'1');await settle();
+  find('.kb-snapshot button').click();
+  assert.equal(find('[name=visibility]').value,'admins');
+  assert.equal(find('[name=body]').value,'Public draft');
+  window.confirm=()=>true;
+  await action('dismiss');
+  await action('knowledge-report');
+  assert.equal(find('#issue-description').value,'[Knowledge page](?knowledge='+id+')\n\n');
+  const issue=await open(admin,true,'/?issue=1&workspace=mobile');
+  await issue.action('knowledge-link');
+  assert.equal(issue.find('.knowledge-suggestions small').textContent,'Admins only');
+  issue.find('.knowledge-suggestions button').click();
+  assert.equal(issue.find('#issue-comment').value,'[Knowledge page](?knowledge='+id+')');
+});
+
 test('Knowledge paste resolves titles without overwriting subsequent typing or reinterpreting other projects',async t=>{
   const id='b'.repeat(32), page=deferred();
   const {action,find,window,calls}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
@@ -2418,7 +2504,8 @@ test('Markdown preview shares the saved renderer, preserves source and supports 
   assert.ok(find('#preview-panel hr'));
   assert.equal(find('#preview-panel pre code').textContent,'{"error":"<invalid>"}\n');
   assert.equal(find('#preview-panel table td').textContent,'Failed');
-  assert.equal(find('#preview-panel [style],#preview-panel [class]'),null);
+  // The scrolling box around a table is ours. Nothing from the source may carry a class or a style.
+  assert.equal(find('#preview-panel [style],#preview-panel [class]:not(.markdown-table)'),null);
   assert.equal(await press('ArrowDown',{},panel),false);
   await press('Home');
   assert.equal(document.activeElement,write);

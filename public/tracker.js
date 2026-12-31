@@ -137,7 +137,7 @@ function setWorkspaceCode(code){
 }
 let otherWorkspaces=[];
 let developmentUpdates=false, stopUpdates;
-let knowledgeSupported=false, knowledgePage=null;
+let knowledgeSupported=false, knowledgeVisibility=false, knowledgePage=null;
 const canUseKnowledge=()=>Boolean(demo||(me&&knowledgeSupported));
 // The home page spans every project this person is signed in to in this browser.
 let homeSupported=false, personalHome=null;
@@ -358,7 +358,7 @@ async function enterDemo(){
   syncDemo();
 }
 function clearAccount() {
-  knowledge.reset();knowledgePage=null;knowledgeSupported=false;
+  knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeVisibility=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
@@ -891,6 +891,7 @@ async function refresh(includeFixSummary=false){
   developmentUpdates=session.developmentUpdates===true;
   viewsSupported=session.savedViews===true;
   knowledgeSupported=session.knowledge===true;
+  knowledgeVisibility=session.knowledgeVisibility===true;
   homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
@@ -4582,6 +4583,8 @@ function issueEditor(field,value){
 const knowledge=createKnowledge({
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
   user:participant,demo:()=>Boolean(demo),workspace:()=>workspaceCode,
+  // An older Worker would ignore the choice and save the page for everyone.
+  canRestrict:()=>Boolean(demo)||(knowledgeVisibility&&isWorkspaceAdmin(me)),
   go:openKnowledge,
   read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),
   write:(id,fields)=>demo?saveDemo(state=>saveDemoPage(state,id,fields,guest)):

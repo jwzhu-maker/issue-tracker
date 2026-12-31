@@ -3,7 +3,7 @@ import {locale,t,tf,translateTree} from './i18n.js';
 import {isWorkspaceAdmin} from './project-admins.js';
 import {markdownField,renderMarkdown} from './issue-markdown.js';
 import {editMarkdown} from './knowledge-editor.js';
-import {pageBodyLimit,pageKinds,trackerLink} from './knowledge-model.js';
+import {pageBodyLimit,pageExcerpt,pageKinds,pageVisibilities,trackerLink} from './knowledge-model.js';
 
 const icons={note:'mine',project:'list',module:'layers',decision:'decision',resolution:'check',release:'release'};
 const templates={
@@ -20,13 +20,16 @@ const stamp=(time,withTime=false)=>new Date(time).toLocaleString(locale(),{
   month:'short',day:'numeric',year:'numeric',...(withTime?{hour:'numeric',minute:'2-digit'}:{}),
 });
 const typeIcon=kind=>`<span class="kb-icon kb-${kind}">${ic(icons[kind],19)}</span>`;
-const excerpt=source=>source.replace(/\[([^\]\n]+)\]\(\?(?:knowledge|issue)=[a-f0-9]+\)/g,'$1')
-  .replace(/^(?:#{1,6} +.*|\|.*|[-*+] +)/gm,'').replace(/[*`_>]/g,'').replace(/\s+/g,' ').trim();
-const pageOptions=selected=>Object.entries(pageKinds).map(([value,label])=>
+const options=(choices,selected)=>Object.entries(choices).map(([value,label])=>
   `<option value="${value}"${value===selected?' selected':''}>${label}</option>`).join('');
+const restricted=page=>page?.visibility==='admins';
+const privacyLabel=page=>restricted(page)?`<span class="kb-private">${ic('lock',12)}${pageVisibilities.admins}</span>`:'';
+// A folder named after the page type repeats the label beside it.
+const folderLabel=({folder,kind})=>[pageKinds[kind],t(pageKinds[kind])]
+  .some(label=>label.toLowerCase()===folder.toLowerCase())?'':folder;
 
 export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,demo,workspace,urlFor,
-  findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
+  findIssues,issueText,code,statusLabel,displayPerson,newIssue,canRestrict}){
   let filters=emptyFilters(), folders=[], current=null;
   const reset=()=>{filters=emptyFilters();folders=[];current=null;};
   const pageAnchor=(page,content)=>`<a href="${esc(urlFor('knowledge',page.id))}" data-action="knowledge-page-${page.id}">${content}</a>`;
@@ -40,6 +43,8 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     a.className='kb-reference';
     a.dataset.targetId=id;
     a.dataset.targetType=type;
+    // A ticket number stays on one line. A page title or a custom label can be long, so it still wraps.
+    if(type==='issue'&&/^[#\w-]{0,40}$/.test(a.textContent.trim()))a.classList.add('kb-key');
     a.insertAdjacentHTML('afterbegin',ic(type==='issue'?'issues':'knowledge',14));
     if(!a.textContent.trim())a.append(type==='issue'?code(id):t(id==='all'?'Knowledge':'Knowledge page'));
     if(preview){
@@ -56,11 +61,11 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     host.querySelector('button').onclick=retry;
   }
   function pageRow(page){
-    const snippet=excerpt(page.excerpt??'');
+    const snippet=pageExcerpt(page.excerpt??''), folder=folderLabel(page);
     return `<li>${pageAnchor(page,`${typeIcon(page.kind)}
       <span class="kb-row-title"><strong dir="auto" data-no-i18n>${esc(page.title)}</strong>
       ${snippet?`<span dir="auto" data-no-i18n>${esc(snippet)}</span>`:''}
-      <small><span>${pageKinds[page.kind]}</span>${page.folder?`<span data-no-i18n>${ic('folder',13)}${esc(page.folder)}</span>`:''}</small></span>
+      <small><span>${pageKinds[page.kind]}</span>${folder?`<span data-no-i18n>${ic('folder',13)}${esc(folder)}</span>`:''}${privacyLabel(page)}</small></span>
       <span class="kb-row-meta"><time>${esc(stamp(page.updated))}</time><small data-no-i18n>${esc(displayPerson(page.editor))}</small></span>
       ${ic('chev',15)}`)}</li>`;
   }
@@ -84,7 +89,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
           <div class="kb-toolbar">
             <label class="knowledge-query">${ic('search',17)}<input type="search" maxlength="512" id="knowledge-search"
               aria-label="Search Knowledge pages" placeholder="Search titles and content" value="${esc(filters.q)}"></label>
-            <select aria-label="Page type"><option value="">All types</option>${pageOptions(filters.kind)}</select>
+            <select aria-label="Page type"><option value="">All types</option>${options(pageKinds,filters.kind)}</select>
           </div>
           <div class="kb-list-heading"><h2></h2><small>Last updated</small></div>
           <ul></ul><div class="kb-notice" role="status"></div>
@@ -168,7 +173,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       for(const row of result.items){
         const title=issueSide?row.title:issueText(row,'title');
         const item=issueSide?pageAnchor(row,`${ic('knowledge',15)}<span data-no-i18n dir="auto">${esc(title)}</span>
-          ${row.archived?'<small>Archived</small>':''}`):
+          ${row.archived?'<small>Archived</small>':''}${restricted(row)?`<small>${pageVisibilities.admins}</small>`:''}`):
           `<a href="${esc(urlFor('issue',row.id))}" data-action="issue-${row.id}"><small dir="ltr" data-no-i18n>${esc(code(row.id))}</small>
           <span dir="auto" data-no-i18n>${esc(title)}</span><small data-no-i18n>${esc(statusLabel(row.status))}</small></a>`;
         list.insertAdjacentHTML('beforeend','<li>'+item+'</li>');
@@ -240,7 +245,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
         ${page.archived?'':button('edit','Edit page','edit','primary')}</div></div>
       <div class="kb-reader">
         <article class="panel">
-          <div class="kb-kind">${typeIcon(page.kind)}<span>${pageKinds[page.kind]}</span>${page.archived?'<strong>Archived</strong>':''}</div>
+          <div class="kb-kind">${typeIcon(page.kind)}<span>${pageKinds[page.kind]}</span>${privacyLabel(page)}${page.archived?'<strong>Archived</strong>':''}</div>
           <h1 data-no-i18n dir="auto">${esc(page.title)}</h1>
           <div class="kb-byline"><span>${esc(tf('Updated by {name}',{name:displayPerson(page.editor)}))}</span>
             <time>${esc(stamp(page.updated,true))}</time><span>v${page.version}</span></div>
@@ -264,11 +269,14 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     const folder=source?.folder??(issue?'':filters.folder??'');
     const title=source?.title??(issue?issueText(issue,'title'):'');
     const heading=page?'Edit page':'New page';
+    // Restoring an old version must never open an internal page, or an internal draft, to members.
+    const visibility=[page,source].some(restricted)?'admins':'members';
     modal(heading,`<form data-form="knowledge"${page?` data-id="${page.id}" data-version="${page.version}"`:''}>
       <label>Page title<input name="title" required maxlength="160" dir="auto" value="${esc(title)}" autofocus></label>
-      <div class="form-grid"><label>Page type<select name="kind">${pageOptions(kind)}</select></label>
+      <div class="form-grid"><label>Page type<select name="kind">${options(pageKinds,kind)}</select></label>
         <label>Folder <small>Optional</small><input name="folder" list="kb-folders" maxlength="60" autocomplete="off"
-          value="${esc(folder)}" dir="auto" placeholder="Choose or type a folder"></label></div>
+          value="${esc(folder)}" dir="auto" placeholder="Choose or type a folder"></label>
+        ${canRestrict()?`<label>Who can see this page<select name="visibility">${options(pageVisibilities,visibility)}</select></label>`:''}</div>
       <datalist id="kb-folders" data-no-i18n></datalist>
       ${markdownField('body')}
       <p class="form-error" role="alert" data-message="error" hidden></p>
@@ -302,6 +310,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       fields.folder.defaultValue=page.folder;
       fields.folder.value=source.folder;
       fields.kind.dataset.initialValue=page.kind;
+      if(fields.visibility)fields.visibility.dataset.initialValue=page.visibility;
     }
     fields.kind.addEventListener('change',()=>{
       const next=preface+templateText(fields.kind.value);
@@ -379,7 +388,8 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
         const snapshot=version===page.version?page:await read(path+'/'+version,latest);
         if(!latest())return;
         contents.innerHTML=`<h3 data-no-i18n dir="auto">${esc(snapshot.title)}</h3>
-          <small>${esc(t(pageKinds[snapshot.kind]))} · <span data-no-i18n>${esc(snapshot.folder||t('Unfiled'))}</span>${snapshot.archived?' · '+esc(t('Archived')):''}</small>
+          <small data-no-i18n>${[t(pageKinds[snapshot.kind]),snapshot.folder?folderLabel(snapshot):t('Unfiled'),
+            restricted(snapshot)&&t(pageVisibilities.admins),snapshot.archived&&t('Archived')].filter(Boolean).map(esc).join(' · ')}</small>
           <div class="body-copy kb-body" data-no-i18n dir="auto"></div>
           ${page.archived||snapshot===page?'':`<button class="outline" type="button">${esc(t('Restore in editor'))}</button>`}`;
         renderMarkdown(contents.querySelector('.kb-body'),snapshot.body,pageBodyLimit,(a,target)=>link(a,target,true));
@@ -407,7 +417,8 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     if(name==='archive')return archive();
     if(name==='copy')return copy();
     if(name==='report'){
-      const reference=current&&!current.archived?trackerLink('knowledge',current.id,current.title)+'\n\n':'';
+      const reference=current&&!current.archived?trackerLink('knowledge',current.id,
+        restricted(current)?t('Knowledge page'):current.title)+'\n\n':'';
       return newIssue(null,reference);
     }
   }

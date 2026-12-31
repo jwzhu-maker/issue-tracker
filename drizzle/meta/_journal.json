@@ -400,6 +400,13 @@
       "when": 1798645212822,
       "tag": "0056_project_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1798683587350,
+      "tag": "0057_knowledge_visibility",
+      "breakpoints": true
     }
   ]
 }

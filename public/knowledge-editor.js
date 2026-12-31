@@ -1,5 +1,5 @@
 import {enableMarkdown} from './issue-markdown.js';
-import {pageKinds,sharedTarget,trackerLink} from './knowledge-model.js';
+import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
 import {t,translateTree} from './i18n.js';
 
@@ -48,6 +48,9 @@ export function editMarkdown(field,value,options){
     field.setSelectionRange(start+selectStart,start+selectEnd);
     field.dispatchEvent(new window.Event('input',{bubbles:true}));
   }
+  // Everyone who can read this text sees the link label, so an admins-only title stays out of it.
+  // Administrators still see the title: a "Knowledge page" label is filled in on the issue.
+  const pageLabel=page=>page.visibility==='admins'&&field.form.elements.visibility?.value!=='admins'?t('Knowledge page'):page.title;
   const selected=()=>field.value.slice(field.selectionStart,field.selectionEnd);
   function insertLink(type,id,label){
     const text=selected().trim()||label;
@@ -71,7 +74,7 @@ export function editMarkdown(field,value,options){
       const active=()=>field.isConnected&&field.value===original&&!field.form.inert;
       void read('knowledge/'+id,active).then(page=>{
         if(!active())return;
-        const text=trackerLink(type,id,page.title);
+        const text=trackerLink(type,id,pageLabel(page));
         if(original.length+text.length-(end-start)>field.maxLength)return;
         field.setRangeText(text,start,end,'preserve');
         field.dispatchEvent(new window.Event('input',{bubbles:true}));
@@ -129,8 +132,8 @@ export function editMarkdown(field,value,options){
             choice.type='button';
             const title=issue?issueText(row,'title'):row.title;
             choice.innerHTML=`${ic(issue?'issues':'knowledge',16)}<span dir="auto" data-no-i18n>${esc(title)}</span>
-              <small data-no-i18n>${esc(issue?code(row.id):row.folder||t(pageKinds[row.kind]))}</small>`;
-            choice.onclick=()=>insertLink(type,row.id,issue?code(row.id):row.title);
+              <small data-no-i18n>${esc(issue?code(row.id):row.visibility==='admins'?t(pageVisibilities.admins):row.folder||t(pageKinds[row.kind]))}</small>`;
+            choice.onclick=()=>insertLink(type,row.id,issue?code(row.id):pageLabel(row));
             list.append(choice);
           }
         }catch(error){if(active())notice.textContent=t(error.message);}
