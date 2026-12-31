@@ -35,7 +35,7 @@ main:has(> [data-knowledge]) { max-width: none; }
 .kb-folders [data-archive] { margin-top: 22px; }
 .kb-results { min-width: 0; align-self: start; }
 .kb-toolbar { padding: 16px var(--kb-inset); }
-.knowledge-query, .kb-toolbar select, .kb-copy input, .kb-history select {
+.knowledge-query, .kb-toolbar select, .kb-copy input, .kb-history select, .kb-sequence select {
   background: #fff; border: 1px solid #dcd6e2; border-radius: 7px; color: #43394e;
   padding: 9px 12px; font-size: 13px; min-height: 39px; max-width: 100%;
 }
@@ -159,17 +159,164 @@ main:has(> [data-knowledge]) { max-width: none; }
 
 /* The same picker appears in a new report, an edited description, a comment and a page. */
 dialog.kb-editor, dialog.kb-history-dialog { width: min(810px, 95vw); }
-.kb-editor form { padding: 20px clamp(16px, 3vw, 30px); }
+dialog.kb-editor { scroll-padding-block: 74px 80px; }
+.kb-editor form { padding: 20px clamp(16px, 3vw, 30px) 0; }
 .kb-editor [name=title] { font-size: 18px; font-weight: 600; }
 .kb-editor :is(.form-grid input,.form-grid select) { min-height: 41px; }
 .kb-editor .markdown-editor textarea, .kb-editor #preview-panel {
   font-size: 15px; padding: 16px; line-height: 1.65; height: clamp(215px, 36dvh, 490px);
 }
 .kb-editor .markdown-editor textarea { resize: vertical; }
-.kb-editor .modal-actions { justify-content: flex-end; }
+.kb-editor .modal-actions {
+  position: sticky; bottom: 0; z-index: 1; justify-content: flex-end; background: #fff;
+  padding-block: 12px 16px; margin-top: 0; border-top: 1px solid #eeeaf2;
+}
 .kb-editor .modal-actions button { min-height: 38px; padding-inline: 18px; }
+.kb-editor .dialog-head { gap: 4px; }
+.kb-editor .dialog-head h2 { margin-inline-end: auto; }
+.kb-editor .dialog-head .iconbtn { min-width: 36px; min-height: 36px; }
+.kb-editor .kb-resize:hover { color: var(--purple); background: var(--lav); }
+dialog.kb-fullscreen[open] {
+  position: fixed; inset: 0; margin: 0; border: 0; border-radius: 0;
+  width: 100%; max-width: none; height: 100vh; height: 100dvh; max-height: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  display: flex; flex-direction: column; overscroll-behavior: contain;
+}
+.kb-fullscreen .dialog-head { padding-block: 10px; flex: none; }
+.kb-fullscreen form { padding-top: 16px; }
+.kb-fullscreen form, .kb-fullscreen .kb-review-body, .kb-fullscreen .markdown-editor, .kb-fullscreen #write-panel:not([hidden]) {
+  display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0;
+}
+.kb-fullscreen .markdown-editor { margin-bottom: 8px; }
+.kb-fullscreen .markdown-editor textarea, .kb-fullscreen #preview-panel {
+  flex: 1 0 170px; height: 170px; min-height: 170px; max-height: none; resize: none;
+}
+@media (min-width: 900px) {
+  .kb-fullscreen .kb-fields {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(445px,1fr); align-items: end; gap: 16px;
+  }
+}
+@media (max-width: 760px) {
+  .kb-editor .dialog-head { padding: 8px 12px; }
+  .kb-editor .dialog-head .iconbtn { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 515px) {
+  .kb-editor .form-grid { grid-template-columns: minmax(0,1fr); }
+  .kb-editor form { padding-top: 12px; }
+  .kb-editor .modal-actions { padding-block: 9px 12px; }
+  .kb-editor .modal-actions button { min-height: 44px; }
+  .kb-editor .kb-fields label { margin-bottom: 10px; }
+}
 .kb-history label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; }
-.kb-history select, .kb-copy input { width: 100%; min-width: 0; }
+.kb-history select, .kb-copy input, .kb-sharing [data-manual] { width: 100%; min-width: 0; }
+.kb-kind [data-shared]:not([hidden]), .kb-public header > span, .kb-sharing label span {
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.kb-kind [data-shared]:not([hidden]) { background: #e7f4ee; color: #266248; }
+.kb-sharing { padding: 22px; overflow-wrap: anywhere; }
+.kb-sharing > strong { display: block; margin-bottom: 18px; }
+.kb-sharing fieldset { display: grid; gap: 8px; padding: 0; border: 0; margin: 0; min-width: 0; }
+.kb-sharing legend { margin-bottom: 10px; padding: 0; font-size: 13px; color: var(--muted); }
+.kb-sharing label {
+  display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 550; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 9px; padding: 14px;
+}
+.kb-sharing label:has(:checked) { border-color: #ae94c6; background: #f8f4fb; color: #613483; }
+.kb-sharing label:has(:disabled) { cursor: default; }
+.kb-sharing label:has(:disabled:not(:checked)) { color: var(--muted); }
+.kb-sharing input[type=radio] { flex: none; margin: 0; accent-color: var(--purple); }
+.kb-sharing .help { font-size: 13px; line-height: 1.55; margin: 12px 0 18px; }
+.kb-sharing button { white-space: normal; min-height: 38px; }
+.kb-sharing [hidden] { display: none; }
+.kb-copy:not([hidden]) { display: flex; gap: 8px; align-items: center; }
+.kb-copy button { flex: none; max-width: 46%; }
+.kb-share-links:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 8px;
+}
+.kb-share-links a { text-decoration: none; }
+.kb-share-links a:hover { text-decoration: underline; }
+.kb-public[data-knowledge] { max-width: 900px; padding: 0 16px 48px; }
+.kb-public header { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; padding: 22px 0; }
+.kb-public header .brand { margin: 0; padding: 0; }
+.kb-public header > span { color: var(--kb-accent); font-size: 13px; font-weight: 600; }
+.kb-public article { padding: clamp(18px,4vw,48px); }
+.kb-public h1 { margin: 10px 0 26px; line-height: 1.25; font-size: clamp(25px,4vw,36px); letter-spacing: -.7px; }
+.kb-public [role=status]:not(:empty) { display: grid; gap: 16px; justify-items: start; color: var(--muted); }
+.kb-public-list a {
+  display: flex; gap: 12px; align-items: center; padding: 18px 0;
+  font-weight: 600; line-height: 1.5; text-decoration: none; border-top: 1px solid var(--line);
+}
+.kb-public-list a:hover span { text-decoration: underline; }
+.kb-public-list span { flex: 1; }
+.kb-public-list small { max-width: 32%; color: var(--muted); font-weight: 400; }
+
+.docs .kb-api summary { font-size: 15px; }
+.docs .kb-api h3 { margin: 22px 0 0; font-size: 15px; }
+.docs .kb-api dt, .docs .kb-api pre {
+  direction: ltr; text-align: left; overflow-wrap: anywhere; font-size: 13px;
+}
+.docs .kb-api dd { font-size: 14px; line-height: 1.55; }
+.docs .kb-api dd + dd { margin-top: -5px; }
+
+/* Document selection and review. The file input covers the drop target so
+   keyboard, touch and desktop interactions use the same native control. */
+dialog.kb-transfer-dialog { width: min(562px, 95vw); }
+.kb-transfer { padding: 22px; overflow-wrap: anywhere; }
+.kb-transfer [hidden] { display: none; }
+.kb-file-drop {
+  position: relative; display: grid; justify-items: center; gap: 9px; text-align: center;
+  border: 1.5px dashed #ba9dd4; border-radius: 12px; color: var(--purple);
+  padding: 34px 16px; background: #fbf8fe; font-size: 15px;
+}
+.kb-file-drop:hover, .kb-file-drop.kb-drag { background: #f4ecfb; border-color: var(--purple); }
+.kb-file-drop:focus-within { outline: 3px solid #bb9ed9; outline-offset: 3px; }
+.kb-file-drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.kb-file-drop span, .kb-transfer small, .kb-source small, .kb-review .modal-actions span {
+  font-size: 12px; color: var(--muted); font-weight: 450;
+}
+.kb-transfer .help { margin: 16px 0 0; font-size: 13px; line-height: 1.55; }
+.kb-transfer .help + .help { margin-top: 6px; }
+.kb-transfer [role=status] { color: var(--purple); font-size: 13px; }
+.kb-transfer fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+.kb-transfer fieldset:disabled { opacity: .7; }
+.kb-transfer label:not(.kb-file-drop), .kb-sequence label.kb-include {
+  display: flex; align-items: center; gap: 9px; cursor: pointer; font-size: 13px; font-weight: 550;
+}
+.kb-transfer input:is([type=checkbox],[type=radio]), .kb-sequence label input[type=checkbox] {
+  padding: 0; width: 16px; height: 16px; min-height: 0; margin: 0; flex: none; accent-color: var(--purple);
+}
+.kb-choose, .kb-source, .kb-sequence { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kb-checklist:not(:empty) {
+  margin-top: 10px; max-height: min(26dvh,225px); overflow-y: auto;
+  border: 1px solid var(--line); border-radius: 9px; overscroll-behavior: contain;
+}
+.kb-checklist label { padding: 10px 12px; }
+.kb-checklist label + label { border-top: 1px solid #ede9f0; }
+.kb-checklist label:hover { background: #faf8fd; }
+.kb-transfer label small { display: block; margin-top: 3px; }
+.kb-transfer fieldset.kb-formats {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 20px;
+}
+.kb-formats legend { padding: 0; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
+.kb-formats label { border-radius: 9px; border: 1px solid var(--line); padding: 13px 12px; }
+.kb-formats label:has(:checked) { border-color: #9d77c0; background: #f8f4fc; }
+.kb-file-icon {
+  border-radius: 5px; width: 31px; height: 36px; display: grid; place-items: center;
+  background: #e8efff; color: #2253a3; font-weight: 750; font-size: 16px;
+}
+.kb-file-icon[data-type=xlsx] { color: #176645; background: #e1f4e9; }
+.kb-file-icon[data-type=pptx] { color: #aa481a; background: #fff0e1; }
+.kb-file-icon[data-type=pdf] { color: #b62940; background: #ffe8ec; font-size: 12px; }
+.kb-transfer .modal-actions { justify-content: flex-end; margin-top: 22px; }
+.kb-source { margin-bottom: 14px; font-size: 13px; gap: 12px; }
+.kb-source span { font-weight: 550; overflow-wrap: anywhere; }
+.kb-source small { text-align: end; min-width: 25%; }
+.kb-sequence { margin-bottom: 16px; flex-wrap: wrap; gap: 4px; }
+.kb-sequence [data-prev] .icon, [dir=rtl] .kb-sequence [data-next] .icon { transform: rotate(180deg); }
+[dir=rtl] .kb-sequence [data-prev] .icon { transform: none; }
+.kb-sequence select { margin: 0; min-width: 0; width: 0; flex: 1 1 150px; }
+.kb-sequence label.kb-include { margin: 0 0 0 6px; padding: 8px 0; flex-direction: row; }
+.kb-review .modal-actions span { margin-inline-end: auto; align-self: center; }
 .kb-history .help { margin: 0 0 15px; }
 .kb-snapshot { margin-top: 20px; overflow-wrap: anywhere; }
 .kb-snapshot small { color: var(--muted); }
@@ -222,11 +369,15 @@ dialog.kb-editor, dialog.kb-history-dialog { width: min(810px, 95vw); }
   .kb-context .kb-related a span, .kb-context .kb-related a small:last-child { grid-row: auto; grid-column: auto; }
 }
 @media (max-width: 640px) {
-  .kb-heading { display: grid; grid-template-columns: 1fr auto; margin: 4px 0 12px; }
+  .kb-heading { display: grid; grid-template-columns: minmax(0,1fr); margin: 4px 0 12px; }
   .kb-heading > div:first-child { display: contents; }
-  .kb-share span { display: none; }
-  .kb-heading .kb-actions { justify-content: end; }
-  .kb-actions .kb-share { min-width: 38px; justify-content: center; }
+  .kb-actions { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
+  .kb-actions > button, .kb-heading .kb-actions .primary {
+    display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+    font-size: 12px; line-height: 1.2; white-space: normal; padding: 8px 3px; gap: 4px; min-width: 0;
+  }
+  .kb-transfer { padding: 16px; }
+  .kb-review .kb-sequence select { font-size: 16px; }
   .kb-heading h1 { font-size: 26px; margin: 0; }
   .kb-heading p { grid-row: 2; grid-column: 1/-1; font-size: 13px; margin: 0; }
   .kb-heading .primary { padding-inline: 12px; }
@@ -263,4 +414,12 @@ dialog.kb-editor, dialog.kb-history-dialog { width: min(810px, 95vw); }
   .kb-context .kb-related a { grid-template-columns: minmax(0,1fr) auto; }
   .kb-context .kb-related a span { grid-column: 1/-1; grid-row: 2; }
   .kb-issue-head { gap: 4px; }
+}
+@media (max-width: 460px) {
+  .kb-transfer fieldset.kb-formats { grid-template-columns: 1fr; gap: 6px; }
+  .kb-formats label { padding: 9px 10px; }
+  .kb-file-icon { width: 27px; height: 30px; }
+  .kb-formats label > span:last-child { display: flex; align-items: center; gap: 9px; }
+  .kb-formats label small { margin-top: 0; }
+  .kb-sequence label.kb-include { width: 100%; margin: 0; }
 }

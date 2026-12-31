@@ -61,6 +61,14 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const page=await json('POST','knowledge',{title:'Backups',kind:'decision',body:'First draft'},reporter,201);
   const pagePath='knowledge/'+page.id;
   await json('PATCH',pagePath,{version:1,body:'See [the report](?issue='+issue.id+')'},admin);
+  const published=await json('PATCH',pagePath+'/share',{version:2,token:null,audience:'anyone'},reporter);
+  assert.equal((await json('POST','shared-knowledge',{token:published.token})).title,'Backups');
+  const liveBackup=await exported(admin);
+  assert.equal(liveBackup.status,200);
+  const liveTar=Buffer.from(await liveBackup.arrayBuffer());
+  assert.ok(liveTar.includes('Backups'));
+  assert.ok(!liveTar.includes(published.token));
+  assert.equal((await json('GET',pagePath+'/share',undefined,reporter)).token,published.token);
   assert.equal((await json('GET','knowledge?issue='+issue.id,undefined,reporter)).items[0].id,page.id);
   assert.equal((await json('GET',pagePath+'/issues',undefined,reporter)).items[0].id,issue.id);
   const file=crypto.randomUUID(), bytes='attachment bytes';
@@ -193,7 +201,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await tick(now+3600000);await tick(now+3600000);
   assert.equal(await row(),null);
   assert.equal(await bucket.head(file),null);
-  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers','knowledge_pages']){
+  for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers','knowledge_pages','knowledge_shares']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE workspace=?').bind(project).first(),null);
   }
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
@@ -250,6 +258,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.deepEqual((await json('GET',path+'/issues',undefined,owner)).items.map(item=>item.title),['Linked ticket','Backup ticket']);
   assert.deepEqual(await savedLinks(),linksBefore);
   assert.equal(await db.prepare('SELECT body FROM knowledge_history WHERE page_id=?').bind(page.id).first('body'),'First draft');
+  assert.ok(!savedTar.includes(published.token));
+  await json('POST','shared-knowledge',{token:published.token},undefined,404);
+  assert.equal(await db.prepare('SELECT token FROM knowledge_shares WHERE workspace=?').bind(project).first(),null);
   assert.equal(await db.prepare('SELECT source FROM knowledge_links WHERE page_id=?').bind(page.id).first('source'),-1);
   const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
   assert.equal(await (await bucket.get(restoredFile)).text(),bytes);

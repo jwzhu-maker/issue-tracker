@@ -54,7 +54,26 @@ export function editMarkdown(field,value,options){
     insert(trackerLink(type,id,text));
   }
   field.addEventListener('paste',event=>{
-    const target=sharedTarget(event.clipboardData?.getData('text/plain')?.trim(),location.origin,workspace,demo);
+    const source=event.clipboardData?.getData('text/plain')?.trim();
+    const prefix=location.origin+'/?share=knowledge#';
+    const token=source?.startsWith(prefix)&&source.slice(prefix.length);
+    if(options.resolveShare&&token&&/^[a-f0-9]{64}$/.test(token)){
+      event.preventDefault();
+      const before=field.value, start=field.selectionStart, end=field.selectionEnd;
+      const active=()=>field.isConnected&&!field.form.inert&&field.closest('dialog')?.open!==false;
+      void options.resolveShare(token).then(({id,title})=>{
+        if(!active())return;
+        if(before!==field.value||field.selectionStart!==start||field.selectionEnd!==end){
+          toast('The draft changed. Paste the link again.','warning');return;
+        }
+        if(before.slice(0,start).endsWith(']('))insert('?knowledge='+id);
+        else insertLink('knowledge',id,id==='all'?t('Knowledge'):title);
+        const preview=editor.querySelector('#preview-tab');
+        if(preview.getAttribute('aria-selected')==='true')preview.click();
+      }).catch(error=>{if(active())toast(error.status===404?'This link is unavailable in this project.':error.message,'error');});
+      return;
+    }
+    const target=sharedTarget(source,location.origin,workspace,demo);
     if(!target)return;
     event.preventDefault();
     const {type,id}=target;
@@ -145,7 +164,7 @@ export function editMarkdown(field,value,options){
         event.preventDefault();
         event.stopPropagation();
         close(true);
-      }else if(event.key==='Enter'&&event.target===input){
+      }else if(event.key==='Enter'&&!event.altKey&&event.target===input){
         event.preventDefault();
         list.firstElementChild?.click();
       }else if(['ArrowDown','ArrowUp'].includes(event.key)){

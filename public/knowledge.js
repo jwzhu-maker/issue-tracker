@@ -3,6 +3,9 @@ import {locale,t,tf,translateTree} from './i18n.js';
 import {isWorkspaceAdmin} from './project-admins.js';
 import {markdownField,renderMarkdown} from './issue-markdown.js';
 import {editMarkdown} from './knowledge-editor.js';
+import {openSharing} from './knowledge-sharing.js';
+import {openImport,openExport} from './knowledge-files.js';
+import {editorScreenKeys} from './shortcuts.js';
 import {pageBodyLimit,pageKinds,trackerLink} from './knowledge-model.js';
 
 const icons={note:'mine',project:'list',module:'layers',decision:'decision',resolution:'check',release:'release'};
@@ -25,12 +28,40 @@ const excerpt=source=>source.replace(/\[([^\]\n]+)\]\(\?(?:knowledge|issue)=[a-f
 const pageOptions=selected=>Object.entries(pageKinds).map(([value,label])=>
   `<option value="${value}"${value===selected?' selected':''}>${label}</option>`).join('');
 
+// Keep the same form, selection, undo stack and preview when resizing.
+function addSizeControl(form){
+  const dialog=form.closest('dialog'), close=dialog.querySelector('.dialog-head [data-action=dismiss]');
+  const resize=document.createElement('button'), shortcut=close.title;
+  resize.type='button';
+  resize.className='iconbtn kb-resize';
+  function setSize(full){
+    dialog.classList.toggle('kb-fullscreen',full);
+    const label=t(full?'Exit full screen':'Enter full screen');
+    resize.setAttribute('aria-label',label);
+    resize.title=label+' ('+editorScreenKeys.title+(full?' / '+shortcut:'')+')';
+    resize.setAttribute('aria-keyshortcuts',editorScreenKeys.aria+(full?' Escape':''));
+    resize.innerHTML=ic(full?'restore':'maximize');
+    close.title=full?t('Close'):shortcut;
+    if(full)close.removeAttribute('aria-keyshortcuts');
+    else close.setAttribute('aria-keyshortcuts','Escape');
+  }
+  resize.onmousedown=event=>{
+    if(event.button===0&&form.contains(document.activeElement))event.preventDefault();
+  };
+  resize.onclick=()=>setSize(!dialog.classList.contains('kb-fullscreen'));
+  setSize(false);
+  close.before(resize);
+}
+
 export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,demo,workspace,urlFor,
-  findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
+  canShare,share,resolveShare,canImport,writeImport,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null;
   const reset=()=>{filters=emptyFilters();folders=[];current=null;};
   const pageAnchor=(page,content)=>`<a href="${esc(urlFor('knowledge',page.id))}" data-action="knowledge-page-${page.id}">${content}</a>`;
   const button=(name,label,icon,style='outline')=>`<button type="button" class="${style}" data-action="knowledge-${name}">${ic(icon,16)}${label}</button>`;
+  const tool=(name,label,icon)=>`<button type="button" data-action="knowledge-${name}" class="outline kb-tool"
+    aria-label="${label}" title="${label}">${ic(icon,16)}<span>${label}</span></button>`;
+  const shareButton=tool('share','Share','share'), exportButton=tool('export','Export','download');
   const back=()=>button('home','All pages','arrow','text-btn kb-back');
   const rememberFolders=groups=>{
     if(groups)folders=[...new Set(groups.map(g=>g.folder).filter(Boolean))].sort((a,b)=>a.localeCompare(b,locale()));
@@ -48,7 +79,8 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     }else a.dataset.action=type==='issue'?'issue-'+id:'knowledge-page-'+id;
   }
   function editField(field,value){
-    if(field)editMarkdown(field,value,{read,findIssues,code,issueText,esc,toast,link,workspace:workspace(),demo:demo()});
+    if(field)editMarkdown(field,value,{read,findIssues,code,issueText,esc,toast,link,workspace:workspace(),demo:demo(),
+      resolveShare:canShare()?resolveShare:null});
   }
   function failure(host,error,retry){
     host.innerHTML=`<p class="kb-error" role="alert" data-message="error">${esc(t(error.message))}
@@ -60,7 +92,8 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     return `<li>${pageAnchor(page,`${typeIcon(page.kind)}
       <span class="kb-row-title"><strong dir="auto" data-no-i18n>${esc(page.title)}</strong>
       ${snippet?`<span dir="auto" data-no-i18n>${esc(snippet)}</span>`:''}
-      <small><span>${pageKinds[page.kind]}</span>${page.folder?`<span data-no-i18n>${ic('folder',13)}${esc(page.folder)}</span>`:''}</small></span>
+      <small><span>${pageKinds[page.kind]}</span>${page.folder?`<span data-no-i18n>${ic('folder',13)}${esc(page.folder)}</span>`:''}
+      ${page.shared?`<span>${ic('globe',13)}Anyone with the link</span>`:''}</small></span>
       <span class="kb-row-meta"><time>${esc(stamp(page.updated))}</time><small data-no-i18n>${esc(displayPerson(page.editor))}</small></span>
       ${ic('chev',15)}`)}</li>`;
   }
@@ -73,11 +106,18 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       <div class="kb-templates">${Object.keys(templates).map(kind=>`<button type="button" data-action="knowledge-new-${kind}">
         ${typeIcon(kind)}<span>${kind==='note'?'Blank page':pageKinds[kind]}</span></button>`).join('')}</div></div>`;
   }
+  function query(offset){
+    const params=new URLSearchParams({offset});
+    if(filters.q)params.set('q',filters.q);
+    if(filters.folder!==null)params.set('folder',filters.folder);
+    if(filters.kind)params.set('kind',filters.kind);
+    if(filters.archived)params.set('archived','1');
+    return params;
+  }
   function library(host){
     host.innerHTML=`<div class="page-heading kb-heading"><div><h1>Knowledge</h1>
       <p>Project requirements, decisions and release notes</p></div>
-      <div class="kb-actions"><button type="button" data-action="knowledge-copy" class="outline kb-share"
-        aria-label="Copy library link" title="Copy library link">${ic('link',16)}<span>Copy link</span></button>
+      <div class="kb-actions">${shareButton}${canImport()?tool('import','Import','upload'):''}${exportButton}
       ${button('new','New page','plus','primary')}</div></div>
       <div class="kb-library"><nav class="kb-folders" aria-label="Folders"></nav>
         <section class="panel kb-results" aria-label="Knowledge pages">
@@ -119,11 +159,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       clearTimeout(timer);
       const request=++revision;
       const isCurrent=()=>active()&&request===revision;
-      const params=new URLSearchParams({offset});
-      if(filters.q)params.set('q',filters.q);
-      if(filters.folder!==null)params.set('folder',filters.folder);
-      if(filters.kind)params.set('kind',filters.kind);
-      if(filters.archived)params.set('archived','1');
+      const params=query(offset);
       heading.textContent=filters.q?t('Search results'):filters.archived?t('Archived'):
         filters.folder===null?t('Recently updated'):filters.folder||t('Unfiled');
       if(!offset)rows.replaceChildren();
@@ -236,11 +272,12 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     document.title=page.title+' · '+t('Knowledge')+' · '+t('Issue tracker');
     host.innerHTML=`<div class="kb-top"><div class="kb-path">${back()}${page.folder?
       `${ic('chev',13)}<button type="button" class="text-btn" data-action="knowledge-folder" data-no-i18n dir="auto">${esc(page.folder)}</button>`:''}</div>
-      <div class="kb-actions">${button('copy','Copy link','link') + button('history','Version history','clock')}
+      <div class="kb-actions">${shareButton + exportButton + tool('history','Version history','clock')}
         ${page.archived?'':button('edit','Edit page','edit','primary')}</div></div>
       <div class="kb-reader">
         <article class="panel">
-          <div class="kb-kind">${typeIcon(page.kind)}<span>${pageKinds[page.kind]}</span>${page.archived?'<strong>Archived</strong>':''}</div>
+          <div class="kb-kind">${typeIcon(page.kind)}<span>${pageKinds[page.kind]}</span>${page.archived?'<strong>Archived</strong>':''}
+            <strong data-shared${page.shared?'':' hidden'}>${ic('globe',14)}Anyone with the link</strong></div>
           <h1 data-no-i18n dir="auto">${esc(page.title)}</h1>
           <div class="kb-byline"><span>${esc(tf('Updated by {name}',{name:displayPerson(page.editor)}))}</span>
             <time>${esc(stamp(page.updated,true))}</time><span>v${page.version}</span></div>
@@ -265,16 +302,18 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     const title=source?.title??(issue?issueText(issue,'title'):'');
     const heading=page?'Edit page':'New page';
     modal(heading,`<form data-form="knowledge"${page?` data-id="${page.id}" data-version="${page.version}"`:''}>
-      <label>Page title<input name="title" required maxlength="160" dir="auto" value="${esc(title)}" autofocus></label>
+      ${page?.shared?'<p data-public-edit data-message="warning">Anyone with the public link will see your changes.</p>':''}
+      <div class="kb-fields"><label>Page title<input name="title" required maxlength="160" dir="auto" value="${esc(title)}" autofocus></label>
       <div class="form-grid"><label>Page type<select name="kind">${pageOptions(kind)}</select></label>
         <label>Folder <small>Optional</small><input name="folder" list="kb-folders" maxlength="60" autocomplete="off"
-          value="${esc(folder)}" dir="auto" placeholder="Choose or type a folder"></label></div>
+          value="${esc(folder)}" dir="auto" placeholder="Choose or type a folder"></label></div></div>
       <datalist id="kb-folders" data-no-i18n></datalist>
       ${markdownField('body')}
       <p class="form-error" role="alert" data-message="error" hidden></p>
       <div class="modal-actions"><button type="button" class="outline" data-action="dismiss">Cancel</button>
       <button class="primary"${hint('submit')}>Save page</button></div></form>`,'kb-editor');
     const form=root.querySelector('[data-form="knowledge"]'), fields=form.elements;
+    addSizeControl(form);
     if(issue){
       form.dataset.issue=issue.id;
       const cancel=form.querySelector('[data-action="dismiss"]');
@@ -317,6 +356,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
   async function save(form,fields){
     const {id,version}=form.dataset;
     if(id)fields.version=Number(version);
+    if(form.querySelector('[data-public-edit]'))fields.shared=true;
     form.inert=true;
     try{
       const saved=await write(id,fields);
@@ -327,25 +367,34 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
   }
   async function archive(){
     const page=current;
-    if(!window.confirm(t(page.archived?'Reopen this page for editing?':'Archive this page? Existing links will still work.')))return;
+    if(!window.confirm(t(page.archived?'Reopen this page for editing?':
+      page.shared?'Archive this page and turn off its public link?':'Archive this page? Existing links will still work.')))return;
     await write(page.id,{version:page.version,archived:!page.archived});
     if(current!==page||!root.querySelector('[data-knowledge]'))return;
     go(page.id);
     toast(page.archived?'Page reopened':'Page archived');
   }
-  async function copy(){
-    const page=current;
-    const url=new URL(urlFor('knowledge',page?.id??'all'),location.origin).href;
+  async function saveImport(form){
+    const batch=form.reviewedImport();
+    form.inert=true;
     try{
-      await window.navigator.clipboard.writeText(url);
-      toast(page?'Page link copied':'Library link copied');
-    }catch{
-      if(current!==page||!root.querySelector('[data-knowledge]'))return;
-      modal('Copy link',`<div class="details kb-copy"><input readonly aria-label="Page link" value="${esc(url)}"></div>`);
-      const field=root.querySelector('.kb-copy input');
-      field.focus();
-      field.select();
-    }
+      const {ids}=await writeImport(batch);
+      if(!form.isConnected||!form.closest('dialog').open)return;
+      filters={...emptyFilters(),folder:batch.pages[0].folder||null};
+      go(ids.length===1?ids[0]:null);
+      toast('Pages imported');
+    }finally{form.inert=false;}
+  }
+  function shareLink(){
+    const page=current;
+    return openSharing({root,page,modal,read,update:share,toast,enabled:canShare(),demo:demo(),
+      teamUrl:new URL(urlFor('knowledge',page?.id??'all'),location.origin).href,
+      onAccess(shared){
+        if(current!==page)return;
+        page.shared=shared;
+        const badge=root.querySelector('[data-knowledge] [data-shared]');
+        if(badge)badge.hidden=!shared;
+      }});
   }
   async function history(){
     let page=current;
@@ -405,11 +454,13 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     if(name==='edit')return editor({page:current});
     if(name==='history')return history();
     if(name==='archive')return archive();
-    if(name==='copy')return copy();
+    if(name==='share')return shareLink();
+    if(name==='import'&&canImport())return openImport({root,modal,esc,pageOptions,editField,addSizeControl,folder:filters.folder,folders});
+    if(name==='export')return openExport({root,modal,esc,page:current,read,query,urlFor,toast,workspace:workspace()});
     if(name==='report'){
       const reference=current&&!current.archived?trackerLink('knowledge',current.id,current.title)+'\n\n':'';
       return newIssue(null,reference);
     }
   }
-  return {reset,show,editField,link,issuePanel,refreshIssues,action,save};
+  return {reset,show,editField,link,issuePanel,refreshIssues,action,save,saveImport};
 }

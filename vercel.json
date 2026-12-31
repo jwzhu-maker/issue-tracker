@@ -76,6 +76,7 @@
       "/api/:version(v2)?/reporter-verification",
       "/api/:version(v2)?/reporter-verification/set-password",
       "/api/:version(v2)?/sample/statistics",
+      "/api/:version(v2)?/shared-knowledge",
       "/api/:version(v2)?/workspace-signup",
       "/api/:version(v2)?/workspace-signup/verify"
     ]
