@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {gunzipSync} from 'node:zlib';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {checkTrafficExpiry,createTrafficArchive,expireTraffic,readTraffic} from '../server/traffic-archive.mjs';
 import {withWorkerLog} from '../server/access-log.mjs';
 
@@ -130,4 +130,30 @@ test('background cleanup shares one claim across instances and resumes after a f
     assert.deepEqual([claims,lists],[3,2]);
     assert.equal(db.prepare("SELECT slot FROM digest_schedule WHERE job='traffic-expiry'").get().slot,now+300000);
   }finally{db.close();}
+});
+
+test('record pages constrain R2 reads to the selected hour and skip expired and removed batches',async()=>{
+  const now=Date.parse('2026-09-12T12:00:00Z'),cutoff=now-31*day;
+  const prefix='!traffic/v1/2026-08-12/12';
+  const entry=(stamp,uploaded=cutoff+1000)=>({
+    key:prefix+stamp+'-'+crypto.randomUUID()+'.ndjson.gz',uploaded:new Date(uploaded),
+  });
+  const expired=entry('0000000',cutoff),gone=entry('0000001'),current=entry('0000002');
+  const other={...current,key:current.key.replace('/12','/13')};
+  const reads=[];
+  const bucket={
+    async list(options){
+      assert.deepEqual(options,{prefix,limit:12,cursor:'continue'});
+      return {objects:[expired,other,gone,current],truncated:true,cursor:'next'};
+    },
+    async get(key){
+      reads.push(key);
+      if(key!==current.key)return null;
+      return {...current,body:new Response(gzipSync('{"status":200}\n{"status":403}\n')).body};
+    },
+  };
+  const params=new URLSearchParams({records:'1',date:'2026-08-12',hour:'12',cursor:'continue'});
+  const page=await readTraffic(bucket,params,now,assert.fail,value=>value);
+  assert.deepEqual(reads,[gone.key,current.key]);
+  assert.deepEqual(page,{date:'2026-08-12',records:[{status:200},{status:403}],nextCursor:'next'});
 });

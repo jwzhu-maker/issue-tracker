@@ -151,6 +151,16 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   assert.equal(list.status,200);
   const {items}=await list.json();
   assert.deepEqual(items.map(item=>item.file),[stored.key.slice('!traffic/v1/'.length)]);
+  const hour=items[0].file.slice(11,13);
+  const view='records=1&date='+dayKey+'&hour='+hour;
+  assert.equal((await logs(view,{})).status,401);
+  assert.equal((await logs(view+'&workspace='+workspace,{cookie:'it_session_'+workspace+'='+projectSession})).status,403);
+  assert.equal((await logs(view,{authorization:'Bearer '+ownerSession})).status,403);
+  assert.equal((await logs('records=1&hour=24')).status,400);
+  const rows=await logs(view);
+  assert.match(rows.headers.get('Cache-Control'),/no-store/);
+  assert.deepEqual(await rows.json(),{date:dayKey,records,nextCursor:null});
+  assert.deepEqual((await (await logs('records=1&date='+dayKey+'&hour='+(hour==='00'?'01':'00'))).json()).records,[]);
   const download='file='+encodeURIComponent(items[0].file);
   assert.equal((await logs(download,{})).status,401);
   const file=await logs(download);

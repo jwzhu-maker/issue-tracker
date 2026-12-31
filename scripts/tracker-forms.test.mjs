@@ -3731,6 +3731,7 @@ test('the built-in UAT workspace and Site management controls use the selected l
 
   await action('nav-workspaces');
   assert.equal(find('.page-heading h1').textContent,'साइट प्रबंधन');
+  assert.equal(find('.traffic h2').textContent,'ट्रैफ़िक लॉग');
   assert.equal(find('.page-heading p').textContent,'कार्यस्थान पहुँच, अटैचमेंट संग्रहण और अपलोड सीमाएँ प्रबंधित करें।');
   assert.equal(find('[data-action="create-workspace"]').textContent.trim(),'कार्यस्थान बनाएँ');
   assert.equal(find('.panel h2').childNodes[0].textContent,'कार्यस्थान');
@@ -5535,7 +5536,8 @@ test('a project-admin sees only the project membership controls and approves a p
   assert.equal(find('[data-action="nav-workspaces"]'),null);
   await action('nav-users');assert.match(find('tbody').textContent,/Pending approval/);
   assert.equal(find('.storage'),null);
-  assert.ok(!calls.some(c=>c.route==='admin/storage'||c.route==='admin/site-storage'));
+  assert.equal(find('.traffic'),null);
+  assert.ok(!calls.some(c=>c.route==='admin/storage'||c.route==='admin/site-storage'||c.route==='admin/traffic-logs'));
   assert.ok(find('a[href="/projects/mobile/login"]'));
   await action('invite-reporters');
   assert.equal(find('[aria-label="Project sign-in link"]').value,'https://tracker.test/projects/mobile/login');
@@ -11125,4 +11127,116 @@ test('a saved home view opens the overview once the member has signed out',async
   const {find}=await app(t,'/?workspace=mobile',null,undefined,{prepare:window=>window.history.replaceState({trackerView:{target:'home',project:null}},'')});
   assert.equal(find('.home-projects'),null);
   assert.equal(find('[data-action="nav-home"]'),null);
+});
+
+const trafficOwner={...tester,workspace:'uat',role:'admin'};
+const trafficRecord={event:'http.access',time:'2026-06-08T09:15:02.123Z',method:'GET',route:'/api/users',
+  layer:'worker',ip:'192.0.2.7',ipSource:'proxy',status:429,durationMs:0,requestId:'example-1',browser:'Safari 20',os:'macOS'};
+
+test('Traffic Logs loads only on request, follows cursors, filters locally and downloads every matching page',async t=>{
+  const records=Array.from({length:26},(_,i)=>({...trafficRecord,requestId:'record-'+i}));
+  const arrival={...trafficRecord,time:'2026-06-08T09:25:02.123Z',route:'<img src=x>',method:'HEAD',layer:'vercel',status:undefined,durationMs:undefined};
+  const reads=[];
+  const {action,find,window,document}=await app(t,'/?workspace=uat',trafficOwner,(route,method,body,url)=>{
+    if(route==='admin/traffic-logs'){
+      reads.push(url.searchParams);
+      return reads.length===1?{records,nextCursor:'more+/='}:{records:[arrival],nextCursor:null};
+    }
+  });
+  await action('nav-workspaces');
+  assert.equal(find('.traffic h2').textContent,'Traffic Logs');
+  assert.equal(reads.length,0);
+  const field=selector=>find('.traffic '+selector);
+  const input=(selector,value)=>{
+    const el=field(selector);
+    el.value=value;
+    el.dispatchEvent(new window.Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));
+  };
+  const rows=()=>document.querySelectorAll('.traffic tbody tr');
+  input('[name=hour]','09');
+  field('form').requestSubmit();await settle();
+  assert.equal(reads.length,2);
+  assert.equal(reads[0].get('records'),'1');
+  assert.equal(reads[0].get('hour'),'09');
+  assert.equal(reads[1].get('cursor'),'more+/=');
+  assert.equal(rows().length,25);
+  assert.match(rows()[0].textContent,/HEAD <img src=x>/);
+  assert.equal(field('tbody img'),null);
+  field('[data-next]').click();
+  assert.equal(rows().length,2);
+  field('[data-prev]').click();
+  input('[name=layer]','vercel');
+  assert.equal(rows().length,1);
+  input('[name=status]','4');
+  assert.equal(rows().length,0);
+  assert.equal(field('[data-download]').disabled,true);
+  input('[name=layer]','worker');
+  input('[name=method]','GET');
+  for(const query of ['192.0.2','USERS','safari','macOS','429','record-25']){
+    input('[type=search]',query);
+    assert.equal(rows().length,query==='record-25'?1:25);
+  }
+  input('[type=search]','');
+  let blob,filename;
+  t.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:fixture';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
+  field('[data-download]').click();await settle();
+  assert.match(filename,/^traffic-.*-09-1\.ndjson$/);
+  assert.deepEqual((await blob.text()).trim().split('\n').map(line=>JSON.parse(line)),records);
+  assert.equal(reads.length,2);
+  field('[data-close]').click();
+  assert.equal(rows().length,0);
+  assert.ok(field('[data-results]').hidden);
+});
+
+test('Traffic Logs rejects stale reads and checks the owner session again before download',async t=>{
+  const pending=deferred();
+  let reads=0,expired=false;
+  const {action,find,window}=await app(t,'/?workspace=uat',trafficOwner,route=>{
+    if(route==='admin/traffic-logs'){
+      if(++reads===1)return pending.promise;
+      if(reads===2)return {error:'Unavailable',httpStatus:503};
+      return {records:[trafficRecord],nextCursor:null};
+    }
+    if(route==='session'&&expired)return {user:{...trafficOwner,role:'project-admin'}};
+  });
+  await action('nav-workspaces');
+  const load=async()=>{find('.traffic form').requestSubmit();await settle();};
+  await load();
+  find('.traffic [data-close]').click();
+  pending.resolve({records:[trafficRecord],nextCursor:null});await settle();
+  assert.equal(find('.traffic tbody tr'),null);
+  await load();
+  assert.equal(find('.traffic [role=status]').textContent,'Request failed.');
+  await load();
+  assert.ok(find('.traffic tbody tr'));
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  expired=true;
+  find('.traffic [data-download]').click();await settle();
+  assert.equal(click.mock.callCount(),0);
+  assert.equal(find('.traffic tbody tr'),null);
+});
+
+test('Traffic Logs limits automatic R2 reads and retains filters across archive groups',async t=>{
+  let reads=0;
+  const {action,find,window}=await app(t,'/?workspace=uat',trafficOwner,(route,method,body,url)=>{
+    if(route!=='admin/traffic-logs')return;
+    reads++;
+    const i=Number(url.searchParams.get('cursor'));
+    return {records:[{...trafficRecord,requestId:'item-'+i}],nextCursor:i<40?String(i+1):null};
+  });
+  await action('nav-workspaces');
+  find('.traffic form').requestSubmit();await settle();
+  assert.equal(reads,40);
+  const query=find('.traffic input[type=search]');
+  query.value='item-40';
+  query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  assert.equal(find('.traffic tbody tr'),null);
+  assert.equal(find('.traffic [data-groups]').hidden,false);
+  find('.traffic [data-later]').click();await settle();
+  assert.match(find('.traffic tbody').textContent,/item-40/);
+  assert.equal(find('.traffic [data-later]').disabled,true);
+  find('.traffic [data-earlier]').click();await settle();
+  assert.equal(find('.traffic tbody tr'),null);
+  assert.equal(find('.traffic [data-earlier]').disabled,true);
 });

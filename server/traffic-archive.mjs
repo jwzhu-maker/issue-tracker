@@ -108,9 +108,27 @@ export async function readTraffic(bucket, params, now, fail, json) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
       new Date(day).toISOString().slice(0,10) !== day) fail(400,'Invalid UTC archive date.');
   if (cursor !== null && (!cursor || cursor.length>4096)) fail(400,'Invalid archive cursor.');
-  const path = prefix + day + '/';
-  const page = await bucket.list({prefix:path,limit:100,cursor:cursor??undefined});
+  const hour = params.get('hour');
+  if (hour !== null && !/^(?:[01]\d|2[0-3])$/.test(hour)) fail(400,'Invalid UTC archive hour.');
+  const path = prefix + day + '/' + (hour ?? '');
+  const view = params.get('records') === '1';
+  // Bound both R2 operations and decompressed data per interactive read.
+  const page = await bucket.list({prefix:path,limit:view ? 12 : 100,cursor:cursor??undefined});
   const items = page.objects.filter(o=>o.key.startsWith(path) && filePattern.test(o.key.slice(prefix.length)) &&
     o.uploaded.getTime()>cutoff).map(o=>({file:o.key.slice(prefix.length),size:o.size,uploaded:o.uploaded}));
-  return json({date:day,items,nextCursor:page.truncated?page.cursor:null});
+  const nextCursor = page.truncated ? page.cursor : null;
+  if (!view) return json({date:day,items,nextCursor});
+
+  const records = [];
+  for (let i = 0; i < items.length; i += 4) {
+    const batches = await Promise.all(items.slice(i,i+4).map(async ({file}) => {
+      const object = await bucket.get(prefix + file);
+      if (!object || object.uploaded.getTime() <= cutoff) return [];
+      const stream = object.body.pipeThrough(new DecompressionStream('gzip'));
+      const lines = await new Response(stream).text();
+      return lines.trimEnd().split('\n').map(line => JSON.parse(line));
+    }));
+    for (const batch of batches) records.push(...batch);
+  }
+  return json({date:day,records,nextCursor});
 }
