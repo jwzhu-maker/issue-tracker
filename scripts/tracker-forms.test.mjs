@@ -2176,6 +2176,33 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.deepEqual(calls.map(c=>c.route),['session']);
 });
 
+test('Knowledge library opens a blank page with n or N and keeps R for reporting issues',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');
+  for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{repeat:true}]){
+    assert.equal(await press('n',options),false);
+  }
+  assert.equal(await press('N',{shiftKey:true},find('#knowledge-search')),false);
+  assert.equal(find('#modal[open]'),null);
+  for(const [key,options] of [['n',{}],['N',{shiftKey:true}],['N',{}]]){
+    assert.equal(await press(key,options,document.body),true);
+    const form=find('#modal[open] form[data-form=knowledge]');
+    assert.ok(form);
+    assert.equal(form.elements.title.value,'');
+    assert.equal(form.elements.kind.value,'note');
+    assert.equal(await press('n',{},form.elements.body),false);
+    await action('dismiss');
+  }
+  assert.equal(find('[data-action=knowledge-new]').getAttribute('aria-keyshortcuts'),'n');
+  assert.equal(find('[data-action=new]').getAttribute('aria-keyshortcuts'),'r');
+  await action('shortcuts');
+  assert.match(find('.shortcut-help').textContent,/New page\s*N/);
+  assert.doesNotMatch(find('.shortcut-help').textContent,/R \/ N/);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(await press('r',{},document.body));
+  assert.ok(find('#modal[open] form[data-form=new]'));
+});
+
 test('Knowledge uses Alt+Enter throughout the editor and leaves F and browser Find alone',async t=>{
   const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
   await action('nav-knowledge');

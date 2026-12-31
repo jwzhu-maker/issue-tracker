@@ -236,7 +236,9 @@ let pendingFixSummary=[], dueAlertPending=false, healthReminder=null, sessionExp
 const frontendBuild=pageBuild();
 let backendBuild=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, modalRevision=0;
-const {hint,help}=trackerShortcuts(root,{isBusy:()=>busy,runAction,translate:translateTree});
+const {hint,help}=trackerShortcuts(root,{
+  isBusy:()=>busy,isKnowledgeLibrary:()=>page==='knowledge'&&!knowledgePage,runAction,translate:translateTree,
+});
 const openIssueKeys=hint('open');
 const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new"${hint('new')}>${ic('plus',mobile?15:18)}Report issue</button>`;
 const copyTimers=new WeakMap();
