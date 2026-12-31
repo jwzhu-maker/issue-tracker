@@ -909,6 +909,29 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .document-card button { cursor: zoom-in; }
 .document-card button:enabled:hover { outline: 2px solid var(--purple); outline-offset: -2px; }
 .document-card button img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.history-documents .attachment-preview { width: 184px; }
+.video-frame, .document-card[data-icon="play"] button:enabled {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: #201d23;
+  cursor: pointer;
+}
+.video-frame { width: 100%; height: 110px; border-radius: 6px; overflow: hidden; }
+.video-frame img, .document-card[data-icon="play"] button img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.video-frame::after, .document-card[data-icon="play"] button:enabled::after {
+  content: "";
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #21192edb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='white' d='M14 10L26 18L14 26Z'/%3E%3C/svg%3E") center/cover;
+}
 .document-card a { display: block; color: var(--purple); text-decoration: none; }
 .document-card .file-caption {
   display: flex;

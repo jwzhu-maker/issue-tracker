@@ -1,4 +1,5 @@
 import {copyFile,mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
+import {gzipSync} from 'node:zlib';
 import {join} from 'node:path';
 import {build} from 'esbuild';
 
@@ -10,6 +11,13 @@ export async function buildKnowledgeDocuments(directory){
   const packages=new Set(['node_modules/pdfjs-dist','node_modules/libheif-js','node_modules/libheif-js/libheif-wasm']);
   // Keep the self-contained WASM decoder separate so only HEIC/HEIF previews load it.
   await copyFile('node_modules/libheif-js/libheif-wasm/libheif-bundle.mjs',join(output,'heif.js'));
+  // The single-thread core exceeds the static host's per-asset limit unpacked.
+  // Ship it compressed and load it only if the browser cannot play a clip.
+  const core='node_modules/@ffmpeg/core';
+  packages.add(core);
+  await copyFile(core+'/dist/esm/ffmpeg-core.js',join(output,'ffmpeg-core.js'));
+  const wasm=await readFile(core+'/dist/esm/ffmpeg-core.wasm');
+  await writeFile(join(output,'ffmpeg-core.bin'),gzipSync(wasm));
   const writers={
     tiff:"export {default} from 'utif2';",
     archive:"export {Unzip,UnzipInflate} from 'fflate';",
@@ -41,5 +49,6 @@ export async function buildKnowledgeDocuments(directory){
     if(!license)throw Error('Missing license file for '+dir);
     return dir+'\n'+await readFile(join(dir,license),'utf8');
   }));
+  notices.push('FFmpeg WebAssembly core (@ffmpeg/core 0.13.0), GPL-2.0-or-later. Source and build scripts: https://github.com/ffmpegwasm/ffmpeg.wasm. License: https://www.gnu.org/licenses/gpl-3.0.txt');
   await writeFile(join(output,'licenses.txt'),notices.join('\n\n'));
 }

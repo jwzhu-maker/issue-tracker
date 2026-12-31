@@ -19,6 +19,7 @@
   "dependencies": {
     "@base-ui/react": "^1.7.0",
     "@cf-wasm/photon": "0.4.0",
+    "@ffmpeg/core": "0.13.0",
     "@hookform/resolvers": "^5.7.1",
     "@shadcn/react": "^0.3.0",
     "@vercel/functions": "3.11.3",

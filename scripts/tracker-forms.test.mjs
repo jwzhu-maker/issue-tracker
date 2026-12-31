@@ -4757,6 +4757,104 @@ test('a saved image whose preview fails to load shows the original once',async t
   assert.match(find('.media a').href,/files\/big\?workspace=mobile$/);
 });
 
+test('MOV, AVI and MKV share video frames with their comment and open the player with original downloads',async t=>{
+  const files=['Screen.MOV','Clip.AVI','report.mkv','broken.avi'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const payloads=['1234ftypqt  ','RIFF1234AVI ','\x1a\x45\xdf\xa3webm','bad'];
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Clips'}];
+  const conversions=[],decoded=[];
+  const {find,action,calls,document}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response(Buffer.from(payloads[Number(route.slice(6))],'latin1'));
+  },{prepare(window){
+    window.Worker=class{
+      postMessage({container}){conversions.push(container);this.onmessage({data:new Uint8Array([1,2,3])});}
+      terminate(){}
+    };
+    window.HTMLCanvasElement.prototype.getContext=()=>({drawImage(){}});
+    window.HTMLCanvasElement.prototype.toDataURL=()=>'data:image/jpeg;base64,ABCD';
+    Object.defineProperties(window.HTMLVideoElement.prototype,{
+      videoWidth:{value:1280},videoHeight:{value:720},
+      src:{get(){return this.getAttribute('src');},set(url){
+        this.setAttribute('src',url);
+        if(!this.onloadeddata)return;
+        decoded.push(url);
+        if(resolveObjectURL(url).type==='video/x-msvideo')this.onerror();
+        else this.onloadeddata();
+      }},
+    });
+  }});
+  await settle();
+  assert.deepEqual(conversions,['avi']);
+  assert.equal(resolveObjectURL(decoded[1]),undefined);
+  assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>c.workspace),Array(4).fill('mobile'));
+  for(const [index,format] of ['mov','avi','mkv'].entries()){
+    const card=' [data-format='+format+']';
+    const frame=find('.media'+card+' img');
+    assert.equal(find('.history-documents'+card+' img').dataset.video,frame.dataset.video);
+    const opener=find('.history-documents'+card+' button');
+    opener.click();await settle();
+    const video=find('.attachment-viewer video');
+    assert.ok(video.controls&&video.playsInline);
+    assert.equal(video.src,frame.dataset.video);
+    assert.equal(find('.attachment-viewer a').href,find('.media'+card+' a').href);
+    assert.equal(find('.attachment-viewer a').download,files[index].name);
+    find('.attachment-viewer [autofocus]').click();
+    assert.equal(document.activeElement,opener);
+  }
+  assert.equal(document.querySelectorAll('[data-file-id="3"] button').length,0);
+  assert.equal(document.querySelectorAll('[data-file-id="3"] .file-placeholder').length,2);
+  await action('dismiss');
+  assert.ok(decoded.every(url=>!resolveObjectURL(url)));
+});
+
+test('a pending video conversion allows other previews to load and stops on dismissal',async t=>{
+  const files=['pending.avi','later.mov','notes.docx'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:1,
+  }));
+  let stopped=0;
+  const {action,calls,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,files,history:[]};
+    if(route==='files/0')return new Response('RIFF1234AVI ');
+    if(route==='files/2')return new Response(officeFile('notes.docx',{
+      'word/document.xml':'<document><body><p><r><t>Ready</t></r></p></body></document>',
+    }));
+  },{prepare(window){
+    window.Worker=class {postMessage(){} terminate(){stopped++;}};
+    Object.defineProperty(window.HTMLVideoElement.prototype,'src',{set(){this.onerror();}});
+  }});
+  for(let i=0;i<100&&!find('.document-excerpt');i++)await delay(10);
+  assert.equal(find('.document-excerpt').textContent,'Ready');
+  assert.ok(find('[data-format=avi] button:disabled'));
+  await action('dismiss');
+  assert.equal(stopped,1);
+  assert.ok(!calls.some(c=>c.route==='files/1'));
+});
+
+test('MP4 and WebM comments reuse gallery streams and retain one download after a media failure',async t=>{
+  const files=['mp4','webm'].map(ext=>({id:ext,name:'clip.'+ext,type:'video/'+ext,event_version:2}));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Clips'}];
+  const {window,find,calls,document}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+  });
+  assert.equal(find('.history-documents video'),null);
+  assert.ok(!calls.some(c=>c.route.startsWith('files/')));
+  for(const file of files){
+    const selector=' [data-file-id="'+file.id+'"]';
+    const video=find('.media'+selector+' video');
+    const opener=find('.history-documents'+selector);
+    opener.click();await settle();
+    assert.equal(find('.attachment-viewer video').src,video.src);
+    assert.equal(find('.attachment-viewer a').download,file.name);
+    find('.attachment-viewer [autofocus]').click();
+    video.dispatchEvent(new window.Event('error'));
+    assert.equal(document.querySelectorAll('.history-documents'+selector).length,1);
+    assert.equal(document.activeElement,find('.history-documents'+selector+' a'));
+    assert.equal(find('.history-documents'+selector+' a').href,video.src);
+  }
+});
+
 test('unplayable videos turn into download cards in the gallery and their own activity',async t=>{
   const files=[{name:'clip.mp4',id:'clip',type:'video/mp4',event_version:2}];
   const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Clip'}];

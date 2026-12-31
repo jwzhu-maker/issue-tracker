@@ -14,6 +14,7 @@ import {updateSettings,bindSubscription,watchUpdates} from './development-update
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
 import {bindDocumentPreviews,copyHistoryCard,previewImageFormats} from './document-previews.js';
+import {videoFormats} from './video-previews.js';
 import {enableImageZoom} from './image-zoom.js';
 import {trackerShortcuts} from './shortcuts.js';
 import {tabAccounts} from './tab-accounts.js';
@@ -3886,7 +3887,7 @@ function attachmentView(file) {
 function fileIcon(format){
   if(['jpg','jpeg','png','webp','bmp',...previewImageFormats].includes(format))return 'images';
   if(['zip','rar','7z','gz','tgz','tar','bz2','xz'].includes(format))return 'archive';
-  if(['mp4','mov','webm','mkv','avi','m4v'].includes(format))return 'play';
+  if(videoFormats.includes(format))return 'play';
   if(['mp3','aac','wav','flac','m4a','ogg'].includes(format))return 'audio';
   if(['xls','xlsx','csv','tsv','ods'].includes(format))return 'table';
   if(['ppt','pptx','odp','key'].includes(format))return 'monitor';
@@ -3897,7 +3898,7 @@ function fileIcon(format){
 function documentCard(filename,id,version,source,allowPreview=true){
   const format=/\.([a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
   const icon=fileIcon(format),name=esc(filename);
-  const preview=allowPreview&&[...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
+  const preview=allowPreview&&[...videoFormats,...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
   return `<div class="document-card" data-file-id="${esc(id)}" data-event-version="${esc(version)}" data-format="${format}" data-icon="${icon}" data-no-i18n>
     ${preview?`<button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>`:''}
     <a href="${esc(source)}" download="${name}" title="${name}" aria-label="${esc(t('Download'))} · ${name}">
@@ -3917,7 +3918,8 @@ function showHistoryAttachments(trigger){
 }
 function openAttachmentPreview(trigger){
   const card=trigger.closest('.document-card');
-  const thumbnail=trigger.querySelector('img,video,.document-excerpt');
+  const thumbnail=trigger.querySelector('[data-video],img,video,.document-excerpt');
+  const video=thumbnail.dataset.video||(thumbnail.localName==='video'?thumbnail.src:null);
   const filename=button=>button.getAttribute('aria-label')??button.querySelector('span[data-no-i18n]').textContent;
   const name=card?card.querySelector('a').download:filename(trigger);
   const viewer=document.createElement('dialog');
@@ -3926,8 +3928,10 @@ function openAttachmentPreview(trigger){
   viewer.innerHTML=`<div class="dialog-head"><h2 id="attachment-viewer-title" aria-live="polite" data-no-i18n>${esc(name)}</h2>
     <button type="button" class="iconbtn"${hint('dismiss')} autofocus aria-label="${esc(t('Close'))}">${ic('x')}</button></div>`;
   const closeButton=viewer.querySelector('[autofocus]');
-  if(card){
-    const download=card.querySelector('a').cloneNode(false);
+  if(card||video){
+    const download=card?card.querySelector('a').cloneNode(false):document.createElement('a');
+    if(!card){download.href=video;download.download=name;}
+    if(thumbnail.dataset.converted)viewer.querySelector('h2').textContent=t('Preview')+' · '+name;
     download.removeAttribute('title');
     download.className='text-btn';
     download.textContent=t('Download');
@@ -3939,10 +3943,10 @@ function openAttachmentPreview(trigger){
       viewer.append(excerpt);
     }
   }
-  const media=document.createElement(thumbnail.localName);
+  const media=document.createElement(video?'video':thumbnail.localName);
   if(demo && trigger.closest('[data-issue-files]'))media.setAttribute('aria-describedby','demo-description');
   if(media.localName==='video'){
-    media.src=thumbnail.src;
+    media.src=video;
     media.controls=true;
     media.playsInline=true;
     viewer.append(media);
@@ -3952,7 +3956,7 @@ function openAttachmentPreview(trigger){
   let current=trigger;
   const imageButtons=()=>card?[trigger]:[...group.querySelectorAll('.attachment-preview')].filter(button=>button.querySelector('img'));
   let refreshImages;
-  if(thumbnail.localName==='img'){
+  if(!video&&thumbnail.localName==='img'){
     const viewport=document.createElement('div');
     viewport.className='attachment-scroll';
     viewer.append(viewport);

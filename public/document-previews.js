@@ -1,3 +1,5 @@
+import {renderInWorker} from './preview-worker.js';
+import {streamCopy,videoFormats,videoPreview} from './video-previews.js';
 import {MiB} from './upload-limits.js';
 
 // Only render page one. Keep the raster small enough to share with the zoom viewer.
@@ -29,26 +31,6 @@ function snapshot(canvas){
   image.alt='';
   image.src=canvas.toDataURL('image/jpeg',.9);
   return image;
-}
-
-// Stop a slow decoder from blocking the rest of the preview queue.
-function renderInWorker(path,bytes,signal){
-  const worker=new window.Worker(new URL(path,import.meta.url),{type:'module'});
-  return new Promise(resolve=>{
-    function finish(value){
-      clearTimeout(timer);
-      signal.removeEventListener('abort',stop);
-      worker.terminate();
-      resolve(value);
-    }
-    const stop=()=>finish(null);
-    const timer=setTimeout(stop,15000);
-    signal.addEventListener('abort',stop,{once:true});
-    worker.onerror=stop;
-    worker.onmessage=event=>finish(event.data);
-    try{worker.postMessage(bytes,[bytes.buffer]);}
-    catch{stop();}
-  });
 }
 
 async function firstSlide(bytes,signal){
@@ -201,6 +183,7 @@ async function preview(card,file,signal){
   const bytes=new Uint8Array(await source.arrayBuffer());
   if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
   const format=card.dataset.format;
+  if(videoFormats.includes(format))return videoPreview(bytes,format,signal);
   if(format==='gif')return gifPreview(bytes,signal);
   if(previewImageFormats.includes(format))return stillPreview(bytes,format,signal);
   if(format==='ppt'||format==='pptx')return firstSlide(bytes,signal);
@@ -214,26 +197,35 @@ export function copyHistoryCard(card,link){
     group.className='history-documents';
     link.after(group);
   }
-  const copy=card.cloneNode(true);
-  group.append(copy);
+  const video=card.querySelector('video');
+  const copy=video?streamCopy(card,video):card.cloneNode(true);
+  // A stream can fail after history has already shown its play button.
+  const previous=Array.from(group.children).find(item=>item.dataset.fileId===card.dataset.fileId);
+  if(previous){
+    const focused=previous===document.activeElement;
+    previous.replaceWith(copy);
+    if(focused)copy.querySelector('a')?.focus({preventScroll:true});
+  }else group.append(copy);
   return copy;
 }
 
 // Both copies share one download and one render. A long issue can have many
 // uploads, so process only visible documents, one at a time, until dismissal.
 export function bindDocumentPreviews(details,files){
-  const cards=details.querySelectorAll('[data-issue-files] .document-card');
+  const cards=details.querySelectorAll('[data-issue-files] .document-card, [data-issue-files] .attachment-preview');
   if(!cards.length)return;
   const controller=new AbortController();
   const {signal}=controller;
   const originals=new Map(files.map(file=>[String(file.id),file]));
   const links=new Map(Array.from(details.querySelectorAll('.history-attachments'),link=>[link.dataset.eventVersion,link]));
   const copies=new Map();
-  const pending=new Set();
-  let running=false;
-  async function drain(){
-    if(running)return;
-    running=true;
+  // A clip needing local conversion must not delay unrelated documents.
+  const documents=new Set(),videos=new Set();
+  const queue=card=>videoFormats.includes(card.dataset.format)?videos:documents;
+  const running=new Set();
+  async function drain(pending){
+    if(running.has(pending))return;
+    running.add(pending);
     while(pending.size&&!signal.aborted){
       const first=pending.values().next().value;
       const job=copies.get(first.dataset.fileId);
@@ -251,16 +243,18 @@ export function bindDocumentPreviews(details,files){
         button.disabled=false;
       }
     }
-    running=false;
+    running.delete(pending);
   }
   const observer=window.IntersectionObserver&&new window.IntersectionObserver(entries=>{
     for(const {target,isIntersecting} of entries){
-      if(isIntersecting)pending.add(target);
-      else pending.delete(target);
+      if(isIntersecting)queue(target).add(target);
+      else queue(target).delete(target);
     }
-    void drain();
+    void drain(documents);
+    void drain(videos);
   });
   for(const card of cards){
+    if(card.classList.contains('attachment-preview')&&!card.querySelector('video'))continue;
     const job=[card];
     const link=links.get(card.dataset.eventVersion);
     if(link)job.push(copyHistoryCard(card,link));
@@ -269,9 +263,9 @@ export function bindDocumentPreviews(details,files){
     copies.set(card.dataset.fileId,job);
     for(const item of job){
       if(observer)observer.observe(item);
-      else pending.add(item);
+      else queue(item).add(item);
     }
   }
-  if(!observer)void drain();
+  if(!observer){void drain(documents);void drain(videos);}
   return ()=>{observer?.disconnect();controller.abort();};
 }
