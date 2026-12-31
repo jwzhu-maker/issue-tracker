@@ -9,7 +9,8 @@ import { renderThumbnail, bmpToJpeg } from '../server/render-thumbnail.mjs';
 import { sendFeedbackEmails, sendReporterFixEmails } from '../server/reporter-fixes.mjs';
 import { sendDeadlineReminders } from '../server/project-deadlines.mjs';
 import { maintainProjects } from '../server/project-lifecycle.mjs';
-import { withWorkerLog } from '../server/access-log.mjs';
+import { archiveTraffic, checkTrafficExpiry, expireTraffic } from '../server/traffic-archive.mjs';
+import { pageArrival, pageRelayPath, withWorkerLog } from '../server/access-log.mjs';
 import { api, requestClient } from '../server/api.mjs';
 import { buildInfo, stampShell } from '../server/build-info.mjs';
 import shellTemplate from '../app/tracker-shell.html?raw';
@@ -26,7 +27,10 @@ const worker = {
       await refreshDue(env);
       return runWorkflows(env);
     }
-    if (event.cron === "2-59/5 * * * *") await sendDeadlineReminders(env);
+    if (event.cron === "2-59/5 * * * *") await runMaintenanceJobs({
+      deadlines: () => sendDeadlineReminders(env),
+      traffic: () => expireTraffic(env.BUCKET),
+    });
     else if (event.cron === "3-59/5 * * * *") await runMaintenanceJobs({
       feedback: () => sendFeedbackEmails(env),
       digests: () => sendReporterFixEmails(env),
@@ -44,14 +48,22 @@ const worker = {
   },
   async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     const client = await requestClient(request, env);
+    const { pathname } = new URL(request.url);
+    if (pathname === pageRelayPath) {
+      const arrival = pageArrival(request, client);
+      if (arrival) {
+        archiveTraffic(env.BUCKET, ctx, arrival);
+        return new Response(null, { status: 204 });
+      }
+    }
     return withWorkerLog(request, client, () => {
-      const { pathname } = new URL(request.url);
       if (request.method === 'GET' && pathname === '/api/version') {
         ctx.waitUntil(sendConfiguredPreview(env).catch(() => console.error('Digest preview failed')));
       }
       // Use lightweight requests only. Exports and uploads need their own subrequest budget.
       if (request.method === 'GET' && (pathname === '/api/version' || pathname.endsWith('/session') && pathname.startsWith('/api/'))) {
         ctx.waitUntil(runDigestSchedule(env, 'api').catch(() => console.error('Background digest check failed')));
+        ctx.waitUntil(checkTrafficExpiry(env).catch(() => console.error('Background traffic cleanup failed')));
       }
       if (pathname.startsWith("/api/")) return api(request, env, ctx, renderThumbnail, bmpToJpeg, client);
       // The production tracker is a static document. All state changes go through the API.
@@ -92,7 +104,7 @@ const worker = {
         };
       }
       return runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
-    });
+    }, (record: object) => archiveTraffic(env.BUCKET, ctx, record));
   },
 };
 

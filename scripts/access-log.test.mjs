@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import authProxy from '../routing/auth-proxy.js';
-import {accessRoute,withWorkerLog} from '../server/access-log.mjs';
+import {accessRoute,pageArrival,pageRelayPath,withWorkerLog} from '../server/access-log.mjs';
 import {api,requestClient} from '../server/api.mjs';
 
 function capture(t) {
@@ -23,7 +23,18 @@ function configureProxy(t) {
 
 test('frontend visits log only recognized fields and never send proxy credentials to pages',async t=>{
   const records=capture(t);
-  configureProxy(t);
+  const env=configureProxy(t);
+  const previous=process.env.VERCEL_ENV;
+  t.after(()=>{
+    if(previous===undefined)delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV=previous;
+  });
+  process.env.VERCEL_ENV='production';
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    requests.push(new Request(url,init));
+    return new Response(null,{status:204});
+  });
   const {proxy,rewrites}=JSON.parse(await readFile('vercel.json','utf8'));
   for(const route of ['/', '/index.html', ...rewrites.map(rule=>rule.source)])
     assert.ok(proxy.matcher.includes(route),route);
@@ -39,6 +50,23 @@ test('frontend visits log only recognized fields and never send proxy credential
   assert.equal(visit.os,'Linux');
   assert.equal(visit.status,undefined);
   assert.doesNotMatch(JSON.stringify(records),/private/);
+  assert.equal(requests.length,1);
+  const [relay]=requests;
+  assert.equal(relay.url,new URL(rewrites[0].destination).origin+pageRelayPath);
+  assert.ok(!pageRelayPath.startsWith('/api/'));
+  assert.equal(relay.redirect,'error');
+  assert.equal(relay.body,null);
+  const headers=Object.fromEntries(relay.headers);
+  delete headers['x-proxy-secret'];
+  assert.doesNotMatch(JSON.stringify(headers),/private/);
+  const client=await requestClient(relay,env);
+  assert.deepEqual(pageArrival(relay,client),visit);
+  assert.equal(pageArrival(relay,await requestClient(relay,{})),null);
+  assert.equal(pageArrival(relay,client,Date.now()+70000),null);
+  relay.headers.set('x-tracker-page','/projects/private-name/login');
+  assert.equal(pageArrival(relay,client),null);
+  authProxy(new Request('https://example.test/api/version',{headers:{'x-real-ip':'192.0.2.8'}}));
+  assert.equal(requests.length,1,'API requests already reach the Worker');
 });
 
 test('Vercel replaces spoofed headers and the Worker correlates the actual API denial',async t=>{

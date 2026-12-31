@@ -1,4 +1,7 @@
 import {thumbnailKey} from './attachment-thumbnails.mjs';
+// Flat attachment IDs and thumbnails/ sort after !traffic/. Avoid walking
+// 31 days of log batches in the attachment scans.
+const attachmentPage = cursor => cursor ? {cursor} : {startAfter:'!traffic0'};
 const day = 86400000;
 export const uploadLeaseMs = 3600000;
 export const uploadMetadata = {trackerUpload:'v1'};
@@ -21,7 +24,7 @@ async function unmatchedKeys(db, keys) {
 // can share that shape, so expose candidates only to the owner for inspection.
 const legacyKey=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export async function legacyAttachmentInventory(env, now, cursor) {
-  const page=await env.BUCKET.list({limit:100,cursor,include:['customMetadata']});
+  const page=await env.BUCKET.list({limit:100,...attachmentPage(cursor),include:['customMetadata']});
   const old=page.objects.filter(object=>legacyKey.test(object.key) && !Object.keys(object.customMetadata??{}).length &&
     object.uploaded.getTime()<=now-7*day);
   const keys=new Set(await unmatchedKeys(env.DB,old.map(object=>object.key)));
@@ -58,7 +61,7 @@ export async function reconcileLateUploads(env, now) {
   if (!scan) return;
   // A very slow PUT could finish after its lease was reclaimed. Only our tagged
   // objects are eligible. A live lease or manifest always takes precedence.
-  const page = await env.BUCKET.list({limit:100, cursor:scan.cursor||undefined, include:['customMetadata']});
+  const page = await env.BUCKET.list({limit:100, ...attachmentPage(scan.cursor), include:['customMetadata']});
   const candidates = page.objects.filter(object=>object.customMetadata?.trackerUpload===uploadMetadata.trackerUpload
     && object.uploaded.getTime()<=now-day).map(object=>object.key);
   const keys=await unmatchedKeys(env.DB,candidates);

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import {api} from '../server/api.mjs';
+import {createTrafficArchive,expireTraffic} from '../server/traffic-archive.mjs';
+import {gunzipSync} from 'node:zlib';
 import {legacyAttachmentInventory,reclaimPendingUploads,reconcileLateUploads,uploadMetadata} from '../server/attachment-recovery.mjs';
 
 export async function verifyAttachmentRecovery({db,bucket,call}) {
@@ -131,5 +133,36 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   assert.equal((await inspection({authorization:'Bearer '+ownerSession})).status,403);
   assert.equal((await inspection({cookie:'it_session='+ownerSession})).status,200);
   assert.equal((await inspection({cookie:'it_session='+ownerSession},'?cursor=')).status,400);
+  const tasks=[],queue=createTrafficArchive(async()=>{});
+  const ctx={waitUntil:pending=>tasks.push(pending)};
+  const records=[{event:'http.access',status:200},{event:'http.access',status:403}];
+  for(const record of records)queue(bucket,ctx,record);
+  await Promise.all(tasks);
+  const [stored]=(await bucket.list({prefix:'!traffic/v1/'})).objects;
+  const dayKey=stored.key.split('/')[2];
+  const ownerHeaders={cookie:'it_session='+ownerSession};
+  const logs=(query,headers=ownerHeaders)=>request('admin/traffic-logs?'+query,{headers});
+  assert.equal((await logs('',{})).status,401);
+  assert.equal((await logs('workspace='+workspace,{cookie:'it_session_'+workspace+'='+projectSession})).status,403);
+  assert.equal((await logs('',{authorization:'Bearer '+ownerSession})).status,403);
+  assert.equal((await logs('date=2026-02-31')).status,400);
+  assert.equal((await logs('file=../'+candidate)).status,400);
+  const list=await logs('date='+dayKey);
+  assert.equal(list.status,200);
+  const {items}=await list.json();
+  assert.deepEqual(items.map(item=>item.file),[stored.key.slice('!traffic/v1/'.length)]);
+  const download='file='+encodeURIComponent(items[0].file);
+  assert.equal((await logs(download,{})).status,401);
+  const file=await logs(download);
+  assert.equal(file.status,200);
+  assert.match(file.headers.get('Cache-Control'),/no-store/);
+  assert.deepEqual(gunzipSync(await file.arrayBuffer()).toString().trim().split('\n').map(line=>JSON.parse(line)),records);
+  await expireTraffic(bucket,stored.uploaded.getTime()+31*day-1);
+  assert.ok(await bucket.head(stored.key));
+  await expireTraffic(bucket,stored.uploaded.getTime()+31*day);
+  assert.equal(await bucket.head(stored.key),null);
+  assert.equal((await logs(download)).status,404);
+  assert.ok(await bucket.head(candidate));
+  console.log('Passed: batched traffic archive, owner-only download and isolated 31-day expiry.');
   console.log('Passed: concurrent issue retries, evidence deduplication, legacy numbering, upload lease expiry, late R2 writes and export retention.');
 }

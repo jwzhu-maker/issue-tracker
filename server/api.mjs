@@ -1,5 +1,6 @@
 import {attachmentNames} from '../public/attachment-names.js';
 import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
+import {readTraffic} from './traffic-archive.mjs';
 import {accessRoute} from './access-log.mjs';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
@@ -1557,6 +1558,10 @@ The project administrator reviews the request after you confirm. If you did not 
       if(!created[0].meta.changes)fail(409,'Your access changed. Sign in again.');
       return json({code,name},201);
     }
+  }
+  if (p === '/api/admin/traffic-logs' && method === 'GET') {
+    if (!isSiteOwner(user) || authorization !== null) fail(403,'Sign in as the site owner to inspect traffic logs.');
+    return readTraffic(env.BUCKET,url.searchParams,now,fail,json);
   }
   if (p === '/api/admin/storage/legacy-inventory' && method === 'GET') {
     if (!isSiteOwner(user) || authorization !== null) fail(403,'Sign in as the site owner to inspect the attachment inventory.');
