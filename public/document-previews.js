@@ -20,11 +20,53 @@ async function firstPage(bytes,signal){
     signal.addEventListener('abort',cancel,{once:true});
     try{await render.promise;}
     finally{signal.removeEventListener('abort',cancel);}
-    const image=document.createElement('img');
-    image.alt='';
-    image.src=canvas.toDataURL('image/jpeg',.9);
-    return image;
+    return snapshot(canvas);
   }finally{await task.destroy();}
+}
+
+function snapshot(canvas){
+  const image=document.createElement('img');
+  image.alt='';
+  image.src=canvas.toDataURL('image/jpeg',.9);
+  return image;
+}
+
+// Isolate the presentation parser and stop a slow file from blocking the queue.
+async function firstSlide(bytes,signal){
+  const worker=new window.Worker(new URL('./powerpoint-worker.js',import.meta.url),{type:'module'});
+  const result=await new Promise(resolve=>{
+    function finish(value){
+      clearTimeout(timer);
+      signal.removeEventListener('abort',stop);
+      worker.terminate();
+      resolve(value);
+    }
+    const stop=()=>finish(null);
+    const timer=setTimeout(stop,15000);
+    signal.addEventListener('abort',stop,{once:true});
+    worker.onerror=stop;
+    worker.onmessage=event=>finish(event.data);
+    try{worker.postMessage(bytes,[bytes.buffer]);}
+    catch{stop();}
+  });
+  if(!result||signal.aborted)return null;
+
+  // Decode SVG only as an image. Never insert presentation markup into the page.
+  const {svg,width,height}=result;
+  if(!(width>0&&height>0))return null;
+  const scale=1280/Math.max(width,height);
+  if(!Number.isFinite(scale)||width*scale<1||height*scale<1)return null;
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.round(width*scale);
+  canvas.height=Math.round(height*scale);
+  const context=canvas.getContext('2d');
+  context.fillStyle='white';
+  context.fillRect(0,0,canvas.width,canvas.height);
+  const image=document.createElement('img');
+  image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+  await image.decode();
+  context.drawImage(image,0,0,canvas.width,canvas.height);
+  return snapshot(canvas);
 }
 
 async function excerpt(bytes,format){
@@ -69,6 +111,7 @@ async function preview(card,file,signal){
   const bytes=new Uint8Array(await source.arrayBuffer());
   if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
   const format=card.dataset.format;
+  if(format==='ppt'||format==='pptx')return firstSlide(bytes,signal);
   return format==='pdf'?firstPage(bytes,signal):excerpt(bytes,format);
 }
 

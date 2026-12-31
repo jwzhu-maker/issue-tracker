@@ -3863,7 +3863,7 @@ function attachmentView(file) {
     const thumbnail=image?`<img alt="" data-original="${url}" src="${demo?url:esc(workspaceUrl('/api/v2/files/'+file.id+'/thumbnail'))}" loading="lazy" width="220" height="160">`:`<video muted playsinline ${poster?'preload="none" poster="/demo/'+poster+'"':'preload="metadata"'} src="${url}"></video>`;
     return `<button type="button" class="attachment-preview" ${identity} data-action="preview-attachment" aria-haspopup="dialog">${demo&&video?'<span class="demo-video">'+thumbnail+ic('play',24)+'</span>':thumbnail}<span data-no-i18n>${name}</span></button>`;
   }
-  const format=/\.(pdf|docx|xlsx)$/i.exec(file.name)?.[1].toLowerCase();
+  const format=/\.(pdf|docx|xlsx|pptx?)$/i.exec(file.name)?.[1].toLowerCase();
   if(format){
     return `<div class="document-card" ${identity} tabindex="-1" data-format="${format}" data-no-i18n>
       <button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>

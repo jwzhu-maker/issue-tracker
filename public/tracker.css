@@ -883,6 +883,7 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   font-size: 12px;
 }
 .document-card[data-format="pdf"] { --badge: #ad352d; }
+.document-card:is([data-format="ppt"],[data-format="pptx"]) { --badge: #b54719; }
 .document-card[data-format="xlsx"] { --badge: #187047; }
 .document-card button {
   display: block;

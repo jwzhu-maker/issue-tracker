@@ -14,6 +14,7 @@ export async function buildKnowledgeDocuments(directory){
       TableRow,WidthType,ExternalHyperlink} from 'docx';`,
     excel:`export {default} from 'write-excel-file/universal-single-thread';
       export {workbookFeatures} from './server/workbook-features.mjs';`,
+    powerpoint:"export {parse,slideToSvgFile,staticHidden} from '@web-ppt/core';",
     slides:"export {default} from 'pptxgenjs';",
     pdf:`export {PDFDocument,StandardFonts,rgb,PDFHexString,beginText,endText,showText,
       pushGraphicsState,popGraphicsState,setTextRenderingMode,setTextMatrix,setFontAndSize} from 'pdf-lib';`,

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {once} from 'node:events';
+import {Worker} from 'node:worker_threads';
 import {readdirSync, readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle, setTimeout as delay} from 'node:timers/promises';
@@ -4534,6 +4536,57 @@ test('comment document previews share gallery reads, preserve downloads and show
   assert.ok(find('.media > a[download]'));
   await action('show-attachments');
   assert.equal(document.activeElement,find('.media .document-card'));
+});
+
+test('PowerPoint thumbnails skip hidden slides, later slides and notes',async t=>{
+  const {default:PowerPoint}=await import('../public/vendor/knowledge/slides.js');
+  const deck=new PowerPoint();
+  const hidden=deck.addSlide();
+  hidden.hidden=true;
+  hidden.addText('Private');
+  const slide=deck.addSlide();
+  slide.addText('Release review',{x:1,y:1,w:8,h:1});
+  slide.addNotes('Speaker secret');
+  deck.addSlide().addText('Later');
+
+  // Run the real browser worker module in isolation with Node's message bridge.
+  const worker=new Worker(`
+    const {parentPort,workerData}=require('node:worker_threads');
+    globalThis.postMessage=value=>parentPort.postMessage(value);
+    import(workerData).then(()=>parentPort.on('message',data=>globalThis.onmessage({data})));
+  `,{eval:true,workerData:new URL('../public/powerpoint-worker.js',import.meta.url).href});
+  t.after(()=>worker.terminate());
+  async function render(bytes){
+    const result=once(worker,'message');
+    worker.postMessage(bytes);
+    return (await result)[0];
+  }
+  const {svg,width,height}=await render(await deck.write({outputType:'arraybuffer'}));
+  assert.ok(width>height&&height>0);
+  assert.match(svg,/Release review/);
+  assert.doesNotMatch(svg,/Private|Later|Speaker secret/);
+  assert.equal(await render(new Uint8Array([1,2,3])),null);
+});
+
+test('PPT and PPTX cards share each read with history and retain the download if rendering fails',async t=>{
+  const files=['Plan.PPT','Release.pptx','other.ppt.txt'].map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Slides'}];
+  let stopped=0;
+  const {find,calls,document}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response('unreadable');
+  },{prepare(window){
+    window.Worker=class {
+      postMessage(){this.onmessage({data:null});}
+      terminate(){stopped++;}
+    };
+  }});
+  await settle();
+  assert.equal(stopped,2);
+  assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>c.route),['files/0','files/1']);
+  assert.deepEqual([...document.querySelectorAll('.history-documents a')].map(a=>a.download),['Plan.PPT','Release.pptx']);
+  assert.equal(find('.document-card button'),null);
+  assert.equal(find('.media > a').textContent,'other.ppt.txt');
 });
 
 test('closing an issue cancels pending document reads',async t=>{
