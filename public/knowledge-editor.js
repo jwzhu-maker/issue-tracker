@@ -2,7 +2,7 @@ import {enableMarkdown} from './issue-markdown.js';
 import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
 import {appleKeyboard} from './shortcuts.js';
-import {toggleFormat,trackFormatting} from './knowledge-formatting.js';
+import {bindFormatting} from './knowledge-formatting.js';
 import {t,translateTree} from './i18n.js';
 
 export function editMarkdown(field,value,options){
@@ -27,6 +27,7 @@ export function editMarkdown(field,value,options){
     button.setAttribute('aria-controls',picker.id);
   }
   translateTree(tools);
+  let toggleFormat;
   if(page){
     const shortcuts=new Map(), mod=appleKeyboard()?'Cmd':'Ctrl';
     for(const [key,format] of Object.entries({b:'bold',i:'italic',u:'underline',h:'heading'})){
@@ -35,7 +36,7 @@ export function editMarkdown(field,value,options){
       button.setAttribute('aria-keyshortcuts','Control+'+key+' Meta+'+key);
       shortcuts.set(key,button);
     }
-    trackFormatting(field,[...shortcuts.values()]);
+    toggleFormat=bindFormatting(field,[...shortcuts.values()]);
     field.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
         event.ctrlKey===event.metaKey||field.selectionStart===field.selectionEnd)return;
@@ -144,7 +145,7 @@ export function editMarkdown(field,value,options){
       insert(text,originalStart-begin,originalEnd-begin,begin,finish);
       return;
     }
-    const edit=toggleFormat(value,start,end,format,button.getAttribute('aria-label'));
+    const edit=toggleFormat(format,button.getAttribute('aria-label'));
     if(!edit)return;
     if(insert(edit.text,edit.from,edit.to,edit.start,edit.end)&&edit.split&&start!==end){
       splitHeading={value:field.value,from:field.selectionStart,to:field.selectionEnd,

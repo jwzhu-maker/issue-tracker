@@ -2280,6 +2280,32 @@ test('Knowledge toolbar follows the caret and highlights only styles shared by t
   assert.deepEqual(select('issue',1,0),[]);
 });
 
+test('Knowledge removes a highlighted style from selected words or their heading line',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  for(const [key,format,source,selected,expected] of [
+    ['u','underline','<u>hello world</u>','lo wo','<u>hel</u>lo wo<u>rld</u>'],
+    ['u','underline','**<u>hello world</u>**','world','**<u>hello </u>world**'],
+    ['b','bold','**hello world**','world','**hello** world'],
+    ['i','italic','*hello world*','hello','hello *world*'],
+    ['b','bold','**one two three**','two','**one** two **three**'],
+    ['h','heading','## The **new** title','title','The **new** title'],
+  ]){
+    body.value='Start\n'+source+'\nEnd';
+    const offset=body.value.indexOf(selected);
+    body.setSelectionRange(offset,offset+selected.length);
+    body.dispatchEvent(new window.Event('select'));
+    const button=find('[data-format='+format+']');
+    assert.equal(button.getAttribute('aria-pressed'),'true');
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,'Start\n'+expected+'\nEnd');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    assert.equal(button.getAttribute('aria-pressed'),'false');
+  }
+});
+
 test('Knowledge toggles selected Markdown, preserves other styles and keeps the selection active',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
