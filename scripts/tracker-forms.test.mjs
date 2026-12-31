@@ -2291,6 +2291,9 @@ test('Knowledge removes a highlighted style from selected words or their heading
     ['b','bold','**hello world**','world','**hello** world'],
     ['i','italic','*hello world*','hello','hello *world*'],
     ['b','bold','**one two three**','two','**one** two **three**'],
+    ['b','bold','**outer *inner* text**','inner','**outer** *inner* **text**'],
+    ['b','bold','**outer *some inner content* text**','inner','**outer *some*** *inner* ***content* text**'],
+    ['i','italic','***hello world***','world','***hello*** **world**'],
     ['h','heading','## The **new** title','title','The **new** title'],
   ]){
     body.value='Start\n'+source+'\nEnd';
@@ -2303,6 +2306,15 @@ test('Knowledge removes a highlighted style from selected words or their heading
     assert.equal(body.value,'Start\n'+expected+'\nEnd');
     assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
     assert.equal(button.getAttribute('aria-pressed'),'false');
+    if(selected==='inner')assert.equal(find('[data-format=italic]').getAttribute('aria-pressed'),'true');
+  }
+  for(const [key,source] of [['u','<u>one\ntwo</u>'],['i','*one\ntwo*'],['b','**one\ntwo**'],
+    ['b','**one** **two**'],['u','<u>one</u> <u>two</u>']]){
+    body.value=source;
+    body.select();
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,source.includes('\n')?'one\ntwo':'one two');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),body.value);
   }
 });
 

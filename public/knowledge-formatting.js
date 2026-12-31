@@ -71,6 +71,17 @@ function pageStyles(value){
   return {styles:result,spans};
 }
 
+function sharedStyles(value,start,end,styles){
+  if(start===end)return styles[start];
+  let active=0,common=bits.bold|bits.italic|bits.underline|bits.heading;
+  for(let i=start;i<end&&common;i++){
+    if((styles[i]&syntax)||/\s/.test(value[i]))continue;
+    common&=styles[i];
+    active=common;
+  }
+  return active;
+}
+
 export function bindFormatting(field,buttons){
   let source,page;
   function index(value){
@@ -82,19 +93,7 @@ export function bindFormatting(field,buttons){
   }
   function update(){
     const {value,selectionStart:start,selectionEnd:end}=field;
-    let active=0;
-    if(field.ownerDocument.activeElement===field){
-      const {styles}=index(value);
-      if(start===end)active=styles[start];
-      else{
-        let common=bits.bold|bits.italic|bits.underline|bits.heading;
-        for(let i=start;i<end&&common;i++){
-          if((styles[i]&syntax)||/\s/.test(value[i]))continue;
-          common&=styles[i];
-          active=common;
-        }
-      }
-    }
+    const active=field.ownerDocument.activeElement===field?sharedStyles(value,start,end,index(value).styles):0;
     for(const button of buttons){
       const pressed=String(!!(active&bits[button.dataset.format]));
       if(button.getAttribute('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);
@@ -133,12 +132,79 @@ function readLine(line){
   return {heading,styles,text,leading:rest.slice(0,rest.length-rest.trimStart().length),trailing:rest.slice(rest.trimEnd().length)};
 }
 
+// Split a formatted selection into before, selected and after. Each nested
+// span needs balanced delimiters on each side of a cut. Use a stack rather
+// than recursing through arbitrarily deep emphasis in pasted Markdown.
+function splitSpan(value,spans,span,start,end){
+  const events=[];
+  for(const item of spans){
+    if(item.open<span.open||item.close>span.close)continue;
+    events.push({at:item.open,next:item.start,item,open:true},{at:item.end,next:item.close,item,open:false});
+  }
+  events.sort((a,b)=>a.at-b.at);
+  const stack=[];
+  let parts=['','',''],pos=span.open;
+  for(const {at,next,item,open} of events){
+    parts[0]+=value.slice(pos,Math.min(at,start));
+    parts[1]+=value.slice(Math.max(pos,start),Math.min(at,end));
+    parts[2]+=value.slice(Math.max(pos,end),at);
+    pos=next;
+    if(open){
+      stack.push(parts);
+      parts=['','',''];
+      continue;
+    }
+    const parent=stack.pop();
+    const left=value.slice(item.open,item.start),right=value.slice(item.end,item.close);
+    for(const [i,text] of parts.entries()){
+      if(!text.trim()||i===1&&item.flag===span.flag)parent[i]+=text;
+      else if(item.flag===bits.underline)parent[i]+=left+text+right;
+      else parent[i]+=text.replace(text.trim(),()=>left+text.trim()+right);
+    }
+    parts=parent;
+  }
+  const [before,selected,after]=parts;
+  const middle=readLine(selected);
+  const from=before.length+middle.leading.length+opening(middle.styles).length;
+  return {start:span.open,end:span.close,text:before+selected+after,from,to:from+middle.text.length};
+}
+
 // The editor keeps just the words selected. Include adjacent Markdown when
 // the first opening and last closing markers are outside that selection.
 function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans}){
   const heading=format==='heading';
   let source=value.slice(start,end);
   if(source){
+    // Match the parsed span before splitting into lines. A single pair can
+    // enclose line breaks and its delimiters may be inside the selection.
+    if(!heading&&(sharedStyles(value,start,end,flags)&bits[format])){
+      let first=start,last=end;
+      while(first<last&&((flags[first]&syntax)||/\s/.test(value[first])))first++;
+      while(last>first&&((flags[last-1]&syntax)||/\s/.test(value[last-1])))last--;
+      const matches=spans.filter(s=>s.flag===bits[format]&&s.start<last&&s.end>first).sort((a,b)=>a.open-b.open);
+      if(matches.length){
+        // A selection can cover separate formatted phrases. Preserve the
+        // original separators and only split spans cut by a selection edge.
+        const begin=matches[0].open;
+        let text='',from,to,pos=begin;
+        for(const span of matches){
+          if(span.open<pos)continue;
+          text+=value.slice(pos,span.open);
+          if(first<=span.start&&last>=span.end){
+            from??=text.length;
+            text+=value.slice(span.start,span.end);
+            to=text.length;
+          }else{
+            const edit=splitSpan(value,spans,span,first,last);
+            from??=text.length+edit.from;
+            to=text.length+edit.to;
+            text+=edit.text;
+          }
+          pos=span.close;
+        }
+        return {start:begin,end:pos,text,from,to};
+      }
+    }
     // A heading belongs to the line, even when only one word is selected.
     if(heading&&(flags[start]&bits.heading)&&!source.includes('\n')){
       const begin=value.lastIndexOf('\n',start-1)+1;
@@ -168,22 +234,6 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans}){
   if(!active.length)return;
   const hasStyle=part=>heading?part.heading:part.styles.some(marker=>marker.style===format);
   const remove=active.every(hasStyle);
-  // A selection can sit several words inside the surrounding delimiters.
-  // Leave the unselected portions formatted, keeping whitespace outside
-  // emphasis markers so Markdown still recognizes them.
-  if(!remove&&start<end){
-    const span=spans.find(s=>s.flag===bits[format]&&s.start<=start&&end<=s.end);
-    if(span){
-      const {open,close}=markers[format];
-      const left=value.slice(span.start,start),right=value.slice(end,span.end);
-      const prefix=format==='underline'?left:left.trimEnd();
-      const suffix=format==='underline'?right:right.trimStart();
-      const before=prefix?open+prefix+close+left.slice(prefix.length):left;
-      const after=suffix?right.slice(0,right.length-suffix.length)+open+suffix+close:right;
-      return {start:span.open,end:span.close,text:before+source+after,
-        from:before.length,to:before.length+source.length};
-    }
-  }
   let first,last,result='';
   for(const [index,part] of parts.entries()){
     if(index)result+='\n';
