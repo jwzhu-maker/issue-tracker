@@ -298,7 +298,24 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
     source=value.slice(start,end);
   }else source=placeholder;
 
-  const lines=source.split('\n'), parts=lines.map(readLine);
+  // A soft break inside a code span, link or existing emphasis pair
+  // belongs to that inline construct. Never put markers on either side.
+  const lines=[];
+  let lineStart=0;
+  if(source.includes('\n')){
+    const ranges=[...units,...spans.map(s=>[s.open,s.close])]
+      .filter(([a,b])=>a>=start&&b<=end).sort(([a],[b])=>a-b);
+    let next=0,protectedEnd=0;
+    for(let i=source.indexOf('\n');i>=0;i=source.indexOf('\n',i+1)){
+      while(next<ranges.length&&ranges[next][0]<=start+i)
+        protectedEnd=Math.max(protectedEnd,ranges[next++][1]);
+      if(start+i<protectedEnd)continue;
+      lines.push(source.slice(lineStart,i));
+      lineStart=i+1;
+    }
+  }
+  lines.push(source.slice(lineStart));
+  const parts=lines.map(readLine);
   const active=parts.filter(Boolean);
   if(!active.length)return;
   const hasStyle=part=>heading?part.heading:part.styles.some(marker=>marker.style===format);

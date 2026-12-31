@@ -2358,12 +2358,14 @@ test('Knowledge clears repeated styles without changing literal markers in code'
   assert.equal(find('[data-format=underline]').getAttribute('aria-pressed'),'true');
   await press('u',{ctrlKey:true});
   assert.equal(body.value,'\\<u>word</u>');
-  body.value='Use `foo` here';
-  body.select();
-  await press('b',{ctrlKey:true});
-  assert.equal(body.value,'**Use `foo` here**');
-  await press('b',{ctrlKey:true});
-  assert.equal(body.value,'Use `foo` here');
+  for(const source of ['Use `foo` here','Use `one\ntwo` here','Read [one\ntwo](?issue=2) here']){
+    body.value=source;
+    body.select();
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,'**'+source+'**');
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
   for(const source of ['~~~\n**literal**\n~~~','    **literal**','Example `**literal**` here']){
     body.value=source;
     const start=source.indexOf('**');
