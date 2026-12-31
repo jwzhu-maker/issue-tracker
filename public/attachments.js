@@ -8,6 +8,13 @@ export const stagedAttachments = form => [...(attachmentsByForm.get(form)?.files
 // Fields where a paste inserts text, so copied text is not replaced by an image the clipboard also holds.
 const textEntry = target => target?.closest?.('textarea, [contenteditable]:not([contenteditable="false"]), input:not([type]), input[type="text"], input[type="search"], input[type="url"], input[type="email"], input[type="tel"], input[type="number"], input[type="password"]');
 
+// Some browsers expose pasted screenshots only as DataTransferItems. Prefer
+// the FileList when both are populated so each file is inserted once.
+export function clipboardFiles(data) {
+  if (data.files?.length) return data.files;
+  return Array.from(data.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
+}
+
 export function pasteAttachments(event) {
   if (event.defaultPrevented || !event.clipboardData) return;
   // Copying from Excel or Word puts both the text and a picture of it on the clipboard. Pasting into a
@@ -19,8 +26,7 @@ export function pasteAttachments(event) {
     : event.target.closest?.('form');
   const picker = form?.querySelector('.attachment-drop input');
   if (!picker || picker.disabled || picker.closest('[hidden]')) return;
-  const incoming = event.clipboardData.files?.length ? event.clipboardData.files :
-    Array.from(event.clipboardData.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile()).filter(Boolean);
+  const incoming = clipboardFiles(event.clipboardData);
   const selection=attachmentsByForm.get(form);
   if (!incoming.length || !selection) return;
   event.preventDefault();

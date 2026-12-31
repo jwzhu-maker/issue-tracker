@@ -2132,6 +2132,45 @@ test('Knowledge suggests localized page types and existing folders without choos
   assert.equal(folder.value,'Extra');
 });
 
+for(const [platform,shortcut,modifier] of [['Win32','Ctrl+V','ctrlKey'],['MacIntel','Cmd+V','metaKey']]){
+  test('Knowledge pastes a screenshot at the caret with '+shortcut,async t=>{
+    const ui=await knowledgeDemo(t,'en',{prepare(window){
+      Object.defineProperty(window.navigator,'platform',{value:platform});
+    }});
+    const {action,find,window,document}=ui;
+    await action('nav-knowledge');
+    await action('knowledge-new');
+    const field=find('#issue-body');
+    field.value='BeforeAfter';
+    field.focus();
+    field.setSelectionRange(6,6);
+    const image=new window.File(['screenshot'],'image.png',{type:'image/png'});
+    const items=[{kind:'string'},{kind:'file',getAsFile:()=>image}];
+    const paste=(text,files)=>{
+      const event=new window.Event('paste',{bubbles:true,cancelable:true});
+      field.dispatchEvent(Object.assign(event,{clipboardData:{
+        types:['Files','text/plain'],items,files,getData:()=>text,
+      }}));
+      return event.defaultPrevented;
+    };
+    // A copied range in a spreadsheet can also include an image.
+    assert.equal(paste('A\tB',[image]),false);
+    assert.equal(field.value,'BeforeAfter');
+    assert.equal(await keyboard(ui)('v',{[modifier]:true},field),false);
+    // Browsers may expose just items, or both lists and an empty text entry.
+    assert.equal(paste('',platform==='MacIntel'?[]:[image]),true);
+    assert.match(field.value,/^Before\n\n\[image\.png\]\(\?attachment=[a-f0-9]{32}\)\n\nAfter$/);
+    assert.equal(field.selectionStart,field.value.indexOf('After'));
+    assert.equal(field.selectionEnd,field.selectionStart);
+    assert.equal(document.activeElement,field);
+    assert.equal(field.form.pageUploads().length,1);
+    assert.ok(find('.kb-file-strip img'));
+    assert.ok(find('.kb-file-help').textContent.includes(shortcut));
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel .document-card a').download,'image.png');
+  });
+}
+
 test('Knowledge inserts and removes files at the cursor, previews media and saves only referenced files',async t=>{
   const id='b'.repeat(32), path='knowledge/'+id;
   let page,posted;

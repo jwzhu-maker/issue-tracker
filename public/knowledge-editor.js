@@ -60,7 +60,8 @@ export function editMarkdown(field,value,options){
     insert(trackerLink(type,id,text));
   }
   field.addEventListener('paste',event=>{
-    const source=event.clipboardData?.getData('text/plain')?.trim();
+    if(event.defaultPrevented)return;
+    const source=event.clipboardData?.getData?.('text/plain')?.trim();
     const prefix=location.origin+'/?share=knowledge#';
     const token=source?.startsWith(prefix)&&source.slice(prefix.length);
     if(options.resolveShare&&token&&/^[a-f0-9]{64}$/.test(token)){

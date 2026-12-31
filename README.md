@@ -102,7 +102,7 @@ Choose **New page** for a blank note, or choose a page type to start with headin
 
 The **Folder** list suggests the six page types in your language and any existing project folders. You can still type a custom name or leave it empty.
 
-Use **Insert file**, drop files into the editor or paste a screenshot. Each file gets a Markdown link at the cursor and a card below the text. Move the link to position the preview, then open **Preview** to check the layout. Select a thumbnail to enlarge it or play a clip. Select the filename to download the original. Files the browser cannot preview keep a download card.
+To paste a screenshot, place the cursor in **Page content** and press **Ctrl+V** (**Cmd+V** on Mac). You can also choose **Insert file** or drop files into the editor. Each file gets a Markdown link at the cursor and a card below the text. Move the link to position the preview, then open **Preview** to check the layout. Select a thumbnail to enlarge it or play a clip. Select the filename to download the original. Files the browser cannot preview keep a download card.
 
 A page can contain up to 10 files. Each file or image can be up to 5 MiB. The project video limit defaults to 20 MiB and can be set up to 32 MiB. One save accepts 24 MiB in total or the project video limit if it is higher. Uploads count toward project storage and happen when you save. Removing a link keeps the file available in retained versions. The site owner can permanently remove a file from all versions in **Clean up files**.
 

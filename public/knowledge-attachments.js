@@ -1,5 +1,6 @@
 import {attachmentNames} from './attachment-names.js';
-import {selectionError} from './attachments.js';
+import {clipboardFiles,selectionError} from './attachments.js';
+import {appleKeyboard} from './shortcuts.js';
 import {fileRefs,mediaType} from './knowledge-media.js';
 import {newPageId,trackerLink} from './knowledge-model.js';
 import {batchMiB} from './upload-limits.js';
@@ -87,8 +88,9 @@ export function enablePageFiles(field,tools,insert,options){
   tools.append(button);
   const help=document.createElement('small'), strip=document.createElement('div');
   help.className='kb-file-help';
-  help.textContent=tf('Up to 10 files. Files and images up to 5 MB each, videos up to {video} MB each, {batch} MB per upload.',
-    {video:videoMiB,batch:batchMiB(videoMiB)});
+  help.textContent=tf('Paste a screenshot with {shortcut}.',{shortcut:appleKeyboard()?'Cmd+V':'Ctrl+V'})+' '+
+    tf('Up to 10 files. Files and images up to 5 MB each, videos up to {video} MB each, {batch} MB per upload.',
+      {video:videoMiB,batch:batchMiB(videoMiB)});
   strip.className='kb-file-strip';
   field.after(input,strip,help);
   const active=()=>{
@@ -141,9 +143,13 @@ export function enablePageFiles(field,tools,insert,options){
   input.onchange=()=>{add(input.files);input.value='';};
   field.addEventListener('paste',event=>{
     const data=event.clipboardData;
-    if(event.defaultPrevented||!data?.files?.length||Array.from(data.types||[]).includes('text/plain'))return;
+    // A screenshot can advertise text/plain with no text. Leave real text
+    // and links to the editor, even if the clipboard also has an image.
+    if(event.defaultPrevented||!data||data.getData?.('text/plain'))return;
+    const incoming=clipboardFiles(data);
+    if(!incoming.length)return;
     event.preventDefault();
-    add(data.files);
+    add(incoming);
   });
   field.addEventListener('dragover',event=>{
     if(Array.from(event.dataTransfer.types).includes('Files'))event.preventDefault();
