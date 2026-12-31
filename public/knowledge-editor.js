@@ -2,7 +2,7 @@ import {enableMarkdown} from './issue-markdown.js';
 import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
 import {appleKeyboard} from './shortcuts.js';
-import {toggleFormat} from './knowledge-formatting.js';
+import {toggleFormat,trackFormatting} from './knowledge-formatting.js';
 import {t,translateTree} from './i18n.js';
 
 export function editMarkdown(field,value,options){
@@ -35,6 +35,7 @@ export function editMarkdown(field,value,options){
       button.setAttribute('aria-keyshortcuts','Control+'+key+' Meta+'+key);
       shortcuts.set(key,button);
     }
+    trackFormatting(field,[...shortcuts.values()]);
     field.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
         event.ctrlKey===event.metaKey||field.selectionStart===field.selectionEnd)return;

@@ -2203,6 +2203,7 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
       assert.equal(document.activeElement,body);
       assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),label);
       const button=find('[data-format='+format+']');
+      assert.equal(button.getAttribute('aria-pressed'),'true');
       assert.ok(button.title.includes(mod+'+'+key.toUpperCase()));
       assert.ok(button.hasAttribute('aria-keyshortcuts'));
       const value=body.value;
@@ -2210,6 +2211,7 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
       assert.equal(body.value,value);
       assert.ok(await press(key,keys));
       assert.equal(body.value,original);
+      assert.equal(button.getAttribute('aria-pressed'),'false');
       assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),label);
       assert.ok(await press(key,keys));
       assert.equal(body.value,value);
@@ -2222,8 +2224,61 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
       for(const [tag,text] of [['h2','Summary'],['strong','Bold'],['em','Italic'],['u','Underline']])
         assert.equal(find(host+' '+tag).textContent,text);
     }
+    await action('knowledge-edit');
+    const saved=find('[name=body]'), caret=saved.value.indexOf('Underline')+2;
+    saved.setSelectionRange(caret,caret);
+    saved.focus();
+    assert.equal(find('[data-format=underline]').getAttribute('aria-pressed'),'true');
+    find('[name=title]').focus();
+    assert.equal(find('.knowledge-tools [aria-pressed=true]'),null);
   });
 }
+
+test('Knowledge toolbar follows the caret and highlights only styles shared by the selection',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  const active=()=>['heading','bold','italic','underline'].filter(format=>
+    find('[data-format='+format+']').getAttribute('aria-pressed')==='true');
+  const select=(label,offset,length,event='selectionchange')=>{
+    const index=body.value.indexOf(label);
+    assert.ok(index>=0);
+    body.setSelectionRange(index+offset,index+offset+length);
+    body.dispatchEvent(new window.Event(event));
+    return active();
+  };
+  body.value='Plain **bold text** next *emphasis* and <u>underlined</u>\n\n## Title ***<u>combined</u>***\n\n__first__\n**second**';
+  assert.deepEqual(select('bold text',3,0),['bold']);
+  assert.deepEqual(select('bold text',0,0),['bold']);
+  assert.deepEqual(select('bold text',9,0),['bold']);
+  assert.deepEqual(select('bold text',2,5,'select'),['bold']);
+  assert.deepEqual(select('**bold text**',0,13),['bold']);
+  assert.deepEqual(select('next',1,0,'click'),[]);
+  assert.deepEqual(select('emphasis',2,0,'keyup'),['italic']);
+  assert.deepEqual(select('underlined',1,3),['underline']);
+  assert.deepEqual(select('Plain',0,11),[]);
+  assert.deepEqual(select('Title',1,0),['heading']);
+  assert.deepEqual(select('combined',4,0),['heading','bold','italic','underline']);
+  assert.deepEqual(select('combined',0,8),['heading','bold','italic','underline']);
+  assert.deepEqual(select('## Title',0,19),['heading']);
+  assert.deepEqual(select('first',0,14),['bold']);
+  assert.equal(find('[data-format=list]').hasAttribute('aria-pressed'),false);
+  body.value='## Plain';
+  assert.deepEqual(select('Plain',2,0,'input'),['heading']);
+  body.value='Plain';
+  assert.deepEqual(select('Plain',2,0,'input'),[]);
+  body.value='Escaped \\*literal\\* and `**sample**`\n\n~~~\n## **example**\n~~~';
+  for(const word of ['literal','sample','example'])assert.deepEqual(select(word,2,0),[]);
+  body.value='- List **item**\n\n> _quote_\n\n|Column|Other|\n|---|---|\n|plain|<u>cell</u>|';
+  assert.deepEqual(select('item',2,0),['bold']);
+  assert.deepEqual(select('quote',1,2),['italic']);
+  assert.deepEqual(select('cell',1,0),['underline']);
+  body.value='**on two\nlines** and [*a link*](?issue=7)';
+  assert.deepEqual(select('two',1,6),['bold']);
+  assert.deepEqual(select('a link',3,0),['italic']);
+  assert.deepEqual(select('issue',1,0),[]);
+});
 
 test('Knowledge toggles selected Markdown, preserves other styles and keeps the selection active',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);

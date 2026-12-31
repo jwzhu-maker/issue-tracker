@@ -6,6 +6,29 @@ import {httpsLink,linkedIds,pageBodyLimit,knowledgeUnderline,trackerMarkdown,tra
 const markdown=trackerMarkdown(MarkdownIt).use(knowledgeUnderline);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
 export const pageInlineTokens=text=>markdown.parseInline(text,{knowledge:true})[0].children;
+export const pageEditorTokens=text=>markdown.parse(text,{knowledge:true,trackMarkers:true,tableCellBudget:512});
+
+// Markdown-it reports lines for blocks but no columns for inline tokens. Record
+// candidate offsets before pairing and keep only the markers the parser used.
+markdown.inline.ruler.before('emphasis','editor_offsets',(state,silent)=>{
+  if(silent||!state.env.trackMarkers)return false;
+  const {src,pos}=state, char=src[pos];
+  if(char!=='*'&&char!=='_'&&!src.startsWith('<u>',pos)&&!src.startsWith('</u>',pos))return false;
+  const offsets=state.editorOffsets??=[];
+  // Pushing the next token first flushes pending text. Each star or underscore
+  // in an emphasis run then gets its own token until fragments are joined.
+  let index=state.tokens.length+Number(!!state.pending);
+  for(let i=pos;i<state.posMax&&src[i]===char;i++)offsets[index++]=i;
+  return false;
+});
+markdown.inline.ruler2.before('fragments_join','editor_offsets',state=>{
+  state.editorOffsets?.forEach((offset,index)=>{
+    const token=state.tokens[index];
+    if(!token?.nesting)return;
+    // Strong emphasis uses the inner two tokens of the four delimiters.
+    token.meta={offset:token.type==='strong_open'?offset-1:offset};
+  });
+});
 // Keep image syntax inert even in the detached document parsed by the sanitizer.
 markdown.renderer.rules.image=(tokens,index)=>{
   const image=tokens[index];
