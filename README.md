@@ -133,6 +133,16 @@ Press **Alt+Enter** (**Option+Return** on Mac) to toggle full screen while writi
 - **From a page**, use **Insert issue** to search by issue key or title, or paste a URL from **Share issue**. **Insert page** links related documentation. Select text first to use it as the link label. **Report issue** opens a report with the page linked in the description.
 - A saved reference in either direction appears in both the issue’s **Knowledge** section and the page’s **Linked issues** list. Multiple references to the same pair appear once. Editing or deleting a comment removes its reference. The pair stays linked if a current description, page or other comment still mentions it. Examples in code blocks, old versions and deleted comments do not create links.
 
+Select text in **Page content** and press **Ctrl+B** for bold, **Ctrl+I** for italic, **Ctrl+U** for underline, or **Ctrl+H** for a level-two heading. Press the same shortcut again to remove that style. On Mac, use **Cmd** in place of **Ctrl**. The matching toolbar buttons also toggle formatting. They highlight the styles at the cursor or the styles shared by all selected text.
+
+With no text selected, toggle bold, italic or underline before you type. You can combine these styles and switch each one off independently. The buttons stay highlighted while the styles are on.
+
+Choose **H1** through **H6** from the dropdown beside **H** to format the current line or selected text. Choose another level to change an existing heading. The **H** button and **Ctrl+H** (**Cmd+H** on Mac) toggle the last level you chose in this editor, starting with **H2**. Press **Enter** to start a normal paragraph.
+
+In **Page content**, use the dropdown beside **H** to choose **Normal text** or a heading level from **H1** to **H6**. Choosing **Normal text** removes headings from the current line or selection and keeps inline formatting.
+
+Press **Ctrl+Alt+1** through **Ctrl+Alt+6** (**Cmd+Option+1** through **Cmd+Option+6** on Mac) to apply the matching heading level. Press the same shortcut again or use **Ctrl+Alt+0** (**Cmd+Option+0** on Mac) to return any heading to normal text. **Ctrl+1–6** and **Cmd+1–6** remain available for switching browser tabs.
+
 Use **Preview** to check the Markdown, then **Save page**. Members of this project can read and edit the page unless it is limited to admins. The team address stays the same when the title or folder changes.
 
 Administrators can set **Who can see this page** to **Admins only** for internal notes. Reporters then cannot find or open the page, whoever wrote it. It is left out of their search results, folders, counts and issue links, and its address reports that the page was not found. Links added with **Insert page** or a pasted URL read “Knowledge page” in text that members can see, so the title stays private. A label you type yourself is visible to everyone who can read that text. When you open the page to the team, the versions saved while it was limited to admins stay hidden from reporters.

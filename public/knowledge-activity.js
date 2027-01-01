@@ -28,7 +28,7 @@ export function validComment(text){
 // link targets, or localized UI added by the browser. One line per block.
 export function articleText(markdown,source){
   const lines=[];
-  for(const token of markdown.parse(source,{tableCellBudget:512})){
+  for(const token of markdown.parse(source,{knowledge:true,tableCellBudget:512})){
     if(token.type==='code_block'||token.type==='fence')lines.push(token.content.trimEnd());
     if(token.type!=='inline')continue;
     lines.push(token.children.map(child=>{

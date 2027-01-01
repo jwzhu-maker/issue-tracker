@@ -7,13 +7,72 @@ import {articleText} from './knowledge-activity.js';
 const markdown=trackerMarkdown(MarkdownIt);
 export const pageText=body=>articleText(markdown,body);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
+export const pageInlineTokens=text=>markdown.parseInline(text,{knowledge:true})[0].children;
+export function pageEditorTokens(text){
+  const env={knowledge:true,trackMarkers:true,tableCellBudget:512};
+  const blocks=markdown.parse(text,env);
+  for(const block of blocks){
+    if(!block.children?.some(t=>['link_open','code_inline','image'].includes(t.type)))continue;
+    // Use the parser's own link, reference and backtick rules to locate
+    // complete source ranges, including escaped brackets and nested URLs.
+    const state=new markdown.inline.State(block.content,markdown,env,[]);
+    block.units=[];
+    while(state.pos<state.posMax){
+      const start=state.pos;
+      markdown.inline.skipToken(state);
+      const marker=state.src[start];
+      if(state.pos<=start+1||!'[<!`'.includes(marker))continue;
+      // A URL or reference can itself contain brackets. Use the parser's
+      // label boundary instead of searching backwards from the end.
+      let labelEnd;
+      if(marker==='['||marker==='!'){
+        labelEnd=markdown.helpers.parseLinkLabel(state,start+Number(marker==='!'),false);
+        // A shorthand reference uses the visible label as its destination.
+        if(labelEnd===state.pos-1||state.src.slice(labelEnd+1,state.pos)==='[]')labelEnd=start;
+      }else if(marker==='<')labelEnd=start;
+      block.units.push([start,state.pos,labelEnd]);
+    }
+  }
+  return blocks;
+}
+
+// Markdown-it reports lines for blocks but no columns for inline tokens. Record
+// candidate offsets before pairing and keep only the markers the parser used.
+markdown.inline.ruler.before('strikethrough','editor_offsets',(state,silent)=>{
+  if(silent||!state.env.trackMarkers)return false;
+  const {src,pos}=state, char=src[pos];
+  if(!'*_~'.includes(char))return false;
+  const offsets=state.editorOffsets??=[];
+  // Pushing the next token first flushes pending text. Each star or underscore
+  // in an emphasis run then gets its own token until fragments are joined.
+  let index=state.tokens.length+Number(!!state.pending);
+  if(char==='~'){
+    // Tildes are paired into tokens. A single leftover tilde comes
+    // before the opening pairs and after the closing pairs.
+    const {length}=state.scanDelims(pos,true);
+    if(length<2)return false;
+    for(let i=0;i<length;i+=2)offsets[index++]={open:pos+i-length%2,close:pos+i};
+    return false;
+  }
+  for(let i=pos;i<state.posMax&&src[i]===char;i++)offsets[index++]=i;
+  return false;
+});
+markdown.inline.ruler2.before('fragments_join','editor_offsets',state=>{
+  state.editorOffsets?.forEach((offset,index)=>{
+    const token=state.tokens[index];
+    if(!token?.nesting)return;
+    if(typeof offset==='object')offset=token.nesting===1?offset.open:offset.close;
+    // Strong emphasis uses the inner two tokens of the four delimiters.
+    token.meta={offset:token.type==='strong_open'?offset-1:offset};
+  });
+});
 // Keep image syntax inert even in the detached document parsed by the sanitizer.
 markdown.renderer.rules.image=(tokens,index)=>{
   const image=tokens[index];
   return markdown.utils.escapeHtml('!['+image.content+']('+image.attrGet('src')+')');
 };
 const allowedTags=[
-  'p','br','hr','strong','em','s','code','pre','blockquote','ul','ol','li','a',
+  'p','br','hr','strong','em','u','s','code','pre','blockquote','ul','ol','li','a',
   'h1','h2','h3','h4','h5','h6','table','thead','tbody','tr','th','td',
 ];
 const purifiers=new WeakMap();
@@ -27,7 +86,7 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,f
     const purifier=purifiers.get(view);
     if(!purifier.isSupported){host.textContent=source;return;}
     // Limit the number of empty cells the parser can add to sparse tables.
-    const html=markdown.render(source,{tableCellBudget:512}).trim();
+    const html=markdown.render(source,{tableCellBudget:512,knowledge:limit===pageBodyLimit}).trim();
     const content=purifier.sanitize(html,{
       RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:allowedTags, ALLOWED_ATTR:['href','start'], ADD_URI_SAFE_ATTR:['start'],
       ALLOW_DATA_ATTR:false, ALLOW_ARIA_ATTR:false,
@@ -137,7 +196,8 @@ export function enableMarkdown(field,value,internalLink,fileLink){
   field.addEventListener('input',syncField);
   syncField();
   editor.querySelector('details pre').textContent=[
-    '## '+t('Heading'),'**'+t('Bold')+'**   *'+t('Italic')+'*','- '+t('List item'),'1. '+t('List item'),
+    '## '+t('Heading'),'**'+t('Bold')+'**   *'+t('Italic')+'*'+(field.name==='body'?'   <u>'+t('Underline')+'</u>':''),
+    '- '+t('List item'),'1. '+t('List item'),
     '> '+t('Quote'),'['+t('Link')+'](https://example.com)','`'+t('Code')+'`','```','console.log(42)','```',
     '| A | B |','|---|---|','| 1 | 2 |','','---',
   ].join('\n');

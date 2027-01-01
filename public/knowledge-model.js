@@ -37,6 +37,7 @@ export function pageValues(input){
 // so the last link can be incomplete.
 export function pageExcerpt(source){
   return source.replace(/^(?:#{1,6} .*|\|.*|(?:`{3}|~{3}).*|[-*+] +|> ?)/gm,'')
+    .replace(/<\/?(?:u|strong|em)>/g,'')
     .replace(/(^|[^\\])\[((?:\\.|[^\]\\\n])*)(?:\]\([^)\s]*)?$/,'$1$2')
     .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:\?(?:knowledge|issue|attachment)=|https:\/\/)[^)\s]*\)/g,'$1')
     // Keep escaped punctuation and the underscores inside names such as order_id.
@@ -93,8 +94,41 @@ export function httpsLink(value){
   }catch{return false;}
 }
 
+// Only these exact, paired markers are supported in Knowledge. Raw HTML
+// stays disabled. Strong and em also work at punctuation boundaries where
+// asterisks would be literal. Let Markdown handle nesting and escapes.
+function knowledgeInlineStyles(markdown){
+  const tags=new Map([['u',1],['strong',2],['em',3]]);
+  markdown.inline.ruler.before('html_inline','knowledge_styles',(state,silent)=>{
+    if(silent||!state.env.knowledge||state.src[state.pos]!=='<')return false;
+    const match=state.src.slice(state.pos,Math.min(state.pos+9,state.posMax)).match(/^<(\/?)(u|strong|em)>/);
+    if(!match)return false;
+    const [markup,slash,tag]=match;
+    const token=state.push('text','',0);
+    token.content=markup;
+    if(state.env.trackMarkers)token.meta={offset:state.pos};
+    state.delimiters.push({marker:tags.get(tag),length:0,token:state.tokens.length-1,end:-1,
+      open:!slash,close:!!slash,tag});
+    state.pos+=markup.length;
+    return true;
+  });
+  markdown.inline.ruler2.after('balance_pairs','knowledge_styles',state=>{
+    if(!state.env.knowledge)return;
+    function pair(delimiters){
+      for(const {tag,end,token} of delimiters){
+        if(!tag||end<0)continue;
+        const left=state.tokens[token],right=state.tokens[delimiters[end].token];
+        Object.assign(left,{type:tag+'_open',tag,nesting:1,markup:left.content,content:''});
+        Object.assign(right,{type:tag+'_close',tag,nesting:-1,markup:right.content,content:''});
+      }
+    }
+    pair(state.delimiters);
+    for(const meta of state.tokens_meta)if(meta?.delimiters)pair(meta.delimiters);
+  });
+}
+
 export function trackerMarkdown(MarkdownIt){
-  const markdown=new MarkdownIt({html:false,breaks:true,linkify:false});
+  const markdown=new MarkdownIt({html:false,breaks:true,linkify:false}).use(knowledgeInlineStyles);
   markdown.validateLink=value=>Boolean(trackerTarget(value))||httpsLink(value);
   return markdown;
 }
