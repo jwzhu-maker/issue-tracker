@@ -2978,6 +2978,25 @@ test('Knowledge typing mode keeps punctuation styled when switching off inside a
   assert.deepEqual([...panel.querySelectorAll('em')].map(n=>n.textContent),['hello','(world)']);
 });
 
+test('Knowledge typing mode preserves emphasis when prepending punctuation after a word',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='Hello**world** and Hello*world*';
+  for(const [format,marker] of [['bold','**'],['italic','*']]){
+    const at=body.value.indexOf(marker+'world');
+    body.setSelectionRange(at,at);
+    const button=find('[data-format='+format+']');
+    button.click();
+    typeInPage(ui,body,'!');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionStart+5),'world');
+    button.click();
+  }
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent.trim(),'Hello!world and Hello!world');
+  for(const tag of ['strong','em'])assert.equal(find('#preview-panel '+tag).textContent,'!world');
+});
+
 test('Knowledge typing mode continues existing bold and italic spans on either side',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui;
   await action('nav-knowledge');await action('knowledge-new');

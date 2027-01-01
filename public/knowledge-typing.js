@@ -64,8 +64,8 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     update();
   }
 
-  function wrap(start,end,raw,mask,prior=''){
-    const tags=needsExplicitMarkers(field.value,start,end,prior||raw,raw);
+  function wrap(start,end,raw,mask,prior='',following=''){
+    const tags=needsExplicitMarkers(field.value,start,end,prior||raw,following||raw);
     const styles=['strike','underline','bold','italic'].filter(f=>mask&bits[f])
       .map(f=>(tags&&markers[f].explicit)||markers[f]);
     const open=styles.map(m=>m.open).join(''),close=styles.reverse().map(m=>m.close).join('');
@@ -78,6 +78,10 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
       const prefix=open&&!offset?markerEscape(field.value,start):'';
       suffix=close&&markerEscape(line)+close;
       return prefix+open+line+suffix;
+    }
+    if(following){
+      const text=surround(raw+following);
+      return {start,end,text,cursor:text.length-suffix.length-following.length};
     }
     const text=prior?surround(prior+raw.trimEnd())+raw.slice(raw.trimEnd().length):
       raw.replace(/\S(?:[^\n]*\S)?/g,surround);
@@ -121,7 +125,8 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
           const prior=value.slice(adjacent.open+stars.length,at-stars.length);
           return wrap(adjacent.open,at,data,mask,prior);
         }
-        return {start:at,end:at+stars.length,text:stars+data,cursor:stars.length+data.length};
+        const following=value.slice(at+stars.length,adjacent.close-stars.length);
+        return wrap(at,adjacent.close,data,mask,'',following);
       }
     }
     // Three adjacent emphasis runs can merge into a single ambiguous
