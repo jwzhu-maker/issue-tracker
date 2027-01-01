@@ -2967,6 +2967,8 @@ const readerContext=page=>({items:[],next:null,reader:{version:page.version,visi
   activity:{...page.activity,viewed:1,read:0,readers:0,reactions:[]}}});
 
 test('Knowledge displays recent and searched bodies before live activity arrives and reuses the matching list',async t=>{
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
   const recent=libraryPage('a','Recent **content**'), match=libraryPage('b','Search match'), older=libraryPage('c');
   const pending=deferred(), search=deferred();
   const {find,action,calls,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
@@ -2985,7 +2987,9 @@ test('Knowledge displays recent and searched bodies before live activity arrives
   await action('nav-knowledge');
   assert.deepEqual(requests().map(call=>call.route),['knowledge']);
   assert.match(requests()[0].search,/preload=1/);
+  now+=119_999;
   await action('knowledge-page-'+recent.id);
+  assert.equal(requests().at(-1).route,'knowledge/'+recent.id+'/issues');
   assert.equal(find('.kb-body strong').textContent,'content');
   assert.equal(find('[data-action=knowledge-edit]').disabled,true);
   assert.match(requests().at(-1).search,/reader=1/);
@@ -3003,15 +3007,21 @@ test('Knowledge displays recent and searched bodies before live activity arrives
   await search.promise;
   await settle();
   assert.match(requests().at(-1).search,/preload=1/);
+  // A different search gets its own two minutes, starting from its request.
+  now+=119_999;
   await action('knowledge-page-'+match.id);
   assert.equal(find('.kb-body').textContent.trim(),'Search match');
   await action('nav-knowledge');
   assert.equal(find('#knowledge-search').value,'match');
   assert.deepEqual(requests().map(call=>call.route),['knowledge','knowledge/'+recent.id+'/issues',
     'knowledge/'+older.id,'knowledge/'+older.id+'/issues','knowledge','knowledge/'+match.id+'/issues']);
+  now++;
+  await action('nav-knowledge');
+  assert.equal(requests().at(-1).route,'knowledge');
+  assert.match(requests().at(-1).search,/q=match/);
 });
 
-test('Knowledge replaces stale preloads, drops revoked content and expires the batch without sliding on use',async t=>{
+test('Knowledge replaces stale preloads, drops revoked content and expires article bodies at two minutes',async t=>{
   const first=libraryPage('a','Old body'), latest={...first,version:2,body:'New body'}, path='knowledge/'+first.id;
   let revoked=false;
   const {action,find,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,body,url)=>{
@@ -3029,10 +3039,11 @@ test('Knowledge replaces stale preloads, drops revoked content and expires the b
   await action('knowledge-page-'+first.id);
   assert.equal(find('.kb-reader'),null);
   assert.match(find('.kb-error').textContent,/not found/);
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
   await action('knowledge-home');
   assert.equal(calls.filter(call=>call.route==='knowledge').length,3);
-  const now=Date.now();
-  t.mock.method(Date,'now',()=>now+31000);
+  now+=120_000;
   await action('knowledge-page-'+first.id);
   assert.equal(find('.kb-body').textContent.trim(),'New body');
   assert.equal(calls.filter(call=>call.route===path).length,2);

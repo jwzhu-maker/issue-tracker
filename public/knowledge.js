@@ -18,6 +18,7 @@ const templates={
   resolution:['Symptoms','Root cause','Resolution','Verification'],
   release:['Highlights','Changes','Fixes','Known issues'],
 };
+const libraryCacheMs=2*60_000;
 const emptyFilters=()=>({q:'',folder:null,kind:'',archived:false});
 const templateText=kind=>templates[kind].map(section=>'## '+t(section)+'\n\n').join('\n');
 const stamp=(time,withTime=false)=>new Date(time).toLocaleString(locale(),{
@@ -199,7 +200,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
           if(saved?.path===path)result=saved.result;
           else{
             if(preload)invalidate();
-            const owner=scope(), started=generation, expires=Date.now()+30_000;
+            const owner=scope(), started=generation, expires=Date.now()+libraryCacheMs;
             result=await read(path,isCurrent);
             if(!isCurrent())return;
             if(preload&&started===generation&&owner===scope()&&result.items.some(row=>typeof row.body==='string'))

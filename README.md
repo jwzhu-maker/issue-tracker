@@ -98,7 +98,7 @@ To inventory possible pre-upgrade orphan attachments, sign in to the built-in wo
 
 Open **Knowledge** in the workspace menu or press **G** then **K**. The library lists recently updated pages. Select a folder, filter by page type, or press **/** to search titles, folders, content and labels. **Archived** has its own search.
 
-The signed-in library keeps the first result list and the 10 most recently updated matching articles in tab memory for up to 30 seconds. A new search or filter replaces that batch. Opening a cached article displays its Markdown immediately. The linked-issues request checks access, version and sharing before enabling page actions and loading discussion. If access has changed, the cached text may appear briefly while the check runs. Switching tabs clears the batch.
+The signed-in library caches the first results list and up to 10 of the most recently updated matching articles in the current tab for two minutes. Opening articles or returning to the list does not restart the timer. A new search or filter replaces the batch and starts a new timer. Opening a cached article displays its Markdown immediately. The linked-issues request checks access, version and sharing before enabling page actions and loading discussion. If access has changed, the cached text may appear briefly while the check runs. Switching tabs clears the batch.
 
 **Reading and commenting**
 
