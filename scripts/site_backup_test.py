@@ -194,6 +194,24 @@ class BackupTests(unittest.TestCase):
         fingerprint = capture(self.provider, self.archive, COMMIT)
         self.assertEqual(recover(self.archive, fingerprint, self.restored), 4)
 
+    def test_visitor_traffic_logs_stay_out_of_the_backup(self):
+        log = "!traffic/v1/2026-12-31/101500123-00000000-0000-4000-8000-000000000000.ndjson.gz"
+        attachments = self.provider.objects
+        self.provider.objects = {**attachments, log: b"192.0.2.1"}
+        original, downloads = self.provider.download, []
+
+        def download(key, item, path):
+            downloads.append(key)
+            # A new batch of visits during the capture is not a change to the site's data.
+            self.provider.objects[log.replace("101500123", "101510456")] = b"192.0.2.2"
+            return original(key, item, path)
+        self.provider.download = download
+        fingerprint = capture(self.provider, self.archive, COMMIT)
+        self.assertEqual(sorted(downloads), sorted(attachments))
+        _, keys, _ = checked_manifest(self.archive, fingerprint)
+        self.assertEqual(set(keys), set(attachments))
+        self.assertEqual(recover(self.archive, fingerprint, self.restored), len(attachments))
+
     def test_changed_bucket_blocks_snapshot(self):
         original = self.provider.inventory
         def changed():
