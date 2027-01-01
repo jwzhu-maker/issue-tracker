@@ -131,6 +131,8 @@ With no text selected, toggle bold, italic or underline before you type. You can
 
 Choose **H1** through **H6** from the dropdown beside **H** to format the current line or selected text. Choose another level to change an existing heading. The **H** button and **Ctrl+H** (**Cmd+H** on Mac) toggle the last level you chose in this editor, starting with **H2**. Press **Enter** to start a normal paragraph.
 
+In **Page content**, press **Ctrl+1** through **Ctrl+6** (**Cmd+1** through **Cmd+6** on Mac) to apply the matching heading level. Press the same shortcut again to return to normal text. If your browser uses these shortcuts to switch tabs, use the heading dropdown.
+
 Use **Preview** to check the Markdown, then **Save page**. Members of this project can read and edit the page unless it is limited to admins. The team address stays the same when the title or folder changes.
 
 Administrators can set **Who can see this page** to **Admins only** for internal notes. Reporters then cannot find or open the page, whoever wrote it. It is left out of their search results, folders, counts and issue links, and its address reports that the page was not found. Links added with **Insert page** or a pasted URL read “Knowledge page” in text that members can see, so the title stays private. A label you type yourself is visible to everyone who can read that text. When you open the page to the team, the versions saved while it was limited to admins stay hidden from reporters.

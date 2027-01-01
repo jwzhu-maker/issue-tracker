@@ -129,16 +129,25 @@ export function bindFormatting(field,buttons,insert,levels){
     }
     return page;
   }
+  // Read the actual selection on keydown, even before selectionchange has
+  // refreshed the dropdown. Mixed levels have no single active shortcut.
+  function headingLevel(active){
+    const {value,selectionStart:start,selectionEnd:end}=field;
+    const current=index(value);
+    if(!((active??sharedStyles(value,start,end,current.styles))&bits.heading))return;
+    const selected=selectedHeadings(current.headings,start,end);
+    const level=selected[0]?.level;
+    return selected.every(h=>h.level===level)?level:null;
+  }
   function update(){
     const {value,selectionStart:start,selectionEnd:end}=field;
     let active=0;
     if(field.ownerDocument.activeElement===field){
       active=sharedStyles(value,start,end,index(value).styles);
       if(start===end)active=typing.active(active);
-      const selected=active&bits.heading?selectedHeadings(page.headings,start,end):[];
-      const level=selected[0]?.level;
-      levels.value=level&&selected.every(h=>h.level===level)?String(level):'';
-      const label=level&&!levels.value?'–':'H'+preferred;
+      const level=headingLevel(active);
+      levels.value=level?String(level):'';
+      const label=level===null?'–':'H'+preferred;
       if(levels.options[0].textContent!==label)levels.options[0].textContent=label;
     }
     for(const button of buttons){
@@ -150,7 +159,7 @@ export function bindFormatting(field,buttons,insert,levels){
   for(const event of ['focus','blur','selectionchange','select','input','keyup','click'])
     field.addEventListener(event,update);
   update();
-  return (format,requested)=>{
+  function toggle(format,requested){
     const {value,selectionStart:start,selectionEnd:end}=field;
     if(start===end&&format!=='heading'){
       typing.toggle(format);
@@ -164,7 +173,8 @@ export function bindFormatting(field,buttons,insert,levels){
     if(start!==end)return edit;
     if(edit&&insert(edit.text,edit.from,edit.to,edit.start,edit.end))typing.lineChanged(value,start);
     else update();
-  };
+  }
+  return {toggle,headingLevel};
 }
 
 // Ask the preview parser which styles wrap the entire line. This distinguishes

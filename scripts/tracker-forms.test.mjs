@@ -2601,6 +2601,69 @@ function typeInPage(ui,field,text){
 }
 
 for(const modifier of ['ctrlKey','metaKey']){
+  test('Knowledge number shortcuts toggle H1 through H6 at the caret using '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {body,title}=find('[data-form=knowledge]').elements;
+    const levels=find('[data-heading-level]'),heading=find('[data-format=heading]'),keys={[modifier]:true};
+    assert.equal(await press('1',keys,title),false);
+    body.focus();
+    for(const key of ['0','7','8','9'])assert.equal(await press(key,keys),false);
+    for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
+      assert.equal(await press('1',{...keys,...extra}),false);
+    const original='Before\nTitle\nAfter';
+    body.value=original;
+    body.setSelectionRange(9,9);
+    for(let n=1;n<=6;n++){
+      const key=String(n),formatted='Before\n'+'#'.repeat(n)+' Title\nAfter';
+      assert.ok(await press(key,keys));
+      assert.equal(body.value,formatted);
+      assert.equal(levels.value,key);
+      assert.equal(heading.getAttribute('aria-pressed'),'true');
+      assert.equal(body.selectionStart,10+n);
+      assert.equal(body.selectionEnd,body.selectionStart);
+      assert.ok(await press(key,{...keys,repeat:true}));
+      assert.equal(body.value,formatted);
+      assert.ok(await press(key,keys));
+      assert.equal(body.value,original);
+      assert.equal(body.selectionStart,9);
+      assert.equal(heading.getAttribute('aria-pressed'),'false');
+    }
+    body.value='';
+    await press('4',keys);
+    typeInPage(ui,body,'Heading\nPlain');
+    assert.equal(body.value,'#### Heading\nPlain');
+    assert.equal(heading.getAttribute('aria-pressed'),'false');
+    await press('h',keys);
+    assert.equal(body.value,'#### Heading\n#### Plain');
+  });
+
+  test('Knowledge number shortcuts change selected heading levels and restore plain text using '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui),keys={[modifier]:true};
+    await action('nav-knowledge');await action('knowledge-new');
+    const body=find('[name=body]');
+    body.focus();
+    body.value='Before **Title** after';
+    body.setSelectionRange(9,14);
+    await press('2',keys);
+    await press('5',keys);
+    assert.equal(body.value,'Before \n##### **Title**\n after');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+    await press('5',keys);
+    assert.equal(body.value,'Before **Title** after');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+    body.value='# One\n## Two';
+    body.select();
+    await press('1',keys);
+    assert.equal(body.value,'# One\n# Two');
+    await press('1',keys);
+    assert.equal(body.value,'One\nTwo');
+    body.value='### First\n### Second';
+    body.setSelectionRange(5,5);
+    await press('3',keys);
+    assert.equal(body.value,'First\n### Second');
+  });
+
   test('Knowledge toggles the current line as a heading and Enter starts a paragraph using '+modifier,async t=>{
     const ui=await knowledgeDemo(t), {action,find,submit}=ui,press=keyboard(ui);
     await action('nav-knowledge');await action('knowledge-new');

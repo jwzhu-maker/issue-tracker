@@ -33,7 +33,7 @@ export function editMarkdown(field,value,options){
     button.setAttribute('aria-controls',picker.id);
   }
   translateTree(tools);
-  let toggleFormat;
+  let formatting;
   if(page){
     const shortcuts=new Map(), mod=appleKeyboard()?'Cmd':'Ctrl';
     for(const [key,format] of Object.entries({b:'bold',i:'italic',u:'underline',h:'heading'})){
@@ -43,7 +43,11 @@ export function editMarkdown(field,value,options){
       shortcuts.set(key,button);
     }
     const levels=tools.querySelector('[data-heading-level]');
-    toggleFormat=bindFormatting(field,[...shortcuts.values()],insert,levels);
+    levels.title+=' · '+mod+'+1–6';
+    for(const option of levels.options){
+      if(option.value)option.setAttribute('aria-keyshortcuts','Control+'+option.value+' Meta+'+option.value);
+    }
+    formatting=bindFormatting(field,[...shortcuts.values()],insert,levels);
     levels.addEventListener('change',()=>{
       const level=Number(levels.value);
       if(level)applyFormat('heading',level);
@@ -52,10 +56,13 @@ export function editMarkdown(field,value,options){
     field.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
         event.ctrlKey===event.metaKey)return;
+      const level=/^[1-6]$/.test(event.key)?Number(event.key):0;
       const button=shortcuts.get(event.key?.toLowerCase());
-      if(!button)return;
+      if(!button&&!level)return;
       event.preventDefault();
-      if(!event.repeat)button.click();
+      if(event.repeat)return;
+      if(level)applyFormat('heading',formatting.headingLevel()===level?undefined:level);
+      else button.click();
     });
   }
   const write=editor.querySelector('#write-panel');
@@ -161,7 +168,7 @@ export function editMarkdown(field,value,options){
       insert(text,originalStart-begin,originalEnd-begin,begin,finish);
       return;
     }
-    const edit=toggleFormat(format,level);
+    const edit=formatting.toggle(format,level);
     if(!edit)return;
     if(edit.error)return toast(edit.error,'warning');
     if(!insert(edit.text,edit.from,edit.to,edit.start,edit.end))return;
