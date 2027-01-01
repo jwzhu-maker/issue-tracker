@@ -14,6 +14,13 @@ const links=(text,type)=>linkedIds(markdown,text,type);
 const pageId=newPageId();
 const reference=trackerLink('knowledge',pageId,'Checkout');
 
+test('Knowledge passage offsets follow visible heading text and preserve literal code',()=>{
+  const source='## <u>Check</u><strong>!</strong> <em>Now</em>\n\nSee `<u>code</u>`';
+  const text=articleText(markdown,source);
+  assert.equal(text,'Check! Now\nSee <u>code</u>');
+  assert.equal(passage(text,7,'Now').start,7);
+});
+
 test('Reading estimates and quotes use article text across Markdown, including non-space-separated languages',()=>{
   const text=articleText(markdown,'## Title\n\n**Pay** &amp; [check](https://example.org/one/two).\nNext.\n\n- Test\n- More\n\n~~~js\nrun()\n~~~');
   assert.equal(text,'Title\nPay & check.\nNext.\nTest\nMore\nrun()');

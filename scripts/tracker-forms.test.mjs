@@ -2028,6 +2028,28 @@ function knowledgeDemo(t,locale='en',page){
     {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined,page);
 }
 
+test('Knowledge supports passage comments on headings with paired style markers',async t=>{
+  const {action,find,submit,window,document}=await knowledgeDemo(t);
+  window.Range.prototype.getClientRects=()=>[{top:123,height:18}];
+  await action('nav-knowledge');await action('knowledge-new');
+  const {title,body}=find('[data-form=knowledge]').elements;
+  title.value='Styled heading';
+  body.value='## <u>Check</u><strong>!</strong> <em>Now</em>\n\nDetails';
+  await submit();
+  const range=document.createRange();
+  range.selectNodeContents(find('.kb-body h2 em'));
+  const selection=window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new window.Event('selectionchange'));
+  assert.equal(find('.kb-on-selection').hidden,false);
+  find('.kb-on-selection').click();
+  assert.equal(find('#modal .kb-quote span').textContent,'Now');
+  find('#modal textarea').value='Check the timing.';
+  await submit();
+  assert.equal(find('.kb-discussion li p').textContent,'Check the timing.');
+});
+
 test('Knowledge counts a visible reader once and keeps selected text, attribution and feedback in the private demo',async t=>{
   const {action,find,submit,window,document,calls}=await knowledgeDemo(t);
   // jsdom has selections but no layout. Supply one line for the margin button.

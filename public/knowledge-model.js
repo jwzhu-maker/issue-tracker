@@ -96,7 +96,7 @@ export function httpsLink(value){
 // Only these exact, paired markers are supported in Knowledge. Raw HTML
 // stays disabled. Strong and em also work at punctuation boundaries where
 // asterisks would be literal. Let Markdown handle nesting and escapes.
-export function knowledgeInlineStyles(markdown){
+function knowledgeInlineStyles(markdown){
   const tags=new Map([['u',1],['strong',2],['em',3]]);
   markdown.inline.ruler.before('html_inline','knowledge_styles',(state,silent)=>{
     if(silent||!state.env.knowledge||state.src[state.pos]!=='<')return false;
@@ -127,7 +127,7 @@ export function knowledgeInlineStyles(markdown){
 }
 
 export function trackerMarkdown(MarkdownIt){
-  const markdown=new MarkdownIt({html:false,breaks:true,linkify:false});
+  const markdown=new MarkdownIt({html:false,breaks:true,linkify:false}).use(knowledgeInlineStyles);
   markdown.validateLink=value=>Boolean(trackerTarget(value))||httpsLink(value);
   return markdown;
 }
