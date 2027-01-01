@@ -203,6 +203,15 @@ try{
   await verifySignals('passed');
   assert.deepEqual(await read(pulls),{enabled:false});
   await read(route+'/'+gh.id,'PATCH',{revision:4,readers:[1,2],approved:true,signalApproval:true});
+  // A manual issue refresh should fetch new checks even without a webhook or
+  // PR timestamp change, leaving the repository settings revision untouched.
+  const [target]=(await read(pulls)).syncTargets;
+  assert.equal(target.id,gh.id);
+  conclusion='failure';
+  const sync=await read(route+'/'+target.id+'/sync-issue','POST',{revision:target.revision,issue:7});
+  assert.equal(sync.queued,1);
+  await verifySignals('failed');
+  conclusion='success';
   const workflows='scm/workflows';
   const policy=await read(workflows,'POST',{operation:'policy',connection:gh.id,revision:5,enable:true,
     disclose:true,approved:true,confirmDisclosure:true,production:'prod',signed:true});

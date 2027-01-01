@@ -165,16 +165,21 @@ test('Development offers sync only to administrators who can read the managed re
   const shared=await call(path,'PATCH',{revision,readers:[1,2,4],approved:true});
   const target={id,revision:shared.revision,provider:'github',path:'Team/Mobile'};
   assert.equal((await pulls(7,2)).syncTargets,undefined);
-  await call(path+'/sync','POST',{revision:target.revision},2,403);
+  const sync=path+'/sync-issue',body={revision:target.revision,issue:7};
+  await call(sync,'POST',body,2,403);
+  await call(sync,'POST',{revision:target.revision},4,400);
+  await call(sync,'POST',{...body,revision},4,409);
   assert.deepEqual((await pulls(7,1)).syncTargets,[target]);
   assert.deepEqual((await pulls(7,4)).syncTargets,[target]);
-  const synced=await call(path+'/sync','POST',{revision:target.revision},4);
+  assert.equal((await call(sync,'POST',body,4)).queued,1);
   await drain();
-  db.exec('DELETE FROM scm_links');
-  assert.deepEqual((await pulls(7,4)).syncTargets,[{...target,revision:synced.revision}]);
-  await call(path+'/sync','POST',{revision:synced.revision},4,429);
-  await call(path,'PATCH',{revision:synced.revision,readers:[1],approved:true});
+  assert.equal((await call()).audit[0].action,'sync');
+  await call(path+'/sync','POST',{revision:target.revision},4,429);
+  const revoked=await call(path,'PATCH',{revision:target.revision,readers:[1],approved:true});
   assert.deepEqual(await pulls(7,4),{enabled:false});
+  await call(sync,'POST',{issue:7,revision:revoked.revision},4,403);
+  db.exec('DELETE FROM scm_links');
+  assert.equal((await pulls(7,1)).syncTargets,undefined);
 });
 
 test('Development matches the issue to its connected repository even when PR numbers repeat',async t=>{
@@ -195,11 +200,55 @@ test('Development matches the issue to its connected repository even when PR num
   assert.deepEqual((await pulls(8,1)).syncTargets.map(r=>r.id).sort(),[id,other].sort());
   const target=app.syncTargets[0];
   state.pr.title='APP-007 Updated';
-  state.pr.updated_at=new Date().toISOString();
-  await call('/'+target.id+'/sync','POST',{revision:target.revision});
+  // A change to reviews or CI need not advance the PR's updated timestamp.
+  state.pr.updated_at=new Date(Date.now()-60000).toISOString();
+  const before=fetch.mock.calls.length;
+  const scan=()=>db.prepare('SELECT revision,cursor,synced,due,lease FROM scm_connections WHERE id=?').get(id);
+  const initial=scan();
+  await call('/'+target.id+'/sync-issue','POST',{revision:target.revision,issue:7});
   await drain();
+  assert.deepEqual(fetch.mock.calls.slice(before).map(c=>new URL(c.arguments[0]).pathname),
+    ['/app/installations/102/access_tokens','/repos/Team/Mobile/pulls/41']);
+  assert.deepEqual(scan(),initial);
   assert.equal((await pulls(7,1)).pulls[0].title,state.pr.title);
   assert.equal(db.prepare('SELECT revision FROM scm_connections WHERE id=?').get(other).revision,1);
+});
+
+test('issue sync queues all linked pages, keeps unrelated jobs intact and bounds immediate reads',async t=>{
+  const {call,start,activate,db,drain,state,clearLimits}=await githubFixture(t);
+  const {github}=await import('../server/scm/github.mjs');
+  const {id,revision}=await activate(await start());
+  const shared=await call('/'+id,'PATCH',{revision,readers:[1],approved:true});
+  const sync=(issue,status=200)=>call('/'+id+'/sync-issue','POST',{issue,revision:shared.revision},1,status);
+  const seen=[];
+  t.mock.method(github,'load',async(_env,repo,number)=>{
+    seen.push(number);
+    return {number,provider:'GitHub',repository:repo.path,state:'Open',branch:'main',title:'APP-007',author:'Dev'};
+  });
+  const add=db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,snapshot,verified,due)
+    SELECT workspace,lifecycle,binding,?,json_set(snapshot,'$.number',?),verified,due
+    FROM scm_pulls WHERE external='41' RETURNING id`);
+  const link=db.prepare(`INSERT INTO scm_links(issue,pull,code)
+    SELECT id,?,'app' FROM issues WHERE workspace='app' AND number=?`);
+  for(let n=42;n<=96;n++){
+    const copy=add.get(String(n),String(n));
+    link.run(copy.id,n===42?8:7);
+  }
+  db.exec(`UPDATE scm_pulls SET due=1 WHERE external='42';
+    UPDATE scm_pulls SET attempts=1 WHERE external='43';
+    UPDATE scm_pulls SET lease='busy' WHERE external='44'`);
+  const protectedRows=()=>db.prepare("SELECT * FROM scm_pulls WHERE external IN ('42','43','44') ORDER BY id").all();
+  const before=protectedRows();
+  await sync(999,409);
+  await drain();
+  assert.equal(seen.length,0);
+  clearLimits();
+  assert.equal((await sync(7)).queued,53);
+  await drain();
+  assert.equal(seen.length,4);
+  assert.equal(state.reads,1);
+  assert.deepEqual(protectedRows(),before);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM scm_pulls WHERE external<>'42' AND due<=?").get(Date.now()).n,49);
 });
 
 test('GitHub connection requires a repository admin and never trusts supplied installation IDs',async t=>{

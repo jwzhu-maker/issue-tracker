@@ -12209,14 +12209,18 @@ test('Repository signal permissions need fresh consent after a selection changes
   assert.equal(find('[name=minLength]').value,'16');
 });
 
-test('Development syncs the selected repository once, refreshes in place and preserves issue edits',async t=>{
+const mobilePull={title:'MOBILE-001',number:'23',url:'https://github.com/org/app/pull/23',verified:1,
+  provider:'GitHub',repository:'org/app',author:'Dev',state:'Open'};
+
+test('Development syncs the current issue in the selected repository once, refreshes in place and preserves issue edits',async t=>{
   const targets=[{id:'one',provider:'github',path:'org/app',revision:4},
     {id:'two',provider:'gitlab',path:'org/web',revision:8}];
   const job=deferred(),writes=[];
   let reads=0;
   const {window,find,action,change}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{
     if(route==='issues/1')return {...ticket,files:[],history:[]};
-    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[],syncTargets:targets,delayed:++reads===1};
+    if(route==='issues/1/pull-requests')return {enabled:true,syncTargets:targets,delayed:++reads===1,
+      pulls:[mobilePull,{...mobilePull,repository:'org/web',provider:'GitLab',url:'https://gitlab.com/org/web/-/merge_requests/23'}]};
     if(route.startsWith('scm/connections/')){
       writes.push([route,method,JSON.parse(body)]);
       return job.promise;
@@ -12234,7 +12238,7 @@ test('Development syncs the selected repository once, refreshes in place and pre
   sync().click();
   sync().click();
   assert.equal(sync().getAttribute('aria-disabled'),'true');
-  job.resolve({id:'two',revision:9});
+  job.resolve({queued:1});
   await settle();
   assert.equal(reads,2);
   assert.equal(find('[data-sync-notice]').textContent,'Sync requested');
@@ -12243,7 +12247,7 @@ test('Development syncs the selected repository once, refreshes in place and pre
   assert.equal(find('[data-form="update"] [name=status]'),status);
   assert.equal(status.value,'Closed');
   sync().click();
-  assert.deepEqual(writes,[['scm/connections/two/sync','POST',{revision:8}]]);
+  assert.deepEqual(writes,[['scm/connections/two/sync-issue','POST',{revision:8,issue:1}]]);
   change(find('[data-sync-target]'),'one');
   assert.equal(sync().getAttribute('aria-disabled'),'false');
   assert.equal(find('[data-sync-notice]').textContent,'');
@@ -12253,9 +12257,9 @@ test('Development offers one-click sync, shows errors and accepts a refreshed re
   const requests=[];
   const {window,find,action}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
     if(route==='issues/1')return {...ticket,files:[],history:[]};
-    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[],syncTargets:[
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[mobilePull],syncTargets:[
       {id:'one',provider:'github',path:'org/app',revision:4+requests.length}]};
-    if(route==='scm/connections/one/sync'){
+    if(route==='scm/connections/one/sync-issue'){
       requests.push(JSON.parse(body).revision);
       return requests.length===1?{httpStatus:409,error:'Repository settings changed. Refresh and try again.'}:{revision:6};
     }
@@ -12352,6 +12356,7 @@ test('Development copies the public issue key, hides old responses and leaves is
   assert.equal(find('.development-head [role=status]').textContent,'Repository sync delayed.');
   assert.match(window.getComputedStyle(find('.development')).borderBlock,/1px solid/);
   assert.equal(find('.development code').textContent,'feature/MOBILE-002-fix');
+  assert.equal(find('[data-sync-now]'),null);
   old.resolve({enabled:true,pulls:[{title:'Late private PR',provider:'GitHub',repository:'demo/repo',number:'1',
     author:'Dev',state:'Open',url:'https://github.com/demo/repo/pull/1',verified:Date.now()}]});
   await settle();

@@ -4806,8 +4806,8 @@ function bindIssueDetail(i,draft){
       {isCurrent:()=>false,signal}),esc,translateTree,()=>epoch===accountEpoch&&detail===i,code(i.id),
       {
         label:statusLabel,decide:decision=>decideWorkflow(i,epoch,decision),
-        sync:({id,revision},signal)=>api('scm/connections/'+encodeURIComponent(id)+'/sync',
-          {method:'POST',body:JSON.stringify({revision}),signal,isCurrent:()=>false}),
+        sync:({id,revision},signal)=>api('scm/connections/'+encodeURIComponent(id)+'/sync-issue',
+          {method:'POST',body:JSON.stringify({revision,issue:i.id}),signal,isCurrent:()=>false}),
       });
   if(participant()&&!i.awaitingVersion){
     const picker=form.elements.assignee_id;

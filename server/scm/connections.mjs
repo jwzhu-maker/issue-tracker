@@ -1,7 +1,8 @@
+import {issueTarget,reporterMatch} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
 import {defer,hour,refresh,scan} from './jobs.mjs';
 import {callbackOrigin,seal} from './security.mjs';
-import {kinds,siteSignals} from './signal-policy.mjs';
+import {enabledSignals,kinds,siteSignals} from './signal-policy.mjs';
 
 const changed='Repository settings changed. Refresh and try again.';
 const duplicate='This repository is already connected to this workspace.';
@@ -213,8 +214,46 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
     defer(ctx,start());
     return result;
   }
-  if(action==='sync'&&row.state==='active'){
+  if((action==='sync'||action==='sync-issue')&&row.state==='active'){
+    const issueOnly=action==='sync-issue';
+    if(issueOnly){
+      if(!Number.isSafeInteger(body.issue)||body.issue<=0)fail(400,'Issue not found.');
+      if(!adapter.load)fail(400,'This repository capability is not enabled.');
+      if(!JSON.parse(row.readers).includes(user.id))fail(403,'Check repository access.');
+      if(row.error==='throttled'&&row.due>now)fail(429,'Provider rate limit reached. Sync will retry.');
+    }
     await limit('scm-sync:'+id,1,60000,1,'Wait one minute before requesting another sync.');
+    if(issueOnly){
+      // Use the same public issue number, live aliases and visibility window as
+      // Development. Never accept provider PR numbers from the browser.
+      const cutoff=now-24*hour;
+      const linked=`workspace=? AND lifecycle=? AND binding=? AND verified>? AND id IN (
+        SELECT x.pull FROM scm_links x JOIN issues i ON i.id=x.issue
+        JOIN users reporter ON ${reporterMatch('reporter')}
+        JOIN workspace_codes w ON w.code=x.code AND w.workspace=i.workspace
+        WHERE x.issue=(${issueTarget('?','?')}))`;
+      const scope=[workspace,lifecycle,id,cutoff,body.issue,workspace,workspace,body.issue];
+      // Queue all matching pages in one transaction without disturbing the
+      // repository scan, in-flight reads or provider retry deadlines.
+      const [queued,,jobs]=await db.batch([
+        sql(`UPDATE scm_pulls SET due=min(due,?) WHERE ${linked}
+          AND (due<=? OR (lease IS NULL AND attempts=0))
+          AND EXISTS (SELECT 1 FROM scm_connections WHERE ${where} AND state='active' AND verified>?
+            AND ? IN (SELECT value FROM json_each(readers)) AND (error IS NOT 'throttled' OR due<=?))`,
+          now,...scope,now,...args,cutoff,user.id,now),
+        sql(`INSERT INTO scm_audit(workspace,connection,actor,action,created)
+          SELECT ?,?,?,'sync',? WHERE changes()>0`,workspace,id,user.id,now),
+        sql(`SELECT id FROM scm_pulls WHERE changes()=1 AND ${linked} AND due<=?
+          ORDER BY json_extract(snapshot,'$.state') IN ('Open','Draft') DESC, due,verified,id LIMIT ?`,
+          ...scope,now,enabledSignals(env,row).length?1:4),
+      ]);
+      if(!queued.meta.changes)fail(409,'Could not refresh pull requests.');
+      defer(ctx,(async()=>{
+        const repo=await repository(env,row);
+        if(repo)for(const job of jobs.results)await refresh(env,repo,job.id,true);
+      })());
+      return {queued:queued.meta.changes};
+    }
     if(adapter.relay){
       return write(sql(`UPDATE scm_connections SET cursor=?,revision=revision+1 WHERE ${where}`,
         crypto.randomUUID(),...args),'sync');
