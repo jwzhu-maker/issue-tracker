@@ -1,5 +1,8 @@
 // Line icons and dashboard artwork.
 const paths={
+ file:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6"/>',
+ audio:'<path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="6" cy="17" rx="3" ry="2.5"/><ellipse cx="18" cy="15" rx="3" ry="2.5"/>',
+ table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 9v11"/>',
  bell:'<path d="M18 8a6 6 0 1 0-12 0c0 6-2.5 6.5-2.5 9h17c0-2.5-2.5-3-2.5-9Z"/><path d="M10 20a2.3 2.3 0 0 0 4 0"/>',
  reply:'<path d="m9 5-6 6 6 6"/><path d="M3 11h10a8 8 0 0 1 8 8"/>',
  comment:'<path d="M20 14a3 3 0 0 1-3 3H9l-6 4V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z"/><path d="M8 8h7m-7 4h4"/>',

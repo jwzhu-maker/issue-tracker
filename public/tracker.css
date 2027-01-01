@@ -68,7 +68,7 @@
   text-underline-offset: 2px;
 }
 .media a[download] { align-self: start; scroll-margin-block-start: 5rem; }
-.media:has(.history-match:focus) .history-match {
+.media:has(.history-match:focus-within) .history-match {
   background: var(--lav);
   box-shadow: 0 0 0 3px var(--lav), 0 0 0 4px var(--purple);
   border-radius: 4px;
@@ -863,6 +863,185 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
 .build-label.differ { color: #8a5a12; }
 .feedback-contact { overflow-wrap: anywhere; }
 .issue-build-version { font-family: Consolas, monospace; overflow-wrap: anywhere; }
+
+.history-documents {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.document-card {
+  --badge: #285baf;
+  width: min(184px, max(136px, calc(50% - 6px)));
+  max-width: 100%;
+  align-self: start;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: white;
+  scroll-margin-block-start: 5rem;
+  font-size: 12px;
+}
+.document-card[data-icon="images"] { --badge: #7043ac; }
+.document-card[data-icon="archive"] { --badge: #94600f; }
+.document-card[data-icon="audio"], .document-card[data-icon="play"] { --badge: #9c3972; }
+.document-card[data-icon="file"], .document-card[data-icon="code"] { --badge: #506177; }
+.document-card[data-format="pdf"] { --badge: #ad352d; }
+.document-card:is([data-format="ppt"],[data-format="pptx"]) { --badge: #b54719; }
+.document-card[data-icon="table"] { --badge: #187047; }
+.document-card button, .document-card .file-placeholder {
+  display: block;
+  width: 100%;
+  height: 110px;
+  overflow: hidden;
+  padding: 0;
+  background: #f7f7fa;
+  border-radius: 6px 6px 0 0;
+  border-bottom: 1px solid var(--line);
+}
+.document-card .file-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--badge);
+  background: color-mix(in srgb, var(--badge) 6%, white);
+}
+.document-card :is(button,audio) + a .file-placeholder { display: none; }
+.document-card:has(> audio) { width: 336px; }
+.document-card > audio {
+  display: block;
+  width: 100%;
+  height: 78px;
+  padding: 12px 8px;
+  border-radius: 6px 6px 0 0;
+  border-bottom: 1px solid var(--line);
+  background: #f7f7fa;
+}
+.document-card button { cursor: zoom-in; }
+.document-card button:enabled:hover { outline: 2px solid var(--purple); outline-offset: -2px; }
+.document-card button img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.history-documents .attachment-preview { width: 184px; }
+.video-frame, .document-card[data-icon="play"] button:enabled {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: #201d23;
+  cursor: pointer;
+}
+.video-frame { width: 100%; height: 110px; border-radius: 6px; overflow: hidden; }
+.video-frame img, .document-card[data-icon="play"] button img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.video-frame::after, .document-card[data-icon="play"] button:enabled::after {
+  content: "";
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #21192edb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='white' d='M14 10L26 18L14 26Z'/%3E%3C/svg%3E") center/cover;
+}
+.document-card a { display: block; color: var(--purple); text-decoration: none; }
+.document-card .file-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 8px;
+}
+.document-card a:hover bdi { text-decoration: underline; }
+.document-card strong {
+  background: var(--badge);
+  color: white;
+  padding: 3px 4px;
+  font: 700 9px/1.1 Arial, sans-serif;
+  border-radius: 3px;
+}
+.document-card bdi {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.document-excerpt {
+  display: block;
+  text-align: start;
+  background: white;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.document-excerpt > span { display: block; margin-bottom: .6em; white-space: pre-wrap; }
+.document-excerpt > span:first-child { font-weight: 700; font-size: 1.15em; }
+.document-excerpt > .document-row { display: flex; margin: 0; }
+.document-row:nth-child(2) { background: #e8f4ee; font-weight: 600; }
+.document-row span { flex: 1; padding: .3em; border: 1px solid var(--line); }
+.document-card .document-excerpt {
+  height: 100%;
+  padding: 9px;
+  overflow: hidden;
+  font-size: 10px;
+}
+.document-card .document-row span { min-width: 42px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.archive-summary > span, .archive-entries .archive-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.archive-summary > span:first-child { color: var(--badge); }
+.document-card .archive-summary > span { margin-bottom: 5px; }
+.archive-summary .archive-row bdi {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.archive-row .icon { flex: none; color: var(--muted); }
+.archive-browser {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(920px, 100%);
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(10px, 3vw, 32px);
+}
+.archive-browser > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.archive-browser input {
+  width: min(100%, 260px);
+  border: 1px solid #d8d1de;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: inherit;
+}
+.archive-entries { overflow: auto; overscroll-behavior: contain; }
+.archive-entries .archive-row {
+  gap: 10px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.archive-entries bdi { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.archive-entries small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.attachment-viewer > .document-excerpt {
+  overflow: auto;
+  padding: clamp(16px, 5vw, 56px);
+  font-size: 16px;
+}
+.attachment-viewer .document-row span { min-width: 6em; }
+@media (max-width: 420px) {
+  .document-card .file-caption { gap: 4px; padding: 6px; }
+  .document-card .file-caption .icon { display: none; }
+}
 
 .attachment-preview img[loading="lazy"] { object-fit: contain; }
 .attachment-preview {

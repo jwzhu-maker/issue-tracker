@@ -223,6 +223,7 @@ function excelDate(value,style,epoch1904){
   return style===22?date.slice(0,19).replace('T',' '):date.slice(0,10);
 }
 function sheets(read,out){
+  const preview=!out;
   const targets=relationships(read,'xl','workbook'), workbook=read('xl/workbook.xml');
   const strings=read('xl/sharedStrings.xml',true), styles=read('xl/styles.xml',true);
   const shared=strings?all(strings,'si').map(textOf):[];
@@ -269,24 +270,45 @@ function sheets(read,out){
       for(const cell of children(row,'c')){
         const letters=/^[A-Z]+/.exec(attr(cell,'r')??'')?.[0];
         column=letters?[...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0):column+1;
-        if(hidden[column])continue;
+        if(hidden[column]||(preview&&column>8))continue;
         const value=valueOf(cell);
         if(!value.trim())continue;
         size+=value.length;
         if(size>importTextLimit||column>128||rows.length>32000)large();
-        values[column-1]=value;
+        values[column-1]=preview?short(value,160):value;
       }
       if(values.length)rows.push(values);
+      if(preview&&rows.length===12)break;
+    }
+    if(preview){
+      if(rows.length)return {title:label(attr(sheet,'name')??''),rows};
+      continue;
     }
     out.add(attr(sheet,'name'),table(rows));
   }
 }
 
-async function pdfText(data,title,out){
+// Build a short plain-text excerpt without importing pages or interpreting Markdown.
+export async function officePreview(bytes,format){
+  const read=await readOffice(bytes);
+  if(format==='xlsx')return sheets(read);
+  const body=first(read('word/document.xml'),'body'), paragraphs=[];
+  for(const p of body.getElementsByTagNameNS('*','p')){
+    const text=wordRuns(p).map(run=>run.text).join('').trim();
+    if(text)paragraphs.push(short(text,400));
+    if(paragraphs.length===10)break;
+  }
+  if(paragraphs.length)return {paragraphs};
+}
+
+export async function loadPdf(data,options){
   const pdf=await import('./vendor/knowledge/pdf.min.js');
   pdf.GlobalWorkerOptions.workerSrc=new URL('./vendor/knowledge/pdf.worker.min.js',import.meta.url).href;
-  const task=pdf.getDocument({data,disableFontFace:true,isEvalSupported:false,useWasm:false,
-    useWorkerFetch:false,enableXfa:false,verbosity:0});
+  return pdf.getDocument({data,disableFontFace:true,isEvalSupported:false,useWasm:false,
+    useWorkerFetch:false,enableXfa:false,verbosity:0,...options});
+}
+async function pdfText(data,title,out){
+  const task=await loadPdf(data);
   try{
     const doc=await task.promise;
     if(doc.numPages>200)large();

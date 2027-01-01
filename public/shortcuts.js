@@ -166,7 +166,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
         return;
       }
     }
-    const viewport=panel||sidebar||dialog?.querySelector('.attachment-scroll,.due-modal .due-list')||
+    const viewport=panel||sidebar||dialog?.querySelector('.attachment-scroll,.archive-entries,.due-modal .due-list')||
       dialog||document.scrollingElement||document.documentElement;
     event.preventDefault();
     const header=viewport===dialog?dialog.querySelector('.dialog-head')?.offsetHeight||0:0;
