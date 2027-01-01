@@ -351,6 +351,30 @@ dialog.kb-transfer-dialog { width: min(562px, 95vw); }
   color: #5f4b70; font-size: 13px; font-weight: 550; cursor: pointer;
 }
 .knowledge-tools .kb-heading-tool select[data-heading-level]:is(:hover,:focus-visible) { border-color: var(--purple); }
+@supports (appearance: base-select) {
+  .knowledge-tools .kb-heading-tool select[data-heading-level],
+  .kb-heading-tool select::picker(select) { appearance: base-select; }
+  .knowledge-tools .kb-heading-tool select[data-heading-level] {
+    display: inline-flex; align-items: center; min-inline-size: 9em;
+  }
+  .kb-heading-tool select::picker-icon { display: none; }
+  .kb-heading-tool select::picker(select) {
+    margin-block: 4px; padding: 5px; border: 1px solid var(--line); border-radius: 10px;
+    background: white; box-shadow: 0 5px 20px #34274624; color: #352d3b;
+  }
+  .kb-heading-tool option[data-shortcut] {
+    display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 6px;
+    font-weight: 550; white-space: nowrap; cursor: pointer;
+  }
+  .kb-heading-tool option::checkmark { color: var(--purple); }
+  .kb-heading-tool option:checked { color: #57277d; background: #eee6f6; }
+  .kb-heading-tool option:hover { background: #f6f2f9; }
+  .kb-heading-tool option:focus-visible { outline: 2px solid #ab86ca; outline-offset: -2px; }
+  .kb-heading-tool option[data-shortcut]::after {
+    content: attr(data-shortcut); margin-inline-start: auto; padding-inline-start: 22px;
+    font-size: 12px; font-weight: 500; color: #6c6079; direction: ltr; unicode-bidi: isolate;
+  }
+}
 .knowledge-picker {
   border: 1px solid #d9cde3; box-shadow: 0 4px 14px #3427460d;
   padding: 8px; border-radius: 9px; margin: 8px 0; background: #fdfbff;

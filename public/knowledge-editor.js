@@ -46,8 +46,14 @@ export function editMarkdown(field,value,options){
     const levels=tools.querySelector('[data-heading-level]');
     const headingKeys=mac?'Cmd+Option+':'Ctrl+Alt+';
     levels.title+=' · '+headingKeys+'1–6 · '+t('Normal text')+' · '+headingKeys+'0';
+    const styledPicker=window.CSS?.supports?.('appearance','base-select');
     for(const option of levels.options){
-      if(option.value)option.setAttribute('aria-keyshortcuts','Control+Alt+'+option.value+' Meta+Alt+'+option.value);
+      if(!option.value)continue;
+      const shortcut=headingKeys+option.value;
+      option.setAttribute('aria-keyshortcuts','Control+Alt+'+option.value+' Meta+Alt+'+option.value);
+      // Native system pickers can only display the option's plain text.
+      if(styledPicker)option.dataset.shortcut=shortcut;
+      else option.append(' · '+shortcut);
     }
     formatting=bindFormatting(field,[...shortcuts.values()],insert,levels);
     levels.addEventListener('change',()=>{

@@ -2611,6 +2611,10 @@ for(const modifier of ['ctrlKey','metaKey']){
     const {body,title}=find('[data-form=knowledge]').elements;
     const levels=find('[data-heading-level]'),heading=find('[data-format=heading]'),keys={[modifier]:true,altKey:true};
     assert.ok(levels.title.includes(mac?'Cmd+Option+1–6':'Ctrl+Alt+1–6'));
+    for(let n=0;n<=6;n++){
+      const label=n?'H'+n:'Normal text';
+      assert.equal(levels.options[n].text,label+' · '+(mac?'Cmd+Option+':'Ctrl+Alt+')+n);
+    }
     assert.equal(await press('1',keys,title),false);
     body.focus();
     assert.equal(await press('@',{ctrlKey:true,altKey:true,code:'Digit2',modifierAltGraph:true}),false);
@@ -2794,12 +2798,17 @@ for(const modifier of ['ctrlKey','metaKey']){
 }
 
 test('Knowledge heading dropdown applies all six levels and keeps them in Preview and saved pages',async t=>{
-  const ui=await knowledgeDemo(t), {action,find,change,document,submit}=ui;
+  const ui=await knowledgeDemo(t,'en',{prepare(window){
+    window.CSS={supports:(property,value)=>property==='appearance'&&value==='base-select'};
+    Object.defineProperty(window.navigator,'platform',{value:'Win32'});
+  }}), {action,find,change,document,submit}=ui;
   await action('nav-knowledge');await action('knowledge-new');
   const {title,body}=find('[data-form=knowledge]').elements;
   const button=find('[data-format=heading]'),levels=button.nextElementSibling;
   assert.equal(levels.getAttribute('aria-label'),'Heading level');
   assert.deepEqual([...levels.options].filter(o=>!o.hidden).map(o=>o.text),['Normal text','H1','H2','H3','H4','H5','H6']);
+  assert.deepEqual([...levels.options].filter(o=>!o.hidden).map(o=>o.dataset.shortcut),
+    [0,1,2,3,4,5,6].map(n=>'Ctrl+Alt+'+n));
   assert.equal(levels.options[0].getAttribute('aria-keyshortcuts'),'Control+Alt+0 Meta+Alt+0');
   title.value='Hierarchy';
   body.focus();
