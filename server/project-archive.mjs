@@ -1,6 +1,7 @@
 import {mediaTypes} from '../public/knowledge-media.js';
 import {isRelation} from '../public/issue-links.js';
 import {isPageId,pageError,positiveInteger} from '../public/knowledge-model.js';
+import {labelKey,reactions,validAnchor,validComment,validLabel} from '../public/knowledge-activity.js';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {statusListError,resolutionLabels} from '../public/issue-workflow.js';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
@@ -8,8 +9,10 @@ import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
 
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const parseJSON=data=>JSON.parse(decoder.decode(data));
+const activityTables={pageReaders:'knowledge_readers',pageLabels:'knowledge_labels',
+  pageReactions:'knowledge_reactions',pageComments:'knowledge_comments'};
 export const tables={members:'users',aliases:'workspace_codes',workAreas:'workspace_work_areas',
-  knowledge:'knowledge_pages',pageHistory:'knowledge_history',pageLinks:'knowledge_links',pageFiles:'knowledge_files',
+  knowledge:'knowledge_pages',pageHistory:'knowledge_history',pageLinks:'knowledge_links',pageFiles:'knowledge_files',...activityTables,
   reviews:'project_reviews',issues:'issues',events:'events',links:'issue_links',files:'files',settings:'workspace_limits',
   fixDays:'reporter_fix_days',deadlineEmails:'deadline_emails',lifecycle:'workspace_lifecycle'};
 const block=512;
@@ -63,9 +66,20 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
+}
+
+const time=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000;
+function validActivity(section,row){
+  if(!isPageId(row?.page_id)||!['members','admins'].includes(row.visibility))return false;
+  if(section==='pageReaders')return positiveInteger(row.user_id)&&(row.read_version===0||positiveInteger(row.read_version));
+  if(section==='pageLabels')return validLabel(row.label,hasHiddenCharacters)&&row.key===labelKey(row.label);
+  if(section==='pageReactions')return positiveInteger(row.user_id)&&typeof row.reaction==='string'&&Object.hasOwn(reactions,row.reaction);
+  return isPageId(row.id)&&positiveInteger(row.author_id)&&positiveInteger(row.version)&&time(row.created)&&
+    (row.parent_id===null||isPageId(row.parent_id))&&(row.comment===null||validComment(row.comment))&&
+    (row.anchor===null||row.comment!==null&&row.parent_id===null&&typeof row.anchor==='string'&&validAnchor(JSON.parse(row.anchor)));
 }
 
 function normalizeRecord(section,row,project){
@@ -88,6 +102,11 @@ function normalizeRecord(section,row,project){
     row={...row,...defaults};
   }
   if(section==='members'){
+    if(project.formatVersion<19){
+      if(Object.hasOwn(row,'knowledge_mail'))throw Error('Unexpected record fields in members');
+      row={...row,knowledge_mail:null};
+    }
+    if(![null,0,1].includes(row.knowledge_mail))throw Error('Invalid Knowledge email preference');
     if(project.formatVersion<13){
       if(Object.hasOwn(row,'first_admin'))throw Error('Unexpected record fields in members');
       row={...row,first_admin:0};
@@ -129,13 +148,18 @@ function normalizeRecord(section,row,project){
     if(Object.hasOwn(row,'bmp_source_id'))throw Error('Unexpected record fields in files');
     row={...row,bmp_source_id:null};
   }
-  if(section==='pageFiles'&&(project.formatVersion<17||!isPageId(row.page_id)||!isPageId(row.ref)||
+  if(section==='pageFiles'&&(project.formatVersion<20||!isPageId(row.page_id)||!isPageId(row.ref)||
     !positiveInteger(row.version)||!positiveInteger(row.size)||typeof row.name!=='string'||row.name.length>180||
     (row.type!=='application/octet-stream'&&!mediaTypes.has(row.type))))throw Error('Invalid Knowledge attachment');
   if(section==='links' && (project.formatVersion<14 || !isRelation(row?.kind) || !(row.source<row.target)))
     throw Error('Invalid issue link');
+  if(section==='pageComments'&&project.formatVersion===17){
+    if(!row||Object.hasOwn(row,'parent_id')||row.comment===null)throw Error('Invalid Knowledge comment');
+    row={...row,parent_id:null};
+  }
+  if(Object.hasOwn(activityTables,section)&&(project.formatVersion<17||!validActivity(section,row)))
+    throw Error('Invalid Knowledge activity');
   if(['knowledge','pageHistory','pageLinks'].includes(section)){
-    const time=n=>Number.isSafeInteger(n)&&n>=0&&n<=8640000000000000;
     if(project.formatVersion<15||!row||!isPageId(section==='knowledge'?row.id:row.page_id))
       throw Error('Invalid Knowledge record');
     if(project.formatVersion<16&&section!=='pageLinks'){
@@ -163,6 +187,7 @@ export async function readArchive(file,{digest,start,records,attachment,finish,a
   let offset=0,project=null,attachments=0,attachmentBytes=0,paxName=null;
   // Version 3 file records name each attachment's path. Paths are unique ignoring case.
   const counters={},pages={},attachmentIds=new Map(),attachmentKeys=new Set();
+  const commentVersions=new Map(),deletedParents=new Set();
   const total=(await file.stat()).size;
   while(offset<total){
     const header=await readAt(file,offset,block);
@@ -178,6 +203,7 @@ export async function readArchive(file,{digest,start,records,attachment,finish,a
     const pad=await readAt(file,offset+block+length,padLength);
     if(pad.some(byte=>byte))throw Error('Invalid TAR padding');
     if(headerName==='integrity.json'){
+      if(deletedParents.size)throw Error('Deleted Knowledge comment without replies');
       const integrity=parseJSON(data);
       if(!(project?.formatVersion>=2) || paxName!==null || integrity.length!==offset || integrity.sha256!==await digest.hex())
         throw Error('Archive integrity check failed');
@@ -226,7 +252,21 @@ export async function readArchive(file,{digest,start,records,attachment,finish,a
         attachmentKeys.add(key);attachmentIds.set(path,row.id);
         return row;
       });
-      await records(section,rows.map(row=>normalizeRecord(section,row,project)),length);
+      rows=rows.map(row=>normalizeRecord(section,row,project));
+      // The export follows insertion order. Requiring an earlier parent in
+      // the same audience also rules out cycles, even across archive entries.
+      if(section==='pageComments')for(const row of rows){
+        const scope=row.page_id+row.visibility, key=scope+row.id;
+        if(commentVersions.has(key))throw Error('Duplicate Knowledge comment');
+        if(row.parent_id!==null){
+          const parent=scope+row.parent_id;
+          if(!commentVersions.has(parent)||commentVersions.get(parent)>row.version)throw Error('Invalid Knowledge reply');
+          deletedParents.delete(parent);
+        }
+        commentVersions.set(key,row.version);
+        if(row.comment===null)deletedParents.add(key);
+      }
+      await records(section,rows,length);
       counters[section]=(counters[section]??0)+rows.length;
     }
     offset+=block+length+padLength;

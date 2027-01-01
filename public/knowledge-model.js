@@ -52,6 +52,7 @@ export function pageBatch(rows,offset){
 // account, role or workspace is embedded in a document, even after a rename.
 export function trackerTarget(href){
   if(typeof href!=='string')return null;
+  if(href.startsWith('?attachment=')&&isPageId(href.slice(12)))return {type:'attachment',id:href.slice(12)};
   if(href.startsWith('?knowledge=')&&isKnowledgeTarget(href.slice(11)))return {type:'knowledge',id:href.slice(11)};
   if(/^\?issue=[1-9]\d{0,15}$/.test(href)){
     const id=Number(href.slice(7));
@@ -94,7 +95,7 @@ export function httpsLink(value){
 
 export function trackerMarkdown(MarkdownIt){
   const markdown=new MarkdownIt({html:false,breaks:true,linkify:false});
-  markdown.validateLink=value=>Boolean(trackerTarget(value))||/^\?attachment=[a-f0-9]{32}$/.test(value)||httpsLink(value);
+  markdown.validateLink=value=>Boolean(trackerTarget(value))||httpsLink(value);
   return markdown;
 }
 

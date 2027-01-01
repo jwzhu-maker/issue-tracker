@@ -1,5 +1,6 @@
 import {flagFirstAdmin} from './admin-handover.mjs';
 import {previousVersions} from '../public/knowledge-model.js';
+import {labelLimit} from '../public/knowledge-activity.js';
 import {readArchive,tables} from './project-archive.mjs';
 import {projectArchiveFields} from './project-export.mjs';
 import {threeMonthsAfter} from './project-lifecycle.mjs';
@@ -103,6 +104,15 @@ function validateLinks(rows,project){
     check(pages.has(row.page_id)&&issues.has(row.issue_id)&&(row.source<=0||issues.get(row.issue_id).has(row.source)));
   }
   for(const row of rows.pageFiles)check(row.version<=pages.get(row.page_id));
+  const labels=new Map();
+  for(const row of rows.pageLabels){
+    const key=row.page_id+row.visibility, count=(labels.get(key)??0)+1;
+    check(pages.has(row.page_id)&&count<=labelLimit);
+    labels.set(key,count);
+  }
+  for(const row of rows.pageReaders)check(members.has(row.user_id)&&row.read_version<=pages.get(row.page_id));
+  for(const row of rows.pageReactions)check(members.has(row.user_id)&&pages.has(row.page_id));
+  for(const row of rows.pageComments)check(members.has(row.author_id)&&row.version<=pages.get(row.page_id));
   for(const row of rows.files)check(issues.get(row.issue_id)?.has(row.event_version));
   for(const row of rows.fixDays)check(members.has(row.reporter_id));
   for(const row of rows.deadlineEmails)check(members.has(row.user_id));
@@ -135,7 +145,8 @@ function publish(db,project,rows,currentCredential,actorArgs){
       now,threeMonthsAfter(now)-14*86400000,workspace),
   ];
   // Apply quotas last, since historical usage can exceed today's limits.
-  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','knowledge','pageHistory','pageLinks','pageFiles','files','fixDays','deadlineEmails','settings']){
+  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','knowledge','pageHistory','pageLinks','pageFiles',
+    'pageReaders','pageLabels','pageReactions','pageComments','files','fixDays','deadlineEmails','settings']){
     if(section==='fixDays'){
       // Event triggers reconstructed counts. Replace them with the saved acknowledgements.
       commands.push(sql('DELETE FROM reporter_fix_days WHERE reporter_id IN (SELECT id FROM users WHERE workspace=?)',workspace));

@@ -18,7 +18,8 @@ function inline(tokens,urlFor){
       case 'em_open':case 'em_close':italics=token.nesting===1;break;
       case 'link_open':{
         const href=token.attrGet('href'), target=trackerTarget(href);
-        if(target&&urlFor)link=new URL(urlFor(target.type,target.id),location.origin).href;
+        // Attachment references are private to a page. Export only their labels.
+        if(target&&target.type!=='attachment'&&urlFor)link=new URL(urlFor(target.type,target.id),location.origin).href;
         else if(httpsLink(href))link=href;
         break;
       }

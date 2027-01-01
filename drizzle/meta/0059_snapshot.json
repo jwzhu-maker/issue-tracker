@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "7f998d8b-0af8-4bc6-bcb1-e7eb4cc1bb3c",
+  "id": "69406872-debf-45e7-a849-bdfe423f45a9",
   "prevId": "f592eec7-1de3-4bf6-93d2-5c53c0d3feb0",
   "tables": {
     "admin_handovers": {
@@ -1214,16 +1214,9 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "knowledge_files": {
-      "name": "knowledge_files",
+    "knowledge_comments": {
+      "name": "knowledge_comments",
       "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
         "page_id": {
           "name": "page_id",
           "type": "text",
@@ -1231,9 +1224,30 @@
           "notNull": true,
           "autoincrement": false
         },
-        "ref": {
-          "name": "ref",
+        "visibility": {
+          "name": "visibility",
           "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "author_id": {
+          "name": "author_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created": {
+          "name": "created",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
@@ -1245,42 +1259,44 @@
           "notNull": true,
           "autoincrement": false
         },
-        "name": {
-          "name": "name",
+        "comment": {
+          "name": "comment",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "type": {
-          "name": "type",
+        "anchor": {
+          "name": "anchor",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "size": {
-          "name": "size",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
+          "notNull": false,
           "autoincrement": false
         }
       },
       "indexes": {
-        "knowledge_file_ref": {
-          "name": "knowledge_file_ref",
+        "knowledge_discussion": {
+          "name": "knowledge_discussion",
           "columns": [
             "page_id",
-            "ref"
+            "visibility",
+            "created",
+            "id"
           ],
-          "isUnique": true
+          "isUnique": false
+        },
+        "knowledge_comment_author": {
+          "name": "knowledge_comment_author",
+          "columns": [
+            "author_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
-        "knowledge_files_page_id_knowledge_pages_id_fk": {
-          "name": "knowledge_files_page_id_knowledge_pages_id_fk",
-          "tableFrom": "knowledge_files",
+        "knowledge_comments_page_id_knowledge_pages_id_fk": {
+          "name": "knowledge_comments_page_id_knowledge_pages_id_fk",
+          "tableFrom": "knowledge_comments",
           "tableTo": "knowledge_pages",
           "columnsFrom": [
             "page_id"
@@ -1290,9 +1306,31 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "knowledge_comments_author_id_users_id_fk": {
+          "name": "knowledge_comments_author_id_users_id_fk",
+          "tableFrom": "knowledge_comments",
+          "tableTo": "users",
+          "columnsFrom": [
+            "author_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "knowledge_comments_page_id_visibility_id_pk": {
+          "columns": [
+            "page_id",
+            "visibility",
+            "id"
+          ],
+          "name": "knowledge_comments_page_id_visibility_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -1415,6 +1453,67 @@
             "version"
           ],
           "name": "knowledge_history_page_id_version_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "knowledge_labels": {
+      "name": "knowledge_labels",
+      "columns": {
+        "page_id": {
+          "name": "page_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "visibility": {
+          "name": "visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "knowledge_labels_page_id_knowledge_pages_id_fk": {
+          "name": "knowledge_labels_page_id_knowledge_pages_id_fk",
+          "tableFrom": "knowledge_labels",
+          "tableTo": "knowledge_pages",
+          "columnsFrom": [
+            "page_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "knowledge_labels_page_id_visibility_key_pk": {
+          "columns": [
+            "page_id",
+            "visibility",
+            "key"
+          ],
+          "name": "knowledge_labels_page_id_visibility_key_pk"
         }
       },
       "uniqueConstraints": {},
@@ -1669,6 +1768,172 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "knowledge_reactions": {
+      "name": "knowledge_reactions",
+      "columns": {
+        "page_id": {
+          "name": "page_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "visibility": {
+          "name": "visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reaction": {
+          "name": "reaction",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "knowledge_reactor": {
+          "name": "knowledge_reactor",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "knowledge_reactions_page_id_knowledge_pages_id_fk": {
+          "name": "knowledge_reactions_page_id_knowledge_pages_id_fk",
+          "tableFrom": "knowledge_reactions",
+          "tableTo": "knowledge_pages",
+          "columnsFrom": [
+            "page_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "knowledge_reactions_user_id_users_id_fk": {
+          "name": "knowledge_reactions_user_id_users_id_fk",
+          "tableFrom": "knowledge_reactions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "knowledge_reactions_page_id_visibility_reaction_user_id_pk": {
+          "columns": [
+            "page_id",
+            "visibility",
+            "reaction",
+            "user_id"
+          ],
+          "name": "knowledge_reactions_page_id_visibility_reaction_user_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "knowledge_readers": {
+      "name": "knowledge_readers",
+      "columns": {
+        "page_id": {
+          "name": "page_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "visibility": {
+          "name": "visibility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "read_version": {
+          "name": "read_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "knowledge_reader": {
+          "name": "knowledge_reader",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "knowledge_readers_page_id_knowledge_pages_id_fk": {
+          "name": "knowledge_readers_page_id_knowledge_pages_id_fk",
+          "tableFrom": "knowledge_readers",
+          "tableTo": "knowledge_pages",
+          "columnsFrom": [
+            "page_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "knowledge_readers_user_id_users_id_fk": {
+          "name": "knowledge_readers_user_id_users_id_fk",
+          "tableFrom": "knowledge_readers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "knowledge_readers_page_id_visibility_user_id_pk": {
+          "columns": [
+            "page_id",
+            "visibility",
+            "user_id"
+          ],
+          "name": "knowledge_readers_page_id_visibility_user_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

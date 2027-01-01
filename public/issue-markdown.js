@@ -2,8 +2,10 @@ import {MarkdownIt,createDOMPurify} from './vendor/markdown.js';
 import {t} from './i18n.js';
 import {commentLimit,descriptionLimit} from './issue-options.js';
 import {httpsLink,linkedIds,pageBodyLimit,trackerMarkdown,trackerTarget} from './knowledge-model.js';
+import {articleText} from './knowledge-activity.js';
 
 const markdown=trackerMarkdown(MarkdownIt);
+export const pageText=body=>articleText(markdown,body);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
 // Keep image syntax inert even in the detached document parsed by the sanitizer.
 markdown.renderer.rules.image=(tokens,index)=>{
@@ -33,12 +35,12 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,f
     });
     if(!content.hasChildNodes()){host.textContent=source;return;}
     for(const link of content.querySelectorAll('a')){
-      const href=link.getAttribute('href');
-      if(fileLink&&/^\?attachment=[a-f0-9]{32}$/.test(href)){
-        fileLink(link,href.slice(12));
+      const target=trackerTarget(link.getAttribute('href'));
+      if(target?.type==='attachment'){
+        if(fileLink)fileLink(link,target.id);
+        else link.replaceWith(...link.childNodes);
         continue;
       }
-      const target=trackerTarget(href);
       if(target&&internalLink){
         internalLink(link,target);
         continue;

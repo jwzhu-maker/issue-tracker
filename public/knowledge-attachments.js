@@ -50,7 +50,7 @@ function cardsFor(options){
       if(url)media.src=url;
       button.replaceChildren(media);
       button.disabled=false;
-    }else if(card.querySelector('button')){
+    }else if(card.querySelector('button,audio')){
       documents.push(card);
       originals.push({...file,id:file.ref});
     }

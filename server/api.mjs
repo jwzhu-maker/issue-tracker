@@ -2,6 +2,8 @@ import {checkPageFile,pageFile} from './knowledge-files.mjs';
 import {mediaTypes} from '../public/knowledge-media.js';
 import {attachmentNames} from '../public/attachment-names.js';
 import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
+import {readTraffic} from './traffic-archive.mjs';
+import {accessRoute} from './access-log.mjs';
 import {sessionClient} from './session-client.mjs';
 import {liveRestore} from './live-restore.mjs';
 import {connections,development,webhook} from './scm/index.mjs';
@@ -13,6 +15,7 @@ import {alertAssignee,mailSettings} from './issue-mail.mjs';
 import {changeIssueLink,linksPayload,readLinks} from './issue-links.mjs';
 import {issueViews} from './issue-views.mjs';
 import {indexIssuePages,knowledge} from './knowledge.mjs';
+import {alertKnowledge,knowledgeMailEnabled,unreadKnowledge} from './knowledge-notifications.mjs';
 import {sharedKnowledge} from './knowledge-sharing.mjs';
 import {bmpSignature,jpegName} from './bmp-attachments.mjs';
 import {thumbnail} from './attachment-thumbnails.mjs';
@@ -75,11 +78,19 @@ const passwordSalt = () => 'v3:'+random();
 // Behind a proxy every visitor arrives from the proxy's own address, so a shared limit would let
 // one visitor lock out the rest. A proxy may name the real client, but only together with a
 // secret it shares with this Worker (TRUSTED_PROXY_SECRET); otherwise the connecting address stands.
-async function clientAddress(req, env) {
-  const connecting = req.headers.get('cf-connecting-ip') || null;
+export async function requestClient(req, env) {
   const forwarded = req.headers.get('x-client-ip'), supplied = req.headers.get('x-proxy-secret');
-  if(!env.TRUSTED_PROXY_SECRET || !forwarded || !supplied || !/^[0-9a-f:.]{3,45}$/i.test(forwarded)) return connecting;
-  return await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)) ? forwarded : connecting;
+  if(env.TRUSTED_PROXY_SECRET && supplied && validAddress(forwarded) &&
+     await digest(supplied) === await digest(String(env.TRUSTED_PROXY_SECRET)))
+    return {ip:forwarded, source:'proxy'};
+  const connecting = req.headers.get('cf-connecting-ip');
+  return validAddress(connecting) ? {ip:connecting, source:'cloudflare'} : {ip:null, source:'unknown'};
+}
+function validAddress(value) {
+  if(!value || value.length>45) return false;
+  if(!value.includes(':')) return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(value) && value.split('.').every(n=>Number(n)<=255);
+  try { return Boolean(new URL('http://['+value+']/').hostname) && /^[0-9a-f:.]+$/i.test(value); }
+  catch { return false; }
 }
 // Client limits count networks, not single addresses. An IPv6 host normally controls at
 // least a /64, so each of its 2^64 addresses would otherwise get a separate allowance.
@@ -235,6 +246,7 @@ const publicUser = (u,code=u.workspace) => ({
   ...(u.assignment_roles?{assignment_roles:JSON.parse(u.assignment_roles)}:{}),
   blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null,
   ...(u.digest_zone?{issueMail:{mode:u.issue_mail??'hybrid',hour:u.digest_hour,zone:u.digest_zone}}:{}),
+  ...(Object.hasOwn(u,'knowledge_mail')?{knowledgeMail:knowledgeMailEnabled(u)}:{}),
 });
 const previewTypes = new Set(['image/png','image/jpeg','image/webp','video/mp4','video/webm']);
 const buildHandoffMessage = 'Only the assignee or an administrator can change the fix build.';
@@ -375,7 +387,7 @@ export function workspaceCode(value) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) fail(400,'Use a workspace code starting with a letter, with letters, digits or hyphens.');
   return code;
 }
-async function handle(req,env,ctx,renderThumbnail,convertBmp) {
+async function handle(req,env,ctx,renderThumbnail,convertBmp,client) {
   const url=new URL(req.url), method=req.method;
   let p=url.pathname.replace(/^\/api\/v2\//,'/api/').replace(/\/$/,'');
   const hook=url.pathname.match(/^\/api\/scm\/hooks\/([a-z]+)(?:\/([0-9a-f-]{36}))?$/);
@@ -435,7 +447,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   // Routine requests never need password hashes, salts or email verification proofs.
   const needsPassword=method==='POST' && (p==='/api/account/password'||p==='/api/account/leave'||p.startsWith('/api/account/mfa/'));
   const actorFields='u.id,u.workspace,u.name,u.role,u.locale,u.blocked,u.pending,l.delete_at'
-    +(p==='/api/session'||p==='/api/account/settings'||p.startsWith('/api/home')?',u.email,u.assignment_roles,u.issue_mail,u.digest_hour,u.digest_zone':'')
+    +(p==='/api/session'||p==='/api/account/settings'||p.startsWith('/api/home')?',u.email,u.assignment_roles,u.issue_mail,u.knowledge_mail,u.digest_hour,u.digest_zone':'')
     +(needsPassword?',u.password,u.salt':'');
   let user=accounts?(discovery==='auto' && accounts.length===1 ? accounts[0] : null):
     key?await sql(credentialUserSelect('?1','?2',Boolean(authorization),actorFields),key,now).first():null;
@@ -499,7 +511,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     await limit('ai-project:'+project,200,DAY,1,'This project has used today’s AI allowance. Try again tomorrow.');
     await limit('ai-site',aiSiteLimit,DAY,1,'AI features have reached today’s limit for this site. Try again tomorrow.');
   }
-  const address = await clientAddress(req, env);
+  const address = (client ?? await requestClient(req, env)).ip;
   const ip = clientBucket(address || 'local');
   if(p==='/api/shared-knowledge'&&method==='POST'){
     await limit('shared-knowledge:'+ip,300,600000);
@@ -590,7 +602,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
-    let settings,feedbackVideoMiB,handoffRule=false,fixes=[],handover={},developmentUpdates=false;
+    let settings,feedbackVideoMiB,handoffRule=false,fixes=[],handover={},developmentUpdates=false,knowledgeUnread;
     if(user){
       // Load the signed-in page's settings and optional notifications in one D1 round trip.
       const feedback=scope!==defaultWorkspace;
@@ -602,6 +614,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
         ? await cookieHashes(cookies,digest) : null;
       const [limits,rule,...optional]=await db.batch([
         limitsStatement(scope),handoffStatement(scope),
+        ...(!user.delete_at?[unreadKnowledge(sql,user)]:[]),
         ...(inbox?[sql('SELECT 1 FROM scm_subscriptions WHERE user=?',user.id)]:[]),
         ...(feedback?[sql('SELECT video_mib FROM workspace_limits WHERE workspace=?',defaultWorkspace),handoverStatement(sql,scope,user.id)]:[]),
         ...(summary?[sql('SELECT day,fixed_count AS count FROM reporter_fix_days WHERE reporter_id=? AND fixed_count>seen_count ORDER BY day DESC LIMIT 31',user.id)]:[]),
@@ -617,6 +630,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
               AND json_extract(?1,'$.it_account_'||u.id) IS NULL))
           ORDER BY w.name COLLATE NOCASE,w.code`,JSON.stringify(hashes),now,user.email,scope,defaultWorkspace)]:[]),
       ]);
+      if(!user.delete_at)knowledgeUnread=optional.shift().results[0].unread;
       if(inbox)developmentUpdates=!!optional.shift().results.length;
       if(hashes)workspace.otherWorkspaces=optional.pop().results;
       settings=limitsFrom(limits.results[0]);
@@ -632,6 +646,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
     }else settings=await limitsFor(scope);
     return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,knowledgeImport:true,knowledgeVisibility:true,knowledgeAttachments:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(developmentUpdates?{developmentUpdates:true}:{}),
+      ...(knowledgeUnread!==undefined?{knowledgeUnread}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
       ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
@@ -675,7 +690,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp) {
       // Count attempts by identity and client so one visitor cannot lock out everyone else.
       const clientLimit = await limit('auth-account:'+identityKey+':'+ip,20,600000);
       // Independent lookups use the matching workspace/name and workspace/email indexes.
-      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.assignment_roles,u.locale,u.issue_mail,u.digest_hour,u.digest_zone,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
+      const u=await sql(`SELECT u.id,u.workspace,u.name,u.email,u.role,u.assignment_roles,u.locale,u.issue_mail,u.knowledge_mail,u.digest_hour,u.digest_zone,u.blocked,u.pending,u.salt,u.password,m.secret AS mfaSecret
         FROM users u LEFT JOIN admin_mfa m ON m.user_id=u.id WHERE u.id=(
           SELECT id FROM users WHERE workspace=?1 AND name=?2 COLLATE NOCASE
           UNION ALL SELECT id FROM users WHERE workspace=?1 AND email=?2 COLLATE NOCASE LIMIT 1
@@ -1103,15 +1118,17 @@ The project administrator reviews the request after you confirm. If you did not 
     const locale=b.locale===null?null:b.locale;
     if(locale!==null && !locales.includes(locale)) fail(400,'Choose a supported display language.');
     const prefs=Object.hasOwn(b,'issueMail')?mailSettings(b.issueMail,fail):null;
-    const update=sql('UPDATE users SET locale=?'+(prefs?',issue_mail=?,digest_hour=?,digest_zone=?':'')+
+    if(Object.hasOwn(b,'knowledgeMail')&&typeof b.knowledgeMail!=='boolean')fail(400,'Knowledge emails must be on or off.');
+    const knowledge=Object.hasOwn(b,'knowledgeMail')?{knowledge_mail:Number(b.knowledgeMail)}:null;
+    const update=sql('UPDATE users SET locale=?'+(prefs?',issue_mail=?,digest_hour=?,digest_zone=?':'')+(knowledge?',knowledge_mail=?':'')+
       ' WHERE id=? AND workspace=? AND blocked=0 AND pending=0',locale,
-      ...(prefs?[prefs.issue_mail,prefs.digest_hour,prefs.digest_zone]:[]),user.id,scope);
+      ...(prefs?[prefs.issue_mail,prefs.digest_hour,prefs.digest_zone]:[]),...(knowledge?[knowledge.knowledge_mail]:[]),user.id,scope);
     // Personal settings replace the project fix-count email, so release fix days already armed for it.
     const [changed]=prefs?await db.batch([update,sql(`UPDATE reporter_fix_days SET retry_at=NULL
       WHERE reporter_id=? AND retry_at IS NOT NULL AND EXISTS (SELECT 1 FROM users WHERE id=? AND issue_mail IS NOT NULL)`,user.id,user.id)])
       :[await update.run()];
     if(!changed.meta.changes) fail(409,'Your account changed. Sign in again.');
-    return json({user:publicUser({...user,locale,...prefs},(await projectRecord(scope))?.code)});
+    return json({user:publicUser({...user,locale,...prefs,...knowledge},(await projectRecord(scope))?.code)});
   }
   if(accountSessions){
     if(authorization!==null)fail(403,'Use your own signed-in browser session.');
@@ -1566,6 +1583,10 @@ The project administrator reviews the request after you confirm. If you did not 
       return json({code,name},201);
     }
   }
+  if (p === '/api/admin/traffic-logs' && method === 'GET') {
+    if (!isSiteOwner(user) || authorization !== null) fail(403,'Sign in as the site owner to inspect traffic logs.');
+    return readTraffic(env.BUCKET,url.searchParams,now,fail,json);
+  }
   if (p === '/api/admin/storage/legacy-inventory' && method === 'GET') {
     if (!isSiteOwner(user) || authorization !== null) fail(403,'Sign in as the site owner to inspect the attachment inventory.');
     const cursor=url.searchParams.get('cursor');
@@ -1599,6 +1620,11 @@ The project administrator reviews the request after you confirm. If you did not 
       (SELECT COALESCE(SUM(length(CAST(title||folder||kind||body AS BLOB))+80),0) FROM knowledge_pages ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(h.title||h.folder||h.kind||h.body AS BLOB))+64),0) FROM knowledge_history h JOIN knowledge_pages p ON p.id=h.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT count(*)*48 FROM knowledge_links k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT count(*)*56 FROM knowledge_readers k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT count(*)*64 FROM knowledge_reactions k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT count(*)*104 FROM knowledge_notifications k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(k.key||k.label AS BLOB))+48),0) FROM knowledge_labels k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(COALESCE(k.comment,'')||COALESCE(k.anchor,'')||COALESCE(k.parent_id,'') AS BLOB))+104),0) FROM knowledge_comments k JOIN knowledge_pages p ON p.id=k.page_id ${workspaceFilter('p.workspace')}) +
       (SELECT count(*)*144 FROM knowledge_shares ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(t.token)+length(t.name)+32),0) FROM api_tokens t JOIN users u ON u.id=t.user_id ${workspaceFilter('u.workspace')}) AS databaseBytes`,...scopeArgs);
     const [usage,estimate]=await db.batch([usageStatement,estimateStatement]);
@@ -2132,6 +2158,12 @@ ${link.href}`
     }
     return withUploadBudget(req,async()=>{
       const context={sql,db,fail,limit,user,method,path:p,params:url.searchParams,guard,now,digest,
+        notify:notificationId=>{
+          const delivery=alertKnowledge(env,url.origin,notificationId)
+            .catch(()=>console.error('Knowledge notification failed',notificationId));
+          if(ctx?.waitUntil)ctx.waitUntil(delivery);
+          else return delivery;
+        },
         readBody:()=>readJSON(req,p==='/api/knowledge/import'?1600000:200000)};
       if(req.headers.get('content-type')?.startsWith('multipart/form-data')){
         if(!['POST','PATCH'].includes(method)||!/^\/api\/knowledge(?:\/[a-f0-9]{32})?$/.test(p))
@@ -2631,14 +2663,14 @@ ${link.href}`
     return new Response(obj.body,{status:range?206:200,headers:{...download,...partial,'Accept-Ranges':'bytes','Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(range?range.end-range.start+1:f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
 }
-export async function api(req,env,ctx,renderThumbnail,convertBmp) {
-  try { return await handle(req,env,ctx,renderThumbnail,convertBmp); }
+export async function api(req,env,ctx,renderThumbnail,convertBmp,client) {
+  try { return await handle(req,env,ctx,renderThumbnail,convertBmp,client); }
   catch(e) {
     if(e instanceof RequestError) return json({error:e.message},e.status,e.headers);
     // The archive trigger refuses a sign-in session for a member of an archived project.
     if((String(e.message)+' '+e.cause?.message).includes('project is archived'))
       return json({error:'This project is archived. Only project administrators can sign in before its deletion date.'},403);
-    console.error('Issue tracker request failed',req.method,new URL(req.url).pathname,e.name);
+    console.error('Issue tracker request failed',accessRoute(new URL(req.url).pathname),e.name);
     return json({error:'The request could not be completed. Please try again.'},500);
   }
 }

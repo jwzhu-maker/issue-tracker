@@ -2031,6 +2031,337 @@ function knowledgeDemo(t,locale='en',page){
     {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined,page);
 }
 
+test('Knowledge counts a visible reader once and keeps selected text, attribution and feedback in the private demo',async t=>{
+  const {action,find,submit,window,document,calls}=await knowledgeDemo(t);
+  // jsdom has selections but no layout. Supply one line for the margin button.
+  window.Range.prototype.getClientRects=()=>[{top:123,height:18}];
+  const open='knowledge-page-'+'2'.padStart(32,'0');
+  await action('nav-knowledge');
+  await action(open);
+  assert.match(find('.kb-stats').textContent,/1 min read/);
+  assert.equal(find('[data-viewers]').textContent,'0 viewers');
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  await settle();
+  assert.equal(find('[data-viewers]').textContent,'1 viewer');
+  find('[data-read]').click();await settle();
+  assert.equal(find('[data-readers]').textContent,'1 marked as read');
+  find('[data-reaction=idea]').click();await settle();
+  assert.equal(find('[data-reaction=idea]').getAttribute('aria-pressed'),'true');
+  find('[data-add-label]').click();
+  find('.kb-label-form input').value='Mobile <QA>';
+  find('.kb-label-form').requestSubmit();await settle();
+  assert.equal(find('.kb-tag bdi').textContent,'Mobile <QA>');
+  const pay=find('.kb-body p strong'), range=document.createRange(), selection=window.getSelection();
+  range.setStart(pay.firstChild,0);
+  range.setEnd(pay.nextSibling,7);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  assert.equal(selection.toString(),'Pay button');
+  document.dispatchEvent(new window.Event('selectionchange'));
+  assert.equal(find('.kb-on-selection').hidden,false);
+  find('.kb-on-selection').click();
+  assert.equal(find('#modal .kb-quote span').textContent,'Pay button');
+  const now=Date.now();
+  find('#modal textarea').value='Should this say <b>Confirm</b>?';
+  await submit();
+  assert.equal(find('.kb-author strong').textContent,'Guest user');
+  const created=Date.parse(find('.kb-author time').dateTime);
+  assert.ok(created>=now&&created<=Date.now());
+  assert.equal(find('.kb-discussion li p').textContent,'Should this say <b>Confirm</b>?');
+  assert.equal(find('.kb-discussion li p b'),null);
+  assert.equal(find('[data-discussion]').textContent,'1 comment');
+  await action('knowledge-home');
+  assert.equal(find('.kb-row-title .kb-tag').textContent,'Mobile <QA>');
+  await action(open);
+  assert.equal(find('[data-viewers]').textContent,'1 viewer');
+  assert.equal(find('[data-read]').getAttribute('aria-pressed'),'true');
+  assert.equal(find('[data-reaction=idea] b').textContent,'1');
+  assert.equal(Date.parse(find('.kb-author time').dateTime),created);
+  find('.kb-marker').click();
+  assert.equal(document.activeElement,find('.kb-discussion .kb-quote button'));
+  find('.kb-discussion .kb-quote button').click();
+  assert.equal(selection.toString(),'Pay button');
+  selection.removeAllRanges();
+  document.dispatchEvent(new window.Event('selectionchange'));
+  await action('knowledge-comment');
+  assert.equal(find('#modal blockquote'),null);
+  find('#modal textarea').value='Whole page';
+  await submit();
+  assert.equal(find('[data-discussion]').textContent,'2 comments');
+  window.confirm=()=>true;
+  await action('knowledge-archive');
+  assert.equal(find('[data-discussion]').textContent,'2 comments');
+  assert.equal(find('[data-action=knowledge-comment],[data-delete],[data-read],[data-add-label],.kb-on-selection'),null);
+  assert.ok(find('[data-reaction=idea]').disabled);
+  await action('knowledge-archive');
+  find('.kb-discussion [data-delete]').click();await settle();
+  assert.equal(find('[data-discussion]').textContent,'1 comment');
+  find('.kb-discussion [data-delete]').click();await settle();
+  assert.equal(find('.kb-marker'),null);
+  assert.equal(find('.kb-discussion li'),null);
+  find('.kb-tag button').click();await settle();
+  assert.equal(find('.kb-tag'),null);
+  find('[data-reaction=idea]').click();await settle();
+  assert.equal(find('[data-reaction=idea]').getAttribute('aria-pressed'),'false');
+  assert.deepEqual(calls.map(call=>call.route),['session']);
+});
+
+test('Knowledge shows replies under their parent, loads earlier replies and keeps children when a comment is removed',async t=>{
+  const {action,find,document,window,submit,calls}=await knowledgeDemo(t);
+  const open='knowledge-page-'+'2'.padStart(32,'0'), root='.kb-discussion > ol > li';
+  const child=root+' > .kb-thread > ol > li';
+  await action('nav-knowledge');
+  await action(open);
+  await action('knowledge-comment');
+  find('#modal textarea').value='Question <b>';
+  await submit();
+  const now=Date.now();
+  for(let i=1;i<=4;i++){
+    find(root+' > .kb-message [data-reply]').click();
+    assert.equal(find('#modal .kb-reply-to strong').textContent,'Reply to Guest user');
+    assert.equal(find('#modal .kb-reply-to p').textContent,'Question <b>');
+    assert.equal(find('#modal .kb-reply-to b'),null);
+    assert.equal(document.activeElement,find('#modal textarea'));
+    find('#modal textarea').value='Answer '+i;
+    await submit();
+    const message=find(child+':last-child > .kb-message');
+    assert.equal(message,document.activeElement);
+    assert.equal(message.querySelector('strong').textContent,'Guest user');
+    assert.equal(message.querySelector('p').textContent,'Answer '+i);
+    const created=Date.parse(message.querySelector('time').dateTime);
+    assert.ok(created>=now&&created<=Date.now());
+  }
+  find(child+':last-child [data-reply]').click();
+  assert.equal(find('#modal .kb-reply-to p').textContent,'Answer 4');
+  find('#modal textarea').value='Follow-up';
+  await submit();
+  assert.equal(find('[data-discussion]').textContent,'6 comments');
+  await action('knowledge-home');
+  await action(open);
+  const answers=()=>[...document.querySelectorAll(child+' > .kb-message > p')].map(p=>p.textContent);
+  assert.deepEqual(answers(),['Answer 2','Answer 3','Answer 4']);
+  const earlier=find(root+' > .kb-thread > .kb-earlier button');
+  assert.equal(earlier.textContent,'Show earlier replies');
+  earlier.focus();
+  earlier.click();await settle();
+  assert.deepEqual(answers(),['Answer 1','Answer 2','Answer 3','Answer 4']);
+  assert.equal(document.activeElement,find(child+' > .kb-message'));
+  const nested=find(child+' .kb-earlier button');
+  assert.equal(nested.textContent,'View replies (1)');
+  nested.focus();
+  nested.click();await settle();
+  assert.equal(find(child+' .kb-thread .kb-message > p').textContent,'Follow-up');
+  const followUp=find(child+' .kb-thread .kb-message');
+  assert.equal(document.activeElement,followUp);
+  followUp.querySelector('[data-reply]').click();
+  find('#modal textarea').value='Another question';
+  await submit();
+  assert.equal(find('.kb-parent').textContent,'In reply to Guest user');
+  find('.kb-parent').click();
+  assert.equal(document.activeElement,followUp);
+  window.confirm=()=>true;
+  followUp.querySelector('[data-delete]').click();await settle();
+  assert.equal(find('.kb-parent').textContent,'Comment deleted');
+  assert.equal(find('.kb-parent').parentElement.querySelector('p').textContent,'Another question');
+  find(root+' > .kb-message [data-delete]').click();await settle();
+  assert.ok(find(root+' > .kb-message .kb-deleted'));
+  assert.equal(find(root+' > .kb-message [data-reply]'),null);
+  assert.equal(answers().length,4);
+  assert.equal(find('[data-discussion]').textContent,'5 comments');
+  await action('knowledge-archive');
+  assert.ok(find(child));
+  assert.equal(find('.kb-discussion [data-reply],.kb-discussion [data-delete]'),null);
+  assert.deepEqual(calls.map(call=>call.route),['session']);
+});
+
+test('Knowledge targets the selected parent on every retry, keeps failed reply drafts and shows concurrent replies',async t=>{
+  const id='c'.repeat(32), path='knowledge/'+id, attempts=[];
+  const parent={id:'b'.repeat(32),author:'Ben',author_id:2,version:7,created:1234,comment:'Question',parentId:null,replyCount:0};
+  const other={...parent,id:'a'.repeat(32),parentId:parent.id,created:2000,author:'Ana',author_id:3,comment:'Answer'};
+  let posted;
+  const {find,submit,document}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path)return {id,title:'Checkout',kind:'module',body:'Press **Pay**.',version:7,created:1,updated:1,
+      author:'Ana',editor:'Ana',author_id:3,activity:{viewed:1,viewers:3,read:0,readers:0,labels:[],comments:1,reactions:[]}};
+    if(route!==path+'/comments')return;
+    if(method==='GET'){
+      if(!url.searchParams.has('parentId'))return {version:7,total:1,items:[parent]};
+      assert.equal(url.searchParams.get('parentId'),parent.id);
+      return {version:7,total:3,items:[posted,other]};
+    }
+    const input=JSON.parse(body);
+    attempts.push(input);
+    if(attempts.length===1)return {httpStatus:404,error:'Comment not found.'};
+    posted={...parent,id:input.requestId,parentId:parent.id,created:3000,author:'Dev',author_id:tester.id,comment:input.comment};
+    return {comment:posted,activity:{comments:3}};
+  });
+  find('.kb-discussion [data-reply]').click();
+  find('#modal textarea').value='Draft';
+  await submit();
+  assert.ok(find('#modal[open]'));
+  assert.match(find('.form-error').textContent,/Comment not found/);
+  assert.equal(find('#modal textarea').value,'Draft');
+  assert.equal(find('.kb-thread'),null);
+  await submit();
+  assert.deepEqual(attempts[0],{comment:'Draft',version:7,anchor:null,parentId:parent.id,requestId:attempts[1].requestId});
+  assert.deepEqual(attempts[1],attempts[0]);
+  assert.deepEqual([...document.querySelectorAll('.kb-thread strong')].map(el=>el.textContent),['Ana','Dev']);
+  assert.equal(find('.kb-thread li:last-child time').dateTime,new Date(posted.created).toISOString());
+  assert.equal(document.activeElement,find('.kb-thread li:last-child .kb-message'));
+  assert.equal(find('[data-discussion]').textContent,'3 comments');
+});
+
+test('Knowledge notifications open the exact reply with its context and let readers return to all comments',async t=>{
+  const id='a'.repeat(32), path='knowledge/'+id, user={...tester,knowledgeMail:true};
+  const parent={id:'b'.repeat(32),version:2,author_id:user.id,author:user.name,created:1,comment:'What changed?',replyCount:5};
+  const reply={...parent,id:'c'.repeat(32),parentId:parent.id,author_id:2,author:'Ana <QA>',comment:'Added <button>Pay</button>',replyCount:0};
+  const alert={id:42,pageId:id,author:reply.author,title:'Checkout <b>',reply:1,excerpt:reply.comment,created:2345,readAt:null};
+  let unread=2;
+  const updates=[];
+  const {action,submit,find,window,document}=await app(t,'/?workspace=mobile',user,(route,method,body,url)=>{
+    if(route==='session')return {user,knowledge:true,knowledgeUnread:unread};
+    if(route==='knowledge/notifications'){
+      if(method==='PATCH'){
+        const fields=JSON.parse(body);
+        updates.push(fields);
+        unread=fields.id?1:0;
+        alert.readAt=12345;
+        return {unread};
+      }
+      if(url.searchParams.get('count'))return {unread};
+      if(url.searchParams.get('before'))return {unread,items:[{...alert,id:40,reply:0}],next:null};
+      return {unread,items:[alert],next:42};
+    }
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path)return {id,title:'Checkout',kind:'module',body:'Pay',version:2,created:1,updated:2,author:'Ana',
+      editor:'Ana',author_id:2,activity:{viewed:1,viewers:2,read:0,readers:0,labels:[],comments:6,reactions:[]}};
+    if(route===path+'/comments'){
+      if(url.searchParams.get('notification')==='42')return {version:2,total:6,thread:[parent,reply]};
+      return {version:2,total:6,items:[{...parent,comment:'Full discussion'}],next:null};
+    }
+    if(route==='account/settings')return {user:{...user,knowledgeMail:JSON.parse(body).knowledgeMail}};
+  });
+  assert.match(find('.kb-bell').getAttribute('aria-label'),/2 unread/);
+  find('.kb-bell').click();await settle();
+  assert.equal(find('.kb-inbox strong').textContent,'Ana <QA> replied to your comment');
+  assert.equal(find('.kb-inbox bdi').textContent,'Checkout <b>');
+  assert.equal(find('.kb-alert-body > span').textContent,reply.comment);
+  assert.equal(find('.kb-alert-body button'),null);
+  assert.equal(find('.kb-alert-body time').dateTime,new Date(alert.created).toISOString());
+  find('.kb-alert-status button').click();await settle();
+  assert.equal(find('.kb-inbox li:last-child strong').textContent,'Ana <QA> commented on your article');
+  assert.equal(document.activeElement,find('.kb-inbox li:last-child a'));
+  assert.deepEqual(updates,[]);
+  find('.kb-inbox .kb-unread').click();await settle();
+  assert.equal(new URLSearchParams(window.location.search).get('notification'),'42');
+  assert.equal(find('.kb-highlight > p').textContent,reply.comment);
+  assert.equal(find('.kb-discussion li > .kb-message > p').textContent,parent.comment);
+  assert.equal(document.activeElement,find('.kb-highlight'));
+  assert.equal(find('.kb-bell b').textContent,'1');
+  assert.deepEqual(updates,[{id:42}]);
+  find('.kb-all-comments').click();await settle();
+  assert.equal(new URLSearchParams(window.location.search).get('notification'),null);
+  assert.equal(find('.kb-highlight'),null);
+  assert.equal(find('.kb-discussion li p').textContent,'Full discussion');
+  find('.kb-bell').click();await settle();
+  find('.kb-inbox [data-read-all]').click();await settle();
+  assert.deepEqual(updates,[{id:42},{through:42}]);
+  assert.equal(document.activeElement,find('.kb-inbox [data-reload]'));
+  assert.equal(find('.kb-bell b').hidden,true);
+  await action('dismiss');
+  await action('settings');
+  assert.ok(find('[name=knowledgeMail]').checked);
+  find('[name=knowledgeMail]').click();
+  await submit();
+  await action('settings');
+  assert.equal(find('[name=knowledgeMail]').checked,false);
+  await action('dismiss');
+  unread=3;
+  Object.defineProperty(document,'hidden',{value:false,configurable:true});
+  document.dispatchEvent(new window.Event('visibilitychange'));await settle();
+  assert.equal(find('.kb-bell b').textContent,'3');
+  assert.equal(find('.kb-bell b').hidden,false);
+});
+
+test('Knowledge notification checks pause in hidden tabs and discard stale responses after opening the inbox or signing out',async t=>{
+  const old=deferred(),expired=deferred();
+  let polls=0;
+  const {action,find,window,document}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true,knowledgeUnread:2};
+    if(route==='knowledge/notifications'){
+      if(url.searchParams.has('count'))return ++polls===1?old.promise:expired.promise;
+      return {unread:0,items:[],next:null};
+    }
+    if(route==='logout')return {ok:true};
+  });
+  function visibility(hidden){
+    Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
+    document.dispatchEvent(new window.Event('visibilitychange'));
+  }
+  visibility(true);
+  assert.equal(polls,0);
+  visibility(false);
+  visibility(false);
+  assert.equal(polls,1);
+  find('.kb-bell').click();await settle();
+  assert.match(find('.kb-inbox').textContent,/No Knowledge notifications yet/);
+  assert.equal(find('.kb-inbox [data-read-all]').hidden,true);
+  old.resolve({unread:2});await settle();
+  assert.equal(find('.kb-bell b').hidden,true);
+  await action('dismiss');
+  visibility(false);
+  await action('logout');
+  expired.resolve({error:'Expired',httpStatus:401});await settle();
+  visibility(false);
+  assert.equal(polls,2);
+  assert.equal(find('.kb-bell'),null);
+  assert.equal(find('dialog').open,false);
+});
+
+test('a deleted Knowledge notification falls back to the article without acknowledging another message',async t=>{
+  const id='d'.repeat(32), path='knowledge/'+id;
+  const {find,calls,window}=await app(t,'/?workspace=mobile&knowledge='+id+'&notification=99',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true,knowledgeUnread:0};
+    if(route===path)return {id,title:'Guide',kind:'module',body:'Guide',version:1,created:1,updated:1,author:'Dev',
+      editor:'Dev',author_id:1,activity:{viewed:1,viewers:1,read:0,readers:0,labels:[],comments:0,reactions:[]}};
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path+'/comments')return url.searchParams.has('notification')?{httpStatus:404,error:'Comment not found.'}:
+      {version:1,total:0,items:[],next:null};
+  });
+  assert.match(find('.toast').textContent,/Comment not found/);
+  assert.equal(find('.kb-all-comments'),null);
+  assert.equal(new URLSearchParams(window.location.search).get('notification'),null);
+  assert.ok(!calls.some(c=>c.route==='knowledge/notifications'));
+});
+
+test('Knowledge retains a comment draft and retry ID when a page changes before posting',async t=>{
+  const id='c'.repeat(32),path='knowledge/'+id,attempts=[];
+  const {action,find,submit}=await app(t,'/?knowledge='+id+'&workspace=mobile',tester,(route,method,body)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route===path+'/issues')return {items:[],next:null};
+    if(route===path)return {id,title:'Checkout',kind:'module',body:'Press **Pay**.',version:7,created:1,updated:1,
+      author:'Dev',editor:'Dev',author_id:1,activity:{viewed:1,viewers:2,read:0,readers:1,labels:[],comments:0,reactions:[]}};
+    if(route===path+'/comments'&&method==='POST'){
+      attempts.push(JSON.parse(body));
+      return {httpStatus:409,error:'This page changed. Open the latest version before saving.'};
+    }
+  });
+  await action('knowledge-comment');
+  find('#modal textarea').value='Keep my draft.';
+  await submit();
+  assert.ok(find('#modal[open]'));
+  assert.match(find('.form-error').textContent,/This page changed/);
+  assert.ok(find('.form-error a').href.includes(id));
+  assert.equal(find('#modal textarea').value,'Keep my draft.');
+  await submit();
+  assert.equal(attempts.length,2);
+  assert.match(attempts[0].requestId,/^[a-f0-9]{32}$/);
+  assert.deepEqual(attempts[0],{comment:'Keep my draft.',version:7,anchor:null,requestId:attempts[1].requestId});
+  assert.equal(find('.kb-discussion li'),null);
+});
+
 test('Knowledge reviews the local file, keeps edits between sheets and sends just the selected articles',async t=>{
   const id='a'.repeat(32), path='knowledge/'+id;
   let saved;
@@ -2206,11 +2537,15 @@ test('Knowledge inserts and removes files at the cursor, previews media and save
   body.dispatchEvent(pasted);
   assert.ok(pasted.defaultPrevented);
   const input=find('#write-panel input[type=file]');
-  Object.defineProperty(input,'files',{value:[file('demo.webm','video/webm'),file('events.zip','application/zip'),file('table.xlsx','application/octet-stream')]});
+  Object.defineProperty(input,'files',{value:[file('demo.webm','video/webm'),file('events.zip','application/zip'),
+    file('table.xlsx','application/octet-stream'),new File(['audio'],'voice.mp3',{type:'audio/mpeg'})]});
   input.dispatchEvent(new window.Event('change'));
-  assert.equal(document.querySelectorAll('.kb-file-strip .document-card').length,4);
+  assert.equal(document.querySelectorAll('.kb-file-strip .document-card').length,5);
   assert.ok(find('.kb-file-strip img'));
   assert.ok(find('.kb-file-strip video'));
+  await settle();
+  assert.match(find('.kb-file-strip audio').src,/^blob:/);
+  find('[aria-label="Remove voice.mp3"]').click();
   assert.ok(find('.kb-file-strip [data-format=zip] .file-placeholder'));
   find('[aria-label="Remove events.zip"]').click();
   assert.doesNotMatch(body.value,/events.zip/);
@@ -2324,6 +2659,33 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.equal(find('[data-folder][aria-current]').dataset.folder,'My folder');
   assert.equal(find('.kb-row-title strong').textContent,title.value);
   assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+test('Knowledge library opens a blank page with n or N and keeps R for reporting issues',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');
+  for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{repeat:true}]){
+    assert.equal(await press('n',options),false);
+  }
+  assert.equal(await press('N',{shiftKey:true},find('#knowledge-search')),false);
+  assert.equal(find('#modal[open]'),null);
+  for(const [key,options] of [['n',{}],['N',{shiftKey:true}],['N',{}]]){
+    assert.equal(await press(key,options,document.body),true);
+    const form=find('#modal[open] form[data-form=knowledge]');
+    assert.ok(form);
+    assert.equal(form.elements.title.value,'');
+    assert.equal(form.elements.kind.value,'note');
+    assert.equal(await press('n',{},form.elements.body),false);
+    await action('dismiss');
+  }
+  assert.equal(find('[data-action=knowledge-new]').getAttribute('aria-keyshortcuts'),'n');
+  assert.equal(find('[data-action=new]').getAttribute('aria-keyshortcuts'),'r');
+  await action('shortcuts');
+  assert.match(find('.shortcut-help').textContent,/New page\s*N/);
+  assert.doesNotMatch(find('.shortcut-help').textContent,/R \/ N/);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(await press('r',{},document.body));
+  assert.ok(find('#modal[open] form[data-form=new]'));
 });
 
 test('Knowledge uses Alt+Enter throughout the editor and leaves F and browser Find alone',async t=>{
@@ -2660,6 +3022,8 @@ test('Public Knowledge shows only the anonymous reader and never resolves intern
   await new Promise(resolve=>window.addEventListener('hashchange',resolve,{once:true}));
   await settle();
   assert.equal(find('article h1').textContent,'<Private> & public');
+  assert.equal(find('.kb-stats').textContent,'1 min read');
+  assert.equal(find('.kb-marker,.kb-discussion,[data-viewers],[data-reaction],[data-read],[data-add-label]'),null);
   assert.equal(find('.kb-body strong').textContent,'Verified');
   assert.equal(find('.kb-body a').href,'https://example.com/');
   assert.equal(find('.kb-body .kb-key').textContent,'issue');
@@ -3881,6 +4245,7 @@ test('the built-in UAT workspace and Site management controls use the selected l
 
   await action('nav-workspaces');
   assert.equal(find('.page-heading h1').textContent,'साइट प्रबंधन');
+  assert.equal(find('.traffic h2').textContent,'ट्रैफ़िक लॉग');
   assert.equal(find('.page-heading p').textContent,'कार्यस्थान पहुँच, अटैचमेंट संग्रहण और अपलोड सीमाएँ प्रबंधित करें।');
   assert.equal(find('[data-action="create-workspace"]').textContent.trim(),'कार्यस्थान बनाएँ');
   assert.equal(find('.panel h2').childNodes[0].textContent,'कार्यस्थान');
@@ -4703,6 +5068,74 @@ function previewWorker(t,module){
   };
 }
 
+test('archive file lists preserve nested Unicode paths, skip folders and bound large results',async t=>{
+  const {zipSync,strToU8}=await import('fflate');
+  const render=previewWorker(t,'archive-worker.js');
+  const zip=entries=>render({format:'zip',bytes:zipSync(entries,{level:0})});
+  const empty=new Uint8Array();
+  assert.deepEqual(await zip({'docs/':empty,'docs/计划.txt':strToU8('hello'),'file <b>.txt':empty}),{
+    total:2,files:[{path:'docs/计划.txt',size:5},{path:'file <b>.txt',size:0}]
+  });
+  assert.deepEqual(await zip({}),{total:0,files:[]});
+  const large=await zip(Object.fromEntries(Array.from({length:1002},(_,i)=>[i+'.txt',empty])));
+  assert.equal(large.total,1002);
+  assert.equal(large.files.length,1000);
+  // A small solid 7z sample, including a nested archive and a Unicode path.
+  const bytes=Buffer.from('N3q8ryccAASi1k1zygAAAAAAAAAiAAAAAAAAAAVKJGEBABJhcmNoaXZlUmVwb3J0SGVsbG8hAAAAgTMHrg/Pbu6MB8hDf0Gx+v3nLX3pdSAsCm7mq0V1pP7Bet2Z/7tW+HJpToSgR18XOJBTbrvembI7iWc96XiWv75nqWGXxl3TH9RIgDo66qkkM7Zu9MvgQBZvcJ/VZxkbbIvJt5wRZmqmWUK3jo7XHZ0F0E1RqT4KFV54wX23ZMKw8vkqvKq1UlhCJjUVNXvO3XUGVTu7oLnDs50UXGupoeT72tR8v1pjcUX45XcwAAAAFwYXAQmAswAHCwEAASMDAQEFXQAQAAAMgQIKAbX1cCQAAA==','base64');
+  const listing=await render({format:'7z',bytes});
+  assert.equal(listing.total,4);
+  assert.ok(listing.files.some(file=>file.path==='文档/发布计划.txt'));
+  assert.ok(listing.files.some(file=>file.path==='notes.zip'));
+  for(const format of ['zip','rar','7z'])assert.equal(await render({format,bytes:strToU8('not an archive')}),null);
+});
+
+test('archive previews share a read across attachments and comments and search literal paths',async t=>{
+  const files=['Plan.ZIP','More.RAR','Data.7z','Release.tar.gz','bad.zip'].map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
+  const entries=['资料/文档.txt','<b>.png','project/file.xlsx','more/Notes.pdf'].map(path=>({path,size:42}));
+  const formats=[];
+  const {find,calls,document,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response(route);
+  },{prepare(window){
+    window.Worker=class {
+      postMessage({format,bytes}){
+        formats.push(format);
+        const broken=new TextDecoder().decode(bytes)==='files/4';
+        this.onmessage({data:broken?null:{total:4,files:entries}});
+      }
+      terminate(){}
+    };
+  }});
+  await settle();
+  assert.deepEqual(formats,['zip','rar','7z','tar.gz','zip']);
+  assert.equal(calls.filter(c=>c.route.startsWith('files/')).length,files.length);
+  for(const group of ['.media','.history-documents']){
+    const cards=[...find(group).querySelectorAll('.document-card')];
+    assert.ok(cards.every(card=>card.dataset.icon==='archive'));
+    assert.equal(cards[4].querySelector('button'),null);
+    assert.ok(cards[4].querySelector('a .file-placeholder'));
+    assert.equal(cards[4].querySelector('a').download,'bad.zip');
+    const opener=cards[0].querySelector('button');
+    assert.equal(opener.querySelectorAll('.archive-row').length,3);
+    assert.match(opener.textContent,/4 files/);
+    assert.equal(opener.querySelector('b'),null);
+    opener.click();
+    await settle();
+    const viewer=find('.attachment-viewer');
+    assert.equal(viewer.querySelectorAll('.archive-row').length,4);
+    assert.equal(viewer.querySelector('small').textContent,'42 B');
+    assert.match(viewer.querySelector('a').href,/files\/0\?workspace=mobile$/);
+    const input=viewer.querySelector('input');
+    input.value='MORE/n';
+    input.dispatchEvent(new window.Event('input',{bubbles:true}));
+    assert.equal(viewer.querySelectorAll('.archive-row').length,1);
+    assert.equal(viewer.querySelector('bdi').textContent,'more/Notes.pdf');
+    viewer.querySelector('[autofocus]').click();
+    assert.equal(document.activeElement,opener);
+  }
+});
+
 test('PowerPoint thumbnails skip hidden slides, later slides and notes',async t=>{
   const {default:PowerPoint}=await import('../public/vendor/knowledge/slides.js');
   const deck=new PowerPoint();
@@ -4848,8 +5281,78 @@ test('still image cards share raster previews and preserve original downloads in
   assert.equal(resolveObjectURL(url),undefined);
 });
 
+test('audio attachments start muted and paused, share one download with history and stop on dismissal',async t=>{
+  const files=['Voice.MP3','音乐.wav','note.m4a'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Recordings'}];
+  const {window,document,find,calls,action}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response('bytes for '+route);
+  });
+  await settle();
+  const urls=[];
+  for(const [i,type] of ['audio/mpeg','audio/wav','audio/mp4'].entries()){
+    const card=' [data-file-id="'+i+'"]';
+    const player=find('.media'+card+' audio');
+    const copy=find('.history-documents'+card+' audio');
+    for(const audio of [player,copy]){
+      assert.ok(audio.controls&&audio.muted&&audio.defaultMuted&&audio.paused&&!audio.autoplay);
+      assert.equal(audio.getAttribute('aria-label'),files[i].name);
+      assert.equal(audio.closest('a,button'),null);
+      assert.equal(audio.nextElementSibling.download,files[i].name);
+      assert.ok(audio.nextElementSibling.href.endsWith('/files/'+i+'?workspace=mobile'));
+    }
+    assert.equal(player.src,copy.src);
+    urls.push(player.src);
+    const blob=resolveObjectURL(player.src);
+    assert.equal(blob.type,type);
+    assert.equal(await blob.text(),'bytes for files/'+i);
+  }
+  assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>[c.route,c.workspace]),
+    files.map(f=>['files/'+f.id,'mobile']));
+  await action('show-attachments');
+  const first=find('.media audio'),next=find('.history-documents audio');
+  assert.equal(document.activeElement,first);
+  for(const audio of [first,next]){
+    Object.defineProperty(audio,'paused',{value:false,writable:true});
+    audio.pause=()=>{audio.paused=true;};
+    audio.dispatchEvent(new window.Event('play'));
+  }
+  assert.ok(first.paused&&!next.paused&&next.muted);
+  next.muted=false;
+  assert.ok(first.muted);
+  await action('dismiss');
+  assert.ok(next.paused);
+  for(const url of urls)assert.equal(resolveObjectURL(url),undefined);
+});
+
+test('failed audio reads and playback errors restore both download cards and release the shared URL',async t=>{
+  const files=['unavailable.aac','bad.ogg'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Recordings'}];
+  const {window,document,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route==='files/0')return new Response(null,{status:404});
+    if(route==='files/1')return new Response('broken');
+  });
+  await settle();
+  assert.equal(find('[data-format=aac] audio'),null);
+  const audio=find('.history-documents audio');
+  const url=audio.src;
+  audio.focus();
+  audio.dispatchEvent(new window.Event('error'));
+  assert.equal(document.activeElement,find('.history-documents [data-format=ogg] a'));
+  assert.equal(resolveObjectURL(url),undefined);
+  assert.equal(find('.document-card audio'),null);
+  for(const group of ['.media','.history-documents']){
+    assert.equal(find(group).querySelectorAll('[data-icon=audio] a[download] .file-placeholder').length,2);
+  }
+});
+
 test('download-only cards show file icons in the gallery and matching comment without preview requests',async t=>{
-  const names=['1797861806411.BMP','资料.zip','音频.mp3','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
+  const names=['1797861806411.BMP','资料.xz','音频.mid','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
   const files=names.map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
   const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
   const {find,calls,document,action,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
@@ -6046,7 +6549,8 @@ test('a project-admin sees only the project membership controls and approves a p
   assert.equal(find('[data-action="nav-workspaces"]'),null);
   await action('nav-users');assert.match(find('tbody').textContent,/Pending approval/);
   assert.equal(find('.storage'),null);
-  assert.ok(!calls.some(c=>c.route==='admin/storage'||c.route==='admin/site-storage'));
+  assert.equal(find('.traffic'),null);
+  assert.ok(!calls.some(c=>c.route==='admin/storage'||c.route==='admin/site-storage'||c.route==='admin/traffic-logs'));
   assert.ok(find('a[href="/projects/mobile/login"]'));
   await action('invite-reporters');
   assert.equal(find('[aria-label="Project sign-in link"]').value,'https://tracker.test/projects/mobile/login');
@@ -6074,6 +6578,9 @@ test('API access documents Knowledge endpoints, team defaults and valid JSON wit
   for(const route of ['GET /api/knowledge','GET /api/knowledge/{id}','POST /api/knowledge','PATCH /api/knowledge/{id}',
     'GET /api/knowledge/{id}/versions','GET /api/knowledge/{id}/versions/{version}','GET /api/knowledge/{id}/issues',
     'GET /api/knowledge?issue=15','GET /api/knowledge/{id}/share','PATCH /api/knowledge/{id}/share',
+    'GET /api/knowledge/{id}/comments','POST /api/knowledge/{id}/comments','DELETE /api/knowledge/{id}/comments/{commentId}',
+    'GET /api/knowledge/{id}/comments?notification={notificationId}','GET /api/knowledge/notifications','PATCH /api/knowledge/notifications',
+    'PATCH /api/knowledge/{id}/readership','PATCH /api/knowledge/{id}/labels','PATCH /api/knowledge/{id}/reactions',
     'POST /api/knowledge/resolve-share','POST /api/v2/shared-knowledge','POST /api/knowledge/import'])assert.ok(routes.has(route),route);
   const [page,links,access,batch]=[...docs.querySelectorAll('pre')].map(node=>node.textContent);
   assert.match(JSON.parse(page).body,/\(\?issue=15\)/);
@@ -6081,6 +6588,10 @@ test('API access documents Knowledge endpoints, team defaults and valid JSON wit
   assert.match(links,/\(\?knowledge=all\)/);
   assert.deepEqual(access.split('\n').map(line=>JSON.parse(line).audience),['anyone','team']);
   assert.match(JSON.parse(batch).requestId,/^[a-f0-9]{32}$/);
+  const examples=[...docs.querySelectorAll('dd code')].map(node=>node.textContent).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+  const {anchor}=examples.find(example=>example.anchor);
+  assert.deepEqual(anchor,{start:4,quote:'Issue 15'});
+  assert.deepEqual(examples.filter(example=>example.id||example.through),[{id:42},{through:42}]);
   assert.match(docs.textContent,/New pages are team-only/);
   assert.match(docs.textContent,/shared=true/);
   assert.match(docs.textContent,/conversion runs in the browser/);
@@ -11636,4 +12147,169 @@ test('a saved home view opens the overview once the member has signed out',async
   const {find}=await app(t,'/?workspace=mobile',null,undefined,{prepare:window=>window.history.replaceState({trackerView:{target:'home',project:null}},'')});
   assert.equal(find('.home-projects'),null);
   assert.equal(find('[data-action="nav-home"]'),null);
+});
+
+const trafficOwner={...tester,workspace:'uat',role:'admin'};
+const trafficRecord={event:'http.access',time:'2026-06-08T09:15:02.123Z',method:'GET',route:'/api/users',
+  layer:'worker',ip:'192.0.2.7',ipSource:'proxy',status:429,durationMs:0,requestId:'example-1',browser:'Safari 20',os:'macOS'};
+
+test('Traffic Logs loads only on request, follows cursors, filters locally and downloads every matching page',async t=>{
+  const records=Array.from({length:26},(_,i)=>({...trafficRecord,requestId:'record-'+i}));
+  const arrival={...trafficRecord,time:'2026-06-08T09:25:02.123Z',route:'<img src=x>',method:'HEAD',layer:'vercel',status:undefined,durationMs:undefined};
+  const reads=[];
+  const {action,find,window,document}=await app(t,'/?workspace=uat',trafficOwner,(route,method,body,url)=>{
+    if(route==='admin/traffic-logs'){
+      reads.push(url.searchParams);
+      if (reads.length===1) return {files:['first'],nextCursor:'more+/='};
+      if (reads.length===2) return {files:['last'],nextCursor:null};
+      return {records:[...records,arrival]};
+    }
+  });
+  await action('nav-workspaces');
+  assert.equal(find('.traffic h2').textContent,'Traffic Logs');
+  assert.equal(reads.length,0);
+  const field=selector=>find('.traffic '+selector);
+  const input=(selector,value)=>{
+    const el=field(selector);
+    el.value=value;
+    el.dispatchEvent(new window.Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));
+  };
+  const rows=()=>document.querySelectorAll('.traffic tbody tr');
+  input('[name=hour]','09');
+  field('form').requestSubmit();await settle();
+  assert.equal(reads.length,3);
+  assert.equal(reads[0].get('manifest'),'1');
+  assert.equal(reads[2].get('batches'),'last,first');
+  assert.equal(reads[0].get('hour'),'09');
+  assert.equal(reads[1].get('cursor'),'more+/=');
+  assert.equal(rows().length,25);
+  assert.match(rows()[0].textContent,/HEAD <img src=x>/);
+  assert.equal(field('tbody img'),null);
+  field('[data-next]').click();await settle();
+  assert.equal(rows().length,2);
+  field('[data-prev]').click();await settle();
+  input('[name=layer]','vercel');await settle();
+  assert.equal(rows().length,1);
+  input('[name=status]','4');await settle();
+  assert.equal(rows().length,0);
+  assert.equal(field('[data-download]').disabled,true);
+  input('[name=layer]','worker');
+  input('[name=method]','GET');
+  for(const query of ['192.0.2','USERS','safari','macOS','429','record-25']){
+    input('[type=search]',query);await settle();
+    assert.equal(rows().length,query==='record-25'?1:25);
+  }
+  input('[type=search]','');await settle();
+  let blob,filename;
+  t.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:fixture';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
+  field('[data-download]').click();await settle();
+  assert.equal(filename,'traffic-'+field('[name=from]').value+'-to-'+field('[name=to]').value+'-09UTC.ndjson');
+  assert.deepEqual((await blob.text()).trim().split('\n').map(line=>JSON.parse(line)),records);
+  assert.equal(reads.length,3);
+  field('[data-close]').click();
+  assert.equal(rows().length,0);
+  assert.ok(field('[data-results]').hidden);
+});
+
+test('Traffic Logs rejects stale reads and checks the owner session again before download',async t=>{
+  const pending=deferred();
+  let reads=0,expired=false;
+  const {action,find,window}=await app(t,'/?workspace=uat',trafficOwner,route=>{
+    if(route==='admin/traffic-logs'){
+      if(++reads===1)return pending.promise;
+      if(reads===2)return {error:'Unavailable',httpStatus:503};
+      if(reads===3)return {files:['first'],nextCursor:null};
+      return {records:[trafficRecord]};
+    }
+    if(route==='session'&&expired)return {user:{...trafficOwner,role:'project-admin'}};
+  });
+  await action('nav-workspaces');
+  const load=async()=>{find('.traffic form').requestSubmit();await settle();};
+  await load();
+  find('.traffic [data-close]').click();
+  pending.resolve({files:['first'],nextCursor:null});await settle();
+  assert.equal(reads,1);
+  assert.equal(find('.traffic tbody tr'),null);
+  await load();
+  assert.equal(find('.traffic [role=status]').textContent,'Request failed.');
+  await load();
+  assert.ok(find('.traffic tbody tr'));
+  const click=t.mock.method(window.HTMLAnchorElement.prototype,'click',()=>{});
+  expired=true;
+  find('.traffic [data-download]').click();await settle();
+  assert.equal(click.mock.callCount(),0);
+  assert.equal(find('.traffic tbody tr'),null);
+});
+
+test('Traffic Logs includes both dates, empty days and matches beyond the old group in one download',async t=>{
+  const day=i=>new Date(Date.now()-i*86400000).toISOString().slice(0,10);
+  const dates=[day(0),day(1),day(2)];
+  const reads=[],batches=[];
+  const {action,find,window}=await app(t,'/?workspace=uat',trafficOwner,(route,method,body,url)=>{
+    if(route!=='admin/traffic-logs')return;
+    const params=url.searchParams,date=params.get('date');
+    reads.push(params);
+    if(params.has('manifest')){
+      const count=date===dates[0]?481:date===dates[1]?0:1;
+      return {files:Array.from({length:count},(_,i)=>String(i)),nextCursor:null};
+    }
+    const files=params.get('batches').split(',');
+    batches.push(files);
+    return {records:files.map(i=>({...trafficRecord,time:date+'T09:15:02.123Z',requestId:date+'-'+i,
+      route:i==='0'?'/api/target':'/api/users'}))};
+  });
+  await action('nav-workspaces');
+  const field=selector=>find('.traffic '+selector);
+  const start=field('[name=from]'),end=field('[name=to]');
+  end.value=dates[2];
+  field('form').requestSubmit();await settle();
+  assert.equal(reads.length,0);
+  start.value=dates[2];end.value=dates[0];
+  field('form').requestSubmit();await settle();
+  assert.deepEqual(reads.filter(p=>p.has('manifest')).map(p=>p.get('date')),dates);
+  assert.ok(reads.every(p=>!p.has('hour')));
+  assert.equal(reads.length,20);
+  assert.equal(batches.flat().length,482);
+  assert.ok(batches.every(files=>files.length<=32));
+  assert.match(field('.traffic-summary span').textContent,/482 \/ 482/);
+  const query=field('input[type=search]');
+  query.value='TARGET';
+  query.dispatchEvent(new window.Event('input',{bubbles:true}));
+  field('[name=status]').value='4';
+  field('[name=status]').dispatchEvent(new window.Event('change',{bubbles:true}));
+  await settle();
+  assert.equal(field('tbody').rows.length,2);
+  assert.match(field('.traffic-summary span').textContent,/2 \/ 482/);
+  let blob,filename;
+  t.mock.method(URL,'createObjectURL',value=>{blob=value;return 'blob:fixture';});
+  t.mock.method(window.HTMLAnchorElement.prototype,'click',function(){filename=this.download;});
+  field('[data-download]').click();await settle();
+  assert.equal(filename,'traffic-'+dates[2]+'-to-'+dates[0]+'.ndjson');
+  assert.deepEqual((await blob.text()).trim().split('\n').map(line=>JSON.parse(line).requestId),[dates[0]+'-0',dates[2]+'-0']);
+  assert.equal(reads.length,20);
+  start.value=dates[0];
+  start.dispatchEvent(new window.Event('change',{bubbles:true}));
+  assert.equal(field('tbody').rows.length,0);
+  assert.ok(field('[data-download]').disabled);
+});
+
+test('Traffic Logs never offers a partial export when a later date fails',async t=>{
+  const pending=deferred();
+  let reads=0;
+  const {action,find}=await app(t,'/?workspace=uat',trafficOwner,route=>{
+    if(route!=='admin/traffic-logs')return;
+    if(++reads===1)return {files:['first'],nextCursor:null};
+    if(reads===2)return {records:[trafficRecord]};
+    return pending.promise;
+  });
+  await action('nav-workspaces');
+  find('.traffic [name=from]').value=new Date(Date.now()-86400000).toISOString().slice(0,10);
+  find('.traffic form').requestSubmit();await settle();
+  assert.equal(reads,3);
+  assert.equal(find('.traffic [data-download]').disabled,true);
+  pending.resolve({error:'Unavailable',httpStatus:503});await settle();
+  assert.equal(find('.traffic [role=status]').textContent,'Request failed.');
+  assert.equal(find('.traffic [data-download]').disabled,true);
+  assert.equal(find('.traffic tbody tr'),null);
 });

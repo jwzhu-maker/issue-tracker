@@ -79,6 +79,7 @@ const bundle=await build({
   conditions:['workerd'],external:['*.wasm'],plugins:coveragePlugins,bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',define:buildDefines(testBuild),
 });
 const outbox=[];
+const knowledgeAttempts=[];
 const resetKeys=[];
 const confirmationAttempts=[];
 const transferAttempts=[];
@@ -132,6 +133,11 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     assert.equal(request.url,'https://api.resend.com/emails');
     assert.equal(request.headers.get('Authorization'),'Bearer test-mail-key');
     const mail=await request.json();
+    const noticeKey=request.headers.get('Idempotency-Key');
+    if(noticeKey?.startsWith('knowledge/')){
+      knowledgeAttempts.push({key:noticeKey,mail});
+      if(mail.to[0]==='notice-failure@example.invalid')return new Response(null,{status:503});
+    }
     if(mail.to[0].startsWith('restart-')){
       restartAttempts.push(mail.to[0]);
       if(restartAttempts.length<=2)return new Response(null,{status:mail.to[0].includes('unknown')?503:403});
@@ -626,7 +632,8 @@ try {
   const recentMigrations=['0020_project_health','0021_deadline_emails','0022_reporter_fix_digests',
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
     '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label','0050_first_admin_handover','0051_scm_pulls','0052_scm_connections',
-    '0053_scm_signals','0054_issue_links_and_views','0055_scm_workflows','0056_project_knowledge','0057_knowledge_sharing','0058_knowledge_visibility','0059_knowledge_files'];
+    '0053_scm_signals','0054_issue_links_and_views','0055_scm_workflows','0056_project_knowledge','0057_knowledge_sharing','0058_knowledge_visibility','0059_knowledge_activity',
+    '0060_knowledge_replies','0061_knowledge_notifications','0062_knowledge_files'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -2880,7 +2887,7 @@ try {
   await verifyReporterFixes({db,call,json,outbox,attempts:fixEmailAttempts});
   await verifyIssueWorkflow({db,call,json,api});
   await verifyIssueLinks({db,json});
-  await verifyKnowledge({db,json,call});
+  await verifyKnowledge({db,json,call,knowledgeAttempts});
   await verifyAdminHandover({db,call,json,owner:ownerAgain.access_token,password,outbox});
   console.log('Passed: issue workflow rule off by default, revisioned saves, each role\'s status changes, Closed only through Fixed, mid-flow issues and the setting racing a status change.');
   await verifyAttachmentRecovery({db,bucket,call});

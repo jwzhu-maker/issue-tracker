@@ -1,4 +1,4 @@
-import { blob, integer, text, sqliteTable, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, integer, text, sqliteTable, foreignKey, index, primaryKey, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 const id = () => integer('id').primaryKey({autoIncrement:true});
 const workspace = () => text('workspace').notNull().default('uat');
@@ -16,6 +16,7 @@ export const workspaceCodes = sqliteTable('workspace_codes', {
   workspace:text('workspace').notNull().references(()=>workspaces.code,{onDelete:'cascade'}),
 });
 export const users = sqliteTable('users', {
+  knowledgeMail:integer('knowledge_mail'),
   issueMail:text('issue_mail'), digestZone:text('digest_zone').notNull().default('UTC'),
   digestHour:integer('digest_hour').notNull().default(9), digestDay:text('digest_day'),
   digestRetry:integer('digest_retry').notNull().default(0),
@@ -171,6 +172,63 @@ export const knowledgeHistory=sqliteTable('knowledge_history',{
   pageId:text('page_id').notNull().references(()=>knowledgePages.id,{onDelete:'cascade'}),
   ...knowledgeFields(),
 },t=>[primaryKey({columns:[t.pageId,t.version]}),index('knowledge_history_editor').on(t.editorId)]);
+
+// Keep the two audiences separate. Opening a draft to the team must never
+// publish the discussion (including quoted text) from its admins-only versions.
+const knowledgeAudience=()=>({
+  pageId:text('page_id').notNull().references(()=>knowledgePages.id,{onDelete:'cascade'}),
+  visibility:text('visibility').notNull(),
+});
+export const knowledgeReaders=sqliteTable('knowledge_readers',{
+  ...knowledgeAudience(),
+  userId:integer('user_id').notNull().references(()=>users.id),
+  readVersion:integer('read_version').notNull().default(0),
+},t=>[primaryKey({columns:[t.pageId,t.visibility,t.userId]}),index('knowledge_reader').on(t.userId)]);
+export const knowledgeLabels=sqliteTable('knowledge_labels',{
+  ...knowledgeAudience(),
+  key:text('key').notNull(),
+  label:text('label').notNull(),
+},t=>[primaryKey({columns:[t.pageId,t.visibility,t.key]})]);
+export const knowledgeReactions=sqliteTable('knowledge_reactions',{
+  ...knowledgeAudience(),
+  reaction:text('reaction').notNull(),
+  userId:integer('user_id').notNull().references(()=>users.id),
+},t=>[primaryKey({columns:[t.pageId,t.visibility,t.reaction,t.userId]}),index('knowledge_reactor').on(t.userId)]);
+export const knowledgeComments=sqliteTable('knowledge_comments',{
+  ...knowledgeAudience(),
+  id:text('id').notNull(),
+  parentId:text('parent_id'),
+  authorId:integer('author_id').notNull().references(()=>users.id),
+  created:integer('created').notNull(),
+  version:integer('version').notNull(),
+  // A deleted message keeps its place only while it still has replies.
+  comment:text('comment'),
+  anchor:text('anchor'),
+},t=>[
+  primaryKey({columns:[t.pageId,t.visibility,t.id]}),
+  foreignKey({columns:[t.pageId,t.visibility,t.parentId],foreignColumns:[t.pageId,t.visibility,t.id]}),
+  index('knowledge_discussion').on(t.pageId,t.visibility,t.parentId,t.created,t.id),
+  index('knowledge_comment_count').on(t.pageId,t.visibility).where(sql`comment IS NOT NULL`),
+  index('knowledge_comment_author').on(t.authorId),
+]);
+
+// Notifications point to the live discussion. There is no private copy of the
+// comment or its quote to keep in sync when visibility changes or text is erased.
+export const knowledgeNotifications=sqliteTable('knowledge_notifications',{
+  id:id(),
+  recipientId:integer('recipient_id').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  pageId:text('page_id').notNull(),
+  visibility:text('visibility').notNull(),
+  commentId:text('comment_id').notNull(),
+  readAt:integer('read_at'),
+},t=>[
+  foreignKey({columns:[t.pageId,t.visibility,t.commentId],
+    foreignColumns:[knowledgeComments.pageId,knowledgeComments.visibility,knowledgeComments.id]}).onDelete('cascade'),
+  uniqueIndex('knowledge_notice_message').on(t.pageId,t.visibility,t.commentId),
+  index('knowledge_notice_inbox').on(t.recipientId,t.id),
+  index('knowledge_notice_unread').on(t.recipientId,t.id).where(sql`read_at IS NULL`),
+]);
+
 // The source is -1 for the page body, 0 for the issue description or the original
 // comment version. Removing one mention must leave the other sources intact.
 export const knowledgeLinks=sqliteTable('knowledge_links',{

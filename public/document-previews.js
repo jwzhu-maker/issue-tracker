@@ -1,3 +1,5 @@
+import {archiveFormats,bindArchive} from './archive-previews.js';
+import {audioFormats,bindAudio} from './audio-previews.js';
 import {renderInWorker} from './preview-worker.js';
 import {streamCopy,videoFormats,videoPreview} from './video-previews.js';
 import {MiB,maxVideoMiB} from './upload-limits.js';
@@ -184,6 +186,8 @@ async function preview(card,file,signal){
   const bytes=new Uint8Array(await source.arrayBuffer());
   if(!bytes.length||bytes.length>limit||signal.aborted)return null;
   const format=card.dataset.format;
+  if(archiveFormats.includes(format))return renderInWorker('./archive-worker.js',bytes,signal,{message:{bytes,format}});
+  if(audioFormats.includes(format))return bytes;
   if(videoFormats.includes(format))return videoPreview(bytes,format,signal);
   if(format==='gif')return gifPreview(bytes,signal);
   if(previewImageFormats.includes(format))return stillPreview(bytes,format,signal);
@@ -236,9 +240,17 @@ export function bindDocumentPreviews(details,files,cards=details.querySelectorAl
       const file=originals.get(first.dataset.fileId);
       const content=await preview(first,file,signal).catch(()=>null);
       if(signal.aborted)return;
+      if(audioFormats.includes(first.dataset.format)){
+        bindAudio(job,content,signal);
+        continue;
+      }
       for(const card of job){
         const button=card.querySelector('button');
         if(!content){button.remove();continue;}
+        if(archiveFormats.includes(first.dataset.format)){
+          bindArchive(button,content);
+          continue;
+        }
         button.replaceChildren(content.cloneNode(true));
         button.disabled=false;
       }
@@ -259,7 +271,7 @@ export function bindDocumentPreviews(details,files,cards=details.querySelectorAl
     const link=links.get(card.dataset.eventVersion);
     if(link)job.push(copyHistoryCard(card,link));
     // Download-only cards belong in history too, but need no network request.
-    if(!card.querySelector('button'))continue;
+    if(!card.querySelector('button,audio'))continue;
     // A Knowledge attachment may appear more than once in the same Markdown.
     const previous=copies.get(card.dataset.fileId);
     if(previous)previous.push(...job);

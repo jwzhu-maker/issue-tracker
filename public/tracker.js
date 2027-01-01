@@ -1,12 +1,13 @@
 import {demoWork,workActionFilters,workPeriod} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
-import {markdownField,enableMarkdown,markdownLinks,renderMarkdown} from './issue-markdown.js';
+import {markdownField,enableMarkdown,markdownLinks,pageText,renderMarkdown} from './issue-markdown.js';
 import {createKnowledge} from './knowledge.js';
+import {createKnowledgeInbox} from './knowledge-notifications.js';
 import {knowledgeApiReference} from './knowledge-api.js';
 import {showPublicKnowledge} from './knowledge-sharing.js';
 import {isKnowledgeTarget,isPageId} from './knowledge-model.js';
-import {readDemoKnowledge,saveDemoPage} from './knowledge-demo.js';
+import {readDemoKnowledge,saveDemoActivity,saveDemoPage} from './knowledge-demo.js';
 import {bindRepositories,repositorySettings} from './repositories.js';
 import {watchDevelopment} from './development.js';
 import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
@@ -14,6 +15,8 @@ import {updateSettings,bindSubscription,watchUpdates} from './development-update
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
 import {bindDocumentPreviews,copyHistoryCard,previewImageFormats} from './document-previews.js';
+import {archiveFormats,archiveViewer} from './archive-previews.js';
+import {audioFormats} from './audio-previews.js';
 import {videoFormats} from './video-previews.js';
 import {enableImageZoom} from './image-zoom.js';
 import {trackerShortcuts} from './shortcuts.js';
@@ -26,6 +29,7 @@ import {assignmentRoleChoices} from './assignment-roles.js';
 import {clarificationStatus, coreStatuses, defaultStatuses, initialStatuses, handoffMessages, handoffRefusal, handoffSubject, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
+import {trafficPanel,bindTraffic} from './traffic-logs.js';
 import {storagePanel, updateEstimate, size} from './storage.js';
 import {attachmentField, enableAttachments, stagedAttachments, pasteAttachments, uploadAttachments} from './attachments.js';
 import {browserLocale, languages, locale, setLocale, t, tf, translateTree} from './i18n.js';
@@ -256,7 +260,9 @@ let pendingFixSummary=[], dueAlertPending=false, healthReminder=null, sessionExp
 const frontendBuild=pageBuild();
 let backendBuild=null;
 let accountEpoch=0, navigationRequest=0, workspaceLoad=null, activityRequest=0, modalRevision=0;
-const {hint,help}=trackerShortcuts(root,{isBusy:()=>busy,runAction,translate:translateTree});
+const {hint,help}=trackerShortcuts(root,{
+  isBusy:()=>busy,isKnowledgeLibrary:()=>page==='knowledge'&&!knowledgePage,runAction,translate:translateTree,
+});
 const openIssueKeys=hint('open');
 const reportButton=(mobile=false)=>`<button type="button" class="primary${mobile?' mobile-report':''}" data-action="new"${hint('new')}>${ic('plus',mobile?15:18)}Report issue</button>`;
 const copyTimers=new WeakMap();
@@ -384,6 +390,7 @@ async function enterDemo(){
   syncDemo();
 }
 function clearAccount() {
+  knowledgeInbox.reset();
   knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeSharing=knowledgeImport=knowledgeVisibility=knowledgeAttachments=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
@@ -947,6 +954,7 @@ async function refresh(includeFixSummary=false){
     if(epoch!==accountEpoch)return;
     otherWorkspaces=session.workspace?.otherWorkspaces??[];
     me=session.user;sessionExpires=session.sessionExpires;
+    knowledgeInbox.connect(knowledgeSupported?session.knowledgeUnread:undefined);
     isFirstAdmin=session.firstAdmin===true;adminHandover=session.adminHandover??null;
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
@@ -984,6 +992,7 @@ function render(){
   // The Recent issues list belongs to the dialog this removes. Its rows would hide newer ones.
   if(workspaceLoad?.list?.view==='overview')workspaceLoad.list=null;
   renderPage();
+  knowledgeInbox.mount();
   const library=root.querySelector('[data-knowledge]');
   if(library)void knowledge.show(library,knowledgePage);
   startDashboardUpdates();
@@ -1024,7 +1033,7 @@ const workspaceCardElement=me && otherWorkspaces.length
   : !me&&!isDefaultProject(workspaceCode)?`<button type="button" class="space" data-action="login" aria-label="${esc(tf('Sign in to {workspace}',{workspace:displayWorkspaceName()}))}">${workspaceCard}</button>`:`<div class="space">${workspaceCard}</div>`;
 root.innerHTML=`<div class="shell${demo?' demo-shell':''}"><aside class="sidebar" id="workspace-navigation"><a class="brand" href="/">${brand}<span>Issue tracker</span></a>${workspaceCardElement}${homeSupported?`<nav class="home-nav" aria-label="Home">${nav('home','Home','home')}</nav>`:''}<p class="section-label">Workspace</p><nav aria-label="Workspace">${workspaceNav.filter(([id])=>id!=='knowledge'||canUseKnowledge()).map(n=>nav(...n)).join('')}${participant()?nav('health','Project health','activity'):''}</nav><p class="section-label second">Administration</p><nav aria-label="Administration">${adminNav.map(n=>nav(...n)).join('')}${owner()?nav('workspaces','Site management','layers'):''}${projectEditor()?action('workspace-settings','Project settings','navitem','key'):''}${me?action('settings','Settings','navitem','settings'):''}${me?action('account-security','Account security','navitem','user'):''}${me?action('switch-workspace','Open another workspace','navitem','arrow'):''}</nav>
 ${me?action('feedback','Improve Issue-tracker','navitem feedback-link','sparkles'):''}<div class="side-foot"><div class="avatar">${me?esc(initial(me.name)):ic('user',18)}</div><div class="profile"><b data-no-i18n>${esc(me?.name||t('Guest user'))}</b><small>${me?esc(roleLabel(me.role)):demo?'Interactive demo':'Workspace preview'}</small></div><button class="iconbtn" aria-label="${me?'Sign out':'Sign in'}" data-action="${me?'logout':'login'}">${ic('logout',17)}</button></div>${buildFooter()}</aside><div class="menu-backdrop" aria-hidden="true"></div><div class="main"><header><div class="crumb"><button class="mobilemenu iconbtn" data-action="menu" aria-label="Toggle menu" aria-controls="workspace-navigation" aria-expanded="false">${ic('menu')}</button>${ic('board',17)}<span class="desktop-crumb">Workspace</span><a class="mobilebrand" href="/">${brand}Issue tracker</a>${ic('chev',12)}${breadcrumb}</div><div class="topright">${demo&&page==='overview'?'':reportButton(true)}<button class="iconbtn shortcut-trigger" data-action="shortcuts" aria-label="Keyboard shortcuts"${hint('shortcuts')}>?</button><span class="today">${ic('calendar',15)} ${date(Date.now(),{month:'short',day:'numeric',year:'numeric'})}</span>${me?'':'<button class="sign-btn" data-action="login">Sign in '+ic('arrow',14)+'</button>'}</div></header><main>${demo&&!demo.persistent?'<p class="error" role="status" data-message="warning">Browser storage is unavailable. Changes last only until you reload this page.</p>':''}${sessionError?'<p class="error" role="alert" data-message="error">'+esc(sessionError)+' <button data-action="retry">Retry</button></p>':''}${handoverNotice()}${page==='overview'?dashboard():page==='knowledge'?'<div data-knowledge></div>':page==='api'?apiView():['home','health','reviews','users','workspaces'].includes(page)?navigationPanel():issueView()}</main></div></div>${dialogAndToast}`;
-translateTree(root);syncPickers();syncSelection();if(selecting)void loadBulkAssignees();document.title=t('Issue tracker');watchMoreIssues();}
+translateTree(root);bindTrafficPanel();syncPickers();syncSelection();if(selecting)void loadBulkAssignees();document.title=t('Issue tracker');watchMoreIssues();}
 
 function handoverNotice(){
   if(!adminHandover || adminHandover.expires<=Date.now())return '';
@@ -2970,6 +2979,7 @@ function workspacesView() {
           ${action('admins-'+project.code,'Manage project-admins','outline')}
           ${project.lifecycleId && (!project.deleteAt || project.deleteAt>Date.now())?action('housekeep:'+project.code,'Delete workspace','primary danger'):''}</div>
       </div>`).join('')}</section>
+    ${owner()?trafficPanel():''}
     <div data-site-storage>${storagePanel(storageUsage,storageState)}</div>`;
 }
 async function showWorkspaceIssues(projectCode,offset,trigger) {
@@ -3887,9 +3897,9 @@ function attachmentView(file) {
 }
 function fileIcon(format){
   if(['jpg','jpeg','png','webp','bmp',...previewImageFormats].includes(format))return 'images';
-  if(['zip','rar','7z','gz','tgz','tar','bz2','xz'].includes(format))return 'archive';
+  if([...archiveFormats,'gz','bz2','xz'].includes(format))return 'archive';
   if(videoFormats.includes(format))return 'play';
-  if(['mp3','aac','wav','flac','m4a','ogg'].includes(format))return 'audio';
+  if(audioFormats.includes(format)||['wma','aif','aiff','amr','mid','midi'].includes(format))return 'audio';
   if(['xls','xlsx','csv','tsv','ods'].includes(format))return 'table';
   if(['ppt','pptx','odp','key'].includes(format))return 'monitor';
   if(['js','ts','html','css','xml','json','py','sql','yml','yaml'].includes(format))return 'code';
@@ -3897,10 +3907,11 @@ function fileIcon(format){
   return 'file';
 }
 function documentCard(filename,id,version,source,allowPreview=true,direct=false){
-  const format=/\.([a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
+  const format=/\.(tar\.gz|[a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
   const icon=fileIcon(format),name=esc(filename);
-  const preview=direct||allowPreview&&[...videoFormats,...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
+  const preview=direct||allowPreview&&[...archiveFormats,...videoFormats,...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
   return `<div class="document-card" data-file-id="${esc(id)}" data-event-version="${esc(version)}" data-format="${format}" data-icon="${icon}" data-no-i18n>
+    ${allowPreview&&audioFormats.includes(format)?`<audio controls muted tabindex="0" preload="metadata" aria-label="${name}"></audio>`:''}
     ${preview?`<button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>`:''}
     <a href="${esc(source)}" download="${name}" title="${name}" aria-label="${esc(t('Download'))} · ${name}">
       <i class="file-placeholder" aria-hidden="true">${ic(icon,40)}</i>
@@ -3914,7 +3925,7 @@ function showHistoryAttachments(trigger){
     item.classList.toggle('history-match',item.dataset.eventVersion===trigger.dataset.eventVersion);
   }
   const first=gallery.querySelector('.history-match');
-  (first?.querySelector('button:enabled,a')??first)?.focus({preventScroll:true});
+  (first?.querySelector('button:enabled,audio,a')??first)?.focus({preventScroll:true});
   first?.scrollIntoView({block:'start',inline:'nearest'});
 }
 function openAttachmentPreview(trigger){
@@ -3937,7 +3948,9 @@ function openAttachmentPreview(trigger){
     download.className='text-btn';
     download.textContent=t('Download');
     closeButton.before(download);
-    if(thumbnail.classList.contains('document-excerpt')){
+    if(thumbnail.classList.contains('archive-summary')){
+      viewer.append(archiveViewer(thumbnail));
+    }else if(thumbnail.classList.contains('document-excerpt')){
       const excerpt=thumbnail.cloneNode(true);
       excerpt.tabIndex=0;
       excerpt.dataset.noI18n='';
@@ -4390,7 +4403,7 @@ function mayLeaveIssue(dialog){
   return !issueDraftChanged(dialog)||window.confirm(t('Discard unsaved changes and close this issue?'));
 }
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
-const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"]';
+const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"],form[data-form="knowledge-comment"]';
 function formDraftChanged(container){
   if(container?.querySelector('form[data-form="knowledge-import"][data-changed]'))return true;
   const form=container?.querySelector(draftForms);
@@ -4666,7 +4679,13 @@ function issueEditor(field,value){
   if(!canUseKnowledge())return enableMarkdown(field,value);
   knowledge.editField(field,value);
 }
+function noticeUrl(pageId,id){
+  return referenceUrl('knowledge',pageId)+'&notification='+id;
+}
+const knowledgeInbox=createKnowledgeInbox({root,api,send,modal,currentDialog,esc,toast,href:noticeUrl,
+  open:(pageId,id)=>navigate('knowledge',null,false,{},pageId,id)});
 const knowledge=createKnowledge({
+  inbox:knowledgeInbox,
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
   canShare:()=>!demo&&knowledgeSharing,share:(path,fields)=>send(path,fields,'PATCH'),
   resolveShare:token=>send('knowledge/resolve-share',{token}),
@@ -4690,6 +4709,8 @@ const knowledge=createKnowledge({
     for(const file of files)body.append('files',file.blob,file.name);
     return api(path,{method,body});
   },
+  writeActivity:(id,action,fields,method)=>demo?saveDemo(state=>saveDemoActivity(state,id,action,fields,guest,pageText)):
+    send('knowledge/'+id+'/'+action,fields,method),
   async findIssues(text,isCurrent){
     const number=issueReference(text,workspaceCode);
     if(number&&!workspaceLoad?.paged)return issues.filter(issue=>issue.id===number);
@@ -4866,12 +4887,13 @@ function savedTrackerView(){
   if(view.ownerId!==undefined)return owner() && view.ownerId===me.id ? view : null;
   return view.workspace===workspaceCode && view.accountId===(me?.id??null) ? view : null;
 }
-function trackerView(target,project,dialog=null,pageId=null){
+function trackerView(target,project,dialog=null,pageId=null,notification=null){
   return {workspace:workspaceCode,accountId:me?.id??null,target,...(target==='knowledge'&&pageId?{pageId}:{}),
+    ...(notification?{notification}:{}),
     project:project?{code:project.code,name:project.name}:null,dialog};
 }
 function visiblePage(dialog=null){
-  return trackerView(rosterProject?'users':page,rosterProject,dialog,knowledgePage);
+  return trackerView(rosterProject?'users':page,rosterProject,dialog,knowledgePage,knowledgeInbox.selection(knowledgePage)?.id);
 }
 function recordNavigation(view){
   const history=window.history;
@@ -4881,11 +4903,12 @@ function recordNavigation(view){
     history.replaceState({...history.state,trackerView:previous},'');
   }
   if(previous.target===view.target && previous.pageId===view.pageId && previous.project?.code===view.project?.code &&
-      (previous.dialog??null)===view.dialog)return;
+      (previous.notification??null)===(view.notification??null)&&(previous.dialog??null)===view.dialog)return;
   if(view.project && previous.target==='workspaces' && !previous.dialog)view.fromDirectory=true;
   history.pushState({...history.state,trackerView:view},'',viewUrl(view));
 }
 function viewUrl(view){
+  if(view.target==='knowledge'&&view.notification)return noticeUrl(view.pageId,view.notification);
   if(view.target==='knowledge')return referenceUrl('knowledge',view.pageId||'all');
   const params=new URLSearchParams(location.search);
   if(params.has('knowledge')||params.has('issue'))return workspaceUrl('/');
@@ -4986,8 +5009,19 @@ function updateNavigationPanel(){
   const panel=root.querySelector('[data-navigation-content]');
   panel.innerHTML=navigationContent();
   translateTree(panel);
+  bindTrafficPanel();
 }
-function navigate(target,project=null,restoringHistory=false,initialFilters={},pageId=null){
+function bindTrafficPanel(){
+  if(page!=='workspaces'||!owner()||rosterProject||demo)return;
+  const panel=root.querySelector('section.traffic');
+  if(!panel)return;
+  const epoch=accountEpoch;
+  bindTraffic(panel,api,()=>epoch===accountEpoch&&owner()&&page==='workspaces'&&!rosterProject,async isCurrent=>{
+    const {user}=await api('session',{isCurrent,cache:'no-store'});
+    return isCurrent()&&isSiteOwner(user)&&user.id===me.id;
+  });
+}
+function navigate(target,project=null,restoringHistory=false,initialFilters={},pageId=null,notification=null){
   // A saved history entry can outlive a sign-out, or a Worker that has the home page.
   if(target==='home'&&!homeSupported)target='overview';
   if(target==='health'&&!participant()){destination='health';auth();return;}
@@ -5004,7 +5038,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={},p
     if(!participant()){destination=pageId?'knowledge-page-'+pageId:'knowledge';auth();return;}
     toast('Knowledge is unavailable.','error');return;
   }
-  if(!restoringHistory)recordNavigation(trackerView(target,project,null,pageId));
+  if(!restoringHistory)recordNavigation(trackerView(target,project,null,pageId,notification));
   knowledgePage=target==='knowledge'&&isPageId(pageId)?pageId:null;
   navigationRequest++;
   rosterProject=project;
@@ -5137,6 +5171,8 @@ function openMenuDialog(a,sourceMode){
     modal('Settings',`<form data-form="settings"><p class="form-intro"><b>Language preference</b><br>Choose the language used for this issue tracker.</p>
       <label>Display language<select name="locale"><option value="auto" ${me.locale?'':'selected'}>Browser default</option>${languages.map(([code,name])=>`<option value="${code}" ${me.locale===code?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
       <p class="help">Use browser language: ${esc(browser)}</p>
+      ${typeof me.knowledgeMail==='boolean'?`<label class="kb-mail-choice"><input type="checkbox" name="knowledgeMail" ${me.knowledgeMail?'checked':''}>Knowledge emails</label>
+        <p class="help">Email me when someone comments on my articles or replies to my comments.</p>`:''}
       ${dailyDigestsEnabled?'':'<p class="help">Daily digest emails are disabled by your project administrator.</p>'}
       <label>Issue emails<select name="issueMail">${[['hybrid','Daily digest + urgent alerts'],['daily','Daily digest only'],['instant','Immediate assignments and reopens only'],['off','Off']].map(([value,label])=>`<option value="${value}" ${mail.mode===value?'selected':''} ${!dailyDigestsEnabled&&['hybrid','daily'].includes(value)?'disabled':''}>${label}</option>`).join('')}</select></label>
       <p class="help">Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.</p>
@@ -6158,6 +6194,8 @@ try{
    !window.confirm(t('Other sections have changes that are not saved. Save these settings and discard them?')))return;
  if(mode==='knowledge'){
    await knowledge.save(form,b);
+ }else if(mode==='knowledge-comment'){
+   await form.postComment();
  }else if(mode==='knowledge-import'){
    await knowledge.saveImport(form);
  }else if(mode==='bulk-edit'){
@@ -6304,7 +6342,7 @@ try{
    const preference=b.locale==='auto'?null:b.locale;
    // Leave a paused preference intact when saving unrelated settings.
    const issueMail=form.elements.issueMail.selectedOptions[0]?.disabled?undefined:{mode:b.issueMail,hour:Number(form.elements.digestHour.value),zone:form.elements.digestZone.value};
-   const response=await send('account/settings',{locale:preference,issueMail},'PATCH');
+   const response=await send('account/settings',{locale:preference,issueMail,knowledgeMail:form.elements.knowledgeMail?.checked},'PATCH');
    const language=locale();
    me=response.user;setLocale(me.locale);
    if(request===navigationRequest && form.isConnected){
@@ -6663,7 +6701,7 @@ try{
     link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login')+(accounts.enabled?'?account=new':'');link.textContent=t('Sign in in a new tab');
     el.append(' ',link);
   }
-  if(mode==='knowledge'&&error.status===409&&form.dataset.id){
+  if((mode==='knowledge'||mode==='knowledge-comment')&&error.status===409&&form.dataset.id){
     const link=document.createElement('a');
     link.href=referenceUrl('knowledge',form.dataset.id);
     link.target='_blank';link.rel='noopener';link.className='text-btn';
