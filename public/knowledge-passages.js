@@ -1,23 +1,30 @@
 import {locatePassage} from './knowledge-activity.js';
 
+function* passageNodes(parent){
+  for(const node of parent.childNodes){
+    if(node.nodeType===3||node.hasAttribute?.('data-passage-label'))yield node;
+    else if(node.nodeType===1&&!node.matches('svg,a small,[data-generated-label]'))yield* passageNodes(node);
+  }
+}
+
 // Markdown may split one sentence across many text nodes. Match just its
 // non-space characters in document order, ignoring link icons, generated
 // labels and host badges. Keep offsets in the original, unmodified text.
 export function indexPassages(body,text,version){
   const doc=body.ownerDocument;
-  const walker=doc.createTreeWalker(body,doc.defaultView.NodeFilter.SHOW_TEXT);
   const points=[];
   let index=0;
-  for(let node=walker.nextNode();node;node=walker.nextNode()){
-    if(node.parentElement.closest('svg,a small,[data-generated-label]'))continue;
-    const value=node.data;
+  for(const node of passageNodes(body)){
+    // Consume the original label without making generated preview text selectable.
+    const value=node.data??node.dataset.passageLabel;
     for(let offset=0;offset<value.length;offset++){
       if(/\s/.test(value[offset]))continue;
       while(/\s/.test(text[index]))index++;
       // A fallback plain-text renderer can differ from the Markdown parser.
       // Do not attach a quote to an uncertain position.
       if(text[index]!==value[offset])return null;
-      points.push({node,offset,index:index++});
+      if(node.nodeType===3)points.push({node,offset,index});
+      index++;
     }
   }
   if(!points.length||text.slice(index).trim())return null;
@@ -44,7 +51,7 @@ export function indexPassages(body,text,version){
     if(start===null)return null;
     const first=points[boundary(p=>p.index>=start)];
     const last=points[boundary(p=>p.index>=start+comment.anchor.quote.length)-1];
-    if(!first||!last)return null;
+    if(!first||!last||first.index>last.index)return null;
     const range=doc.createRange();
     range.setStart(first.node,first.offset);
     range.setEnd(last.node,last.offset+1);
