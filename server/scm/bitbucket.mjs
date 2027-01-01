@@ -20,15 +20,33 @@ function normalize(pr,repo,external){
     workflow:{destination:pr.destination.branch?.name,mergedCommit:pr.merge_commit?.hash,
       requested:pr.participants?.some(p=>p.role==='REVIEWER'&&!p.approved&&!p.state)},
     author:pr.author?.display_name||pr.author?.nickname||'Deleted user',updated:Date.parse(pr.updated_on)||0,
-    source:sourceHash(pr.source?.commit?.hash),
+    source:pr.source?.commit?.hash,
     state:state==='Open'&&pr.draft?'Draft':state,
     url:`https://bitbucket.org/${repo.path}/pull-requests/${external}`};
 }
 
+// A pull request names its commits by their first 12 characters. Commit
+// statuses, pipelines and deployments need the full hash, so ask for it.
+const shortHash=value=>typeof value==='string'&&/^[0-9a-f]{12,63}$/i.test(value)?value.toLowerCase():null;
+async function fullHash(repo,value){
+  const known=sourceHash(value), short=shortHash(value);
+  if(known||!short)return known;
+  try{
+    const commit=await api(repo.path+'/commit/'+short+'?fields=hash',repo.token);
+    const full=sourceHash(commit.hash);
+    return full?.startsWith(short)?full:null;
+  }catch(error){
+    // The commit can be gone, for example with a deleted fork. That must not
+    // suspend the connection, because the pull request itself was readable.
+    if([403,404,410].includes(error.status))return null;
+    throw error;
+  }
+}
+
 async function participants(repo,external,source,read){
   const pr=await read(repo.path+'/pullrequests/'+external,repo.token);
-  const current=normalize(pr,repo,external);
-  sameHead(current.source,source);
+  const current=normalize(pr,repo,external), short=shortHash(current.source);
+  sameHead(short&&source.startsWith(short)?source:current.source,source);
   if(!Array.isArray(pr.participants))incomplete();
   const people=new Map();
   let updated=0;
@@ -119,7 +137,10 @@ export const bitbucket={
     return kind==='reviews'?participants(repo,external,source,read):builds(env,repo,source,read);
   },
   async load(env,repo,external){
-    return normalize(await api(repo.path+'/pullrequests/'+external,repo.token),repo,external);
+    const pr=normalize(await api(repo.path+'/pullrequests/'+external,repo.token),repo,external);
+    pr.source=await fullHash(repo,pr.source);
+    pr.workflow.mergedCommit=pr.state==='Merged'?await fullHash(repo,pr.workflow.mergedCommit):null;
+    return pr;
   },
   async list(env,repo,{mode,number}){
     const selected=mode==='open'?'state=OPEN':'state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED';

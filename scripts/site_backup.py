@@ -175,9 +175,11 @@ def restore_sql(source, target, keys, *, enforce_foreign_keys=False, checks=None
             raise ValueError("Restored SQLite integrity check failed")
         if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise ValueError("Restored database has invalid foreign keys")
-        for key, size in db.execute("SELECT id, size FROM files") if keys is not None else ():
-            if keys.get(key) != size:
-                raise ValueError("Attachment in the database is missing from R2 or has a different size")
+        # Databases from before migration 0062 have no Knowledge attachments.
+        for table in ("files", "knowledge_files") if keys is not None else ():
+            for key, size in db.execute(f"SELECT id, size FROM {table}") if table in tables else ():
+                if keys.get(key) != size:
+                    raise ValueError("Attachment in the database is missing from R2 or has a different size")
         if not db.execute("SELECT 1 FROM d1_migrations LIMIT 1").fetchone():
             raise ValueError("D1 migration history is empty")
         db.commit()

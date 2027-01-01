@@ -184,6 +184,16 @@ class BackupTests(unittest.TestCase):
             capture(self.provider, self.archive, COMMIT)
         self.assertFalse(self.archive.exists())
 
+    def test_missing_knowledge_attachment_blocks_snapshot(self):
+        self.provider.sql += ("CREATE TABLE knowledge_files (id TEXT PRIMARY KEY, size INTEGER);\n"
+                              "INSERT INTO knowledge_files VALUES ('page-file',5);\n")
+        with self.assertRaisesRegex(ValueError, "Attachment"):
+            capture(self.provider, self.archive, COMMIT)
+        self.assertFalse(self.archive.exists())
+        self.provider.objects = {**self.provider.objects, "page-file": b"bytes"}
+        fingerprint = capture(self.provider, self.archive, COMMIT)
+        self.assertEqual(recover(self.archive, fingerprint, self.restored), 4)
+
     def test_changed_bucket_blocks_snapshot(self):
         original = self.provider.inventory
         def changed():
