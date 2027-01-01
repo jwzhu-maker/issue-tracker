@@ -184,7 +184,7 @@ function wrapFragment(text,left,right){
   const content=text.slice(leading.length,text.length-trailing.length).trim();
   if(!content)return text;
   const start=text.indexOf(content,leading.length);
-  return text.slice(0,start)+left+content+right+text.slice(start+content.length);
+  return text.slice(0,start)+left+content+markerEscape(content)+right+text.slice(start+content.length);
 }
 
 // Split a formatted selection into before, selected and after. Each nested
@@ -244,7 +244,7 @@ function splitSpan(value,spans,span,start,end,units,flags){
       const explicit=value[item.open]==='<'||punctuationAtCut[i];
       const {open:left,close:right}=explicit&&marker.explicit?marker.explicit:marker;
       if(!text.trim()||i===1&&item.flag===span.flag)parent[i]+=text;
-      else if(item.flag===bits.underline)parent[i]+=left+text+right;
+      else if(item.flag===bits.underline)parent[i]+=left+text+markerEscape(text)+right;
       else parent[i]+=wrapFragment(text,left,right);
     }
     parts=parent;
@@ -253,7 +253,8 @@ function splitSpan(value,spans,span,start,end,units,flags){
   if(start===end)return {before,after};
   const middle=readLine(selected);
   const from=before.length+middle.leading.length+opening(middle.styles).length;
-  return {start:span.open,end:span.close,text:before+selected+after,
+  const escape=/^[*~<]/.test(after)?markerEscape(selected):'';
+  return {start:span.open,end:span.close,text:before+selected+escape+after,
     from:from+selectedStart-start,to:from+middle.text.length-(end-selectedEnd)};
 }
 

@@ -2554,6 +2554,8 @@ test('Knowledge removes a highlighted style from selected words or their heading
   body.focus();
   for(const [key,format,source,selected,expected] of [
     ['u','underline','<u>hello world</u>','lo wo','<u>hel</u>lo wo<u>rld</u>'],
+    ['u','underline','<u>C:\\folder</u>','folder','<u>C:\\\\</u>folder'],
+    ['u','underline','<u>C:\\folder</u>','C:\\','C:\\\\<u>folder</u>'],
     ['u','underline','**<u>hello world</u>**','world','**<u>hello </u>world**'],
     ['b','bold','**hello world**','world','**hello** world'],
     ['i','italic','*hello world*','hello','hello *world*'],
