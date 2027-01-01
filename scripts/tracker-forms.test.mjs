@@ -3017,6 +3017,30 @@ test('Knowledge typing mode keeps adjacent styles distinct in Preview',async t=>
   assert.deepEqual([...panel.querySelectorAll('u')].map(n=>n.textContent),['four','five']);
 });
 
+test('Knowledge typing mode uses native edits for undoable marker changes without duplicating input',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),edits=[];
+  // jsdom has no editing commands. Emulate the synchronous input generated
+  // when a browser accepts an insertText command.
+  document.execCommand=(command,showUI,data)=>{
+    assert.equal(command,'insertText');
+    assert.equal(document.activeElement,body);
+    edits.push([body.selectionStart,body.selectionEnd,data]);
+    body.setRangeText(data,body.selectionStart,body.selectionEnd,'end');
+    body.dispatchEvent(new window.InputEvent('input',{inputType:command,data,bubbles:true}));
+    return true;
+  };
+  find('[data-format=bold]').click();
+  typeInPage(ui,body,'Hi ');
+  assert.deepEqual(edits,[[0,0,'**H**'],[0,6,'**Hi** ']]);
+  assert.equal(body.value,'**Hi** ');
+  document.execCommand=()=>false;
+  typeInPage(ui,body,'there');
+  assert.equal(body.value,'**Hi there**');
+  assert.equal(body.selectionStart,10);
+});
+
 test('Knowledge typing mode handles backspace, composition and the character limit',async t=>{
   const ui=await knowledgeDemo(t), {action,find,window}=ui;
   await action('nav-knowledge');await action('knowledge-new');
