@@ -390,6 +390,7 @@ dialog [data-custom-type][hidden],dialog [data-link-preview][hidden]{display:non
   .iconbtn.copy-button { margin-bottom: 0; width: 40px; height: 40px; }
 }
 
+[data-form="project-review"] textarea[name="context"] { height: 235px; }
 .review-log .panel-head { padding: 20px 24px; }
 .review-card { border-top: 1px solid #e7e2ec; }
 .review-card summary { display: flex; gap: 16px; align-items: center; justify-content: space-between; cursor: pointer; padding: 18px 24px; }
