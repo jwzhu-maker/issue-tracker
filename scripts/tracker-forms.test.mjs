@@ -12223,6 +12223,9 @@ test('Development localizes review counts and builds, keeps focus on refresh and
   await action('nav-issues');
   await action('issue-1');
   await settle();
+  assert.ok(find('.development + #activity-history-title'));
+  assert.match(window.getComputedStyle(find('.development')).borderBlock,/1px solid/);
+  assert.equal(find('.scm-title').textContent,pr.title);
   assert.match(find('.scm-signals').textContent,/批准数 1/);
   assert.match(find('.scm-signals').textContent,/等待评审/);
   assert.match(find('.scm-signals').textContent,/失败 1\/3/);
@@ -12264,7 +12267,7 @@ test('Development copies the public issue key, hides old responses and leaves is
     const issue=rows.find(row=>route==='issues/'+row.id);
     if(issue)return {...issue,files:[],history:[]};
     if(route==='issues/1/pull-requests')return old.promise;
-    if(route==='issues/2/pull-requests')return {enabled:true,pulls:[]};
+    if(route==='issues/2/pull-requests')return {enabled:true,delayed:true,pulls:[]};
   });
   const {action,window,find}=ui,press=keyboard(ui);
   let copied;
@@ -12280,6 +12283,8 @@ test('Development copies the public issue key, hides old responses and leaves is
   assert.equal(find('.issue-actions [role=status]').textContent,'Issue key copied');
   await press('ArrowLeft',{},find('#modal'));
   await settle();
+  assert.equal(find('.development-head [role=status]').textContent,'Repository sync delayed.');
+  assert.match(window.getComputedStyle(find('.development')).borderBlock,/1px solid/);
   assert.equal(find('.development code').textContent,'feature/MOBILE-002-fix');
   old.resolve({enabled:true,pulls:[{title:'Late private PR',provider:'GitHub',repository:'demo/repo',number:'1',
     author:'Dev',state:'Open',url:'https://github.com/demo/repo/pull/1',verified:Date.now()}]});

@@ -1824,13 +1824,35 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
   .card-move { width: 40px; height: 40px; top: 1px; inset-inline-end: 1px; }
 }
 
-.development:empty{display:none}
-.development ul{list-style:none;padding:0;margin:0}
-.development li{padding:.5rem 0;overflow-wrap:anywhere}
-.development small{display:block;margin-top:.2rem}
-.development li + li { border-block-start: 1px solid var(--line); margin-block-start: 4px; }
+.development:empty { display: none; }
+.development {
+  margin-block-start: 16px; padding-block: 14px 16px; border-block: 1px solid var(--line);
+  font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.kb-issue-panel + .development { margin-block-start: 0; border-block-start: 0; }
+.development-head, .scm-meta {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px;
+}
+.development-head { margin-block-end: 10px; }
+.development-head h4, .development > p, .development .scm-empty p { margin: 0; }
+.development-head [role=status] { display: flex; align-items: center; gap: 5px; color: #805212; }
+.development > ul { list-style: none; padding: 0; margin: 0; }
+.development li + li { border-block-start: 1px solid var(--line); margin-block-start: 14px; padding-block-start: 14px; }
+.scm-pull, .scm-empty {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 3px 8px;
+  align-items: start; font-size: 13px;
+}
+.scm-pull .icon, .scm-empty .icon { color: var(--purple); margin-block-start: 2px; }
+.scm-pull { color: var(--purple); text-decoration: none; font-weight: 600; }
+.scm-title, .scm-empty .help { grid-column: 2; }
+.scm-title { color: #43334b; }
+.scm-pull:hover, .scm-pull:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.scm-meta { margin-block-start: 4px; padding-inline-start: 24px; font-size: 11px; color: var(--muted); }
+.scm-meta strong { color: #504260; }
+.scm-empty code { display: inline-block; max-width: 100%; background: #f2eef6; color: #544a63; padding: 1px 5px; border-radius: 4px; }
+.development > .scm-actions { margin-block: 10px 0; }
 .scm-signals {
-  display: grid; gap: 1px; margin-block: 8px 4px; border-radius: 8px;
+  display: grid; gap: 1px; margin-block-start: 8px; border-radius: 8px;
   border: 1px solid var(--line); overflow: hidden; background: var(--line);
 }
 .scm-signal, .scm-signal > div, .scm-signal > small {

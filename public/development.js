@@ -1,10 +1,18 @@
 import {locale,t} from './i18n.js';
+import {ic} from './visuals.js';
 import {bindSuggestions,deploymentRows,saveNotes,suggestionRows} from './workflow-status.js';
 
 const labels={reviews:'Reviews',checks:'Build checks'};
 const results={passed:'Passed',failed:'Failed',cancelled:'Cancelled',skipped:'Skipped',unknown:'No result',
   stale:'Out of date',unavailable:'Unavailable',outdated:'Previous revision',changes_requested:'Changes requested'};
 const when=value=>new Date(value).toLocaleString(locale(),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+
+function heading(delayed){
+  return `<div class="development-head"><h4>Development</h4>
+    ${delayed?`<span role="status">${ic('clock',14)}<span>Repository sync delayed.</span></span>`:''}
+  </div>`;
+}
+
 function signalRows(pr,esc){
   if(!pr.signals)return '';
   const rows=Object.entries(labels).map(([kind,label])=>{
@@ -78,16 +86,16 @@ export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='
     void refresh();
   }
   function offline(){
-    const message='<p role="status">Could not refresh pull requests.</p><button type="button" class="outline" data-pr-page="retry">Retry</button>';
+    const message='<div class="scm-actions"><span role="status">Could not refresh pull requests.</span><button type="button" class="outline" data-pr-page="retry">Retry</button></div>';
     const drafts=panel.querySelector('.wf-suggestions');
     const editing=drafts&&[...drafts.querySelectorAll('textarea')].some(field=>field.value||field.closest('details').open);
-    if(!editing)return render('<h4>Development</h4>'+message);
+    if(!editing)return render(heading()+message);
     // Keep the live editor, focus and close protection across repeated
     // network failures. Only a successful fresh read may re-enable decisions.
     workflows=[];previous=undefined;
     for(const button of drafts.querySelectorAll('button'))button.disabled=true;
     if(!panel.querySelector('[data-pr-page=retry]')){
-      drafts.insertAdjacentHTML('beforebegin','<div>'+message+'</div>');
+      drafts.insertAdjacentHTML('beforebegin',message);
       translateTree(drafts.previousElementSibling);
     }
   }
@@ -105,16 +113,22 @@ export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='
       visible=true;
       workflows=data.workflows||[];
       const rows=data.pulls.map(pr=>`<li>
-        <a data-no-i18n data-scm-link="${esc(pr.url)}" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer">${esc(pr.repository)} ${pr.provider==='GitLab'?'!':'#'}${esc(pr.number)} · ${esc(pr.title)}</a>
-        <small><span data-no-i18n>${esc(pr.provider)} · ${esc(pr.author)}</span> · <strong>${esc(pr.state)}</strong> ·
-        <span>Last checked</span> <time data-no-i18n>${esc(new Date(pr.verified).toLocaleString())}</time></small>
+        <a class="scm-pull" data-no-i18n data-scm-link="${esc(pr.url)}" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer">
+          ${ic('pullRequest',16)}<span><bdi dir="ltr">${esc(pr.repository)} ${pr.provider==='GitLab'?'!':'#'}${esc(pr.number)}</bdi></span>
+          <span class="scm-title"><bdi>${esc(pr.title)}</bdi></span>
+        </a>
+        <small class="scm-meta">
+          <span><strong>${esc(pr.state)}</strong> · <bdi data-no-i18n>${esc(pr.provider)} · ${esc(pr.author)}</bdi></span>
+          <span><span>Last checked</span> <time data-no-i18n>${esc(new Date(pr.verified).toLocaleString(locale()))}</time></span>
+        </small>
         ${signalRows(pr,esc)}${deploymentRows(pr,esc)}
       </li>`).join('');
       const empty=pages.length>1?'<p>No more pull requests.</p>':
-        `<p>No linked pull requests yet.</p><p class="help"><span>Include the issue key in the title or branch.</span> <code>feature/${esc(issueKey)}-fix</code></p>`;
+        `<div class="scm-empty">${ic('pullRequest',16)}<p>No linked pull requests yet.</p>
+          <p class="help"><span>Include the issue key in the title or branch.</span> <code dir="ltr">feature/${esc(issueKey)}-fix</code></p></div>`;
       const controls=`${pages.length>1?'<button type="button" class="outline" data-pr-page="prev">Previous</button>':''}
         ${data.nextCursor?`<button type="button" class="outline" data-pr-page="next" data-cursor="${esc(data.nextCursor)}">Next</button>`:''}`;
-      render(`<h4>Development</h4>${data.delayed?'<p role="status">Repository sync delayed.</p>':''}
+      render(`${heading(data.delayed)}
         ${rows?'<ul>'+rows+'</ul>':empty}${controls.trim()?'<div class="scm-actions">'+controls+'</div>':''}
         ${suggestionRows(workflows,esc,actions.label||t)}`);
     }catch(error){
