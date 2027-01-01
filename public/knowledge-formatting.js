@@ -372,6 +372,35 @@ function editHeadings(value,start,end,headings,level){
   return {start:begin,end:finish,text:text+value.slice(pos,finish),from,to};
 }
 
+// Removing inline markers must not turn a paragraph into a list, heading,
+// quote, rule or fence. Keep existing container prefixes outside the edit.
+function preserveParagraphs(value,start,end,text,from,to){
+  const left=value.slice(start?value.lastIndexOf('\n',start-1)+1:0,start);
+  const right=value.slice(end).split('\n',1)[0];
+  const before=(left+value.slice(start,end)+right).split('\n');
+  const after=(left+text+right).split('\n');
+  const block=/^(?:#{1,6}(?:[ \t]|$)|>|[-+*](?:[ \t]|$)|(\d{1,9})[.)](?:[ \t]|$)|(?:-[ \t]*){3,}$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$|=+[ \t]*$|-+[ \t]*$|`{3}|~{3})/;
+  let pos=-left.length,added=0;
+  for(const [i,line] of after.entries()){
+    const prefix=containerPrefix(before[i]);
+    const base=pos;
+    pos+=line.length+1;
+    if(line===before[i]||!line.startsWith(prefix))continue;
+    const match=block.exec(line.slice(prefix.length));
+    if(!match||block.test(before[i].slice(prefix.length)))continue;
+    // For ordered lists, escape the punctuation after the number.
+    const column=prefix.length+(match[1]?.length??0);
+    const offset=base+column;
+    if(offset<0||offset>=text.length)continue;
+    after[i]=line.slice(0,column)+'\\'+line.slice(column);
+    if(from>=offset+added)from++;
+    if(to>=offset+added)to++;
+    added++;
+  }
+  if(added)text=after.join('\n').slice(left.length,left.length+text.length+added);
+  return {start,end,text,from,to,restore:added>0};
+}
+
 // The editor keeps just the words selected. Include adjacent Markdown when
 // the first opening and last closing markers are outside that selection.
 function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,code,tables},level,requested){
@@ -426,7 +455,7 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
           }
           pos=span.close;
         }
-        return {start:begin,end:pos,text,from,to};
+        return preserveParagraphs(value,begin,pos,text,from,to);
       }
     }
     if(heading&&(sharedStyles(value,start,end,flags)&bits.heading))

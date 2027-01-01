@@ -3495,6 +3495,32 @@ test('Knowledge clears repeated styles without changing literal markers in code'
   }
 });
 
+test('Knowledge keeps paragraph text when clearing styles exposes Markdown block markers',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [key,source,visible,end=source.length] of [
+    ['b','**---**','---'],['b','**1. Item**','1. Item'],['b','**# Title**','# Title'],
+    ['i','*+ Item*','+ Item'],['u','<u>> Quote</u>','> Quote'],['b','**-** Item','- Item',5],
+  ]){
+    body.value=source;
+    body.focus();
+    body.setSelectionRange(0,end);
+    await press(key,{ctrlKey:true});
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel p')?.textContent,visible,source);
+    assert.equal(find('#preview-panel :is(hr,h1,ul,ol,blockquote,strong,em,u)'),null,source);
+    find('#write-tab').click();
+    body.focus();
+    await press(key,{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
+  body.value='**# Title**\n\n**1. Item**';
+  body.select();
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,'\\# Title\n\n1\\. Item');
+});
+
 test('Knowledge formats escaped markers without changing literal text or the selection',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
