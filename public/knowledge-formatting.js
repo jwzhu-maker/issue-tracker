@@ -372,6 +372,36 @@ function editHeadings(value,start,end,headings,level){
   return {start:begin,end:finish,text:text+value.slice(pos,finish),from,to};
 }
 
+// Joining pieces of literal text can create a new link. A removed delimiter
+// can be inside an existing label, but never inside an existing destination.
+function preserveLiteralLinks(value,start,end,text,from,to,joins){
+  const draft=value.slice(0,start)+text+value.slice(end);
+  const escapes=[];
+  if(/[\[<]/.test(draft)){
+    for(const [left,right,labelEnd] of pageStyles(draft).units){
+      if(labelEnd===undefined||right<=start||left>=start+text.length)continue;
+      const image=draft[left]==='!';
+      if(image&&joins.has(left+1))escapes.push(left);
+      else for(let at=labelEnd+1;at<right;at++){
+        if(!joins.has(at))continue;
+        escapes.push(left+Number(image));
+        break;
+      }
+    }
+  }
+  if(!escapes.length)return preserveParagraphs(value,start,end,text,from,to);
+  // The opening bracket can precede the selected phrase, e.g. [label]**(url)**.
+  const begin=Math.min(start,escapes[0]);
+  let output='',pos=begin;
+  for(const at of escapes){
+    output+=draft.slice(pos,at)+'\\';
+    pos=at;
+  }
+  output+=draft.slice(pos,start+text.length);
+  const offset=n=>start-begin+n+escapes.filter(at=>at<=start+n).length;
+  return {...preserveParagraphs(value,begin,end,output,offset(from),offset(to)),restore:true};
+}
+
 // Removing inline markers must not turn a paragraph into a list, heading,
 // quote, rule or fence. Keep existing container prefixes outside the edit.
 function preserveParagraphs(value,start,end,text,from,to){
@@ -425,7 +455,7 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
       if(matches.length){
         // A selection can cover separate formatted phrases. Preserve the
         // original separators and only split spans cut by a selection edge.
-        const begin=matches[0].open;
+        const begin=matches[0].open,joins=new Set();
         let text='',from,to,pos=begin;
         for(let i=0;i<matches.length;i++){
           const span=matches[i];
@@ -433,6 +463,7 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
           text+=value.slice(pos,span.open);
           if(first<=span.start&&last>=span.end){
             from??=text.length;
+            joins.add(begin+text.length);
             // Strip every nested pair of this style, preserving unrelated
             // markers and the original text between them.
             const cuts=[];
@@ -443,10 +474,12 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
             let cursor=span.start;
             for(const [left,right] of cuts.sort((a,b)=>a[0]-b[0])){
               text+=value.slice(cursor,left);
+              joins.add(begin+text.length);
               cursor=right;
             }
             text+=value.slice(cursor,span.end);
             to=text.length;
+            joins.add(begin+to);
           }else{
             const edit=splitSpan(value,spans,span,first,last,units,flags);
             from??=text.length+edit.from;
@@ -455,7 +488,7 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
           }
           pos=span.close;
         }
-        return preserveParagraphs(value,begin,pos,text,from,to);
+        return preserveLiteralLinks(value,begin,pos,text,from,to,joins);
       }
     }
     if(heading&&(sharedStyles(value,start,end,flags)&bits.heading))

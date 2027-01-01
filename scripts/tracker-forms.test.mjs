@@ -3495,6 +3495,31 @@ test('Knowledge clears repeated styles without changing literal markers in code'
   }
 });
 
+test('Knowledge keeps literal punctuation when clearing styles next to a link destination',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [key,source,selected,visible] of [
+    ['b','**[website]**(https://example.com)','**[website]**','[website](https://example.com)'],
+    ['u','[issue]<u>(?issue=1)</u>','(?issue=1)','[issue](?issue=1)'],
+    ['i','*[website]*(https://example.com)','[website]','[website](https://example.com)'],
+    ['u','<u><</u>https://example.com>','<u><</u>','<https://example.com>'],
+  ]){
+    body.value=source;
+    body.focus();
+    const start=source.indexOf(selected);
+    body.setSelectionRange(start,start+selected.length);
+    await press(key,{ctrlKey:true});
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel a'),null,source);
+    assert.equal(find('#preview-panel p').textContent,visible);
+    find('#write-tab').click();
+    body.focus();
+    await press(key,{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
+});
+
 test('Knowledge keeps paragraph text when clearing styles exposes Markdown block markers',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
