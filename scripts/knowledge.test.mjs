@@ -152,6 +152,9 @@ test('Private demo threads preserve old comments, paginate equal timestamps and 
 
 test('Knowledge targets are scoped, canonical destinations with a safe issue number or page ID',()=>{
   assert.deepEqual(trackerTarget('?knowledge='+pageId),{type:'knowledge',id:pageId});
+  assert.deepEqual(trackerTarget('?attachment='+pageId),{type:'attachment',id:pageId});
+  assert.equal(trackerTarget('?attachment=all'),null);
+  assert.equal(trackerTarget('?attachment='+pageId+'#x'),null);
   assert.deepEqual(trackerTarget('?issue=12'),{type:'issue',id:12});
   assert.deepEqual(trackerTarget('?knowledge=all'),{type:'knowledge',id:'all'});
   assert.deepEqual(links('[Knowledge](?knowledge=all)','knowledge'),[]);

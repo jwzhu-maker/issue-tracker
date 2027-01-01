@@ -103,6 +103,7 @@ function validateLinks(rows,project){
   for(const row of rows.pageLinks){
     check(pages.has(row.page_id)&&issues.has(row.issue_id)&&(row.source<=0||issues.get(row.issue_id).has(row.source)));
   }
+  for(const row of rows.pageFiles)check(row.version<=pages.get(row.page_id));
   const labels=new Map();
   for(const row of rows.pageLabels){
     const key=row.page_id+row.visibility, count=(labels.get(key)??0)+1;
@@ -144,7 +145,7 @@ function publish(db,project,rows,currentCredential,actorArgs){
       now,threeMonthsAfter(now)-14*86400000,workspace),
   ];
   // Apply quotas last, since historical usage can exceed today's limits.
-  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','knowledge','pageHistory','pageLinks',
+  for(const section of ['aliases','members','workAreas','reviews','issues','events','links','knowledge','pageHistory','pageLinks','pageFiles',
     'pageReaders','pageLabels','pageReactions','pageComments','files','fixDays','deadlineEmails','settings']){
     if(section==='fixDays'){
       // Event triggers reconstructed counts. Replace them with the saved acknowledgements.
@@ -216,7 +217,7 @@ export async function liveRestore(request,env,currentCredential,actorArgs,fail){
           check(Object.values(row).every(value=>value===null || typeof value==='string' || Number.isSafeInteger(value)));
           check(validRecord(section,row));
           if(section==='aliases')check(validCode(row.code));
-          if(section==='files'){
+          if(section==='files'||section==='pageFiles'){
             check(typeof row.id==='string' && !fileIds.has(row.id) && typeof row.type==='string' &&
               /^[\w.+-]+\/[\w.+-]+$/.test(row.type));
             fileIds.add(row.id);

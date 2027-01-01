@@ -38,7 +38,7 @@ export function pageValues(input){
 export function pageExcerpt(source){
   return source.replace(/^(?:#{1,6} .*|\|.*|(?:`{3}|~{3}).*|[-*+] +|> ?)/gm,'')
     .replace(/(^|[^\\])\[((?:\\.|[^\]\\\n])*)(?:\]\([^)\s]*)?$/,'$1$2')
-    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:\?(?:knowledge|issue)=|https:\/\/)[^)\s]*\)/g,'$1')
+    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:\?(?:knowledge|issue|attachment)=|https:\/\/)[^)\s]*\)/g,'$1')
     // Keep escaped punctuation and the underscores inside names such as order_id.
     .replace(/\\([\\`*_[\]<>|~&])|([^\W_]_+(?=[^\W_]))|[*`_]+/g,(match,escaped,name)=>escaped??name??'')
     .replace(/\s+/g,' ').trim();
@@ -52,6 +52,7 @@ export function pageBatch(rows,offset){
 // account, role or workspace is embedded in a document, even after a rename.
 export function trackerTarget(href){
   if(typeof href!=='string')return null;
+  if(href.startsWith('?attachment=')&&isPageId(href.slice(12)))return {type:'attachment',id:href.slice(12)};
   if(href.startsWith('?knowledge=')&&isKnowledgeTarget(href.slice(11)))return {type:'knowledge',id:href.slice(11)};
   if(/^\?issue=[1-9]\d{0,15}$/.test(href)){
     const id=Number(href.slice(7));

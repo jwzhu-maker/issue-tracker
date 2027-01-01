@@ -435,6 +435,13 @@
       "when": 1798740991232,
       "tag": "0061_knowledge_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1798789074357,
+      "tag": "0062_knowledge_files",
+      "breakpoints": true
     }
   ]
 }

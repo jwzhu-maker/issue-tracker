@@ -2,7 +2,7 @@ import {archiveFormats,bindArchive} from './archive-previews.js';
 import {audioFormats,bindAudio} from './audio-previews.js';
 import {renderInWorker} from './preview-worker.js';
 import {streamCopy,videoFormats,videoPreview} from './video-previews.js';
-import {MiB} from './upload-limits.js';
+import {MiB,maxVideoMiB} from './upload-limits.js';
 
 // Only render page one. Keep the raster small enough to share with the zoom viewer.
 async function firstPage(bytes,signal){
@@ -177,13 +177,14 @@ async function gifPreview(bytes,signal){
 async function preview(card,file,signal){
   // Demo uploads already live in this tab. For saved files use the very same
   // account- and workspace-scoped URL as the original download.
+  const limit=(file.type?.startsWith('video/')?maxVideoMiB:5)*MiB;
   let source=file.blob;
   if(!source){
     source=await fetch(card.querySelector('a').href,{signal,mode:'same-origin'});
-    if(!source.ok || Number(source.headers.get('Content-Length'))>5*MiB)return null;
+    if(!source.ok || Number(source.headers.get('Content-Length'))>limit)return null;
   }
   const bytes=new Uint8Array(await source.arrayBuffer());
-  if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
+  if(!bytes.length||bytes.length>limit||signal.aborted)return null;
   const format=card.dataset.format;
   if(archiveFormats.includes(format))return renderInWorker('./archive-worker.js',bytes,signal,{message:{bytes,format}});
   if(audioFormats.includes(format))return bytes;
@@ -215,8 +216,7 @@ export function copyHistoryCard(card,link){
 
 // Both copies share one download and one render. A long issue can have many
 // uploads, so process only visible documents, one at a time, until dismissal.
-export function bindDocumentPreviews(details,files){
-  const cards=details.querySelectorAll('[data-issue-files] .document-card, [data-issue-files] .attachment-preview');
+export function bindDocumentPreviews(details,files,cards=details.querySelectorAll('[data-issue-files] .document-card, [data-issue-files] .attachment-preview')){
   if(!cards.length)return;
   const controller=new AbortController();
   const {signal}=controller;
@@ -272,7 +272,10 @@ export function bindDocumentPreviews(details,files){
     if(link)job.push(copyHistoryCard(card,link));
     // Download-only cards belong in history too, but need no network request.
     if(!card.querySelector('button,audio'))continue;
-    copies.set(card.dataset.fileId,job);
+    // A Knowledge attachment may appear more than once in the same Markdown.
+    const previous=copies.get(card.dataset.fileId);
+    if(previous)previous.push(...job);
+    else copies.set(card.dataset.fileId,job);
     for(const item of job){
       if(observer)observer.observe(item);
       else queue(item).add(item);

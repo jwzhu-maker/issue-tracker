@@ -1,3 +1,4 @@
+import {fileRefs} from './knowledge-media.js';
 import {newPageId,pageBatch,pageError,pageFields,pageSize,pageValues,previousVersions,trackerLink} from './knowledge-model.js';
 import {checkActivity,commentBatch,commentCursor,commentInput,commentParent,labelFull,labelKey,labelLimit,invalidLabel,
   missingComment,pageChanged,reactions,replyPreview,validLabel} from './knowledge-activity.js';
@@ -215,7 +216,7 @@ export function readDemoKnowledge(state,issues,path,links){
       const rows=issues.filter(issue=>referenced.has(issue.id)||mentions(issue).has(id));
       return pageBatch(rows.slice(offset),offset);
     }
-    return {...summary(page),author:page.author,body:page.body,activity:activity(page)};
+    return {...summary(page),author:page.author,body:page.body,activity:activity(page),files:page.files};
   }
   const recent=[...pages].sort((a,b)=>b.updated-a.updated||b.id.localeCompare(a.id));
   if(params.has('issue')){
@@ -240,7 +241,7 @@ export function readDemoKnowledge(state,issues,path,links){
 }
 
 // The demo store applies this callback to its most recent copy in one IndexedDB transaction.
-export function saveDemoPage(state,id,fields,guest,now=Date.now()){
+export function saveDemoPage(state,id,fields,guest,now=Date.now(),uploads=[]){
   const current=state.pages.find(p=>p.id===id);
   if(id&&(!current||current.version!==fields.version))
     fail(409,pageChanged);
@@ -253,9 +254,12 @@ export function saveDemoPage(state,id,fields,guest,now=Date.now()){
     return {id,version:current.version};
   const page=current??{id:newPageId(),created:now,author:guest.name,author_id:guest.id,version:0,history:[]};
   if(current){
-    page.history.unshift({...summary(current),body:current.body});
+    page.history.unshift({...summary(current),body:current.body,files:current.files});
     page.history.length=Math.min(previousVersions,page.history.length);
   }else state.pages.push(page);
+  const refs=fileRefs(values.body);
+  const files=[...uploads,...(page.files??[]),...page.history.flatMap(snapshot=>snapshot.files??[])];
+  page.files=[...new Map(files.filter(file=>refs.has(file.ref)).map(file=>[file.ref,file])).values()];
   Object.assign(page,values,{version:page.version+1,updated:now,editor_id:guest.id,editor:guest.name,archived});
   return {id:page.id,version:page.version};
 }

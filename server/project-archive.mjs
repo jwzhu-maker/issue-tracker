@@ -1,3 +1,4 @@
+import {mediaTypes} from '../public/knowledge-media.js';
 import {isRelation} from '../public/issue-links.js';
 import {isPageId,pageError,positiveInteger} from '../public/knowledge-model.js';
 import {labelKey,reactions,validAnchor,validComment,validLabel} from '../public/knowledge-activity.js';
@@ -11,7 +12,7 @@ const parseJSON=data=>JSON.parse(decoder.decode(data));
 const activityTables={pageReaders:'knowledge_readers',pageLabels:'knowledge_labels',
   pageReactions:'knowledge_reactions',pageComments:'knowledge_comments'};
 export const tables={members:'users',aliases:'workspace_codes',workAreas:'workspace_work_areas',
-  knowledge:'knowledge_pages',pageHistory:'knowledge_history',pageLinks:'knowledge_links',...activityTables,
+  knowledge:'knowledge_pages',pageHistory:'knowledge_history',pageLinks:'knowledge_links',pageFiles:'knowledge_files',...activityTables,
   reviews:'project_reviews',issues:'issues',events:'events',links:'issue_links',files:'files',settings:'workspace_limits',
   fixDays:'reporter_fix_days',deadlineEmails:'deadline_emails',lifecycle:'workspace_lifecycle'};
 const block=512;
@@ -65,7 +66,7 @@ function paxPath(data){
 }
 
 function validateProject(project){
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20].includes(project?.formatVersion) || !/^[a-z][a-z0-9-]{0,31}$/.test(project.workspace) ||
     !/^[a-z][a-z0-9-]{0,31}$/.test(project.code) || !Number.isSafeInteger(project.created))
     throw Error('Invalid project export metadata');
 }
@@ -147,6 +148,9 @@ function normalizeRecord(section,row,project){
     if(Object.hasOwn(row,'bmp_source_id'))throw Error('Unexpected record fields in files');
     row={...row,bmp_source_id:null};
   }
+  if(section==='pageFiles'&&(project.formatVersion<20||!isPageId(row.page_id)||!isPageId(row.ref)||
+    !positiveInteger(row.version)||!positiveInteger(row.size)||typeof row.name!=='string'||row.name.length>180||
+    (row.type!=='application/octet-stream'&&!mediaTypes.has(row.type))))throw Error('Invalid Knowledge attachment');
   if(section==='links' && (project.formatVersion<14 || !isRelation(row?.kind) || !(row.source<row.target)))
     throw Error('Invalid issue link');
   if(section==='pageComments'&&project.formatVersion===17){
@@ -241,7 +245,7 @@ export async function readArchive(file,{digest,start,records,attachment,finish,a
       pages[section]=page;
       let rows=parseJSON(data);
       if(!Array.isArray(rows)||!rows.length||rows.length>50)throw Error('Invalid archive record page');
-      if(section==='files' && project.formatVersion>=3)rows=rows.map(({path,...row})=>{
+      if((section==='files'||section==='pageFiles') && project.formatVersion>=3)rows=rows.map(({path,...row})=>{
         const key=typeof path==='string' && path.toLowerCase();
         if(!/^attachments\/[^/]+$/.test(path) || /^attachments\/\.\.?$/.test(path) || attachmentKeys.has(key))
           throw Error('Invalid attachment path');

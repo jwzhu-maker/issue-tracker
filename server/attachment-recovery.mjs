@@ -15,6 +15,7 @@ async function unmatchedKeys(db, keys) {
   if (!keys.length) return [];
   const {results} = await db.prepare(`SELECT value AS id FROM json_each(?) object
     WHERE NOT EXISTS (SELECT 1 FROM files WHERE id=object.value)
+      AND NOT EXISTS (SELECT 1 FROM knowledge_files WHERE id=object.value)
       AND NOT EXISTS (SELECT 1 FROM pending_uploads WHERE id=object.value)
       AND NOT ${retainedByExport('object.value')}`).bind(JSON.stringify(keys)).all();
   return results.map(row=>row.id);

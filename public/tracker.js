@@ -167,7 +167,7 @@ function setWorkspaceCode(code){
 }
 let otherWorkspaces=[];
 let developmentUpdates=false, stopUpdates;
-let knowledgeSupported=false, knowledgeSharing=false, knowledgeImport=false, knowledgeVisibility=false, knowledgePage=null;
+let knowledgeSupported=false, knowledgeSharing=false, knowledgeImport=false, knowledgeVisibility=false, knowledgeAttachments=false, knowledgePage=null;
 const canUseKnowledge=()=>Boolean(demo||(me&&knowledgeSupported));
 // The home page spans every project this person is signed in to in this browser.
 let homeSupported=false, personalHome=null;
@@ -391,7 +391,7 @@ async function enterDemo(){
 }
 function clearAccount() {
   knowledgeInbox.reset();
-  knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeSharing=knowledgeImport=knowledgeVisibility=false;
+  knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeSharing=knowledgeImport=knowledgeVisibility=knowledgeAttachments=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
   demo?.close();demo=null;
@@ -927,6 +927,7 @@ async function refresh(includeFixSummary=false){
   knowledgeSharing=session.knowledgeSharing===true;
   knowledgeImport=session.knowledgeImport===true;
   knowledgeVisibility=session.knowledgeVisibility===true;
+  knowledgeAttachments=session.knowledgeAttachments===true;
   homeSupported=Boolean(session.user)&&session.personalHome===true;
   requireReporterVerification=session.requireReporterVerification;
   reporterPasswordSetup=session.reporterPasswordSetup===true;
@@ -3447,7 +3448,7 @@ async function showCleanup(project,offset=0) {
   cleanup={project,offset,items:list.items};
   modal('Clean up files',`<div class="details"><p><b data-no-i18n>${esc(project)}</b> · Attachments by size, largest first</p>
     ${list.items.length?list.items.map(f=>`<div class="cleanup-row"><div><b data-no-i18n>${esc(f.name)}</b>
-      <small>${esc(project.toUpperCase())}-${String(f.number).padStart(3,'0')} · ${esc(f.title)}</small></div>
+      <small>${f.number===null?t('Knowledge'):esc(project.toUpperCase())+'-'+String(f.number).padStart(3,'0')} · ${esc(f.title)}</small></div>
       <span>${size(f.size)}</span>${action('remove-file-'+f.id,'Remove','outline')}</div>`).join(''):'<p>No attachments on this page.</p>'}
     <div class="modal-actions page-navigation">${offset?pageButton('files-page-prev',false):''}${list.hasMore?pageButton('files-page-next',true):''}</div></div>`);
 }
@@ -3455,8 +3456,8 @@ function confirmCleanup(id) {
   const file=cleanup.items.find(item=>item.id===id);
   if(!file) throw Error('Choose an attachment from the current list.');
   modal('Remove attachment?',`<form data-form="remove-file" data-id="${esc(id)}" data-project="${esc(cleanup.project)}">
-    <p data-message="warning">Permanently delete <b data-no-i18n>${esc(file.name)}</b> (${size(file.size)}) from ${esc(cleanup.project.toUpperCase())}-${String(file.number).padStart(3,'0')}?</p>
-    <p class="help">The issue and its activity history will remain available.</p>
+    <p data-message="warning">Permanently delete <b data-no-i18n>${esc(file.name)}</b> (${size(file.size)}) from ${file.number===null?esc(file.title):esc(cleanup.project.toUpperCase())+'-'+String(file.number).padStart(3,'0')}?</p>
+    <p class="help">${file.number===null?'The file will be removed from all page versions.':'The issue and its activity history will remain available.'}</p>
     ${err}<div class="modal-actions">${action('files-page-back','Cancel','outline')}<button class="primary danger">Delete attachment</button></div></form>`);
 }
 let managingProject, projectAdministrators=[], managingPasswordPolicy={...defaultPasswordPolicy};
@@ -3905,10 +3906,10 @@ function fileIcon(format){
   if(['pdf','doc','docx','txt','rtf','md','log','odt'].includes(format))return 'mine';
   return 'file';
 }
-function documentCard(filename,id,version,source,allowPreview=true){
+function documentCard(filename,id,version,source,allowPreview=true,direct=false){
   const format=/\.(tar\.gz|[a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
   const icon=fileIcon(format),name=esc(filename);
-  const preview=allowPreview&&[...archiveFormats,...videoFormats,...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
+  const preview=direct||allowPreview&&[...archiveFormats,...videoFormats,...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
   return `<div class="document-card" data-file-id="${esc(id)}" data-event-version="${esc(version)}" data-format="${format}" data-icon="${icon}" data-no-i18n>
     ${allowPreview&&audioFormats.includes(format)?`<audio controls muted tabindex="0" preload="metadata" aria-label="${name}"></audio>`:''}
     ${preview?`<button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>`:''}
@@ -4688,6 +4689,9 @@ const knowledge=createKnowledge({
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
   canShare:()=>!demo&&knowledgeSharing,share:(path,fields)=>send(path,fields,'PATCH'),
   resolveShare:token=>send('knowledge/resolve-share',{token}),
+  fileOptions:id=>demo||knowledgeAttachments?{
+    videoMiB,documentCard,fileUrl:ref=>workspaceUrl('/api/v2/knowledge/'+id+'/files/'+ref),
+  }:null,
   canImport:()=>Boolean(demo||knowledgeImport),
   writeImport:batch=>demo?saveDemo(state=>({ids:batch.pages.map(fields=>saveDemoPage(state,null,fields,guest).id)})):
     send('knowledge/import',batch),
@@ -4696,8 +4700,15 @@ const knowledge=createKnowledge({
   canRestrict:()=>Boolean(demo)||(knowledgeVisibility&&isWorkspaceAdmin(me)),
   go:openKnowledge,
   read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),
-  write:(id,fields)=>demo?saveDemo(state=>saveDemoPage(state,id,fields,guest)):
-    send(id?'knowledge/'+id:'knowledge',fields,id?'PATCH':'POST'),
+  write(id,fields,files=[]){
+    if(demo)return saveDemo(state=>saveDemoPage(state,id,fields,guest,Date.now(),files));
+    const path=id?'knowledge/'+id:'knowledge', method=id?'PATCH':'POST';
+    if(!files.length)return send(path,fields,method);
+    const body=new FormData();
+    body.append('page',JSON.stringify({...fields,uploads:files.map(file=>file.ref)}));
+    for(const file of files)body.append('files',file.blob,file.name);
+    return api(path,{method,body});
+  },
   writeActivity:(id,action,fields,method)=>demo?saveDemo(state=>saveDemoActivity(state,id,action,fields,guest,pageText)):
     send('knowledge/'+id+'/'+action,fields,method),
   async findIssues(text,isCurrent){

@@ -1,3 +1,5 @@
+import {checkPageFile,pageFile} from './knowledge-files.mjs';
+import {mediaTypes} from '../public/knowledge-media.js';
 import {attachmentNames} from '../public/attachment-names.js';
 import {commentAccess,deleteWindow,descriptionMarker} from '../public/issue-history.js';
 import {readTraffic} from './traffic-archive.mjs';
@@ -217,9 +219,14 @@ async function payload(req,limit) {
   while(true){const {done,value}=await reader.read();if(done) break;size+=value.length;if(size>limit){await reader.cancel();fail(413,'Upload exceeds the size limit.');}chunks.push(value);}
   return new Blob(chunks);
 }
+function parseObject(text) {
+  let value;
+  try { value=JSON.parse(text); } catch { fail(400,'Enter valid JSON.'); }
+  if(!value||Array.isArray(value)||typeof value!=='object')fail(400,'Expected an object.');
+  return value;
+}
 async function readJSON(req,limit=32768) {
-  try { const value=JSON.parse(await (await payload(req,limit)).text());if(!value||Array.isArray(value)||typeof value!=='object') fail(400,'Expected an object.');return value; }
-  catch(e){if(e.status) throw e;fail(400,'Enter valid JSON.');}
+  return parseObject(await (await payload(req,limit)).text());
 }
 const defaultWorkspace = 'uat';
 // Existing UAT accounts can retain the previous role name.
@@ -319,7 +326,7 @@ export function reportedWebCommit(value) {
   if(!isCommit(value)) fail(400,'Use a full commit SHA for web_commit, or leave it out.');
   return value;
 }
-export async function issueBody(req, videoMiB = defaultVideoMiB) {
+export async function issueBody(req, videoMiB = defaultVideoMiB, pageUpload=false) {
   const contentType=req.headers.get('content-type')||'';
   // A UTF-16 code unit can take six bytes in JSON Unicode-escape form.
   if(!contentType.startsWith('multipart/form-data')) return {b:await readJSON(req,80000),files:[]};
@@ -358,6 +365,10 @@ export async function issueBody(req, videoMiB = defaultVideoMiB) {
   const files=data.getAll('files').filter(f=>typeof f!=='string' && (f.size||f.name));
   if(files.length>10 || files.reduce((n,f)=>n+f.size,0)>combined*MiB) fail(400,`Choose up to 10 attachments within ${combined} MB per update.`);
   for(const file of files){
+    if(pageUpload){
+      await checkPageFile(file,videoMiB,fail);
+      continue;
+    }
     const video=['video/mp4','video/webm'].includes(file.type);
     if(!file.size || file.size>(video?videoMiB:5)*MiB) fail(400,`Choose nonempty files up to 5 MB each, or MP4/WebM videos up to ${videoMiB} MB each.`);
     if(!previewTypes.has(file.type)) continue;
@@ -633,7 +644,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp,client) {
       }
       if(summary)fixes=optional.shift().results;
     }else settings=await limitsFor(scope);
-    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,knowledgeImport:true,knowledgeVisibility:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
+    return json({user:user?publicUser(user,workspace?.code):null,...(user&&!user.delete_at?{pagedIssueViews:true,savedViews:true,knowledge:true,knowledgeSharing:true,knowledgeImport:true,knowledgeVisibility:true,knowledgeAttachments:true,...(authorization===null?{personalHome:true}:{}),dailyDigestsEnabled:settings.reporterDigestHour>=0,...handover}:{}),...(fixes.length?{fixSummary:fixes}:{}),
       ...(developmentUpdates?{developmentUpdates:true}:{}),
       ...(knowledgeUnread!==undefined?{knowledgeUnread}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
@@ -1290,7 +1301,7 @@ The project administrator reviews the request after you confirm. If you did not 
       if(!result.meta.changes)fail(409,'Project status or administrator access changed. Reload the project.');
       return json({status});
     }
-    const scopedFiles='FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?';
+    const scopedFiles='FROM workspace_attachments f WHERE f.workspace=?';
     // Work areas and the issue workflow rule share one row and one revision. Each write rechecks the
     // administrator's credential and the project's incarnation.
     const areaRowWrite=`${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w
@@ -1457,20 +1468,26 @@ The project administrator reviews the request after you confirm. If you did not 
       if(method==='GET' && !fileId) {
         const offset=Number(url.searchParams.get('offset')||0);
         if(!Number.isSafeInteger(offset)||offset<0) fail(400,'Invalid attachment page.');
-        const {results}=await sql('SELECT f.id,f.name,f.size,COALESCE(i.number,i.id) AS number,i.title '+scopedFiles+
-          ' ORDER BY f.size DESC,f.id LIMIT 21 OFFSET ?',project,offset).all();
+        const {results}=await sql(`SELECT * FROM (SELECT f.id,f.name,f.size,COALESCE(i.number,i.id) AS number,i.title
+          FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?1
+          UNION ALL SELECT f.id,f.name,f.size,NULL AS number,p.title
+          FROM knowledge_files f JOIN knowledge_pages p ON p.id=f.page_id WHERE p.workspace=?1)
+          ORDER BY size DESC,id LIMIT 21 OFFSET ?2`,project,offset).all();
         return json({items:results.slice(0,20),hasMore:results.length>20});
       }
       if(method==='DELETE' && fileId) {
         // Cleanup changes the count shown in issue lists without editing the issue's version.
-        const [deletion]=await db.batch([
+        const allowed=`${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
+          WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL)`;
+        const args=[project,...actorArgs,project,workspace.created,workspace.lifecycleId??null];
+        const [deletion,,pageDeletion]=await db.batch([
           sql(`DELETE FROM files WHERE (id=? OR bmp_source_id=?) AND issue_id IN (SELECT id FROM issues WHERE workspace=?)
-            AND ${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
-              WHERE w.code=? AND w.created=? AND l.id IS ? AND l.delete_at IS NULL) RETURNING id`,
-            fileId,fileId,project,...actorArgs,project,workspace.created,workspace.lifecycleId??null),
+            AND ${allowed} RETURNING id`,fileId,fileId,...args),
           sql('UPDATE workspaces SET issue_revision=issue_revision+1 WHERE code=? AND changes()>0',project),
+          sql(`DELETE FROM knowledge_files WHERE id=? AND page_id IN (SELECT id FROM knowledge_pages WHERE workspace=?)
+            AND ${allowed} RETURNING id`,fileId,...args),
         ]);
-        const removed=deletion.results[0]?.id;
+        const removed=deletion.results[0]?.id??pageDeletion.results[0]?.id;
         if(!removed) fail(404,'Attachment not found in this workspace.');
         // The deletion trigger durably queues R2 cleanup. An active export can
         // finish reading the object before the scheduled job reclaims its bytes.
@@ -1590,14 +1607,14 @@ The project administrator reviews the request after you confirm. If you did not 
         COALESCE(SUM(CASE WHEN type LIKE 'video/%' THEN size END), 0) AS videoBytes,
         COUNT(CASE WHEN type='application/octet-stream' THEN 1 END) AS otherCount,
         COALESCE(SUM(CASE WHEN type='application/octet-stream' THEN size END),0) AS otherBytes
-      FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}
+      FROM workspace_attachments f ${workspaceFilter('f.workspace')}
     `,...scopeArgs);
     // Physical D1 pages are shared. Estimate stored row payloads within the requested scope.
     const estimateStatement = sql(`SELECT
       (SELECT COALESCE(SUM(length(CAST(name||email||password||salt||role||assignment_roles AS BLOB))+32),0) FROM users ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(ref||title||description||priority||area||status AS BLOB))+48),0) FROM issues ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(e.status||coalesce(e.comment,'') AS BLOB))+40),0) FROM events e JOIN issues i ON i.id=e.issue_id ${workspaceFilter('i.workspace')}) +
-      (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM files f JOIN issues i ON i.id=f.issue_id ${workspaceFilter('i.workspace')}) +
+      (SELECT COALESCE(SUM(length(CAST(f.id||f.name||f.type AS BLOB))+16),0) FROM workspace_attachments f ${workspaceFilter('f.workspace')}) +
       (SELECT COALESCE(SUM(length(s.token)+24+COALESCE(length(s.client),0)+COALESCE(length(s.os),0)+COALESCE(length(s.login_ip),0)),0) FROM sessions s JOIN users u ON u.id=s.user_id ${workspaceFilter('u.workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(author||context||snapshot||coalesce(report,'')||fingerprint AS BLOB))+24),0) FROM project_reviews ${workspaceFilter('workspace')}) +
       (SELECT COALESCE(SUM(length(CAST(title||folder||kind||body AS BLOB))+80),0) FROM knowledge_pages ${workspaceFilter('workspace')}) +
@@ -2133,14 +2150,33 @@ ${link.href}`
     AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle l WHERE l.workspace=u.workspace AND l.delete_at IS NOT NULL))`;
   if(p==='/api/knowledge'||p.startsWith('/api/knowledge/')){
     const guard={sql:`${currentCredential} AND NOT EXISTS (SELECT 1 FROM workspace_lifecycle WHERE workspace=? AND delete_at IS NOT NULL)`,args:[...actorArgs,scope]};
-    return json(await knowledge({sql,db,fail,limit,user,method,path:p,params:url.searchParams,guard,now,digest,
-      notify:notificationId=>{
-        const delivery=alertKnowledge(env,url.origin,notificationId)
-          .catch(()=>console.error('Knowledge notification failed',notificationId));
-        if(ctx?.waitUntil)ctx.waitUntil(delivery);
-        else return delivery;
-      },
-      readBody:()=>readJSON(req,p==='/api/knowledge/import'?1600000:200000)}),method==='POST'&&p!=='/api/knowledge/resolve-share'?201:200);
+    const download=/^\/api\/knowledge\/([a-f0-9]{32})\/files\/([a-f0-9]{32})$/.exec(p);
+    if(download&&method==='GET'){
+      const file=await pageFile({sql,user},download[1],download[2]);
+      if(!file)fail(404,'Attachment not found.');
+      return serveFile(file,mediaTypes);
+    }
+    return withUploadBudget(req,async()=>{
+      const context={sql,db,fail,limit,user,method,path:p,params:url.searchParams,guard,now,digest,
+        notify:notificationId=>{
+          const delivery=alertKnowledge(env,url.origin,notificationId)
+            .catch(()=>console.error('Knowledge notification failed',notificationId));
+          if(ctx?.waitUntil)ctx.waitUntil(delivery);
+          else return delivery;
+        },
+        readBody:()=>readJSON(req,p==='/api/knowledge/import'?1600000:200000)};
+      if(req.headers.get('content-type')?.startsWith('multipart/form-data')){
+        if(!['POST','PATCH'].includes(method)||!/^\/api\/knowledge(?:\/[a-f0-9]{32})?$/.test(p))
+          fail(400,'Choose a page action.');
+        const {b,files}=await issueBody(req,(await limitsFor(scope)).videoMiB,true);
+        if(!files.length||typeof b.page!=='string'||b.page.length>200000)fail(400,'Use a valid multipart form.');
+        context.readBody=()=>parseObject(b.page);
+        context.files=files;
+        context.bucket=env.BUCKET;
+        context.withUploadLease=withUploadLease;
+      }
+      return json(await knowledge(context),method==='POST'&&p!=='/api/knowledge/resolve-share'?201:200);
+    });
   }
   const savedView=p.match(/^\/api\/issue-views(?:\/([1-9]\d{0,15}))?$/);
   if(savedView){
@@ -2156,15 +2192,7 @@ ${link.href}`
     else return delivery;
   }
   async function commitIssueChange(commands,files,ref,version,project=scope,conflict='This issue or your access changed. Reopen it to get the latest version.',pageLinks=null) {
-    const ids=files.map(()=>crypto.randomUUID());
-    if(files.length) await reserveBytes([['upload:'+user.id,128*MiB]],3600000,files.reduce((sum,f)=>sum+f.size,0));
-    try {
-      if(ids.length){
-        const reserved=await sql(`INSERT INTO pending_uploads(id,workspace,expires)
-          SELECT value,?,? FROM json_each(?) WHERE ${activeCredential}`,
-          project,Date.now()+uploadLeaseMs,JSON.stringify(ids),key,user.id).run();
-        if(reserved.meta.changes!==ids.length) fail(409,'Your account or project changed. Reopen the issue.');
-      }
+    return withUploadLease(files,project,async ids=>{
       // The issue version guard prevents a concurrent upload from committing
       // against the same set of saved names.
       const existing=files.length && version>1 ? (await sql(`SELECT name FROM files
@@ -2188,13 +2216,26 @@ ${link.href}`
       if(pageLinks)commands.push(pageLinks);
       const result=await db.batch(commands);
       if(!result[0].meta.changes) fail(409,conflict);
+    });
+  }
+  async function withUploadLease(files,project,commit){
+    const ids=files.map(()=>crypto.randomUUID());
+    if(files.length) await reserveBytes([['upload:'+user.id,128*MiB]],3600000,files.reduce((sum,f)=>sum+f.size,0));
+    try {
+      if(ids.length){
+        const reserved=await sql(`INSERT INTO pending_uploads(id,workspace,expires)
+          SELECT value,?,? FROM json_each(?) WHERE ${activeCredential}`,
+          project,Date.now()+uploadLeaseMs,JSON.stringify(ids),key,user.id).run();
+        if(reserved.meta.changes!==ids.length) fail(409,'Your account or project changed. Please try again.');
+      }
+      await commit(ids);
     }catch(e){
       if(ids.length){
         try { await cancelPendingUploads(env,ids); }
         catch { console.error('Attachment cleanup queued for retry'); }
       }
       const reason=String(e.message)+' '+String(e.cause?.message);
-      if(reason.includes('NOT NULL constraint failed: files.id')) fail(409,'The upload expired. Submit the attachments again.');
+      if(/NOT NULL constraint failed: (knowledge_)?files\.id/.test(reason)) fail(409,'The upload expired. Submit the attachments again.');
       if(reason.includes('workspace issue limit reached')) fail(409,'This workspace has reached its issue limit. Fixed and closed issues count toward the limit.');
       if(reason.includes('workspace storage quota exceeded')) fail(413,'Workspace attachment storage is full. Ask the site owner to free space or raise the quota.');
       if(reason.includes('workspace video limit exceeded')) fail(413,'The workspace video limit changed. Refresh the page and check the file size.');
@@ -2610,11 +2651,14 @@ ${link.href}`
       return new Response(body,{headers:{'Content-Type':'image/jpeg','Cache-Control':thumbnailCacheControl((user.sessionExpires-now)/1000),
         'Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'}});
     }
+    return serveFile(f,previewTypes);
+  }
+  async function serveFile(f,inlineTypes){
     // Browsers, and Safari in particular, play and seek video only through byte ranges.
     const range=byteRange(req.headers.get('range'),f.size);
     if(range==='unsatisfiable') return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+f.size,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
     const obj=range?await env.BUCKET.get(f.id,{range:{offset:range.start,length:range.end-range.start+1}}):await env.BUCKET.get(f.id);if(!obj)fail(404,'File unavailable.');
-    const download=previewTypes.has(f.type)?{}:{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(f.name.toWellFormed()).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))};
+    const download=inlineTypes.has(f.type)?{}:{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(f.name.toWellFormed()).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))};
     const partial=range?{'Content-Range':'bytes '+range.start+'-'+range.end+'/'+f.size}:{};
     return new Response(obj.body,{status:range?206:200,headers:{...download,...partial,'Accept-Ranges':'bytes','Cross-Origin-Resource-Policy':'same-origin','Content-Type':f.type,'Content-Length':String(range?range.end-range.start+1:f.size),'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
   fail(404,'Endpoint not found.');
