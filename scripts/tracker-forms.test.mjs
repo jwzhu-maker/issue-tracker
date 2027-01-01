@@ -3347,6 +3347,28 @@ test('Knowledge clears repeated styles without changing literal markers in code'
   }
 });
 
+test('Knowledge formats escaped markers without changing literal text or the selection',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  for(const [key,tag,selected] of [['i','em','*word*'],['b','strong','_word_'],['3','h3','*word*'],['2','h2','# Title']]){
+    body.value='\\'+selected;
+    body.focus();
+    body.setSelectionRange(1,body.value.length);
+    await press(key,{ctrlKey:true});
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel').textContent.trim(),selected);
+    assert.equal(find('#preview-panel '+tag).textContent,selected);
+    find('#write-tab').click();
+    body.focus();
+    await press(key,{ctrlKey:true});
+    assert.equal(body.value,'\\'+selected);
+    assert.equal(body.selectionStart,1);
+    assert.equal(body.selectionEnd,body.value.length);
+  }
+});
+
 test('Knowledge formats selected punctuation and trailing backslashes reversibly',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');

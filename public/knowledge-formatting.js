@@ -344,6 +344,7 @@ function editHeadings(value,start,end,headings,level){
 // the first opening and last closing markers are outside that selection.
 function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,code,tables},level,requested){
   const heading=format==='heading';
+  let leadingEscape=0;
   let source=value.slice(start,end);
   if(source){
     // Match the parsed span before splitting into lines. A single pair can
@@ -400,6 +401,12 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
     for(const span of spans){
       if(span.start===start&&span.end<=end)start=span.open;
       if(span.end===end&&span.start>=start)end=span.close;
+    }
+    // A literal Markdown punctuation character and its escape must travel
+    // together. Otherwise readLine can interpret the selection as markup.
+    if(!(flags[start]&syntax)&&/[!-/:-@\x5b-\x60{-~]/.test(value[start])&&markerEscape(value,start)){
+      start--;
+      leadingEscape=1;
     }
     const prefix=value.slice(value.lastIndexOf('\n',start-1)+1,start);
     if(heading&&/^#{1,6}[ \t]+$/.test(prefix))start-=prefix.length;
@@ -466,6 +473,6 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
   // Avoid including the preceding paragraph in the Setext heading.
   if(heading&&lines[0].includes('\n')&&start&&!value.slice(0,start).endsWith('\n\n'))before+='\n';
   const after=heading&&end<value.length&&value[end]!=='\n'&&!result.endsWith('\n')?'\n':'';
-  return {start,end,text:before+result+after,from:before.length+first,to:before.length+last,
-    restore:!!(before||after||escaped)};
+  return {start,end,text:before+result+after,from:before.length+first+leadingEscape,to:before.length+last,
+    restore:!!(before||after||escaped||leadingEscape)};
 }
