@@ -1990,3 +1990,47 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .home-issues .due-row { padding-inline: var(--panel-inset); }
 .home-issues > .help { margin: 0; padding: 0 var(--panel-inset) 16px; }
 .home-issues .due-list + .help { padding-top: 14px; border-top: 1px solid var(--line); }
+
+.traffic { padding: 20px; margin-bottom: 20px; min-width: 0; }
+.traffic h2 { font-size: 19px; margin: 0; }
+.traffic p, .traffic-summary span { font-size: 13px; line-height: 1.5; color: var(--muted); }
+.traffic p { margin: 6px 0 0; }
+.traffic-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.traffic [hidden], .traffic p:empty { display: none; }
+.traffic form, .traffic [data-filters] { align-items: end; justify-content: start; padding: 0; margin-top: 16px; }
+.traffic [data-filters] { padding-top: 16px; border-top: 1px solid var(--line); }
+.traffic label { margin: 0; min-width: 0; font-size: 12px; font-weight: 600; }
+.traffic [data-filters] label { flex: 1 1 110px; }
+.traffic [data-filters] label:first-child { flex: 3 1 220px; }
+.traffic label :is(select,input) {
+  display: block; width: 100%; min-width: 0; height: 38px; margin-top: 5px; padding: 6px 10px;
+  border: 1px solid #d8d1de; border-radius: 6px; background: white; font-size: 14px; font-weight: 400; color: inherit;
+}
+.traffic button { min-height: 38px; white-space: normal; }
+.traffic button:disabled { cursor: default; }
+.traffic-summary { margin: 14px 0; }
+.traffic-table { overflow: auto; max-height: 60vh; font-variant-numeric: tabular-nums; }
+.traffic-table th { position: sticky; top: 0; font-size: 10px; }
+.traffic-table small { display: block; font-size: 11px; margin-top: 4px; color: var(--muted); }
+.traffic-table td:is(:nth-child(4),:last-child) { white-space: normal; overflow-wrap: anywhere; min-width: 120px; max-width: 200px; }
+.traffic-table td:last-child { font-family: monospace; }
+.traffic-pages { margin-top: 12px; justify-content: center; font-size: 13px; }
+@media (max-width: 760px) {
+  .traffic { padding: 14px; margin-bottom: 16px; }
+  .traffic form label, .traffic [data-filters] label:first-child { flex: 1 1 100%; }
+  .traffic label :is(select,input) { height: 44px; font-size: 16px; }
+}
+@media (max-width: 760px) {
+  .traffic-table thead { position: absolute; clip-path: inset(50%); }
+  .traffic-table tbody, .traffic-table table:not([hidden]) { display: block; }
+  .traffic-table tr { border-top: 1px solid var(--line); }
+  .traffic-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px 0; }
+  .traffic-table tbody tr td:nth-child(n) {
+    white-space: normal; overflow-wrap: anywhere; padding: 0; border: 0; min-width: 0; max-width: none;
+  }
+  .traffic-table td::before {
+    content: attr(data-label); display: block; margin-bottom: 4px;
+    font: 600 11px Inter, sans-serif; color: var(--muted);
+  }
+  .traffic-table tbody tr td:last-child { grid-column: 1 / -1; }
+}

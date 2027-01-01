@@ -20,6 +20,8 @@ const localBindingConfig = {
   main: "./worker/index.ts",
   triggers: { crons: ["*/5 * * * *", "1-59/5 * * * *", "2-59/5 * * * *", "3-59/5 * * * *", "4-59/5 * * * *"] },
   compatibility_flags: ["nodejs_compat"],
+  // Persist the application logs without automatic invocation records containing raw URLs.
+  observability: { enabled: true, logs: { enabled: true, invocation_logs: false, head_sampling_rate: 1 } },
   ratelimits: [
     { name: "SCM_HOOK_LIMITER", namespace_id: "501", simple: { limit: 240, period: 60 as const } },
   ],
