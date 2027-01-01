@@ -119,8 +119,8 @@ export async function verifyAttachmentRecovery({db,bucket,call}) {
   for(const key of [staged,pinned,live,tagged,unrelated,'unmanaged-control'])assert.ok(!aged.includes(key));
   assert.ok(await bucket.head(candidate),'Inventory never deletes untagged objects');
 
-  const owner=await sql("SELECT id FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 AND pending=0 LIMIT 1").first('id')
-    ?? await sql("INSERT INTO users(workspace,name,email,password,salt,role,created) VALUES('uat','Inventory Owner','inventory@example.org','','','admin',?) RETURNING id",now).first('id');
+  const owner=await sql("SELECT id FROM users WHERE workspace='issue-tracker' AND role='admin' AND blocked=0 AND pending=0 LIMIT 1").first('id')
+    ?? await sql("INSERT INTO users(workspace,name,email,password,salt,role,created) VALUES('issue-tracker','Inventory Owner','inventory@example.org','','','admin',?) RETURNING id",now).first('id');
   async function session(actor){
     const token=randomBytes(32).toString('hex');
     await sql("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'browser')",createHash('sha256').update(token).digest('hex'),actor,now+day).run();

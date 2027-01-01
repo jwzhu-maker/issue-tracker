@@ -63,7 +63,7 @@ async function processProject(env,row,now){
       .bind(deletion,row.id,row.warned_at,now).run();
     return;
   }
-  const siteOwner=async()=>(await db.prepare("SELECT id,email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 AND pending=0 ORDER BY id LIMIT 1").all()).results;
+  const siteOwner=async()=>(await db.prepare("SELECT id,email FROM users WHERE workspace='issue-tracker' AND role='admin' AND blocked=0 AND pending=0 ORDER BY id LIMIT 1").all()).results;
   let {results:admins}=await db.prepare(`SELECT id,email FROM users WHERE workspace=? AND role IN ('admin','project-admin','sub-admin')
     AND blocked=0 AND pending=0 ORDER BY id`).bind(row.workspace).all();
   if(!admins.length)admins=await siteOwner();

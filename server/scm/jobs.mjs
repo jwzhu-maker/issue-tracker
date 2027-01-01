@@ -1,3 +1,4 @@
+import {allowedWorkspaces} from './security.mjs';
 import {issueTarget} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,repository} from './providers.mjs';
 import {denied} from './http.mjs';
@@ -161,7 +162,7 @@ export async function refreshDue(env){
   if(!operators.length&&!env.SCM_CONNECTION_KEY)return;
   // Filter before LIMIT so disabled tenants and providers cannot starve active ones.
   const enabled=JSON.stringify(enabledProviders(env));
-  const workspaces=env.SCM_WORKSPACES===undefined?null:JSON.stringify(env.SCM_WORKSPACES.split(',').map(v=>v.trim()));
+  const workspaces=env.SCM_WORKSPACES===undefined?null:JSON.stringify(allowedWorkspaces(env));
   const allowed=`c.provider IN (SELECT value FROM json_each(?)) AND
     (? IS NULL OR c.workspace IN (SELECT value FROM json_each(?)))`;
   const filters=[enabled,workspaces,workspaces];

@@ -1,5 +1,5 @@
 import {enabledProviders,projects} from './providers.mjs';
-import {managedEnabled} from './security.mjs';
+import {configuredWorkspace,managedEnabled} from './security.mjs';
 import {siteSignals} from './signal-policy.mjs';
 
 export const workflowRoles="('admin','project-admin','sub-admin')";
@@ -9,10 +9,10 @@ export const activeAdmin=actor=>`EXISTS (SELECT 1 FROM users principal
   AND principal.pending=0 AND principal.role IN ${workflowRoles})`;
 
 export function workflowContext(env,user,key,fail){
-  const workspace=user.workspace,lifecycle=workspace==='uat'?0:user.lifecycleId;
+  const workspace=user.workspace,lifecycle=workspace==='issue-tracker'?0:user.lifecycleId;
   const active=env.SCM_WORKFLOWS!=='false'&&managedEnabled(env,workspace);
   const writesAllowed=active&&env.SCM_WORKFLOW_WRITES!=='false';
-  const pilot=writesAllowed&&env.SCM_AUTOMATION_WORKSPACE===workspace;
+  const pilot=writesAllowed&&configuredWorkspace(env.SCM_AUTOMATION_WORKSPACE)===workspace;
   const providers=enabledProviders(env,workspace);
   const sql=(query,...args)=>env.DB.prepare(query).bind(...args);
   // Only the scheduled Worker constructs a context without a session. Its

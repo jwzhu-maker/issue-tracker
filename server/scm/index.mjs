@@ -120,7 +120,7 @@ export async function webhook(req,env,ctx,provider,id){
 
 export async function development(env,user,number,key,cursor,fail){
   if(!Number.isSafeInteger(number)||number<=0)fail(404,'Issue not found.');
-  const lifecycle=user.workspace==='uat'?0:user.lifecycleId;
+  const lifecycle=user.workspace==='issue-tracker'?0:user.lifecycleId;
   const bindings=operatorRepositories(env).filter(r=>r.lifecycle===lifecycle&&r.readers.includes(user.id)).map(r=>r.binding);
   const enabled=enabledProviders(env,user.workspace);
   if(!bindings.length&&!enabled.length)return {enabled:false};

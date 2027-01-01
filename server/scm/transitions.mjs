@@ -1,6 +1,6 @@
 import {evaluate,evaluateAll} from './evaluate.mjs';
 import {workflowContext,databaseTime,workflowRoles} from './workflow-access.mjs';
-import {unseal} from './security.mjs';
+import {configuredWorkspace,unseal} from './security.mjs';
 import {publicNumber} from '../issue-reads.mjs';
 
 const outdated='The issue, rule or repository evidence changed. Refresh and try again.';
@@ -134,7 +134,7 @@ function skipped(ctx,job,rule,reason,evidence){
 }
 
 export async function runWorkflows(env){
-  const workspace=env.SCM_AUTOMATION_WORKSPACE;
+  const workspace=configuredWorkspace(env.SCM_AUTOMATION_WORKSPACE);
   if(!workspace||env.SCM_WORKFLOWS==='false'||env.SCM_WORKFLOW_WRITES==='false')return;
   const db=env.DB;
   // Bound work in the five-minute SCM slot. Batch all rule snapshots per
@@ -144,7 +144,7 @@ export async function runWorkflows(env){
     w.id AS lifecycleId FROM scm_queue q JOIN issues i ON i.id=q.issue AND i.workspace=q.workspace
     JOIN scm_projects s ON s.workspace=q.workspace AND s.writes=1
     LEFT JOIN workspace_lifecycle w ON w.workspace=q.workspace
-    WHERE q.workspace=? AND (w.id IS NOT NULL OR q.workspace='uat') AND w.delete_at IS NULL AND q.due<=?
+    WHERE q.workspace=? AND (w.id IS NOT NULL OR q.workspace='issue-tracker') AND w.delete_at IS NULL AND q.due<=?
     ORDER BY q.due,q.issue LIMIT 3`).bind(workspace,Date.now()),
     db.prepare(`SELECT r.*,u.role FROM scm_rules r LEFT JOIN users u ON r.actor=u.id
     AND u.workspace=r.workspace AND u.blocked=0 AND u.pending=0 AND u.role IN ${workflowRoles}
@@ -197,7 +197,7 @@ async function processJob(env,job,rules){
       })){
         retry=true;
         for(const r of evaluation.issue.changes){
-          if(now-r.confirmed>hour||stale(r.ci)||(r.reviews&&stale(r.votes)))refresh.add(r.pull);
+          if(now-r.confirmed>hour||(rule.config.checks&&stale(r.ci))||(r.reviews&&stale(r.votes)))refresh.add(r.pull);
         }
       }
       continue;

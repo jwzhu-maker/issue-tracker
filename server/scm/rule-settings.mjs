@@ -116,14 +116,23 @@ async function draft(ctx,b){
     WHERE c.id IN (SELECT value FROM json_each(?)) AND ${ctx.access} AND ${granted.sql} ORDER BY c.id`,
     JSON.stringify(repositories),...ctx.args,...granted.args).all()).results;
   if(rows.length!==repositories.length)fail(403,denied);
+  const anyAssignee=b.config.anyAssignee===true;
+  if(anyAssignee&&(!id||mode!=='automatic'||target!=='Fixed'||trigger!=='merged'||workspace!=='issue-tracker'||ctx.user.role!=='admin'))
+    fail(403,denied);
   if(id){
-    const original=await sql('SELECT config FROM scm_rules WHERE id=? AND workspace=? AND revision=?',id,workspace,revision).first();
+    const original=await sql('SELECT actor,config FROM scm_rules WHERE id=? AND workspace=? AND revision=?',id,workspace,revision).first();
     if(!original)fail(409,changed);
-    const prior=canRead(ctx,JSON.parse(original.config).repositories);
+    const previous=JSON.parse(original.config);
+    // Only the original owner can retain this specific grant. Never extend
+    // it to another rule, repository, branch or replacement approval.
+    if(anyAssignee&&(!previous.anyAssignee||original.actor!==ctx.user.id||
+      repositories.length!==1||repositories[0]!==previous.repositories[0]||
+      branches.length!==1||branches[0]!=='main'||previous.consents[repositories[0]]!==rows[0].consent))fail(403,denied);
+    const prior=canRead(ctx,previous.repositories);
     if(!await sql('SELECT 1 WHERE '+prior.sql,...prior.args).first())fail(403,denied);
   }
   const config={name,repositories:[...repositories].sort(),branches,trigger,target,checks,approvals,from,exclude,areas,note,
-    consents:Object.fromEntries(rows.map(r=>[r.id,r.consent]))};
+    ...(anyAssignee?{anyAssignee:true}:{}),consents:Object.fromEntries(rows.map(r=>[r.id,r.consent]))};
   const record={id:id||0,revision:id?revision+1:1,mode,config};
   const token=await fingerprint([record,w?.revision||0,ctx.user.id]);
   return {record,token,granted,rows,workflowRevision:w?.revision||0};
@@ -147,10 +156,10 @@ async function saveRule(ctx,b){
   if(token!==b.token)fail(409,'Preview the current rule before saving.');
   const {mode,config,id,revision}=record;
   const automatic=mode==='automatic';
-  if(automatic&&(!ctx.pilot||b.confirmAutomatic!==true||!config.checks||(config.target==='Fixed'&&!config.note)||
-    rows.some(r=>!r.disclose||!r.checks||!ctx.signals.includes('checks')||
+  if(automatic&&(!ctx.pilot||b.confirmAutomatic!==true||(config.target==='Fixed'&&!config.note)||
+    rows.some(r=>!r.disclose||(config.checks&&(!r.checks||!ctx.signals.includes('checks')))||
       (config.approvals&&(!r.reviews||!ctx.signals.includes('reviews')))||(config.trigger!=='merged'&&!r[config.trigger]))))
-    fail(400,'Automatic rules require project approval, disclosure, passing checks and a note for resolutions.');
+    fail(400,'Automatic rules require project approval, disclosure, access to required signals and a note for resolutions.');
   const guard=`${ctx.access} AND ${granted.sql} AND coalesce((SELECT revision FROM workspace_work_areas WHERE workspace=?),0)=?
     AND NOT EXISTS (SELECT 1 FROM json_each(?) m WHERE NOT EXISTS
       (SELECT 1 FROM scm_policies WHERE connection=m.key AND consent=m.value))

@@ -34,7 +34,7 @@ const issueFields = {
 };
 // Feedback from other workspaces is filed in the built-in one by an account in ':feedback'.
 export const reporterMatch = user=>`${user}.id=i.reporter_id
-    AND (${user}.workspace=i.workspace OR (i.workspace='uat' AND ${user}.workspace=':feedback'))`;
+    AND (${user}.workspace=i.workspace OR (i.workspace='issue-tracker' AND ${user}.workspace=':feedback'))`;
 export const issueJoins = `FROM issues i JOIN users u ON ${reporterMatch('u')}
   LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace`;
 const columns=fields=>fields.map(([name,expr])=>expr+' AS '+name).join(',');

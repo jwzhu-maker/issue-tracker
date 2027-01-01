@@ -4,14 +4,14 @@ import {setup,source,merge} from './scm-workflow-fixture.mjs';
 import {runWorkflows} from '../server/scm/transitions.mjs';
 import {refreshDue} from '../server/scm/jobs.mjs';
 
-async function pilot(t){
+async function pilot(t,options={}){
   const f=await setup(t);
   const {env,db,connect,pull,config,writes,save}=f;
   const a=await connect(),b=await connect('bitbucket');
   const p=pull(a),q=pull(b,2,source,'Open');
   env.SCM_AUTOMATION_WORKSPACE='app';
   await writes();
-  const proposal=config([a.id,b.id]);
+  const proposal=config([a.id,b.id],options);
   const rule=await save(proposal,'automatic');
   const deliver=(state='Merged',time=Date.now()-50)=>{
     db.prepare(`UPDATE scm_pulls SET snapshot=json_set(snapshot,'$.state',?),merged_at=? WHERE id=?`)
@@ -37,7 +37,7 @@ test('only the named pilot may enable automatic changes and approval is independ
   await settings(payload,1,409);
   await writes();
   await settings({...payload,confirmAutomatic:false},1,400);
-  for(const change of [{checks:false},{note:''}]){
+  for(const change of [{checks:false,note:''},{note:''}]){
     const config={...cfg,...change};
     const {token}=await preview(config,'automatic');
     await settings({...payload,token,config},1,400);
@@ -262,4 +262,41 @@ test('a burst for many issues is bounded per invocation and never logs unrelated
   pull(extra,3);
   db.prepare("UPDATE scm_pulls SET snapshot=snapshot WHERE binding=?").run(extra.id);
   assert.equal(queued(),0);
+});
+
+test('automatic rules can skip failed, missing or stale checks without skipping merge or review requirements',async t=>{
+  const {db,p,q,ticket,deliver,tick,log,events}=await pilot(t,{checks:false,approvals:0});
+  db.prepare("UPDATE scm_signals SET summary=?,verified=1,error='unavailable' WHERE pull=? AND kind='checks'")
+    .run(JSON.stringify({state:'failed',total:1,passed:0}),p);
+  db.prepare("DELETE FROM scm_signals WHERE pull=? AND kind='checks'").run(q);
+  deliver('Open');await tick();
+  assert.equal(log().at(-1).reason,'unmerged');
+  db.prepare("UPDATE scm_pulls SET destination='release' WHERE id=?").run(q);
+  deliver();await tick();
+  assert.equal(log().at(-1).reason,'branch');
+  db.prepare("UPDATE scm_pulls SET destination='main' WHERE id=?").run(q);
+  db.prepare("UPDATE scm_signals SET summary=? WHERE pull=? AND kind='reviews'")
+    .run(JSON.stringify({state:'changes_requested'}),p);
+  deliver();await tick();
+  assert.equal(log().at(-1).reason,'votes');
+  assert.equal(ticket().status,'Open');
+  db.prepare("UPDATE scm_signals SET summary=? WHERE pull=? AND kind='reviews'")
+    .run(JSON.stringify({state:'approved',approvals:1}),p);
+  await tick();
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(events().length,1);
+});
+
+test('check access is required only for automatic rules that request it',async t=>{
+  const {env,db,connect,config,preview,settings,save,writes}=await setup(t);
+  const c=await connect();
+  env.SCM_AUTOMATION_WORKSPACE='app';
+  env.SCM_SIGNALS='reviews';
+  await writes();
+  db.exec('UPDATE scm_connections SET checks=0');
+  const cfg=config([c.id]);
+  const {token}=await preview(cfg,'automatic');
+  await settings({config:cfg,mode:'automatic',operation:'save',token,confirmAutomatic:true},1,400);
+  await save({...cfg,checks:false},'automatic');
+  assert.equal((await settings()).rules[0].config.checks,false);
 });

@@ -122,7 +122,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   }
   // An address the provider refuses must neither hold back archiving nor repeat the notice
   // to the other administrators. If every address is refused, the site owner is told instead.
-  const ownerEmail=await db.prepare("SELECT email FROM users WHERE workspace='uat' AND role='admin' AND blocked=0 ORDER BY id LIMIT 1").first('email');
+  const ownerEmail=await db.prepare("SELECT email FROM users WHERE workspace='issue-tracker' AND role='admin' AND blocked=0 ORDER BY id LIMIT 1").first('email');
   const readdress=(from,to)=>db.prepare('UPDATE users SET email=? WHERE workspace=? AND email=?').bind(to,project,from).run();
   let noticesBefore=notices().length;
   await readdress(second.email,'rejected-second@example.invalid');
@@ -228,7 +228,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   }
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
   assert.equal((await json('GET','issues/17?workspace=uat',undefined,owner)).title,'Existing UAT ticket');
-  assert.equal(await db.prepare("SELECT 1 FROM workspace_lifecycle WHERE workspace='uat'").first(),null);
+  assert.equal(await db.prepare("SELECT 1 FROM workspace_lifecycle WHERE workspace='issue-tracker'").first(),null);
   const damaged=Buffer.from(savedTar);
   damaged[damaged.indexOf(bytes)]^=1;
   assert.equal((await restore(damaged)).status,400);

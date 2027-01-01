@@ -16,7 +16,7 @@ export async function verifyBrowserAccounts({db,call,password}){
     return {name,email,id};
   }
   const tester=await member('TabTester'),developer=await member('TabDeveloper'),admin=await member('TabAdmin','admin');
-  const other=await member('TabOther','reporter','uat');
+  const other=await member('TabOther','reporter','issue-tracker');
   const jar=new Map();
   const cookie=()=>Array.from(jar,([name,token])=>name+'='+token).join('; ');
   const fetch=(path,{code=alias,method='GET',headers={},body}={})=>call('v2/'+path+'?workspace='+code,{

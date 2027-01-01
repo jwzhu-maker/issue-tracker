@@ -161,7 +161,7 @@ export function latestIssueQuery(sql,user){
 async function issuePeople(sql,user){
   // Look up at most one issue per member and role using the reporter/assignee indexes.
   const {results}=await sql(`SELECT p.id,p.name,'reporter' AS role FROM users p
-    WHERE p.workspace IN (?1,CASE WHEN ?1='uat' THEN ':feedback' END)
+    WHERE p.workspace IN (?1,CASE WHEN ?1='issue-tracker' THEN ':feedback' END)
     AND EXISTS (SELECT 1 ${issueJoins} WHERE i.reporter_id=p.id AND i.workspace=?1)
     UNION ALL SELECT p.id,p.name,'assignment' AS role FROM users p
     WHERE p.workspace=?1 AND EXISTS (SELECT 1 ${issueJoins} WHERE i.assignee_id=p.id AND i.workspace=?1)`,

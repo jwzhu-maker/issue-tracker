@@ -306,6 +306,7 @@ async function verifyWorkspaceRenames(db,project,mobileAdmin,siteOwner,adminAcco
   const rename=(project,changes,actor,expected=200)=>json('PATCH','workspaces/'+project+'/settings',
     {...identitySettings,...changes},actor,expected);
   const publicCode='mobile-team', projectName='Mobile testing';
+  await json('DELETE','workspaces/issue-tracker/codes/uat',undefined,siteOwner,409);
   await rename('uat',{name:'Wrong project',code:'wrong-project'},mobileAdmin,403);
   await rename(project,{name:projectName,code:'bad--code'},mobileAdmin,400);
   // A right-to-left override would make the name read differently in the directory and in email.
@@ -439,7 +440,7 @@ async function verifyTrackerFeedback(db,owner){
   assert.ok(!Object.hasOwn(await json('GET','issues/'+local.id,undefined,owner),'feedback_contact'));
   const viewer=randomBytes(32).toString('hex');
   await db.prepare(`INSERT INTO sessions(token,user_id,expires,kind)
-    SELECT ?,id,?,'api' FROM users WHERE workspace='uat' AND role='reporter' AND blocked=0 AND pending=0 LIMIT 1`)
+    SELECT ?,id,?,'api' FROM users WHERE workspace='issue-tracker' AND role='reporter' AND blocked=0 AND pending=0 LIMIT 1`)
     .bind(createHash('sha256').update(viewer).digest('hex'),Date.now()+600000).run();
   assert.ok(!Object.hasOwn(await json('GET','issues/'+saved.id,undefined,viewer),'feedback_contact'));
   assert.equal(detail.history.length,1);
@@ -633,7 +634,7 @@ try {
     '0023_project_export_snapshots','0024_attachment_recovery','0025_project_activity','0026_role_credential_revocation','0027_issue_browser','0028_admin_mfa','0029_admin_mfa_recent_steps','0030_issue_build_commits','0031_issue_handoff_rule','0032_attachment_thumbnails','0033_convert_bmp_attachments','0034_r2_thumbnail_storage','0035_thumbnail_render_failures','0036_issue_build_version','0037_fixed_in_build_version',
     '0038_account_lookups','0039_feedback_contact','0040_feedback_delivery','0041_personal_issue_mail','0042_api_token_last_used','0043_issue_revision','0044_personal_mail_fix_days','0045_digest_schedule','0046_member_sessions','0047_project_statuses','0048_comment_revisions','0049_resolution_label','0050_first_admin_handover','0051_scm_pulls','0052_scm_connections',
     '0053_scm_signals','0054_issue_links_and_views','0055_scm_workflows','0056_project_knowledge','0057_knowledge_sharing','0058_knowledge_visibility','0059_knowledge_activity',
-    '0060_knowledge_replies','0061_knowledge_notifications','0062_knowledge_files'];
+    '0060_knowledge_replies','0061_knowledge_notifications','0062_knowledge_files','0063_owner_workspace_key'];
   assert.deepEqual(entries.slice(renamePosition+1).map(({idx,tag})=>[idx,tag]),recentMigrations.map((tag,i)=>[20+i,tag]));
   let previous=renameSnapshot;
   for(const tag of recentMigrations){
@@ -835,6 +836,8 @@ try {
   }
   assert.equal(home.workspace.name,'Issue tracker');
   assert.equal(home.workspace.code,'issue-tracker');
+  assert.deepEqual((await db.prepare("SELECT code FROM workspace_codes WHERE workspace='issue-tracker' ORDER BY code").all()).results,
+    [{code:'issue-tracker'},{code:'uat'}]);
   for(const alias of ['uat','issue-tracker']){
     assert.deepEqual((await json('GET','session?workspace='+alias)).workspace,home.workspace);
     assert.equal((await json('GET','issues/17?workspace='+alias,undefined,legacyToken)).title,legacy.title);
@@ -1072,7 +1075,7 @@ try {
     WHERE run.workspace LIKE ':statistics:%' AND r.section='issues'`).first('n');
   assert.equal(await packedIssueRows(),1);
   const editRecords=(title,context)=>db.batch([
-    db.prepare("UPDATE issues SET title=? WHERE id=17 AND workspace='uat'").bind(title),
+    db.prepare("UPDATE issues SET title=? WHERE id=17 AND workspace='issue-tracker'").bind(title),
     db.prepare('UPDATE project_reviews SET context=? WHERE id=?').bind(context,firstReview.id),
   ]);
   try{
@@ -1084,7 +1087,7 @@ try {
   }finally{await editRecords('Existing UAT ticket',firstReview.context);}
   assert.equal(await openSnapshots(),0);
   // Large records span several packed rows and still come out complete and in order.
-  const {results:uatIssues}=await db.prepare("SELECT id,description FROM issues WHERE workspace='uat' ORDER BY id").all();
+  const {results:uatIssues}=await db.prepare("SELECT id,description FROM issues WHERE workspace='issue-tracker' ORDER BY id").all();
   assert.ok(uatIssues.length>=2);
   const restoreDescriptions=()=>db.batch(uatIssues.map(({id,description})=>
     db.prepare('UPDATE issues SET description=? WHERE id=?').bind(description,id)));
@@ -2180,7 +2183,7 @@ try {
   const delegatedCopy=await exportedMembers(delegated);
   const ownerRow=delegatedCopy.find(member=>member.id===uatOwner.id);
   assert.equal(ownerRow.email,'');assert.equal(ownerRow.name,uatOwner.name);
-  assert.ok(delegatedCopy.filter(member=>member.id!==uatOwner.id && member.workspace==='uat').every(member=>member.email.includes('@')));
+  assert.ok(delegatedCopy.filter(member=>member.id!==uatOwner.id && member.workspace==='issue-tracker').every(member=>member.email.includes('@')));
   assert.equal((await exportedMembers(admin)).find(member=>member.id===uatOwner.id).email,uatOwner.email);
   await json('PATCH','users/'+uatOwner.id,{role:'reporter'},admin,409);
   for(const name of ['Casey','Jordan']){
@@ -2231,7 +2234,7 @@ try {
     await json('POST','issue-limit-requests',{...requestLimit,...invalid},webAdmin,400);
   assert.equal((await json('POST','issue-limit-requests',requestLimit,webAdmin,201)).emailed,true);
   const requestIssue=await db.prepare("SELECT workspace,title,description,feedback_contact FROM issues WHERE title LIKE 'Issue limit request%'").first();
-  assert.equal(requestIssue.workspace,'uat');
+  assert.equal(requestIssue.workspace,'issue-tracker');
   assert.match(requestIssue.title,/web.*250/);
   assert.match(requestIssue.description,/More testing/);
   assert.equal(requestIssue.feedback_contact,requestLimit.contact);

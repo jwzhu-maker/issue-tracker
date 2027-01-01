@@ -6,8 +6,11 @@ const unhex=value=>Uint8Array.from(value.match(/../g),pair=>parseInt(pair,16));
 export const randomSecret=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 export const digest=async bytes=>hex(await crypto.subtle.digest('SHA-256',bytes));
 
+export const configuredWorkspace=code=>code==='uat'?'issue-tracker':code;
+export const allowedWorkspaces=env=>env.SCM_WORKSPACES?.split(',').map(v=>configuredWorkspace(v.trim()));
+
 export function managedEnabled(env,workspace){
-  const allowed=env.SCM_WORKSPACES?.split(',').map(v=>v.trim());
+  const allowed=allowedWorkspaces(env);
   return keyPattern.test(env.SCM_CONNECTION_KEY||'')&&(workspace===undefined||!allowed||allowed.includes(workspace));
 }
 export function callbackOrigin(env){
@@ -19,7 +22,9 @@ export function callbackOrigin(env){
 }
 
 function context(row){
-  return encoder.encode(JSON.stringify(['scm-v1',row.id,row.workspace,row.lifecycle,row.provider]));
+  // Keep the original authenticated context for the built-in project only.
+  const workspace=row.lifecycle===0&&row.workspace==='issue-tracker'?'uat':row.workspace;
+  return encoder.encode(JSON.stringify(['scm-v1',row.id,workspace,row.lifecycle,row.provider]));
 }
 async function key(value,operation){
   return crypto.subtle.importKey('raw',unhex(value),'AES-GCM',false,[operation]);

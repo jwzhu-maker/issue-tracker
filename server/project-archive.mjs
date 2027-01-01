@@ -85,7 +85,7 @@ function validActivity(section,row){
 function normalizeRecord(section,row,project){
   if(project.formatVersion===1){
     if(section==='members'){
-      const external=project.workspace==='uat' && row.name==='Issue-tracker feedback' && row.email==='' && row.blocked===3;
+      const external=['issue-tracker','uat'].includes(project.workspace) && row.name==='Issue-tracker feedback' && row.email==='' && row.blocked===3;
       row={...row,workspace:external?':feedback':project.workspace,locale:null};
     }
     if(section==='issues')row={request_hash:null,...row};
@@ -178,7 +178,7 @@ function normalizeRecord(section,row,project){
   if(!row || fields.some(key=>!Object.hasOwn(row,key)) || Object.keys(row).some(key=>!fields.includes(key)))
     throw Error('Unexpected record fields in '+section);
   if(fields.includes('workspace') && row.workspace!==project.workspace &&
-    !(section==='members' && project.workspace==='uat' && row.workspace===':feedback' && row.blocked===3 && row.email===''))
+    !(section==='members' && ['issue-tracker','uat'].includes(project.workspace) && row.workspace===':feedback' && row.blocked===3 && row.email===''))
     throw Error('Unexpected workspace in '+section);
   return row;
 }
