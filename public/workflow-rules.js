@@ -41,8 +41,9 @@ function editor(data,esc,label,rule){
     value="${esc(Array.isArray(config[name])?config[name].join(', '):config[name])}">`;
   return `<form data-wf-form="rule" data-rule-id="${rule?.id||''}">
     ${field('Rule name',input('name',70,true))}
-    <fieldset><legend>Repositories</legend>
+    <fieldset><legend>Repositories (required)</legend>
       <p class="help">Every selected repository must have a linked change. All linked changes there must merge.</p>
+      <p id="wf-repository-error" role="alert" hidden>Select at least one repository.</p>
       ${approved.map(c=>box('repositories',`<bdi data-no-i18n>${esc(c.path)}</bdi>`,config.repositories.includes(c.id),`value="${esc(c.id)}"`)).join('')}
     </fieldset>
     ${field('Destination branches',input('branches',2048,true))}
@@ -134,6 +135,14 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
       exclude:split(fields.get('exclude')).map(Number),note:fields.get('mode')==='automatic'?fields.get('note').trim():'',
     }};
   }
+  function repositoryError(form,show){
+    const warning=form.querySelector('#wf-repository-error'),first=form.querySelector('[name=repositories]');
+    warning.hidden=!show;
+    if(show){
+      first.setAttribute('aria-describedby',warning.id);
+      first.focus();
+    }else first.removeAttribute('aria-describedby');
+  }
   function changed(form){
     if(!form)return;
     const auto=form.elements.mode.value==='automatic';
@@ -219,7 +228,10 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
   });
   for(const type of ['input','change'])host.addEventListener(type,event=>{
     const form=event.target.form;
-    if(form?.dataset.wfForm==='rule'&&event.target.name!=='confirmAutomatic')changed(form);
+    if(form?.dataset.wfForm==='rule'&&event.target.name!=='confirmAutomatic'){
+      if(event.target.name==='repositories'&&event.target.checked)repositoryError(form,false);
+      changed(form);
+    }
     if(form?.dataset.wfForm==='policy'&&event.target.name!=='approved')form.elements.approved.checked=false;
   });
   host.addEventListener('submit',event=>{
@@ -233,6 +245,7 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
         disclose,confirmDisclosure:disclose,staging:fields.get('staging').trim(),production:fields.get('production').trim(),
         signed:fields.has('signed')});
     }else if(form.dataset.wfForm==='rule'){
+      if(!form.querySelector('[name=repositories]:checked'))return repositoryError(form,true);
       if(event.submitter?.value==='save'&&preview&&JSON.stringify(readRule(form))===JSON.stringify(preview.payload))
         void run({...preview.payload,operation:'save',token:preview.token,confirmAutomatic:!!form.elements.confirmAutomatic?.checked});
       else void run({operation:'preview'},form);
