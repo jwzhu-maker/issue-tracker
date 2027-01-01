@@ -2894,6 +2894,8 @@ test('Knowledge toggles headings at line boundaries and preserves containers, co
   for(const [line,expected,at] of [
     ['','## ',0],['**bold**','## **bold**',0],['word','## word',4],
     ['> Title','> ## Title',3],['- Title','- ## Title',7],['1. Title','1. ## Title',5],
+    ...['- item\n\n  - nested\n\n    ','- item\n\n  - nested\n\n    > ','- item\n\n  - nested\n\n\t']
+      .map(prefix=>[prefix+'paragraph',prefix+'## paragraph',prefix.length+2]),
   ]){
     body.value='\n'+line+'\nAfter';
     body.setSelectionRange(1+at,1+at);

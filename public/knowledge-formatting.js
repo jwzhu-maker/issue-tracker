@@ -302,7 +302,9 @@ function toggleLineHeading(value,at,{headings,code,tables,units,spans},level,req
 }
 
 function containerPrefix(line){
-  return line.match(/^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))* {0,3}/)[0];
+  // Nested list continuations can span several indentation levels. The
+  // parser already excludes indented code before we add heading markers.
+  return line.match(/^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*/)[0];
 }
 
 function selectedHeadings(headings,start,end){
