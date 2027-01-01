@@ -2531,7 +2531,8 @@ test('Knowledge inserts and removes files at the cursor, previews media and save
       page={...fields,files,id,version:1,editor:'Dev',author:'Dev',author_id:1,updated:1,created:1};
       return {id,version:1};
     }
-    if(route==='knowledge'||route===path+'/issues')return {items:[],groups:[]};
+    if(route==='knowledge')return {items:page?[{...page,files:undefined}]:[],groups:[],next:null};
+    if(route===path+'/issues')return {items:[],reader:{version:page.version}};
     if(route===path)return page;
     if(route.startsWith(path+'/files/'))return new Response(sampleWorkbook());
   },{prepare(window){
@@ -2582,6 +2583,10 @@ test('Knowledge inserts and removes files at the cursor, previews media and save
   assert.equal(find('.kb-body video').src,find('.kb-body [data-format=webm] a').href);
   for(let i=0;i<150&&find('.kb-body .document-card button:disabled');i++)await delay(10);
   assert.match(find('.kb-body .document-excerpt').textContent,/Launch/);
+  // The library preloads Markdown without the attachment metadata.
+  await action('knowledge-home');
+  await action('knowledge-page-'+id);
+  assert.ok(find('.kb-body img'));
   await action('knowledge-edit');
   assert.equal(document.querySelectorAll('.kb-file-strip .document-card').length,3);
   assert.deepEqual(find('form[data-form=knowledge]').pageUploads(),[]);
@@ -4344,6 +4349,124 @@ test('Knowledge tables fill the page, keep ticket numbers whole and leave long l
   // Only a column made up entirely of ticket numbers shrinks to fit them.
   assert.deepEqual([...table.querySelectorAll('.kb-key-column')].map(cell=>cell.textContent),['Ticket']);
   assert.equal(empty.querySelector('.kb-key-column'),null);
+});
+
+const libraryPage=(digit,body)=>({
+  id:digit.repeat(32),title:'Article '+digit,kind:'note',folder:'Team',author:'Jo',editor:'Dev',author_id:2,
+  created:1,updated:2,version:1,shared:0,visibility:'members',excerpt:'Preview',body,
+  activity:{viewers:1,comments:0,labels:[]},
+});
+const readerContext=page=>({items:[],next:null,reader:{version:page.version,visibility:page.visibility,shared:page.shared,
+  activity:{...page.activity,viewed:1,read:0,readers:0,reactions:[]}}});
+
+test('Knowledge displays recent and searched bodies before live activity arrives and reuses the matching list',async t=>{
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const recent=libraryPage('a','Recent **content**'), match=libraryPage('b','Search match'), older=libraryPage('c');
+  const pending=deferred(), search=deferred();
+  const {find,action,calls,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true};
+    if(route==='knowledge'){
+      if(url.searchParams.get('q')==='match')search.resolve();
+      const items=url.searchParams.has('q')?[match]:[recent,older];
+      return {items,next:null,groups:[]};
+    }
+    if(route==='knowledge/'+recent.id+'/issues')return pending.promise;
+    if(route==='knowledge/'+match.id+'/issues')return readerContext(match);
+    if(route==='knowledge/'+older.id)return {...older,body:'Older content',activity:null};
+    if(route==='knowledge/'+older.id+'/issues')return {items:[],next:null};
+  });
+  const requests=()=>calls.filter(call=>call.route.startsWith('knowledge'));
+  await action('nav-knowledge');
+  assert.deepEqual(requests().map(call=>call.route),['knowledge']);
+  assert.match(requests()[0].search,/preload=1/);
+  now+=119_999;
+  await action('knowledge-page-'+recent.id);
+  assert.equal(requests().at(-1).route,'knowledge/'+recent.id+'/issues');
+  assert.equal(find('.kb-body strong').textContent,'content');
+  assert.equal(find('[data-action=knowledge-edit]').disabled,true);
+  assert.match(requests().at(-1).search,/reader=1/);
+  pending.resolve(readerContext(recent));
+  await settle();
+  assert.ok(find('.kb-discussion'));
+  assert.equal(find('[data-action=knowledge-edit]').disabled,false);
+  await action('knowledge-home');
+  await action('knowledge-page-'+older.id);
+  assert.equal(find('.kb-body').textContent.trim(),'Older content');
+  await action('knowledge-home');
+  const field=find('#knowledge-search');
+  field.value='match';
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await search.promise;
+  await settle();
+  assert.match(requests().at(-1).search,/preload=1/);
+  // A different search gets its own two minutes, starting from its request.
+  now+=119_999;
+  await action('knowledge-page-'+match.id);
+  assert.equal(find('.kb-body').textContent.trim(),'Search match');
+  await action('nav-knowledge');
+  assert.equal(find('#knowledge-search').value,'match');
+  assert.deepEqual(requests().map(call=>call.route),['knowledge','knowledge/'+recent.id+'/issues',
+    'knowledge/'+older.id,'knowledge/'+older.id+'/issues','knowledge','knowledge/'+match.id+'/issues']);
+  now++;
+  await action('nav-knowledge');
+  assert.equal(requests().at(-1).route,'knowledge');
+  assert.match(requests().at(-1).search,/q=match/);
+});
+
+test('Knowledge replaces stale preloads, drops revoked content and expires article bodies at two minutes',async t=>{
+  const first=libraryPage('a','Old body'), latest={...first,version:2,body:'New body'}, path='knowledge/'+first.id;
+  let revoked=false;
+  const {action,find,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,body,url)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route==='knowledge')return {items:[first],next:null,groups:[]};
+    if(route===path)return {...latest,activity:null};
+    if(route===path+'/issues'&&url.searchParams.has('reader'))return revoked?
+      {httpStatus:404,error:'Knowledge page not found.'}:readerContext(latest);
+    if(route===path+'/issues')return {items:[],next:null};
+  });
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-body').textContent.trim(),'New body');
+  await action('knowledge-home');
+  revoked=true;
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-reader'),null);
+  assert.match(find('.kb-error').textContent,/not found/);
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  await action('knowledge-home');
+  assert.equal(calls.filter(call=>call.route==='knowledge').length,3);
+  now+=120_000;
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-body').textContent.trim(),'New body');
+  assert.equal(calls.filter(call=>call.route===path).length,2);
+});
+
+test('Knowledge ignores a superseded list and invalidates cached Markdown before reopening a saved edit',async t=>{
+  const slow=deferred(), page=libraryPage('e','Original'), path='knowledge/'+page.id;
+  let latest=page;
+  const {action,change,find,submit,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true};
+    if(route==='knowledge')return url.searchParams.has('kind')?{items:[latest],next:null,groups:[]}:slow.promise;
+    if(route===path+'/issues')return readerContext(latest);
+    if(route===path&&method==='PATCH'){
+      latest={...page,body:JSON.parse(body).body,version:2};
+      return {id:page.id,version:2};
+    }
+    if(route===path)return {...latest,activity:null};
+  });
+  change(find('.kb-toolbar select'),'note');
+  await settle();
+  slow.resolve({items:[libraryPage('d','Late result')],next:null,groups:[]});
+  await settle();
+  assert.equal(find('.kb-results li a').dataset.action,'knowledge-page-'+page.id);
+  await action('knowledge-page-'+page.id);
+  assert.equal(calls.filter(call=>call.route===path).length,0);
+  await action('knowledge-edit');
+  find('#issue-body').value='Revised';
+  await submit();
+  assert.equal(find('.kb-body').textContent.trim(),'Revised');
+  assert.deepEqual(calls.filter(call=>call.route===path).map(call=>call.method),['PATCH','GET']);
 });
 
 test('Knowledge rows drop a folder that repeats the page type, in English or the current language',async t=>{

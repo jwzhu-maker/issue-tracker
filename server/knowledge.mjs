@@ -71,8 +71,19 @@ async function library({sql,db,limit,fail,params,user},offset){
       AND instr(a.key,${bind(query.normalize('NFC').toLowerCase())})>0))`);
   }
   const picker=params.has('picker');
-  const statements=[sql(`SELECT ${metadata},substr(p.body,1,240) AS excerpt${picker?'':','+listActivity}${pages}
-    WHERE ${where.join(' AND ')}${recent}`,...values,pageSize+1,offset)];
+  const preload=!offset&&!picker&&params.get('preload')==='1';
+  const match=`WHERE ${where.join(' AND ')}${recent}`;
+  const columns=`${metadata},substr(p.body,1,240) AS excerpt${picker?'':','+listActivity}`;
+  // Bound the matching IDs before fetching bodies. Search runs once, even for a
+  // label or body match, and the extra pagination row never carries a body.
+  const select=preload?`WITH matches AS MATERIALIZED (
+      SELECT p.id,p.updated FROM knowledge_pages p ${match}
+    ) SELECT ${columns},a.name AS author,
+      CASE WHEN p.id IN (SELECT id FROM matches ORDER BY updated DESC,id DESC LIMIT 10) THEN p.body END AS body
+      ${pages} JOIN users a ON a.id=p.author_id
+      WHERE p.id IN (SELECT id FROM matches) ORDER BY p.updated DESC,p.id DESC`:
+    `SELECT ${columns}${pages} ${match}`;
+  const statements=[sql(select,...values,pageSize+1,offset)];
   if(!offset&&!picker){
     statements.push(sql(`SELECT folder,archived,count(*) AS count FROM knowledge_pages p
       WHERE workspace=?${readable(user)} GROUP BY archived,folder ORDER BY folder COLLATE NOCASE`,workspace));
@@ -82,16 +93,23 @@ async function library({sql,db,limit,fail,params,user},offset){
 }
 
 async function readPage(context,id,section,version){
-  const {sql,params,user,fail}=context, workspace=user.workspace;
+  const {sql,db,params,user,fail}=context, workspace=user.workspace;
   const offset=Number(params.get('offset')??0);
   if(!Number.isSafeInteger(offset)||offset<0)fail(400,'Invalid page offset.');
   if(!id)return library(context,offset);
   if(section==='issues'){
-    const {results}=await sql(`SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status
+    const issues=sql(`SELECT ${publicNumber} AS id,i.title,${issueStatus} AS status
       FROM issues i WHERE i.workspace=? AND i.id IN (
         SELECT l.issue_id FROM knowledge_links l JOIN knowledge_pages p ON p.id=l.page_id WHERE p.workspace=? AND p.id=?${readable(user)})
-      ORDER BY i.updated DESC,i.id DESC LIMIT ? OFFSET ?`,workspace,workspace,id,pageSize+1,offset).all();
-    return pageBatch(results,offset);
+      ORDER BY i.updated DESC,i.id DESC LIMIT ? OFFSET ?`,workspace,workspace,id,pageSize+1,offset);
+    if(!offset&&params.get('reader')==='1'){
+      // A cached article still needs current permissions, version and activity.
+      const [links,reader]=await db.batch([issues,sql(`SELECT ${metadata},${pageActivity}${pages}
+        WHERE p.workspace=? AND p.id=?${readable(user)}`,user.id,workspace,id)]);
+      if(!reader.results.length)fail(404,missing);
+      return {...pageBatch(links.results,offset),reader:withActivity(reader.results[0])};
+    }
+    return pageBatch((await issues.all()).results,offset);
   }
   if(section==='versions'){
     // An older version stays with administrators if it was written before the page was opened to members.

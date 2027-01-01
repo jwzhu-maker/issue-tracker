@@ -7,7 +7,7 @@ import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {readable} from './knowledge-sharing.mjs';
 
 // Each correlated lookup starts with the page and audience prefix of its index.
-// The list doesn't load any bodies, discussion text or per-reader data.
+// List activity omits discussion text and per-reader data.
 export const audience='a.page_id=p.id AND a.visibility=p.visibility';
 const commentTotal=`(SELECT count(*) FROM knowledge_comments a WHERE ${audience} AND a.comment IS NOT NULL)`;
 const summary=`'viewers',(SELECT count(*) FROM knowledge_readers a WHERE ${audience}),
