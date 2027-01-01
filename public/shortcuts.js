@@ -6,7 +6,7 @@ export const editorScreenKeys={
   get title(){return appleKeyboard()?'Option+Return':this.aria;},
 };
 
-export function trackerShortcuts(root,{isBusy,runAction,translate}) {
+export function trackerShortcuts(root,{isBusy,isKnowledgeLibrary=()=>false,runAction,translate}) {
   const mac=appleKeyboard();
   const mod=mac?'Cmd':'Ctrl';
   const list={
@@ -50,16 +50,18 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     'nav-mine':['My work','G → M'],
     'nav-knowledge':['Knowledge','G → K'],
   };
+  const libraryWorkspace={...workspace,new:['Report issue','R'],'knowledge-new':['New page','N']};
+  const workspaceKeys=()=>isKnowledgeLibrary()?libraryWorkspace:workspace;
   const forms={
     submit:['Submit issue or feedback form',`${mod}+Enter`],
     dismiss:['Close','Esc'],
     shortcuts:['Keyboard shortcuts','?'],
   };
-  const shortcuts={...list,...issue,...workspace,...forms};
+  const shortcuts={...list,...issue,...forms};
   function hint(action){
     if(action==='share-issue')return ' title="Y" aria-keyshortcuts="y"';
     if(action==='triage')return ' title="E · P" aria-keyshortcuts="e p"';
-    const keys=shortcuts[action]?.[1];
+    const keys=(shortcuts[action]??workspaceKeys()[action])?.[1];
     if(!keys)return '';
     // ARIA cannot represent sequential chords.
     if(keys.includes(' → '))return ` title="${keys}"`;
@@ -91,7 +93,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
       if(root.querySelector('.kb-editor[open]'))groups.unshift(editor);
       else groups.push(editor);
     }
-    groups.push(['Workspace',workspace],['Forms and help',forms]);
+    groups.push(['Workspace',workspaceKeys()],['Forms and help',forms]);
     const row=([label,keys])=>
       `<div><dt>${label}</dt><dd><kbd dir="ltr" data-no-i18n>${keys}</kbd></dd></div>`;
     dialog.innerHTML=`<div class="dialog-head"><h2 id="shortcut-title">Keyboard shortcuts</h2>
@@ -185,15 +187,16 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     const key=event.key?.toLowerCase();
     const prefix=Date.now()<prefixUntil;
     // Keyboard layouts differ on which symbols need Shift. German types / as Shift+7, for
-    // example, so allow Shift with a typed symbol and keep it off letters and named keys.
+    // example. The Knowledge library also accepts Shift+N for a new page.
     const symbol=key?.length===1&&!/[\p{L}\p{N}\s]/u.test(key);
+    const newPage=key==='n'&&isKnowledgeLibrary();
     reset();
     if(directions.has(key)&&!(prefix&&key==='k')){
       navigate(event,directions.get(key));
       return;
     }
     if(!key||event.defaultPrevented||event.isComposing||event.keyCode===229||
-      (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol)||isBusy()||
+      (event.metaKey&&(!mac||event.ctrlKey))||(event.shiftKey&&!symbol&&!newPage)||isBusy()||
       root.querySelector('.shortcut-help[open],#workspace-navigation.shown'))return;
     const viewer=root.querySelector('.attachment-viewer[open]');
     const dialog=root.querySelector('#modal[open]');
@@ -273,7 +276,7 @@ export function trackerShortcuts(root,{isBusy,runAction,translate}) {
     }
     if(key==='r'||key==='n'){
       event.preventDefault();
-      root.querySelector('[data-action="new"]')?.click();
+      root.querySelector(newPage?'[data-action="knowledge-new"]':'[data-action="new"]')?.click();
       return;
     }
     if(key!=='enter'&&key!=='i')return;

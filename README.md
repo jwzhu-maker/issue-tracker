@@ -117,7 +117,7 @@ Open **Knowledge** in the workspace menu or press **G** then **K**. The library 
 
 **Writing and linking pages**
 
-Choose **New page** for a blank note, or choose a page type to start with headings for project requirements, module requirements, a decision record, an issue resolution or release notes. Changing the type preserves anything you have written. Choose a folder or type a new name. A folder appears when its first page is saved. Edit the folder on a page to move it. Leave the folder blank to keep the page under **Unfiled**.
+In the library, press **N** or choose **New page** for a blank note. Press **R** to report an issue. You can also choose a page type to start with headings for project requirements, module requirements, a decision record, an issue resolution or release notes. Changing the type preserves anything you have written. Choose a folder or type a new name. A folder appears when its first page is saved. Edit the folder on a page to move it. Leave the folder blank to keep the page under **Unfiled**.
 
 Press **Alt+Enter** (**Option+Return** on Mac) to toggle full screen while writing, previewing a page or reviewing an import. You can also use the full-screen button beside Close. Press **Esc** to restore the editor without closing your draft. The issue list still uses **F** to filter by status.
 
