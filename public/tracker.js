@@ -1623,7 +1623,7 @@ function readWorkFilter(){
   }
   const actions=Array.isArray(saved?.actions)?workActionFilters.filter(action=>saved.actions.includes(action)):[];
   const period=saved&&workPeriod(saved)?saved.period:'1';
-  return {period,actions,open:false,from:period==='custom'?saved.from:today,to:period==='custom'?saved.to:today};
+  return {period,actions,open:true,from:period==='custom'?saved.from:today,to:period==='custom'?saved.to:today};
 }
 function rememberWorkFilter(){
   // Keep the last complete range while either custom date is still being edited.
