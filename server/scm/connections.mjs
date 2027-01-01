@@ -1,6 +1,7 @@
 import {issueTarget,reporterMatch} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
 import {defer,hour,refresh,scan} from './jobs.mjs';
+import {matches} from './links.mjs';
 import {callbackOrigin,seal} from './security.mjs';
 import {enabledSignals,kinds,siteSignals} from './signal-policy.mjs';
 
@@ -227,31 +228,70 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
       // Use the same public issue number, live aliases and visibility window as
       // Development. Never accept provider PR numbers from the browser.
       const cutoff=now-24*hour;
+      const authorized=`EXISTS (SELECT 1 FROM scm_connections WHERE ${where} AND state='active' AND verified>?
+        AND ? IN (SELECT value FROM json_each(readers)) AND (error IS NOT 'throttled' OR due<=?))`;
+      const access=[...args,cutoff,user.id,now];
       const linked=`workspace=? AND lifecycle=? AND binding=? AND verified>? AND id IN (
         SELECT x.pull FROM scm_links x JOIN issues i ON i.id=x.issue
         JOIN users reporter ON ${reporterMatch('reporter')}
         JOIN workspace_codes w ON w.code=x.code AND w.workspace=i.workspace
         WHERE x.issue=(${issueTarget('?','?')}))`;
-      const scope=[workspace,lifecycle,id,cutoff,body.issue,workspace,workspace,body.issue];
+      const issueArgs=[body.issue,workspace,workspace,body.issue];
+      const scope=[workspace,lifecycle,id,cutoff,...issueArgs];
+      const immediate=enabledSignals(env,row).length?1:4;
+      const run=async(jobs,repo)=>{
+        if(!jobs.length)return;
+        repo??=await repository(env,row);
+        if(repo)for(const job of jobs.slice(0,immediate))await refresh(env,repo,job.id,true);
+      };
       // Queue all matching pages in one transaction without disturbing the
       // repository scan, in-flight reads or provider retry deadlines.
       const [queued,,jobs]=await db.batch([
         sql(`UPDATE scm_pulls SET due=min(due,?) WHERE ${linked}
           AND (due<=? OR (lease IS NULL AND attempts=0))
-          AND EXISTS (SELECT 1 FROM scm_connections WHERE ${where} AND state='active' AND verified>?
-            AND ? IN (SELECT value FROM json_each(readers)) AND (error IS NOT 'throttled' OR due<=?))`,
-          now,...scope,now,...args,cutoff,user.id,now),
+          AND ${authorized}`,now,...scope,now,...access),
         sql(`INSERT INTO scm_audit(workspace,connection,actor,action,created)
           SELECT ?,?,?,'sync',? WHERE changes()>0`,workspace,id,user.id,now),
         sql(`SELECT id FROM scm_pulls WHERE changes()=1 AND ${linked} AND due<=?
           ORDER BY json_extract(snapshot,'$.state') IN ('Open','Draft') DESC, due,verified,id LIMIT ?`,
-          ...scope,now,enabledSignals(env,row).length?1:4),
+          ...scope,now,immediate),
       ]);
-      if(!queued.meta.changes)fail(409,'Could not refresh pull requests.');
-      defer(ctx,(async()=>{
+      if(!queued.meta.changes){
+        // An in-flight read or retry is still a link. Only a genuinely empty
+        // issue should check the latest page independently of the import cursor.
+        const empty=`SELECT i.id FROM issues i JOIN users reporter ON ${reporterMatch('reporter')}
+          WHERE i.id=(${issueTarget('?','?')}) AND ${authorized}
+          AND NOT EXISTS (SELECT 1 FROM scm_pulls WHERE ${linked})`;
+        const params=[...issueArgs,...access,...scope];
+        const issue=await sql(empty,...params).first('id');
+        if(!issue)fail(409,'Could not refresh pull requests.');
         const repo=await repository(env,row);
-        if(repo)for(const job of jobs.results)await refresh(env,repo,job.id,true);
-      })());
+        const page=await checkProvider(()=>adapter.list(env,repo,{mode:'recent',number:1}),fail);
+        const entries=[];
+        for(const pr of page.items){
+          try{
+            const codes=matches(pr).filter(k=>k.number===body.issue).map(k=>k.code);
+            if(codes.length)entries.push({number:pr.number,codes});
+          }catch{ /* Skip invalid provider entries just as in the scheduled scan. */ }
+        }
+        // Recheck the session, issue identity and reader grant after the network
+        // call. Only enqueue matches for a current workspace code or alias.
+        const [audit,found]=await db.batch([
+          sql(`INSERT INTO scm_audit(workspace,connection,actor,action,created)
+            SELECT ?,?,?,'sync',? WHERE ?=(${empty})`,workspace,id,user.id,now,issue,...params),
+          sql(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
+            SELECT ?,?,?,json_extract(pr.value,'$.number'),? FROM json_each(?) pr
+            WHERE changes()=1 AND EXISTS (SELECT 1 FROM workspace_codes w
+              JOIN json_each(pr.value,'$.codes') k ON k.value=w.code WHERE w.workspace=?)
+            ON CONFLICT(lifecycle,binding,external) DO UPDATE SET due=min(scm_pulls.due,excluded.due)
+              WHERE scm_pulls.lease IS NULL AND scm_pulls.attempts=0 RETURNING id`,
+            workspace,lifecycle,id,now,JSON.stringify(entries),workspace),
+        ]);
+        if(!audit.meta.changes)fail(409,changed);
+        defer(ctx,run(found.results,repo));
+        return {queued:found.results.length};
+      }
+      defer(ctx,run(jobs.results));
       return {queued:queued.meta.changes};
     }
     if(adapter.relay){

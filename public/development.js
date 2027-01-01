@@ -182,7 +182,7 @@ export function watchDevelopment(panel,load,esc,translateTree,current,issueKey='
       if(!data.enabled)return stop();
       visible=true;
       workflows=data.workflows||[];
-      targets=actions.sync&&data.pulls.length?data.syncTargets||[]:[];
+      targets=actions.sync?data.syncTargets||[]:[];
       const rows=data.pulls.map(pr=>`<li>
         <a class="scm-pull" data-no-i18n data-scm-link="${esc(pr.url)}" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer">
           ${ic('pullRequest',16)}<span><bdi dir="ltr">${esc(pr.repository)} ${pr.provider==='GitLab'?'!':'#'}${esc(pr.number)}</bdi></span>

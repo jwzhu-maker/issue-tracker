@@ -182,7 +182,21 @@ try{
   await expectState('Merged');
   await enable(setup);
   await verifySignals('failed');
-  await finish(setup,'GitLab');
+  // A new reference without a webhook should be discoverable from the empty issue.
+  await db.prepare("INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,created,updated,version) VALUES ('smoke',8,'smoke8','Test','','High','General','Open',1,1,1,1)").run();
+  await read(route+'/'+setup.id,'PATCH',{revision:4,readers:[1,2],approved:true,signalApproval:true});
+  const emptyIssue='issues/8/pull-requests';
+  const empty=await read(emptyIssue);
+  assert.deepEqual(empty.pulls,[]);
+  const [discovery]=empty.syncTargets;
+  assert.equal(discovery.id,setup.id);
+  mr.title='SMOKE-7 SMOKE-008 Improve page';
+  const discovered=await read(route+'/'+discovery.id+'/sync-issue','POST',{revision:discovery.revision,issue:8});
+  assert.equal(discovered.queued,1);
+  for(let n=0;n<30;n++)if((await read(emptyIssue)).pulls.length)break;
+  assert.equal((await read(emptyIssue)).pulls[0].title,mr.title);
+  await read(route+'/'+setup.id,'PATCH',{revision:5,readers:[2],approved:true,signalApproval:true});
+  await finish(setup,'GitLab',6);
 
   const gh=await read(route,'POST',{provider:'github',path:'test/site',approved:true});
   assert.equal(gh.userCode,'GHTEST');

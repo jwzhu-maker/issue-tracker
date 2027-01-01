@@ -179,7 +179,65 @@ test('Development offers sync only to administrators who can read the managed re
   assert.deepEqual(await pulls(7,4),{enabled:false});
   await call(sync,'POST',{issue:7,revision:revoked.revision},4,403);
   db.exec('DELETE FROM scm_links');
-  assert.equal((await pulls(7,1)).syncTargets,undefined);
+  assert.deepEqual((await pulls(7,1)).syncTargets,[{...target,revision:revoked.revision}]);
+  assert.equal((await pulls(7,2)).syncTargets,undefined);
+  assert.equal((await call('issues/7/pull-requests?cursor='+encodeURIComponent(btoa('50')))).syncTargets,undefined);
+});
+
+test('empty Development discovers only recent matches even mid-import and then uses direct refresh',async t=>{
+  const {call,start,activate,pulls,state,drain,db,clearLimits}=await githubFixture(t);
+  state.pr.title='Unrelated';
+  state.pr.head.ref='cleanup';
+  const {id,revision}=await activate(await start());
+  const shared=await call('/'+id,'PATCH',{revision,readers:[1,2],approved:true});
+  db.exec(`INSERT INTO workspace_codes(code,workspace) VALUES ('app-mobile','app');
+    UPDATE scm_connections SET cursor='{"mode":"open","number":12}',lease='busy'`);
+  const scan=()=>db.prepare('SELECT revision,cursor,synced,due,lease FROM scm_connections').get();
+  const before=scan();
+  const empty=await pulls(7,1);
+  assert.deepEqual(empty.pulls,[]);
+  assert.equal(empty.syncTargets[0].id,id);
+  assert.equal((await pulls(7,2)).syncTargets,undefined);
+  const sync=(status=200)=>call('/'+id+'/sync-issue','POST',{revision:shared.revision,issue:7},1,status);
+  state.pr.title='Wrong workspace WEB-007 or issue APP-008';
+  assert.equal((await sync()).queued,0);
+  assert.equal(state.reads,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_pulls').get().n,0);
+  await sync(429);
+  clearLimits();
+  state.pr.title='New change';
+  state.pr.head.ref='feature/APP-MOBILE-007-fix';
+  const lists=()=>fetch.mock.calls.map(c=>new URL(c.arguments[0])).filter(u=>u.pathname.endsWith('/pulls'));
+  const count=lists().length;
+  assert.equal((await sync()).queued,1);
+  await drain();
+  assert.equal(lists().length,count+1);
+  assert.equal(lists().at(-1).searchParams.get('page'),'1');
+  assert.equal((await pulls(7,1)).pulls[0].number,'41');
+  assert.equal(state.reads,1);
+  clearLimits();
+  await sync();
+  await drain();
+  assert.equal(state.reads,2);
+  assert.equal(lists().length,count+1);
+  assert.deepEqual(scan(),before);
+});
+
+test('Development discards discovery results when the reader grant changes during the provider request',async t=>{
+  const {call,start,activate,db}=await githubFixture(t);
+  const {id,revision}=await activate(await start());
+  const shared=await call('/'+id,'PATCH',{revision,readers:[1],approved:true});
+  db.exec('DELETE FROM scm_pulls');
+  const {github}=await import('../server/scm/github.mjs');
+  const list=github.list;
+  t.mock.method(github,'list',async(...args)=>{
+    const page=await list(...args);
+    await call('/'+id,'PATCH',{revision:shared.revision,readers:[],approved:true});
+    return page;
+  });
+  await call('/'+id+'/sync-issue','POST',{revision:shared.revision,issue:7},1,409);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_pulls').get().n,0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM scm_audit WHERE action='sync'").get().n,0);
 });
 
 test('Development matches the issue to its connected repository even when PR numbers repeat',async t=>{

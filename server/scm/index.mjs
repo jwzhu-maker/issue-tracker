@@ -142,8 +142,11 @@ export async function development(env,user,number,key,cursor,fail){
       JOIN sessions s ON s.user_id=u.id AND s.token=? AND s.kind='browser' AND s.expires>?
       WHERE l.id=? AND i.id=(${issueTarget('l.workspace','?')})
     ), visible AS (
-      SELECT value AS binding,0 AS delayed FROM json_each(?)
-      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?) FROM target t
+      SELECT value AS binding,0 AS delayed,NULL AS sync FROM json_each(?)
+      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?),
+        CASE WHEN t.role IN ${workflowRoles} AND c.provider<>'codecommit' THEN
+          json_object('id',c.id,'provider',c.provider,'path',c.path,'revision',c.revision) END
+      FROM target t
       CROSS JOIN scm_connections c ON c.lifecycle=t.lifecycle AND c.workspace=t.workspace
       WHERE c.state='active' AND c.verified>? AND c.provider IN (SELECT value FROM json_each(?))
         AND ? IN (SELECT value FROM json_each(c.readers))
@@ -157,8 +160,8 @@ export async function development(env,user,number,key,cursor,fail){
         ORDER BY active DESC,updated DESC,p.id DESC LIMIT 51 OFFSET ?
     )
     SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed,
-      CASE WHEN target.role IN ${workflowRoles} AND cfg.provider<>'codecommit' THEN
-        json_object('id',cfg.id,'provider',cfg.provider,'path',cfg.path,'revision',cfg.revision) END AS syncTarget,
+      (SELECT json_group_array(json(sync)) FROM visible
+        WHERE sync IS NOT NULL AND (binding=p.binding OR (page.id IS NULL AND ?=0))) AS syncTargets,
       page.active,cfg.reviews,cfg.checks,EXISTS (SELECT 1 FROM scm_rules r WHERE r.workspace=target.workspace) AS rules,
       CASE WHEN p.head IS NOT NULL AND EXISTS (SELECT 1 FROM scm_policies b JOIN scm_connections c
         ON b.connection=c.id WHERE c.id=cfg.id AND ${activeAdmin('b.actor')})
@@ -171,18 +174,15 @@ export async function development(env,user,number,key,cursor,fail){
       FROM target LEFT JOIN page ON 1=1 LEFT JOIN scm_pulls p ON p.id=page.id
       LEFT JOIN scm_connections cfg ON cfg.id=p.binding AND cfg.lifecycle=target.lifecycle
       ORDER BY page.active DESC,page.updated DESC,page.id DESC`)
-    .bind(user.id,key,now,lifecycle,number,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset).all();
+    .bind(user.id,key,now,lifecycle,number,number,JSON.stringify(bindings),now-hour,cutoff,JSON.stringify(enabled),user.id,cutoff,offset,offset).all();
   if(env.SCM_SIGNAL_METRICS==='true')console.info('SCM development read',{durationMs:Date.now()-now});
   if(!results.length)fail(404,'Issue not found.');
   if(!results[0].enabled)return {enabled:false};
-  // Only hosted, managed repositories on this page support a targeted refresh.
+  // Offer discovery only on an empty first page. A linked page stays
+  // restricted to its own hosted, managed repositories.
   const page=results.slice(0,50);
   const targets=new Map();
-  for(const row of page){
-    if(!row.syncTarget)continue;
-    const target=JSON.parse(row.syncTarget);
-    targets.set(target.id,target);
-  }
+  for(const row of page)for(const target of JSON.parse(row.syncTargets||'[]'))targets.set(target.id,target);
   const workflows=results[0].rules?await suggestions(workflowContext(env,user,key,fail),number):[];
   return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,
     ...(workflows.length?{workflows}:{}),

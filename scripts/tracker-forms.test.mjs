@@ -12253,6 +12253,34 @@ test('Development syncs the current issue in the selected repository once, refre
   assert.equal(find('[data-sync-notice]').textContent,'');
 });
 
+test('Development discovers the first PR in the chosen repository without leaving the issue',async t=>{
+  const targets=[{id:'one',provider:'github',path:'org/other',revision:3},
+    {id:'two',provider:'github',path:'org/app',revision:5}];
+  const writes=[];
+  const {window,find,action,change}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return writes.length?
+      {enabled:true,pulls:[mobilePull],syncTargets:[targets[1]]}:{enabled:true,pulls:[],syncTargets:targets};
+    if(route.startsWith('scm/connections/')){
+      writes.push([route,method,JSON.parse(body)]);
+      return {queued:1};
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  assert.ok(find('.scm-empty'));
+  change(find('[data-sync-target]'),'two');
+  find('[data-sync-now]').click();
+  await settle();
+  assert.deepEqual(writes,[['scm/connections/two/sync-issue','POST',{revision:5,issue:1}]]);
+  assert.equal(find('.scm-empty'),null);
+  assert.equal(find('.scm-pull').href,mobilePull.url);
+  assert.equal(find('[data-sync-target]'),null);
+  assert.equal(find('[data-sync-now]').getAttribute('aria-disabled'),'true');
+});
+
 test('Development offers one-click sync, shows errors and accepts a refreshed revision',async t=>{
   const requests=[];
   const {window,find,action}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
