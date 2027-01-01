@@ -75,11 +75,19 @@ function pageStyles(value){
     if(block.map){row=block.map[0];column=0;}
     let offset=0;
     for(const line of block.content.split('\n')){
-      const index=lines[row]?.indexOf(line,column)??-1;
+      // Table parsing consumes the final backslash before each literal
+      // pipe. Restore those bytes when mapping cell tokens to the textarea.
+      const raw=block.map?line:line.replaceAll('|','\\|');
+      const index=lines[row]?.indexOf(raw,column)??-1;
       if(index>=0){
-        result.set(styles.subarray(offset,offset+line.length+1),starts[row]+index);
-        if(positions)for(let i=0;i<=line.length;i++)positions[offset+i]=starts[row]+index+i;
-        column=index+line.length;
+        let pos=starts[row]+index;
+        if(offset&&index)result.fill(syntax,starts[row],pos);
+        for(let i=0;i<=line.length;i++){
+          if(positions)positions[offset+i]=pos;
+          if(!block.map&&line[i]==='|')result[pos++]=styles[offset+i];
+          result[pos++]=styles[offset+i];
+        }
+        column=index+raw.length;
       }
       offset+=line.length+1;
       if(block.map){row++;column=0;}
@@ -168,6 +176,17 @@ function readLine(line){
   return {heading,styles,text,leading:rest.slice(0,rest.length-rest.trimStart().length),trailing:rest.slice(rest.trimEnd().length)};
 }
 
+// The first or last word in a split fragment can be separated from its
+// delimiter by a blockquote continuation. Keep the quote on its own line.
+function wrapFragment(text,left,right){
+  const leading=text.match(/^\s*\n[ \t>]*/)?.[0]||'';
+  const trailing=text.match(/\n[ \t>]*$/)?.[0]||'';
+  const content=text.slice(leading.length,text.length-trailing.length).trim();
+  if(!content)return text;
+  const start=text.indexOf(content,leading.length);
+  return text.slice(0,start)+left+content+right+text.slice(start+content.length);
+}
+
 // Split a formatted selection into before, selected and after. Each nested
 // span needs balanced delimiters on each side of a cut. Use a stack rather
 // than recursing through arbitrarily deep emphasis in pasted Markdown.
@@ -219,7 +238,7 @@ function splitSpan(value,spans,span,start,end,units,flags){
     for(const [i,text] of parts.entries()){
       if(!text.trim()||i===1&&item.flag===span.flag)parent[i]+=text;
       else if(item.flag===bits.underline)parent[i]+=left+text+right;
-      else parent[i]+=text.replace(text.trim(),()=>left+text.trim()+right);
+      else parent[i]+=wrapFragment(text,left,right);
     }
     parts=parent;
   }

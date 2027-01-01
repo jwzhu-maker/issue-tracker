@@ -2358,6 +2358,28 @@ test('Knowledge typing mode preserves code and link destinations and handles nat
   assert.equal(body.value,'`codes` [link](?issue=12) **typed**');
 });
 
+test('Knowledge typing mode continues existing bold and italic spans on either side',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [style,marker] of [['bold','**'],['italic','*']]){
+    const button=find('[data-format='+style+']');
+    body.value=marker+'hello'+marker;
+    body.setSelectionRange(body.value.length,body.value.length);
+    button.click();
+    typeInPage(ui,body,'world and more');
+    button.click();
+    typeInPage(ui,body,'!');
+    assert.equal(body.value,marker+'helloworld and more'+marker+'!');
+    body.setSelectionRange(0,0);
+    button.click();
+    typeInPage(ui,body,'hi');
+    assert.equal(body.value,marker+'hihelloworld and more'+marker+'!');
+    assert.equal(body.selectionStart,marker.length+2);
+    button.click();
+  }
+});
+
 test('Knowledge typing mode keeps adjacent styles distinct in Preview',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui;
   await action('nav-knowledge');await action('knowledge-new');
@@ -2512,6 +2534,31 @@ test('Knowledge removes a highlighted style from selected words or their heading
     assert.ok(await press(key,{ctrlKey:true}));
     assert.equal(body.value,source.includes('\n')?'one\ntwo':'one two');
     assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),body.value);
+  }
+});
+
+test('Knowledge formatting preserves quote prefixes and escaped pipes when splitting emphasis',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),bold=find('[data-format=bold]');
+  body.focus();
+  const table='| Name | Value |\n| --- | --- |\n| a\\|b | ';
+  for(const [source,selected,expected] of [
+    ['> **one\n> two**','two','> **one**\n> two'],
+    ['> **one\n> two**','one','> one\n> **two**'],
+    ['> > **one\n> > two\n> > three**','two','> > **one**\n> > two\n> > **three**'],
+    [table+'**hello\\|world** |','world',table+'**hello**\\|world |'],
+    [table+'**hello\\|world** |','hello',table+'hello\\|**world** |'],
+  ]){
+    body.value=source;
+    const start=source.indexOf(selected);
+    body.setSelectionRange(start,start+selected.length);
+    body.dispatchEvent(new window.Event('select'));
+    assert.equal(bold.getAttribute('aria-pressed'),'true',source);
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,expected);
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    assert.equal(bold.getAttribute('aria-pressed'),'false');
   }
 });
 

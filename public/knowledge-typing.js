@@ -34,20 +34,21 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     update();
   }
 
-  function wrap(start,end,raw,mask){
+  function wrap(start,end,raw,mask,prior=''){
     const styles=['strike','underline','bold','italic'].filter(f=>mask&bits[f]).map(f=>markers[f]);
     const open=styles.map(m=>m.open).join(''),close=styles.reverse().map(m=>m.close).join('');
     // Trailing spaces must stay outside emphasis. Bring them back inside
     // when the next word arrives, leaving the draft valid at every step.
-    const text=raw.replace(/\S(?:[^\n]*\S)?/g,line=>open+line+close);
-    const cursor=text.length-(/\S$/.test(raw)?close.length:0);
-    return {start,end,text,cursor,run:mask&&raw.trim()?{start,raw,mask,end:start+text.length}:null};
+    const text=prior?open+prior+raw.trimEnd()+close+raw.slice(raw.trimEnd().length):
+      raw.replace(/\S(?:[^\n]*\S)?/g,line=>open+line+close);
+    const cursor=text.length-(/\s$/.test(raw)||!text?0:close.length);
+    return {start,end,text,cursor,run:mask&&raw.trim()?{start,raw,mask,prior,end:start+text.length}:null};
   }
 
   function plan(value,at,data){
     if(current(value,at)){
       if(data==='\n')return {start:run.end,end:run.end,text:data,cursor:1};
-      return wrap(run.start,run.end,run.raw+data,run.mask);
+      return wrap(run.start,run.end,run.raw+data,run.mask,run.prior);
     }
     const page=index(value), present=page.styles[at];
     if(page.code.some(([left,right,block])=>(block?at>=left:at>left)&&at<right))return;
@@ -68,6 +69,21 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     }
     if(!mask||!data.trim())return;
     const edit=wrap(at,at,data,mask);
+    // Continue matching emphasis instead of leaving literal stars between
+    // two words. At the start of a phrase, keep the caret before its text.
+    const stars='*'.repeat((mask&bits.bold?2:0)+(mask&bits.italic?1:0));
+    if(stars&&!(mask&bits.underline)&&/^\S/.test(data)){
+      const adjacent=page.spans.find(s=>(s.close===at||s.open===at)&&
+        value.startsWith(stars,s.open)&&value.endsWith(stars,s.close)&&
+        value[s.open+stars.length]!=='*'&&value[s.close-stars.length-1]!=='*');
+      if(adjacent){
+        if(adjacent.close===at){
+          const prior=value.slice(adjacent.open+stars.length,at-stars.length);
+          return wrap(adjacent.open,at,data,mask,prior);
+        }
+        return {start:at,end:at+stars.length,text:stars+data,cursor:stars.length+data.length};
+      }
+    }
     // Three adjacent emphasis runs can merge into a single ambiguous
     // row of stars. Alternate the middle pair only between two markers.
     if(edit.text.startsWith('*')&&value[at-1]==='*'){
@@ -126,7 +142,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
       // trailing spaces out of emphasis, before the counter reads the field.
       const n=run.caret-caret;
       if(n<=0||n>run.raw.length||value!==run.value.slice(0,caret)+run.value.slice(run.caret))return;
-      const edit=wrap(run.start,run.end-n,run.raw.slice(0,-n),run.mask);
+      const edit=wrap(run.start,run.end-n,run.raw.slice(0,-n),run.mask,run.prior);
       if(value.slice(edit.start,edit.end)!==edit.text){
         field.setRangeText(edit.text,edit.start,edit.end,'end');
         field.setSelectionRange(edit.start+edit.cursor,edit.start+edit.cursor);
