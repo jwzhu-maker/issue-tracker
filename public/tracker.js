@@ -15,6 +15,7 @@ import {updateSettings,bindSubscription,watchUpdates} from './development-update
 import {issueReference,linkRelations} from './issue-links.js';
 import {issueView as savedIssueView,viewNameLimit} from './issue-views.js';
 import {bindDocumentPreviews,copyHistoryCard,previewImageFormats} from './document-previews.js';
+import {archiveFormats,archiveViewer} from './archive-previews.js';
 import {audioFormats} from './audio-previews.js';
 import {videoFormats} from './video-previews.js';
 import {enableImageZoom} from './image-zoom.js';
@@ -3893,7 +3894,7 @@ function attachmentView(file) {
 }
 function fileIcon(format){
   if(['jpg','jpeg','png','webp','bmp',...previewImageFormats].includes(format))return 'images';
-  if(['zip','rar','7z','gz','tgz','tar','bz2','xz'].includes(format))return 'archive';
+  if([...archiveFormats,'gz','bz2','xz'].includes(format))return 'archive';
   if(videoFormats.includes(format))return 'play';
   if(audioFormats.includes(format)||['wma','aif','aiff','amr','mid','midi'].includes(format))return 'audio';
   if(['xls','xlsx','csv','tsv','ods'].includes(format))return 'table';
@@ -3903,9 +3904,9 @@ function fileIcon(format){
   return 'file';
 }
 function documentCard(filename,id,version,source,allowPreview=true){
-  const format=/\.([a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
+  const format=/\.(tar\.gz|[a-z0-9]{1,10})$/i.exec(filename)?.[1].toLowerCase()??'';
   const icon=fileIcon(format),name=esc(filename);
-  const preview=allowPreview&&[...videoFormats,...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
+  const preview=allowPreview&&[...archiveFormats,...videoFormats,...previewImageFormats,'pdf','docx','xlsx','ppt','pptx'].includes(format);
   return `<div class="document-card" data-file-id="${esc(id)}" data-event-version="${esc(version)}" data-format="${format}" data-icon="${icon}" data-no-i18n>
     ${allowPreview&&audioFormats.includes(format)?`<audio controls muted tabindex="0" preload="metadata" aria-label="${name}"></audio>`:''}
     ${preview?`<button type="button" data-action="preview-attachment" aria-label="${esc(t('Preview'))} · ${name}" aria-haspopup="dialog" disabled>${esc(t('Loading…'))}</button>`:''}
@@ -3944,7 +3945,9 @@ function openAttachmentPreview(trigger){
     download.className='text-btn';
     download.textContent=t('Download');
     closeButton.before(download);
-    if(thumbnail.classList.contains('document-excerpt')){
+    if(thumbnail.classList.contains('archive-summary')){
+      viewer.append(archiveViewer(thumbnail));
+    }else if(thumbnail.classList.contains('document-excerpt')){
       const excerpt=thumbnail.cloneNode(true);
       excerpt.tabIndex=0;
       excerpt.dataset.noI18n='';

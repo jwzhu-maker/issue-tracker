@@ -4890,6 +4890,74 @@ function previewWorker(t,module){
   };
 }
 
+test('archive file lists preserve nested Unicode paths, skip folders and bound large results',async t=>{
+  const {zipSync,strToU8}=await import('fflate');
+  const render=previewWorker(t,'archive-worker.js');
+  const zip=entries=>render({format:'zip',bytes:zipSync(entries,{level:0})});
+  const empty=new Uint8Array();
+  assert.deepEqual(await zip({'docs/':empty,'docs/计划.txt':strToU8('hello'),'file <b>.txt':empty}),{
+    total:2,files:[{path:'docs/计划.txt',size:5},{path:'file <b>.txt',size:0}]
+  });
+  assert.deepEqual(await zip({}),{total:0,files:[]});
+  const large=await zip(Object.fromEntries(Array.from({length:1002},(_,i)=>[i+'.txt',empty])));
+  assert.equal(large.total,1002);
+  assert.equal(large.files.length,1000);
+  // A small solid 7z sample, including a nested archive and a Unicode path.
+  const bytes=Buffer.from('N3q8ryccAASi1k1zygAAAAAAAAAiAAAAAAAAAAVKJGEBABJhcmNoaXZlUmVwb3J0SGVsbG8hAAAAgTMHrg/Pbu6MB8hDf0Gx+v3nLX3pdSAsCm7mq0V1pP7Bet2Z/7tW+HJpToSgR18XOJBTbrvembI7iWc96XiWv75nqWGXxl3TH9RIgDo66qkkM7Zu9MvgQBZvcJ/VZxkbbIvJt5wRZmqmWUK3jo7XHZ0F0E1RqT4KFV54wX23ZMKw8vkqvKq1UlhCJjUVNXvO3XUGVTu7oLnDs50UXGupoeT72tR8v1pjcUX45XcwAAAAFwYXAQmAswAHCwEAASMDAQEFXQAQAAAMgQIKAbX1cCQAAA==','base64');
+  const listing=await render({format:'7z',bytes});
+  assert.equal(listing.total,4);
+  assert.ok(listing.files.some(file=>file.path==='文档/发布计划.txt'));
+  assert.ok(listing.files.some(file=>file.path==='notes.zip'));
+  for(const format of ['zip','rar','7z'])assert.equal(await render({format,bytes:strToU8('not an archive')}),null);
+});
+
+test('archive previews share a read across attachments and comments and search literal paths',async t=>{
+  const files=['Plan.ZIP','More.RAR','Data.7z','Release.tar.gz','bad.zip'].map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
+  const entries=['资料/文档.txt','<b>.png','project/file.xlsx','more/Notes.pdf'].map(path=>({path,size:42}));
+  const formats=[];
+  const {find,calls,document,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response(route);
+  },{prepare(window){
+    window.Worker=class {
+      postMessage({format,bytes}){
+        formats.push(format);
+        const broken=new TextDecoder().decode(bytes)==='files/4';
+        this.onmessage({data:broken?null:{total:4,files:entries}});
+      }
+      terminate(){}
+    };
+  }});
+  await settle();
+  assert.deepEqual(formats,['zip','rar','7z','tar.gz','zip']);
+  assert.equal(calls.filter(c=>c.route.startsWith('files/')).length,files.length);
+  for(const group of ['.media','.history-documents']){
+    const cards=[...find(group).querySelectorAll('.document-card')];
+    assert.ok(cards.every(card=>card.dataset.icon==='archive'));
+    assert.equal(cards[4].querySelector('button'),null);
+    assert.ok(cards[4].querySelector('a .file-placeholder'));
+    assert.equal(cards[4].querySelector('a').download,'bad.zip');
+    const opener=cards[0].querySelector('button');
+    assert.equal(opener.querySelectorAll('.archive-row').length,3);
+    assert.match(opener.textContent,/4 files/);
+    assert.equal(opener.querySelector('b'),null);
+    opener.click();
+    await settle();
+    const viewer=find('.attachment-viewer');
+    assert.equal(viewer.querySelectorAll('.archive-row').length,4);
+    assert.equal(viewer.querySelector('small').textContent,'42 B');
+    assert.match(viewer.querySelector('a').href,/files\/0\?workspace=mobile$/);
+    const input=viewer.querySelector('input');
+    input.value='MORE/n';
+    input.dispatchEvent(new window.Event('input',{bubbles:true}));
+    assert.equal(viewer.querySelectorAll('.archive-row').length,1);
+    assert.equal(viewer.querySelector('bdi').textContent,'more/Notes.pdf');
+    viewer.querySelector('[autofocus]').click();
+    assert.equal(document.activeElement,opener);
+  }
+});
+
 test('PowerPoint thumbnails skip hidden slides, later slides and notes',async t=>{
   const {default:PowerPoint}=await import('../public/vendor/knowledge/slides.js');
   const deck=new PowerPoint();
@@ -5106,7 +5174,7 @@ test('failed audio reads and playback errors restore both download cards and rel
 });
 
 test('download-only cards show file icons in the gallery and matching comment without preview requests',async t=>{
-  const names=['1797861806411.BMP','资料.zip','音频.mid','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
+  const names=['1797861806411.BMP','资料.xz','音频.mid','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
   const files=names.map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
   const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
   const {find,calls,document,action,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{

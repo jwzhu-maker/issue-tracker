@@ -18,6 +18,11 @@ export async function buildKnowledgeDocuments(directory){
   await copyFile(core+'/dist/esm/ffmpeg-core.js',join(output,'ffmpeg-core.js'));
   const wasm=await readFile(core+'/dist/esm/ffmpeg-core.wasm');
   await writeFile(join(output,'ffmpeg-core.bin'),gzipSync(wasm));
+  // Keep the original 7-Zip module and companion binary independently loadable.
+  const sevenZip='node_modules/7z-wasm';
+  packages.add(sevenZip);
+  await copyFile(sevenZip+'/7zz.es6.js',join(output,'7zz.js'));
+  await copyFile(sevenZip+'/7zz.wasm',join(output,'7zz.wasm'));
   const writers={
     tiff:"export {default} from 'utif2';",
     archive:"export {Unzip,UnzipInflate} from 'fflate';",
@@ -49,6 +54,7 @@ export async function buildKnowledgeDocuments(directory){
     if(!license)throw Error('Missing license file for '+dir);
     return dir+'\n'+await readFile(join(dir,license),'utf8');
   }));
+  notices.push('7z-wasm 1.2.0 (https://github.com/use-strict/7z-wasm)\n'+await readFile(sevenZip+'/unRarLicense.txt','utf8'));
   notices.push('FFmpeg WebAssembly core (@ffmpeg/core 0.13.0), GPL-2.0-or-later. Source and build scripts: https://github.com/ffmpegwasm/ffmpeg.wasm. License: https://www.gnu.org/licenses/gpl-3.0.txt');
   await writeFile(join(output,'licenses.txt'),notices.join('\n\n'));
 }

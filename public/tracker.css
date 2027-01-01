@@ -987,6 +987,51 @@ dialog > .dialog-head { position: sticky; top: 0; z-index: 2; background: white;
   font-size: 10px;
 }
 .document-card .document-row span { min-width: 42px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.archive-summary > span, .archive-entries .archive-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.archive-summary > span:first-child { color: var(--badge); }
+.document-card .archive-summary > span { margin-bottom: 5px; }
+.archive-summary .archive-row bdi {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.archive-row .icon { flex: none; color: var(--muted); }
+.archive-browser {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(920px, 100%);
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(10px, 3vw, 32px);
+}
+.archive-browser > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.archive-browser input {
+  width: min(100%, 260px);
+  border: 1px solid #d8d1de;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: inherit;
+}
+.archive-entries { overflow: auto; overscroll-behavior: contain; }
+.archive-entries .archive-row {
+  gap: 10px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.archive-entries bdi { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.archive-entries small { color: var(--muted); font-variant-numeric: tabular-nums; }
 .attachment-viewer > .document-excerpt {
   overflow: auto;
   padding: clamp(16px, 5vw, 56px);

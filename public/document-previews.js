@@ -1,3 +1,4 @@
+import {archiveFormats,bindArchive} from './archive-previews.js';
 import {audioFormats,bindAudio} from './audio-previews.js';
 import {renderInWorker} from './preview-worker.js';
 import {streamCopy,videoFormats,videoPreview} from './video-previews.js';
@@ -184,6 +185,7 @@ async function preview(card,file,signal){
   const bytes=new Uint8Array(await source.arrayBuffer());
   if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
   const format=card.dataset.format;
+  if(archiveFormats.includes(format))return renderInWorker('./archive-worker.js',bytes,signal,{message:{bytes,format}});
   if(audioFormats.includes(format))return bytes;
   if(videoFormats.includes(format))return videoPreview(bytes,format,signal);
   if(format==='gif')return gifPreview(bytes,signal);
@@ -245,6 +247,10 @@ export function bindDocumentPreviews(details,files){
       for(const card of job){
         const button=card.querySelector('button');
         if(!content){button.remove();continue;}
+        if(archiveFormats.includes(first.dataset.format)){
+          bindArchive(button,content);
+          continue;
+        }
         button.replaceChildren(content.cloneNode(true));
         button.disabled=false;
       }
