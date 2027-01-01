@@ -150,7 +150,17 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
         event.preventDefault();
         writing=true;
         try{
-          if(!insert(text,cursor,cursor,start,end))return;
+          // setRangeText bypasses the textarea's undo stack. Where available,
+          // use the browser's editing command for intercepted keystrokes.
+          // It emits input synchronously, so keep the writing guard active.
+          const doc=field.ownerDocument;
+          if(result.length<=field.maxLength&&doc.activeElement===field&&doc.execCommand){
+            field.setSelectionRange(start,end);
+            try{doc.execCommand('insertText',false,text);}catch{/* Unsupported editing command. */}
+          }
+          if(field.value===value){
+            if(!insert(text,cursor,cursor,start,end))return;
+          }else field.setSelectionRange(caret,caret);
         }finally{writing=false;}
       }else{
         // A composition or non-cancelable insert has already changed the field.
