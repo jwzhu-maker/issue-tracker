@@ -46,9 +46,18 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     const open=styles.map(m=>m.open).join(''),close=styles.reverse().map(m=>m.close).join('');
     // Trailing spaces must stay outside emphasis. Bring them back inside
     // when the next word arrives, leaving the draft valid at every step.
-    const text=prior?open+prior+raw.trimEnd()+close+raw.slice(raw.trimEnd().length):
-      raw.replace(/\S(?:[^\n]*\S)?/g,line=>open+line+close);
-    const cursor=text.length-(/\s$/.test(raw)||!text?0:close.length);
+    // A final unpaired backslash escapes the closing marker. Keep its
+    // temporary escape after the caret so further typing can replace it.
+    let suffix=close;
+    function surround(line){
+      let pos=line.length;
+      while(pos&&line[pos-1]==='\\')pos--;
+      suffix=close&&(line.length-pos)%2?'\\'+close:close;
+      return open+line+suffix;
+    }
+    const text=prior?surround(prior+raw.trimEnd())+raw.slice(raw.trimEnd().length):
+      raw.replace(/\S(?:[^\n]*\S)?/g,surround);
+    const cursor=text.length-(/\s$/.test(raw)||!text?0:suffix.length);
     return {start,end,text,cursor,run:mask&&raw.trim()?{start,raw,mask,prior,end:start+text.length}:null};
   }
 
@@ -58,7 +67,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
       return wrap(run.start,run.end,run.raw+data,run.mask,run.prior);
     }
     const page=index(value), present=page.styles[at];
-    if(page.code.some(([left,right,block])=>(block?at>=left:at>left)&&at<right))return;
+    if(page.code.some(([left,right,block])=>block?at>=left&&at<=right:at>left&&at<right))return;
     if(page.units.some(([left,right])=>left<at&&at<right&&
       (value[left]==='<'||at>value.lastIndexOf(']',right-1))))return;
     const mask=enabled&~present;

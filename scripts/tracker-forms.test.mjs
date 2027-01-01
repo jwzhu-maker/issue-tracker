@@ -2342,6 +2342,23 @@ test('Knowledge typing mode keeps inherited strikethrough when switching off bol
   assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['left','right']);
 });
 
+test('Knowledge typing mode preserves path separators at the end of styled text',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const style of ['bold','italic','underline']){
+    const button=find('[data-format='+style+']');
+    button.click();
+    typeInPage(ui,body,'C:\\tmp\\');
+    button.click();
+    typeInPage(ui,body,' ');
+  }
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  for(const tag of ['strong','em','u'])assert.equal(panel.querySelector(tag).textContent,'C:\\tmp\\');
+  assert.equal(panel.textContent.trim(),'C:\\tmp\\ C:\\tmp\\ C:\\tmp\\');
+});
+
 test('Knowledge typing mode preserves code and link destinations and handles native input',async t=>{
   const ui=await knowledgeDemo(t), {action,find,window}=ui;
   await action('nav-knowledge');await action('knowledge-new');
@@ -2356,6 +2373,12 @@ test('Knowledge typing mode preserves code and link destinations and handles nat
   body.setRangeText('typed',body.value.length,body.value.length,'end');
   body.dispatchEvent(new window.InputEvent('input',{inputType:'insertText',data:'typed',bubbles:true}));
   assert.equal(body.value,'`codes` [link](?issue=12) **typed**');
+  for(const source of ['    code','~~~\ncode']){
+    body.value=source;
+    body.setSelectionRange(source.length,source.length);
+    typeInPage(ui,body,'xyz');
+    assert.equal(body.value,source+'xyz');
+  }
 });
 
 test('Knowledge typing mode formats punctuation next to words in Preview and saved pages',async t=>{
