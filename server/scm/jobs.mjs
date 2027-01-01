@@ -1,4 +1,4 @@
-import {allowedWorkspaces} from './security.mjs';
+import {allowedWorkspaces,managedEnabled} from './security.mjs';
 import {issueTarget} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,repository} from './providers.mjs';
 import {denied} from './http.mjs';
@@ -156,13 +156,14 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
   }
 }
 
-export async function refreshDue(env){
+export async function refreshDue(env,fallbackWorkspace=null){
   const db=env.DB,now=Date.now();
-  const operators=operatorRepositories(env);
+  if(fallbackWorkspace&&!managedEnabled(env,fallbackWorkspace))return;
+  const operators=fallbackWorkspace?[]:operatorRepositories(env);
   if(!operators.length&&!env.SCM_CONNECTION_KEY)return;
   // Filter before LIMIT so disabled tenants and providers cannot starve active ones.
   const enabled=JSON.stringify(enabledProviders(env));
-  const workspaces=env.SCM_WORKSPACES===undefined?null:JSON.stringify(allowedWorkspaces(env));
+  const workspaces=fallbackWorkspace?JSON.stringify([fallbackWorkspace]):JSON.stringify(allowedWorkspaces(env))??null;
   const allowed=`c.provider IN (SELECT value FROM json_each(?)) AND
     (? IS NULL OR c.workspace IN (SELECT value FROM json_each(?)))`;
   const filters=[enabled,workspaces,workspaces];
@@ -177,7 +178,7 @@ export async function refreshDue(env){
     ]);
     const {results}=await db.prepare(`SELECT c.* FROM scm_connections c JOIN ${projects} l
       ON l.id=c.lifecycle AND l.workspace=c.workspace WHERE l.delete_at IS NULL AND c.state='active'
-      AND c.due<=? AND ${allowed} ORDER BY c.due,c.id LIMIT 2`).bind(now,...filters).all();
+      AND c.due<=? AND ${allowed} ORDER BY c.due,c.id LIMIT ${fallbackWorkspace?1:2}`).bind(now,...filters).all();
     for(const row of results){
       try{
         const repo=await repository(env,row);
@@ -198,14 +199,14 @@ export async function refreshDue(env){
     WHERE s.due<=?1 AND p.verified IS NOT NULL AND p.lease IS NULL AND p.due>?1 AND p.attempts=0
       AND c.state='active' AND c.provider<>'codecommit'
       AND s.kind IN (SELECT value FROM json_each(?)) AND ${allowed}
-    ORDER BY s.due,s.pull,s.kind LIMIT 2`).bind(Date.now(),JSON.stringify(capabilities),...filters).all()).results:[];
+    ORDER BY s.due,s.pull,s.kind LIMIT ${fallbackWorkspace?1:2}`).bind(Date.now(),JSON.stringify(capabilities),...filters).all()).results:[];
   // With a pilot, reserve one PR slot for the batched rule evaluations
   // sharing this scheduled invocation. Always leave room for at least one PR.
-  const slots=env.SCM_AUTOMATION_WORKSPACE&&env.SCM_WORKFLOWS!=='false'&&env.SCM_WORKFLOW_WRITES!=='false'?5:6;
+  const slots=fallbackWorkspace?3:env.SCM_AUTOMATION_WORKSPACE&&env.SCM_WORKFLOWS!=='false'&&env.SCM_WORKFLOW_WRITES!=='false'?5:6;
   const {results}=await db.prepare(`SELECT p.id AS job,p.due AS pending_since,p.lifecycle AS incarnation,p.binding,c.*
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
-    WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR
+    WHERE l.delete_at IS NULL AND p.due<=? AND (${fallbackWorkspace?'':'c.id IS NULL OR'}
       (c.state='active' AND c.provider<>'codecommit' AND ${allowed}))
     ORDER BY p.due,p.id LIMIT ?`).bind(Date.now(),...filters,slots-pending.length*2).all();
   const oldest=results[0];

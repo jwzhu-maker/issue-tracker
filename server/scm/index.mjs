@@ -1,12 +1,12 @@
 import {issueTarget,reporterMatch} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
-import {digest,readBody} from './security.mjs';
-import {defer,hour,refresh,scan} from './jobs.mjs';
+import {configuredWorkspace,digest,readBody} from './security.mjs';
+import {defer,hour,refresh,refreshDue,scan} from './jobs.mjs';
 import {publicSignals} from './signal-policy.mjs';
 import {signalDelivery} from './signals.mjs';
 import {recordRelease,releaseDetails,signedRelease} from './releases.mjs';
 import {activeAdmin,workflowContext} from './workflow-access.mjs';
-import {suggestions} from './transitions.mjs';
+import {runWorkflows,suggestions} from './transitions.mjs';
 
 export {references} from './links.mjs';
 export {refreshDue} from './jobs.mjs';
@@ -73,8 +73,34 @@ async function deliver(env,ctx,event,receipt){
       .bind(repo.lifecycle,repo.id,external)]:[]),
   ]);
   console.info('SCM delivery',repo.provider,accepted.meta.changes?'accepted':'duplicate or inactive');
-  if(jobs.results[0])defer(ctx,refresh(env,repo,jobs.results[0].id,true));
+  if(jobs.results[0])defer(ctx,refreshDelivery(env,repo,jobs.results[0].id,external));
   if(accepted.meta.changes&&repo.state==='pending')defer(ctx,scan(env,repo,true,external));
+}
+
+// The hosted Worker may receive webhooks while cron is delayed. Use only
+// accepted deliveries and authoritative provider reads, never the event body,
+// to wake the same fenced queue as the scheduled handler.
+async function refreshDelivery(env,repo,id,external){
+  await refresh(env,repo,id,true);
+  if(repo.provider!=='github'||repo.state!=='active'||repo.workspace!==configuredWorkspace(env.SCM_AUTOMATION_WORKSPACE)||
+    env.SCM_WORKFLOWS==='false'||env.SCM_WORKFLOW_WRITES==='false')return;
+  if(repo.due!=null&&repo.due<=Date.now())await scan(env,repo,false,external);
+  await runWorkflows(env);
+}
+
+// Share a single fallback slot across isolates. Requests cannot choose the
+// repository, actor, rule, issue or time. A lightweight pass also finishes
+// imports and retries when no further delivery arrives for a merged PR.
+export async function wakeWorkflows(env,now=Date.now()){
+  if(!env.SCM_AUTOMATION_WORKSPACE||!env.SCM_CONNECTION_KEY||
+    env.SCM_WORKFLOWS==='false'||env.SCM_WORKFLOW_WRITES==='false')return;
+  const slot=Math.floor(now/300000)*300000;
+  const won=await env.DB.prepare(`INSERT INTO digest_schedule(job,slot,source) VALUES('scm',?,'api')
+    ON CONFLICT(job) DO UPDATE SET slot=excluded.slot WHERE digest_schedule.slot<excluded.slot RETURNING slot`)
+    .bind(slot).first();
+  if(!won)return;
+  await refreshDue(env,configuredWorkspace(env.SCM_AUTOMATION_WORKSPACE));
+  await runWorkflows(env);
 }
 
 export async function webhook(req,env,ctx,provider,id){

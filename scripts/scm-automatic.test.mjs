@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {githubFixture,sign} from './scm-fixture.mjs';
 import {setup,source,merge} from './scm-workflow-fixture.mjs';
 import {runWorkflows} from '../server/scm/transitions.mjs';
-import {refreshDue} from '../server/scm/jobs.mjs';
+import {refreshDue,wakeWorkflows} from '../server/scm/index.mjs';
 
 async function pilot(t,options={}){
   const f=await setup(t);
@@ -299,4 +300,50 @@ test('check access is required only for automatic rules that request it',async t
   await settings({config:cfg,mode:'automatic',operation:'save',token,confirmAutomatic:true},1,400);
   await save({...cfg,checks:false},'automatic');
   assert.equal((await settings()).rules[0].config.checks,false);
+});
+
+test('API wake-ups finish queued merges once per slot even without cron',async t=>{
+  const {deliver,db,env,ticket,events}=await pilot(t,{checks:false});
+  const now=Date.now();
+  deliver();
+  env.SCM_WORKFLOW_WRITES='false';
+  await wakeWorkflows(env,now);
+  assert.equal(ticket().status,'Open');
+  delete env.SCM_WORKFLOW_WRITES;
+  await Promise.all([wakeWorkflows(env,now),wakeWorkflows(env,now)]);
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(events().length,1);
+  deliver();
+  await wakeWorkflows(env,now);
+  assert.equal(db.prepare('SELECT count(*) n FROM scm_queue').get().n,1);
+  await wakeWorkflows(env,now+300000);
+  assert.equal(db.prepare('SELECT count(*) n FROM scm_queue').get().n,0);
+  assert.equal(events().length,1);
+});
+
+test('an accepted GitHub delivery finishes a pending import and applies a linked merge without cron',async t=>{
+  const {env,db,call,hook,drain,state,start,activate}=await githubFixture(t);
+  env.SCM_AUTOMATION_WORKSPACE='app';
+  state.pr.base.ref='main';
+  state.pr.head.sha=source;
+  state.pr.head.ref='work';
+  const {id,revision}=await activate(await start());
+  await call('/'+id,'PATCH',{revision,readers:[1],approved:true});
+  const post=body=>call('scm/workflows','POST',body);
+  await post({operation:'policy',connection:id,revision:revision+1,enable:true,approved:true,disclose:true,confirmDisclosure:true});
+  await post({operation:'project',revision:0,writes:true,confirmWrites:true});
+  const draft={mode:'automatic',config:{repositories:[id],name:'Fix on merge',target:'Fixed',
+    trigger:'merged',checks:false,approvals:0,branches:['main'],note:'Merged.'}};
+  const {token}=await post({...draft,operation:'preview'});
+  await post({...draft,operation:'save',token,confirmAutomatic:true});
+  db.exec("UPDATE scm_rules SET changed=changed-500; UPDATE scm_projects SET changed=changed-500");
+  Object.assign(state.pr,{state:'closed',merged_at:new Date().toISOString(),merge_commit_sha:merge});
+  const body=JSON.stringify({repository:state.repo,installation:state.installation,pull_request:state.pr});
+  const headers={'x-github-event':'pull_request','x-github-delivery':'merge-41','x-hub-signature-256':sign(env.GITHUB_WEBHOOK_SECRET,body)};
+  await hook('github',headers,body);
+  await drain();
+  assert.equal(db.prepare("SELECT status FROM issues WHERE workspace='app' AND number=7").get().status,'Fixed');
+  await hook('github',headers,body);
+  await drain();
+  assert.equal(db.prepare('SELECT count(*) n FROM events').get().n,1);
 });
