@@ -129,6 +129,8 @@ Select text in **Page content** and press **Ctrl+B** for bold, **Ctrl+I** for it
 
 With no text selected, toggle bold, italic or underline before you type. You can combine these styles and switch each one off independently. The buttons stay highlighted while the styles are on.
 
+Press **Ctrl+H** (**Cmd+H** on Mac) with no selection to turn the current line into a level-two heading. Press it again to remove the heading, or press **Enter** to start a normal paragraph. If your system reserves the shortcut, use the **H** button.
+
 Use **Preview** to check the Markdown, then **Save page**. Members of this project can read and edit the page unless it is limited to admins. The team address stays the same when the title or folder changes.
 
 Administrators can set **Who can see this page** to **Admins only** for internal notes. Reporters then cannot find or open the page, whoever wrote it. It is left out of their search results, folders, counts and issue links, and its address reports that the page was not found. Links added with **Insert page** or a pasted URL read “Knowledge page” in text that members can see, so the title stays private. A label you type yourself is visible to everyone who can read that text. When you open the page to the team, the versions saved while it was limited to admins stay hidden from reporters.

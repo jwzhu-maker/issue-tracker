@@ -2520,9 +2520,8 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
     const keys={[modifier]:true};
     title.select();
     assert.equal(await press('b',keys,title),false);
+    assert.equal(await press('h',keys,title),false);
     body.focus();
-    body.setSelectionRange(0,0);
-    assert.equal(await press('h',keys),false);
     body.setSelectionRange(0,5);
     for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
       assert.equal(await press('b',{...keys,...extra}),false);
@@ -2577,6 +2576,49 @@ function typeInPage(ui,field,text){
 }
 
 for(const modifier of ['ctrlKey','metaKey']){
+  test('Knowledge toggles the current line as a heading and Enter starts a paragraph using '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find,submit}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {title,body}=find('[data-form=knowledge]').elements;
+    const heading=find('[data-format=heading]'),keys={[modifier]:true};
+    title.value='Headings';
+    body.focus();
+    const check=(value,at,active)=>{
+      assert.equal(body.value,value);
+      assert.equal(body.selectionStart,at);
+      assert.equal(body.selectionEnd,at);
+      assert.equal(heading.getAttribute('aria-pressed'),String(active));
+    };
+    for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
+      assert.equal(await press('h',{...keys,...extra}),false);
+    assert.ok(await press('h',keys));
+    check('## ',3,true);
+    assert.ok(await press('h',{...keys,repeat:true}));
+    check('## ',3,true);
+    heading.click();
+    check('',0,false);
+    heading.click();
+    typeInPage(ui,body,'Overview\n');
+    check('## Overview\n',12,false);
+    typeInPage(ui,body,'Details\nNext');
+    const draft=body.value,at=draft.indexOf('Details')+3;
+    body.setSelectionRange(at,at);
+    assert.ok(await press('H',keys));
+    check('## Overview\n## Details\nNext',at+3,true);
+    assert.ok(await press('h',keys));
+    check(draft,at,false);
+    body.setSelectionRange(draft.length,draft.length);
+    assert.ok(await press('h',keys));
+    typeInPage(ui,body,'\nParagraph');
+    check('## Overview\nDetails\n## Next\nParagraph',body.value.length,false);
+    find('#preview-tab').click();
+    for(const host of ['#preview-panel','.kb-body']){
+      if(host==='.kb-body')await submit();
+      assert.deepEqual([...find(host).querySelectorAll('h2,p')].map(el=>[el.localName,el.textContent]),
+        [['h2','Overview'],['p','Details'],['h2','Next'],['p','Paragraph']]);
+    }
+  });
+
   test('Knowledge toggles typing styles without a selection using '+modifier,async t=>{
     const ui=await knowledgeDemo(t), {action,find,document,submit}=ui,press=keyboard(ui);
     await action('nav-knowledge');await action('knowledge-new');
@@ -2585,7 +2627,6 @@ for(const modifier of ['ctrlKey','metaKey']){
     const button=format=>find('[data-format='+format+']');
     const keys={[modifier]:true};
     body.focus();
-    assert.equal(await press('h',keys),false);
     assert.equal(await press('b',{...keys,shiftKey:true}),false);
     assert.equal(await press('i',{...keys,isComposing:true}),false);
     assert.ok(await press('b',keys));
@@ -2628,6 +2669,59 @@ for(const modifier of ['ctrlKey','metaKey']){
     }
   });
 }
+
+test('Knowledge toggles headings without splitting active inline formatting on Enter',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.focus();
+  await press('b',{ctrlKey:true});
+  typeInPage(ui,body,'Title');
+  await press('h',{ctrlKey:true});
+  typeInPage(ui,body,'\n');
+  assert.equal(body.value,'## **Title**\n');
+  assert.equal(find('[data-format=heading]').getAttribute('aria-pressed'),'false');
+  assert.equal(find('[data-format=bold]').getAttribute('aria-pressed'),'true');
+  await press('b',{ctrlKey:true});
+  typeInPage(ui,body,'Body');
+  assert.equal(body.value,'## **Title**\nBody');
+});
+
+test('Knowledge toggles headings at line boundaries and preserves containers, code and limits',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),heading=find('[data-format=heading]');
+  body.focus();
+  for(const [line,expected,at] of [
+    ['','## ',0],['**bold**','## **bold**',0],['word','## word',4],
+    ['> Title','> ## Title',3],['- Title','- ## Title',7],['1. Title','1. ## Title',5],
+  ]){
+    body.value='\n'+line+'\nAfter';
+    body.setSelectionRange(1+at,1+at);
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,'\n'+expected+'\nAfter');
+    assert.equal(body.selectionStart,4+at);
+    assert.equal(heading.getAttribute('aria-pressed'),'true');
+    heading.click();
+    assert.equal(body.value,'\n'+line+'\nAfter');
+    assert.equal(body.selectionStart,1+at);
+  }
+  for(const source of ['# Title','### Title ###','Title\n=====']){
+    body.value=source;
+    body.setSelectionRange(source.length,source.length);
+    heading.click();
+    assert.equal(body.value,'Title');
+    assert.equal(body.selectionStart,5);
+  }
+  for(const source of ['~~~\ncode\n~~~','one\n**two\nthree**','| column |\n|---|\n| row |','x'.repeat(body.maxLength-2)]){
+    body.value=source;
+    const at=source.indexOf('\n')+2;
+    body.setSelectionRange(at,at);
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,source);
+    assert.equal(body.selectionStart,at);
+  }
+});
 
 test('Knowledge typing mode keeps the draft clean and inserts at the caret',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);

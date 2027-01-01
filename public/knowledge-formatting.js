@@ -55,11 +55,12 @@ function headingRange(block,lines,starts){
 function pageStyles(value){
   const result=new Uint8Array(value.length+1), lines=value.split('\n'), starts=[0];
   for(const line of lines)starts.push(starts.at(-1)+line.length+1);
-  const spans=[],headings=[],units=[],code=[];
+  const spans=[],headings=[],units=[],code=[],tables=[];
   let heading=0, row=0, column=0;
   for(const block of pageEditorTokens(value)){
     if(block.type==='fence'||block.type==='code_block')
       code.push([starts[block.map[0]],starts[block.map[1]]-1,true]);
+    if(block.type==='table_open')tables.push([starts[block.map[0]],starts[block.map[1]]-1]);
     if(block.type==='heading_open'){
       heading=bits.heading;
       headings.push(headingRange(block,lines,starts));
@@ -103,7 +104,7 @@ function pageStyles(value){
       if(block.content[start]==='`')code.push(range);
     }
   }
-  return {styles:result,spans,headings,units,code};
+  return {styles:result,spans,headings,units,code,tables};
 }
 
 function sharedStyles(value,start,end,styles){
@@ -144,8 +145,11 @@ export function bindFormatting(field,buttons,insert){
   update();
   return (format,placeholder)=>{
     const {value,selectionStart:start,selectionEnd:end}=field;
-    if(start===end&&format!=='heading'){
-      typing.toggle(format);
+    if(start===end){
+      if(format==='heading'){
+        const edit=toggleLineHeading(value,start,index(value));
+        if(edit&&insert(edit.text,edit.from,edit.to,edit.start,edit.end))typing.lineChanged(value,start);
+      }else typing.toggle(format);
       return;
     }
     return toggleFormat(value,start,end,format,placeholder,index(value));
@@ -258,8 +262,25 @@ function splitSpan(value,spans,span,start,end,units,flags){
     from:from+selectedStart-start,to:from+middle.text.length-(end-selectedEnd)};
 }
 
-function removeHeadings(value,start,end,headings){
-  const cuts=headings.filter(h=>h.start<end&&start<h.end).flatMap(h=>h.cuts);
+// A heading is a line prefix, not a persistent typing style. The textarea's
+// normal newline ends it and leaves the next line ready for ordinary text.
+function toggleLineHeading(value,at,{headings,code,tables,units,spans}){
+  const heading=headings.find(h=>h.start<=at&&at<=h.end);
+  if(heading)return removeHeadingMarkers(value,at,at,heading.cuts);
+  const start=at?value.lastIndexOf('\n',at-1)+1:0;
+  const newline=value.indexOf('\n',at),end=newline<0?value.length:newline;
+  // Don't turn a table row into a heading or break a multiline construct.
+  const crosses=(a,b)=>a<start&&b>start||a<end&&b>end;
+  if(code.some(([a,b,block])=>block&&a<=at&&at<=b)||tables.some(([a,b])=>a<=at&&at<=b)||
+    units.some(([a,b])=>crosses(a,b))||spans.some(s=>crosses(s.open,s.close)))return;
+  const line=value.slice(start,end);
+  // Retain quote and list markers outside the heading.
+  const prefix=line.match(/^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))* {0,3}/)[0];
+  const caret=Math.max(at-start,prefix.length)+3;
+  return {start,end,text:prefix+'## '+line.slice(prefix.length),from:caret,to:caret};
+}
+
+function removeHeadingMarkers(value,start,end,cuts){
   if(!cuts.length)return;
   const begin=Math.min(start,cuts[0][0]),finish=Math.max(end,cuts.at(-1)[1]);
   let pos=begin,text='',from=start-begin,to=end-begin;
@@ -321,7 +342,10 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
         return {start:begin,end:pos,text,from,to};
       }
     }
-    if(heading&&(sharedStyles(value,start,end,flags)&bits.heading))return removeHeadings(value,start,end,headings);
+    if(heading&&(sharedStyles(value,start,end,flags)&bits.heading)){
+      const cuts=headings.filter(h=>h.start<end&&start<h.end).flatMap(h=>h.cuts);
+      return removeHeadingMarkers(value,start,end,cuts);
+    }
     // Markers inside code are literal. Avoid inserting Markdown in code
     // or interpreting a selected example as a formatted substring.
     if(code.some(([left,right,block])=>start<right&&end>left&&(block||start>left||end<right)))return;

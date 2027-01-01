@@ -22,6 +22,19 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
   const active=styles=>(styles|enabled)&~(offAt===field.selectionStart?suppressed:0);
   const current=(value,at)=>run&&run.value===value&&run.caret===at;
 
+  // Adding or removing a heading prefix moves the current phrase. Keep
+  // its closing markers with it when Enter finishes the line.
+  function lineChanged(value,at){
+    const caret=field.selectionStart, shift=caret-at;
+    if(offAt===at)offAt=caret;
+    if(current(value,at)){
+      const start=run.start+shift,end=run.end+shift;
+      if(field.value.slice(start,end)===value.slice(run.start,run.end))
+        run={...run,start,end,caret,value:field.value};
+    }
+    update();
+  }
+
   function toggle(format){
     field.focus();
     const {value,selectionStart:at}=field, flag=bits[format];
@@ -190,5 +203,5 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     commit(value,at,event.data);
     field.dispatchEvent(new window.Event('input',{bubbles:true}));
   });
-  return {toggle,active};
+  return {toggle,active,lineChanged};
 }

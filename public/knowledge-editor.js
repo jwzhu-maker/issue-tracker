@@ -41,7 +41,7 @@ export function editMarkdown(field,value,options){
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
         event.ctrlKey===event.metaKey)return;
       const button=shortcuts.get(event.key?.toLowerCase());
-      if(!button||(button.dataset.format==='heading'&&field.selectionStart===field.selectionEnd))return;
+      if(!button)return;
       event.preventDefault();
       if(!event.repeat)button.click();
     });
