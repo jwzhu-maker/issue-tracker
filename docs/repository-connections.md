@@ -21,7 +21,7 @@ Obtain the repository owner's approval for every reader. Removing someone at the
 
 ## Enable a small pilot
 
-Use separate Worker secrets, provider applications and repositories for staging and production. Apply Drizzle migrations **0051** through **0063** in order after **0050_first_admin_handover** and before deploying this Worker. Deploy the frontend, including `/codecommit-relay.yaml`. Confirm the Worker has the `1-59/5 * * * *` maintenance schedule and the `SCM_HOOK_LIMITER` rate limit binding from `vite.config.ts`.
+Use separate Worker secrets, provider applications and repositories for staging and production. Apply Drizzle migrations **0051** through **0064** in order after **0050_first_admin_handover** and before deploying this Worker. Deploy the frontend, including `/codecommit-relay.yaml`. Confirm the Worker has the `1-59/5 * * * *` maintenance schedule and the `SCM_HOOK_LIMITER` rate limit binding from `vite.config.ts`.
 
 If a disposable staging database already ran the earlier, unmerged pilot migrations named `0050_scm_pulls` or `0051_scm_connections`, use a clean test database or reconcile its migration history before applying the renumbered files. Avoid rerunning table creation on an existing cache.
 

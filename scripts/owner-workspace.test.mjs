@@ -109,3 +109,43 @@ test('saving a rule cannot create or broaden an owner-only automatic handoff gra
   db.exec("UPDATE scm_policies SET consent='replacement'");
   await assert.rejects(ruleSettings(ctx,{...body,...saved}),/refused 403/);
 });
+
+const retry=await readFile('drizzle/0064_owner_merge_rule.sql','utf8');
+async function skippedActivation(t){
+  const {db}=await beforeUpgrade(t);
+  db.exec("UPDATE workspace_work_areas SET handoff_rule=0,revision=6 WHERE workspace='uat'");
+  db.exec(migration);
+  assert.equal(db.prepare('SELECT mode FROM scm_rules').get().mode,'suggest');
+  return db;
+}
+
+test('the approved merge rule activates once when manual handoffs were already off',async t=>{
+  const db=await skippedActivation(t);
+  db.exec(retry);
+  db.exec(retry);
+  const row=db.prepare('SELECT * FROM scm_rules').get(),config=JSON.parse(row.config);
+  assert.equal(row.mode,'automatic');
+  assert.equal(row.revision,2);
+  assert.equal(config.anyAssignee,true);
+  assert.equal(config.checks,false);
+  assert.equal(config.note,'The fix was merged into main.');
+  assert.equal(config.consents.repo,'current');
+  assert.equal(db.prepare('SELECT writes FROM scm_projects').get().writes,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM scm_actions').get().n,2);
+  assert.equal(db.prepare("SELECT handoff_rule FROM workspace_work_areas WHERE workspace='issue-tracker'").get().handoff_rule,0);
+});
+
+test('retrying the approved rule skips changed permissions and settings',async t=>{
+  for(const change of ["UPDATE scm_connections SET readers='[]'","UPDATE scm_rules SET revision=2",
+    'UPDATE scm_policies SET disclose=0','UPDATE scm_projects SET revision=3',
+    'UPDATE workspace_work_areas SET revision=7','UPDATE users SET blocked=1 WHERE id=5']){
+    const db=await skippedActivation(t);
+    db.exec(change);
+    const auditCount=()=>db.prepare('SELECT count(*) n FROM scm_actions').get().n;
+    const before=auditCount();
+    db.exec(retry);
+    assert.equal(db.prepare('SELECT writes FROM scm_projects').get().writes,0);
+    assert.equal(db.prepare('SELECT mode FROM scm_rules').get().mode,'suggest');
+    assert.equal(auditCount(),before);
+  }
+});
