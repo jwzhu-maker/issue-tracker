@@ -3083,6 +3083,45 @@ test('Knowledge typing mode preserves path separators on both sides of styled te
   assert.equal(panel.textContent.trim(),Array(3).fill('C:\\tmp\\new\\').join(' '));
 });
 
+test('Knowledge formatting protects link destinations while allowing labels and whole links',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.focus();
+  for(const [source,selected] of [
+    ['[website](https://example.com)','example'],
+    ['**[website](https://example.com/a[b])**','example'],
+    ['[website](https://example.com)','site](https://ex'],
+    ['<https://example.com>','example'],
+    ['[ticket](?issue=12)','issue'],
+    ['[website][ref]\n\n[ref]: https://example.com','ref'],
+    ['[website][]\n\n[website]: https://example.com','website'],
+  ]){
+    body.value=source;
+    const at=source.indexOf(selected);
+    body.setSelectionRange(at,at+selected.length);
+    for(const key of ['b','i','u','h']){
+      await press(key,{ctrlKey:true});
+      assert.equal(body.value,source);
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    }
+  }
+  const link='[website](https://example.com)';
+  body.value=link;
+  body.setSelectionRange(1,8);
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,'[**website**](https://example.com)');
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,link);
+  await press('h',{ctrlKey:true});
+  assert.equal(body.value,'## '+link);
+  await press('h',{ctrlKey:true});
+  assert.equal(body.value,link);
+  body.select();
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'*'+link+'*');
+});
+
 test('Knowledge typing mode preserves code and link destinations and handles native input',async t=>{
   const ui=await knowledgeDemo(t), {action,find,window}=ui;
   await action('nav-knowledge');await action('knowledge-new');

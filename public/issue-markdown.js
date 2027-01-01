@@ -20,7 +20,17 @@ export function pageEditorTokens(text){
     while(state.pos<state.posMax){
       const start=state.pos;
       markdown.inline.skipToken(state);
-      if(state.pos>start+1&&'[<!`'.includes(state.src[start]))block.units.push([start,state.pos]);
+      const marker=state.src[start];
+      if(state.pos<=start+1||!'[<!`'.includes(marker))continue;
+      // A URL or reference can itself contain brackets. Use the parser's
+      // label boundary instead of searching backwards from the end.
+      let labelEnd;
+      if(marker==='['||marker==='!'){
+        labelEnd=markdown.helpers.parseLinkLabel(state,start+Number(marker==='!'),false);
+        // A shorthand reference uses the visible label as its destination.
+        if(labelEnd===state.pos-1||state.src.slice(labelEnd+1,state.pos)==='[]')labelEnd=start;
+      }else if(marker==='<')labelEnd=start;
+      block.units.push([start,state.pos,labelEnd]);
     }
   }
   return blocks;

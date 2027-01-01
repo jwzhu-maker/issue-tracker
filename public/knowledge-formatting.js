@@ -106,9 +106,10 @@ function pageStyles(value){
       if(positions[open]>=0&&positions[close]>=0)
         spans.push({flag,open:positions[open],start:positions[start],end:positions[end],close:positions[close]});
     }
-    for(const [start,end] of block.units||[]){
+    for(const [start,end,labelEnd] of block.units||[]){
       if(positions[start]<0||positions[end]<0)continue;
       const range=[positions[start],positions[end]];
+      if(labelEnd!==undefined)range.push(positions[labelEnd]);
       units.push(range);
       if(block.content[start]==='`')code.push(range);
     }
@@ -378,6 +379,13 @@ function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,
   let leadingEscape=0;
   let source=value.slice(start,end);
   if(source){
+    // Format a complete link or a range inside its label. Never insert
+    // delimiters across a link boundary or inside its destination.
+    for(const [left,right,labelEnd] of units){
+      if(labelEnd===undefined||end<=left||start>=right||start<=left&&end>=right)continue;
+      if(start<=left+Number(value[left]==='!')||end>labelEnd)return;
+      if(heading){start=left;end=right;}
+    }
     // Match the parsed span before splitting into lines. A single pair can
     // enclose line breaks and its delimiters may be inside the selection.
     if(!heading&&(sharedStyles(value,start,end,flags)&bits[format])){

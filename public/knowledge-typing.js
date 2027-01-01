@@ -96,8 +96,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     }
     const page=index(value), present=page.styles[at];
     if(page.code.some(([left,right,block])=>block?at>=left&&at<=right:at>left&&at<right))return;
-    if(page.units.some(([left,right])=>left<at&&at<right&&
-      (value[left]==='<'||at>value.lastIndexOf(']',right-1))))return;
+    if(page.units.some(([left,right,labelEnd])=>left<at&&at<right&&at>labelEnd))return;
     const mask=enabled&~present;
     const remove=offAt===at?suppressed&present:0;
     if(remove){
