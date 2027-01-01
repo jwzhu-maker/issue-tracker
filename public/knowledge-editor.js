@@ -36,12 +36,12 @@ export function editMarkdown(field,value,options){
       button.setAttribute('aria-keyshortcuts','Control+'+key+' Meta+'+key);
       shortcuts.set(key,button);
     }
-    toggleFormat=bindFormatting(field,[...shortcuts.values()]);
+    toggleFormat=bindFormatting(field,[...shortcuts.values()],insert);
     field.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
-        event.ctrlKey===event.metaKey||field.selectionStart===field.selectionEnd)return;
+        event.ctrlKey===event.metaKey)return;
       const button=shortcuts.get(event.key?.toLowerCase());
-      if(!button)return;
+      if(!button||(button.dataset.format==='heading'&&field.selectionStart===field.selectionEnd))return;
       event.preventDefault();
       if(!event.repeat)button.click();
     });

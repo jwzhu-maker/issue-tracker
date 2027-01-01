@@ -2234,6 +2234,164 @@ for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cm
   });
 }
 
+// jsdom does not perform the browser's default textarea edit after beforeinput.
+function typeInPage(ui,field,text){
+  for(const char of text){
+    const inputType=char==='\n'?'insertLineBreak':'insertText';
+    const init={bubbles:true,inputType,data:char==='\n'?null:char};
+    if(!field.dispatchEvent(new ui.window.InputEvent('beforeinput',{...init,cancelable:true})))continue;
+    field.setRangeText(char,field.selectionStart,field.selectionEnd,'end');
+    field.dispatchEvent(new ui.window.InputEvent('input',init));
+  }
+}
+
+for(const modifier of ['ctrlKey','metaKey']){
+  test('Knowledge toggles typing styles without a selection using '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find,document,submit}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {title,body}=find('[data-form=knowledge]').elements;
+    title.value='Typing';
+    const button=format=>find('[data-format='+format+']');
+    const keys={[modifier]:true};
+    body.focus();
+    assert.equal(await press('h',keys),false);
+    assert.equal(await press('b',{...keys,shiftKey:true}),false);
+    assert.equal(await press('i',{...keys,isComposing:true}),false);
+    assert.ok(await press('b',keys));
+    assert.ok(await press('b',{...keys,repeat:true}));
+    assert.equal(button('bold').getAttribute('aria-pressed'),'true');
+    assert.equal(body.value,'');
+    assert.equal(find('.markdown-count').textContent,'0 / 32000');
+    typeInPage(ui,body,'Hello world');
+    assert.equal(body.value,'**Hello world**');
+    button('bold').click();
+    button('bold').click();
+    typeInPage(ui,body,'!');
+    assert.equal(body.value,'**Hello world!**');
+    assert.ok(await press('b',keys));
+    assert.equal(button('bold').getAttribute('aria-pressed'),'false');
+    typeInPage(ui,body,' plain ');
+    button('italic').click();
+    assert.equal(document.activeElement,body);
+    typeInPage(ui,body,'italic ');
+    assert.ok(await press('u',keys));
+    assert.equal(button('italic').getAttribute('aria-pressed'),'true');
+    assert.equal(button('underline').getAttribute('aria-pressed'),'true');
+    typeInPage(ui,body,'both');
+    assert.ok(await press('i',keys));
+    typeInPage(ui,body,' under\nnext');
+    button('underline').click();
+    typeInPage(ui,body,' end');
+    assert.equal(body.selectionStart,body.value.length);
+    assert.equal(body.selectionEnd,body.selectionStart);
+    assert.equal(find('.markdown-count').textContent,body.value.length+' / 32000');
+    find('#preview-tab').click();
+    for(const host of ['#preview-panel','.kb-body']){
+      if(host==='.kb-body')await submit();
+      const panel=find(host);
+      assert.equal(panel.querySelector('strong').textContent,'Hello world!');
+      assert.equal(panel.querySelector('em').textContent,'italic');
+      assert.equal(panel.querySelector('em u,u em').textContent,'both');
+      assert.equal([...panel.querySelectorAll('u')].map(node=>node.textContent).join(' '),'both under next');
+      assert.ok(panel.textContent.endsWith('next end'));
+    }
+  });
+}
+
+test('Knowledge typing mode keeps the draft clean and inserts at the caret',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='Before  After';
+  body.focus();
+  body.setSelectionRange(7,7);
+  const button=find('[data-format=underline]');
+  button.click();button.click();
+  assert.equal(body.value,'Before  After');
+  assert.equal(body.selectionStart,7);
+  button.click();
+  typeInPage(ui,body,'new');
+  await press('u',{ctrlKey:true});
+  typeInPage(ui,body,'!');
+  assert.equal(body.value,'Before <u>new</u>! After');
+  body.value='**leftright**';
+  body.setSelectionRange(6,6);
+  await press('b',{ctrlKey:true});
+  typeInPage(ui,body,'X');
+  assert.equal(body.value,'**left**X**right**');
+  body.value='***leftright***';
+  body.setSelectionRange(7,7);
+  await press('b',{ctrlKey:true});
+  await press('i',{ctrlKey:true});
+  typeInPage(ui,body,'X');
+  assert.equal(body.value,'***left***X***right***');
+});
+
+test('Knowledge typing mode preserves code and link destinations and handles native input',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='`code` [link](?issue=1) ';
+  body.setSelectionRange(5,5);
+  find('[data-format=bold]').click();
+  typeInPage(ui,body,'s');
+  const at=body.value.indexOf(')');
+  body.setSelectionRange(at,at);
+  typeInPage(ui,body,'2');
+  body.setRangeText('typed',body.value.length,body.value.length,'end');
+  body.dispatchEvent(new window.InputEvent('input',{inputType:'insertText',data:'typed',bubbles:true}));
+  assert.equal(body.value,'`codes` [link](?issue=12) **typed**');
+});
+
+test('Knowledge typing mode keeps adjacent styles distinct in Preview',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [format,text] of [['bold','one'],['italic','two'],['bold','three'],
+    ['underline','four'],['italic','five'],['underline','six']]){
+    find('[data-format='+format+']').click();
+    typeInPage(ui,body,text);
+  }
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.equal(panel.textContent.trim(),'onetwothreefourfivesix');
+  assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['one','two']);
+  assert.deepEqual([...panel.querySelectorAll('em')].map(n=>n.textContent),['two','three','four']);
+  assert.deepEqual([...panel.querySelectorAll('u')].map(n=>n.textContent),['four','five']);
+});
+
+test('Knowledge typing mode handles backspace, composition and the character limit',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),bold=find('[data-format=bold]');
+  const backspace=()=>{
+    body.setRangeText('',body.selectionStart-1,body.selectionStart,'end');
+    body.dispatchEvent(new window.InputEvent('input',{inputType:'deleteContentBackward',bubbles:true}));
+  };
+  bold.click();
+  typeInPage(ui,body,'a b');
+  backspace();
+  assert.equal(body.value,'**a** ');
+  backspace();backspace();
+  assert.equal(body.value,'');
+  assert.equal(bold.getAttribute('aria-pressed'),'true');
+  body.dispatchEvent(new window.CompositionEvent('compositionstart'));
+  body.setRangeText('你好',0,0,'end');
+  body.dispatchEvent(new window.InputEvent('input',{inputType:'insertCompositionText',data:'你好',isComposing:true,bubbles:true}));
+  assert.equal(body.value,'你好');
+  body.dispatchEvent(new window.CompositionEvent('compositionend',{data:'你好'}));
+  assert.equal(body.value,'**你好**');
+  typeInPage(ui,body,'!');
+  assert.equal(body.value,'**你好!**');
+  assert.equal(find('.markdown-count').textContent,'7 / 32000');
+  body.value='a'.repeat(body.maxLength-1);
+  typeInPage(ui,body,'x');
+  assert.equal(body.value,'a'.repeat(body.maxLength-1));
+  bold.click();
+  typeInPage(ui,body,'x');
+  assert.equal(body.value,'a'.repeat(body.maxLength-1)+'x');
+});
+
 test('Knowledge toolbar follows the caret and highlights only styles shared by the selection',async t=>{
   const ui=await knowledgeDemo(t), {action,find,window}=ui;
   await action('nav-knowledge');await action('knowledge-new');

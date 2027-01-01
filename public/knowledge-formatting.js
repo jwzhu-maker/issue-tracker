@@ -1,4 +1,5 @@
 import {pageEditorTokens,pageInlineTokens} from './issue-markdown.js';
+import {bindTypingStyles} from './knowledge-typing.js';
 
 const markers={
   bold:{style:'bold',open:'**',close:'**'},
@@ -108,7 +109,7 @@ function sharedStyles(value,start,end,styles){
   return active;
 }
 
-export function bindFormatting(field,buttons){
+export function bindFormatting(field,buttons,insert){
   let source,page;
   function index(value){
     if(source!==value){
@@ -119,17 +120,26 @@ export function bindFormatting(field,buttons){
   }
   function update(){
     const {value,selectionStart:start,selectionEnd:end}=field;
-    const active=field.ownerDocument.activeElement===field?sharedStyles(value,start,end,index(value).styles):0;
+    let active=0;
+    if(field.ownerDocument.activeElement===field){
+      active=sharedStyles(value,start,end,index(value).styles);
+      if(start===end)active=typing.active(active);
+    }
     for(const button of buttons){
       const pressed=String(!!(active&bits[button.dataset.format]));
       if(button.getAttribute('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);
     }
   }
+  const typing=bindTypingStyles(field,{bits,markers,index,update,insert,splitSpan});
   for(const event of ['focus','blur','selectionchange','select','input','keyup','click'])
     field.addEventListener(event,update);
   update();
   return (format,placeholder)=>{
     const {value,selectionStart:start,selectionEnd:end}=field;
+    if(start===end&&format!=='heading'){
+      typing.toggle(format);
+      return;
+    }
     return toggleFormat(value,start,end,format,placeholder,index(value));
   };
 }
@@ -168,7 +178,7 @@ function splitSpan(value,spans,span,start,end,units,flags){
   // Markdown cannot close emphasis between punctuation and a word, or
   // open it between a word and punctuation. Keep adjacent punctuation
   // with the word, without crossing other formatting delimiters.
-  if(span.flag!==bits.underline){
+  if(start!==end&&span.flag!==bits.underline){
     const punctuation=/[\p{P}\p{S}]/u, word=/[^\s\p{P}\p{S}]/u;
     if(word.test(value[start])){
       while(start>span.start&&!(flags[start-1]&syntax)&&punctuation.test(value[start-1]))start--;
@@ -214,6 +224,7 @@ function splitSpan(value,spans,span,start,end,units,flags){
     parts=parent;
   }
   const [before,selected,after]=parts;
+  if(start===end)return {before,after};
   const middle=readLine(selected);
   const from=before.length+middle.leading.length+opening(middle.styles).length;
   return {start:span.open,end:span.close,text:before+selected+after,
