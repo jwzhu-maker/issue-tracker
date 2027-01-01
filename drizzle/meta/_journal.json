@@ -414,6 +414,27 @@
       "when": 1798691870812,
       "tag": "0058_knowledge_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1798706595608,
+      "tag": "0059_knowledge_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1798711076285,
+      "tag": "0060_knowledge_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1798740991232,
+      "tag": "0061_knowledge_notifications",
+      "breakpoints": true
     }
   ]
 }

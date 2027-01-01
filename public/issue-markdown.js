@@ -2,8 +2,10 @@ import {MarkdownIt,createDOMPurify} from './vendor/markdown.js';
 import {t} from './i18n.js';
 import {commentLimit,descriptionLimit} from './issue-options.js';
 import {httpsLink,linkedIds,pageBodyLimit,knowledgeInlineStyles,trackerMarkdown,trackerTarget} from './knowledge-model.js';
+import {articleText} from './knowledge-activity.js';
 
 const markdown=trackerMarkdown(MarkdownIt).use(knowledgeInlineStyles);
+export const pageText=body=>articleText(markdown,body);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
 export const pageInlineTokens=text=>markdown.parseInline(text,{knowledge:true})[0].children;
 export function pageEditorTokens(text){

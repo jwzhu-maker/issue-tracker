@@ -3,6 +3,7 @@ import {locale,t,tf,translateTree} from './i18n.js';
 import {isWorkspaceAdmin} from './project-admins.js';
 import {markdownField,renderMarkdown} from './issue-markdown.js';
 import {editMarkdown} from './knowledge-editor.js';
+import {listStats,mountDiscussion} from './knowledge-discussion.js';
 import {openSharing} from './knowledge-sharing.js';
 import {openImport,openExport} from './knowledge-files.js';
 import {editorScreenKeys} from './shortcuts.js';
@@ -56,10 +57,12 @@ function addSizeControl(form){
   close.before(resize);
 }
 
-export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,demo,workspace,urlFor,
+export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toast,hint,user,demo,workspace,urlFor,inbox,
   canShare,share,resolveShare,canImport,writeImport,canRestrict,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
-  let filters=emptyFilters(), folders=[], current=null;
-  const reset=()=>{filters=emptyFilters();folders=[];current=null;};
+  let filters=emptyFilters(), folders=[], current=null, discussion=null;
+  const reset=()=>{filters=emptyFilters();folders=[];current=discussion=null;};
+  document.addEventListener('selectionchange',()=>discussion?.selection?.changed());
+  document.addEventListener('visibilitychange',()=>discussion?.recordView());
   const pageAnchor=(page,content)=>`<a href="${esc(urlFor('knowledge',page.id))}" data-action="knowledge-page-${page.id}">${content}</a>`;
   // The team choice covers a page that also has a public link. Limiting it to admins turns the link off.
   const visibilityField=(label,selected='members',shared=false)=>canRestrict()?`<label>${label}<select name="visibility">${
@@ -80,7 +83,10 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     // A ticket number stays on one line. A page title or a custom label can be long, so it still wraps.
     if(type==='issue'&&isTicketNumber(a.textContent))a.classList.add('kb-key');
     a.insertAdjacentHTML('afterbegin',ic(type==='issue'?'issues':'knowledge',14));
-    if(!a.textContent.trim())a.append(type==='issue'?code(id):t(id==='all'?'Knowledge':'Knowledge page'));
+    if(!a.textContent.trim()){
+      a.dataset.generatedLabel='';
+      a.append(type==='issue'?code(id):t(id==='all'?'Knowledge':'Knowledge page'));
+    }
     if(preview){
       a.target='_blank';
       a.rel='noopener noreferrer';
@@ -101,7 +107,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       <span class="kb-row-title"><strong dir="auto" data-no-i18n>${esc(page.title)}</strong>
       ${snippet?`<span dir="auto" data-no-i18n>${esc(snippet)}</span>`:''}
       <small><span>${pageKinds[page.kind]}</span>${folder?`<span data-no-i18n>${ic('folder',13)}${esc(folder)}</span>`:''}${privacyLabel(page)}
-      ${page.shared?`<span>${ic('globe',13)}Anyone with the link</span>`:''}</small></span>
+      ${page.shared?`<span>${ic('globe',13)}Anyone with the link</span>`:''}${listStats(page.activity,esc)}</small></span>
       <span class="kb-row-meta"><time>${esc(stamp(page.updated))}</time><small data-no-i18n>${esc(displayPerson(page.editor))}</small></span>
       ${ic('chev',15)}`)}</li>`;
   }
@@ -131,7 +137,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
         <section class="panel kb-results" aria-label="Knowledge pages">
           <div class="kb-toolbar">
             <label class="knowledge-query">${ic('search',17)}<input type="search" maxlength="512" id="knowledge-search"
-              aria-label="Search Knowledge pages" placeholder="Search titles and content" value="${esc(filters.q)}"></label>
+              aria-label="Search Knowledge pages" placeholder="Search titles, content and labels" value="${esc(filters.q)}"></label>
             <select aria-label="Page type"><option value="">All types</option>${options(pageKinds,filters.kind)}</select>
           </div>
           <div class="kb-list-heading"><h2></h2><small>Last updated</small></div>
@@ -264,7 +270,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     }
   }
   async function show(host,id){
-    current=null;
+    current=discussion=null;
     if(!id)return library(host);
     host.innerHTML=`<div class="kb-top">${back()}</div><div role="status">Loading…</div>`;
     translateTree(host);
@@ -283,6 +289,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       <div class="kb-actions">${shareButton + exportButton + tool('history','Version history','clock')}
         ${page.archived?'':button('edit','Edit page','edit','primary')}</div></div>
       <div class="kb-reader">
+        <div class="kb-column">
         <article class="panel">
           <div class="kb-kind">${typeIcon(page.kind)}<span>${pageKinds[page.kind]}</span>${privacyLabel(page)}${page.archived?'<strong>Archived</strong>':''}
             <strong data-shared${page.shared?'':' hidden'}>${ic('globe',14)}Anyone with the link</strong></div>
@@ -292,6 +299,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
           <div class="body-copy kb-body" data-no-i18n dir="auto"></div>
           <footer><small>${esc(tf('Created by {name}',{name:displayPerson(page.author)}))} · ${esc(stamp(page.created))}</small>${archiveButton}</footer>
         </article>
+        </div>
         <div class="kb-context">
           <nav class="kb-contents" hidden aria-label="On this page"><h2>On this page</h2></nav>
           <section class="kb-related"><h2>Linked issues</h2><ul></ul><div role="status"></div>
@@ -301,6 +309,8 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
     translateTree(host);
     renderMarkdown(host.querySelector('.kb-body'),page.body,pageBodyLimit,link);
     outline(host);
+    if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:writeActivity,notification:inbox.selection(id),
+      esc,hint,toast,stamp,displayPerson});
     void related(host.querySelector('.kb-related'),'knowledge/'+id+'/issues');
   }
 
@@ -472,6 +482,7 @@ export function createKnowledge({root,esc,read,write,go,modal,toast,hint,user,de
       return go(null);
     }
     if(name==='edit')return editor({page:current});
+    if(name==='comment')return discussion?.compose();
     if(name==='history')return history();
     if(name==='archive')return archive();
     if(name==='share')return shareLink();

@@ -25,6 +25,36 @@ export const knowledgeApiReference=`<details class="kb-api">
     <dt>GET /api/knowledge/{id}/versions/{version}</dt>
     <dd>List previous versions or read a snapshot.</dd>
   </dl>
+  <h3>Article activity</h3>
+  <dl>
+    <dt>GET /api/knowledge/{id}/comments</dt>
+    <dd>Use next as before to load older comments.</dd>
+    <dt>GET /api/knowledge/{id}/comments?parentId={commentId}</dt>
+    <dd>Use parentId to reply to a comment or list its direct replies.</dd>
+    <dt>POST /api/knowledge/{id}/comments</dt>
+    <dd><code>{"version":1,"comment":"Check this step."}</code></dd>
+    <dd><code>{"version":1,"parentId":"0123456789abcdef0123456789abcdef","comment":"Confirmed on mobile."}</code></dd>
+    <dd><code>{"version":1,"comment":"Is this resolved?","anchor":{"start":4,"quote":"Issue 15"}}</code></dd>
+    <dt>DELETE /api/knowledge/{id}/comments/{commentId}</dt>
+    <dd><code>{"version":1}</code></dd>
+    <dt>PATCH /api/knowledge/{id}/readership</dt>
+    <dd><code>{"version":1,"read":true}</code></dd>
+    <dt>PATCH /api/knowledge/{id}/labels</dt>
+    <dd><code>{"version":1,"label":"Mobile","active":true}</code></dd>
+    <dt>PATCH /api/knowledge/{id}/reactions</dt>
+    <dd><code>{"version":1,"reaction":"like","active":true}</code></dd>
+  </dl>
+  <h3>Knowledge notifications</h3>
+  <dl>
+    <dt>GET /api/knowledge/notifications</dt>
+    <dd>Use count=1 for the unread count or pass next as before to load older notifications.</dd>
+    <dt>GET /api/knowledge/{id}/comments?notification={notificationId}</dt>
+    <dd>Read the selected message and its parent comments.</dd>
+    <dt>PATCH /api/knowledge/notifications</dt>
+    <dd>Use id to mark one notification as read or through to include all earlier notifications.</dd>
+    <dd><code>{"id":42}</code></dd>
+    <dd><code>{"through":42}</code></dd>
+  </dl>
   <h3>Linked issues</h3>
   <dl>
     <dt>GET /api/knowledge/{id}/issues</dt>
