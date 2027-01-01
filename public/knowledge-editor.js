@@ -11,7 +11,13 @@ export function editMarkdown(field,value,options){
   const editor=field.closest('.markdown-editor'), page=field.name==='body';
   const tools=document.createElement('div');
   tools.className='knowledge-tools';
-  tools.innerHTML=`${page?`<button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
+  tools.innerHTML=`${page?`<span class="kb-heading-tool">
+      <button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
+      <select data-heading-level aria-label="Heading level" title="Heading level">
+        <option value="" hidden disabled selected>H2</option>
+        ${[1,2,3,4,5,6].map(n=>`<option value="${n}">H${n}</option>`).join('')}
+      </select>
+    </span>
     <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
     <button type="button" data-format="italic" aria-label="Italic" title="Italic"><i>I</i></button>
     <button type="button" data-format="underline" aria-label="Underline" title="Underline"><u>U</u></button>
@@ -36,7 +42,13 @@ export function editMarkdown(field,value,options){
       button.setAttribute('aria-keyshortcuts','Control+'+key+' Meta+'+key);
       shortcuts.set(key,button);
     }
-    toggleFormat=bindFormatting(field,[...shortcuts.values()],insert);
+    const levels=tools.querySelector('[data-heading-level]');
+    toggleFormat=bindFormatting(field,[...shortcuts.values()],insert,levels);
+    levels.addEventListener('change',()=>{
+      const level=Number(levels.value);
+      if(level)applyFormat('heading',level);
+      field.focus();
+    });
     field.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
         event.ctrlKey===event.metaKey)return;
@@ -132,7 +144,9 @@ export function editMarkdown(field,value,options){
     const button=event.target.closest('button');
     if(!button)return;
     if(button.dataset.insert)return trigger===button?close(true):open(button);
-    const format=button.dataset.format;
+    applyFormat(button.dataset.format);
+  });
+  function applyFormat(format,level){
     const {value,selectionStart:start,selectionEnd:end}=field;
     if(format==='list'){
       const prefix=start&&value[start-1]!=='\n'?'\n- ':'- ';
@@ -140,19 +154,26 @@ export function editMarkdown(field,value,options){
       insert(prefix+text,prefix.length,prefix.length+text.length);
       return;
     }
-    if(reversibleEdit?.format===format&&reversibleEdit.value===value&&reversibleEdit.from===start&&reversibleEdit.to===end){
-      const {text,originalStart,originalEnd,begin,finish}=reversibleEdit;
+    const prior=reversibleEdit?.format===format&&reversibleEdit.value===value&&
+      reversibleEdit.from===start&&reversibleEdit.to===end?reversibleEdit:null;
+    if(prior&&!level){
+      const {text,originalStart,originalEnd,begin,finish}=prior;
       insert(text,originalStart-begin,originalEnd-begin,begin,finish);
       return;
     }
-    const edit=toggleFormat(format,button.getAttribute('aria-label'));
+    const edit=toggleFormat(format,level);
     if(!edit)return;
-    if(insert(edit.text,edit.from,edit.to,edit.start,edit.end)&&edit.restore&&start!==end){
+    if(edit.error)return toast(edit.error,'warning');
+    if(!insert(edit.text,edit.from,edit.to,edit.start,edit.end))return;
+    if(prior){
+      reversibleEdit={...prior,value:field.value,from:field.selectionStart,to:field.selectionEnd,
+        finish:prior.finish+field.value.length-value.length};
+    }else if(edit.restore&&start!==end){
       reversibleEdit={format,value:field.value,from:field.selectionStart,to:field.selectionEnd,
         originalStart:start,originalEnd:end,
         begin:edit.start,finish:edit.start+edit.text.length,text:value.slice(edit.start,edit.end)};
     }
-  });
+  }
   function open(button){
     close();
     trigger=button;

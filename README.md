@@ -129,7 +129,7 @@ Select text in **Page content** and press **Ctrl+B** for bold, **Ctrl+I** for it
 
 With no text selected, toggle bold, italic or underline before you type. You can combine these styles and switch each one off independently. The buttons stay highlighted while the styles are on.
 
-Press **Ctrl+H** (**Cmd+H** on Mac) with no selection to turn the current line into a level-two heading. Press it again to remove the heading, or press **Enter** to start a normal paragraph. If your system reserves the shortcut, use the **H** button.
+Choose **H1** through **H6** from the dropdown beside **H** to format the current line or selected text. Choose another level to change an existing heading. The **H** button and **Ctrl+H** (**Cmd+H** on Mac) toggle the last level you chose in this editor, starting with **H2**. Press **Enter** to start a normal paragraph.
 
 Use **Preview** to check the Markdown, then **Save page**. Members of this project can read and edit the page unless it is limited to admins. The team address stays the same when the title or folder changes.
 

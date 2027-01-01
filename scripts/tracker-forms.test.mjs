@@ -2692,6 +2692,107 @@ for(const modifier of ['ctrlKey','metaKey']){
   });
 }
 
+test('Knowledge heading dropdown applies all six levels and keeps them in Preview and saved pages',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,change,document,submit}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const {title,body}=find('[data-form=knowledge]').elements;
+  const button=find('[data-format=heading]'),levels=button.nextElementSibling;
+  assert.equal(levels.getAttribute('aria-label'),'Heading level');
+  assert.deepEqual([...levels.options].filter(o=>!o.hidden).map(o=>o.text),['H1','H2','H3','H4','H5','H6']);
+  title.value='Hierarchy';
+  body.focus();
+  for(let n=1;n<=6;n++){
+    levels.focus();
+    change(levels,String(n));
+    assert.equal(document.activeElement,body);
+    assert.equal(levels.value,String(n));
+    assert.equal(button.getAttribute('aria-pressed'),'true');
+    typeInPage(ui,body,'Title '+n+'\n');
+    assert.equal(button.getAttribute('aria-pressed'),'false');
+    assert.ok(body.value.endsWith('#'.repeat(n)+' Title '+n+'\n'));
+  }
+  typeInPage(ui,body,'Body');
+  find('#preview-tab').click();
+  for(const host of ['#preview-panel','.kb-body']){
+    if(host==='.kb-body')await submit();
+    for(let n=1;n<=6;n++)assert.equal(find(host+' h'+n).textContent,'Title '+n);
+    assert.equal(find(host+' p').textContent,'Body');
+  }
+  await action('knowledge-edit');
+  const saved=find('[name=body]');
+  saved.setSelectionRange(2,2);
+  saved.focus();
+  assert.equal(find('[data-heading-level]').value,'1');
+});
+
+test('Knowledge heading dropdown changes existing levels and keeps the caret and shortcuts in sync',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,change,window}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]'),levels=find('[data-heading-level]');
+  body.focus();
+  for(const [source,expected] of [['Plain','#### Plain'],['> ## Plain','> #### Plain'],
+    ['- ### Plain','- #### Plain'],['###### Plain ###','#### Plain ###'],['Plain\n===','#### Plain']]){
+    body.value=source;
+    const at=source.indexOf('Plain')+2;
+    body.setSelectionRange(at,at);
+    levels.focus();
+    change(levels,'4');
+    assert.equal(body.value,expected);
+    assert.equal(body.selectionStart,expected.indexOf('Plain')+2);
+    assert.equal(body.selectionEnd,body.selectionStart);
+    assert.equal(levels.value,'4');
+  }
+  await press('h',{ctrlKey:true});
+  assert.equal(body.value,'Plain');
+  await press('h',{metaKey:true});
+  assert.equal(body.value,'#### Plain');
+  body.value='### A\n# B';
+  body.setSelectionRange(4,4);
+  body.dispatchEvent(new window.Event('select'));
+  assert.equal(levels.value,'3');
+  body.select();
+  change(levels,'2');
+  assert.equal(body.value,'## A\n## B');
+  assert.equal(levels.value,'2');
+});
+
+test('Knowledge heading dropdown preserves selections across level changes and toggles',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,change}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]'),levels=find('[data-heading-level]');
+  const original='Before **Title** after';
+  body.value=original;
+  body.focus();
+  body.setSelectionRange(9,14);
+  for(const n of [2,5,1]){
+    levels.focus();
+    change(levels,String(n));
+    assert.equal(body.value,'Before \n'+'#'.repeat(n)+' **Title**\n after');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+  }
+  find('[data-format=heading]').click();
+  assert.equal(body.value,original);
+  assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+  body.value='Line one\nLine two';
+  body.select();
+  change(levels,'6');
+  assert.equal(body.value,'###### Line one\n###### Line two');
+  change(levels,'3');
+  assert.equal(body.value,'### Line one\n### Line two');
+  find('[data-format=heading]').click();
+  assert.equal(body.value,'Line one\nLine two');
+  body.value='First\nSecond\n---';
+  body.setSelectionRange(2,2);
+  levels.focus();
+  change(levels,'1');
+  assert.equal(body.value,'First\nSecond\n===');
+  levels.focus();
+  change(levels,'5');
+  assert.equal(body.value,'First\nSecond\n===');
+  assert.equal(levels.value,'1');
+  assert.match(find('.toast').textContent,/Choose H1 or H2/);
+});
+
 test('Knowledge toggles headings without splitting active inline formatting on Enter',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');

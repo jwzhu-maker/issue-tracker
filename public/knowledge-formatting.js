@@ -9,6 +9,7 @@ const markers={
 };
 const opening=styles=>styles.map(marker=>marker.open).join('');
 const closing=styles=>styles.map(marker=>marker.close).reverse().join('');
+const multilineHeading={error:'Choose H1 or H2 to keep this multiline heading together.'};
 
 // Each position stores the active styles at the caret just before that
 // character. Ignore delimiter characters when checking a range of text.
@@ -42,7 +43,8 @@ function headingRange(block,lines,starts){
   if(!block.markup.startsWith('#')){
     // Setext headings use a separate underline. Drop that line with its
     // preceding newline, leaving the original paragraph in its container.
-    return {start,end,cuts:[[starts[after-1]-1,end]]};
+    const underline=starts[after-1]+lines[after-1].search(/[-=]+[ \t]*$/);
+    return {start,end,underline,cuts:[[starts[after-1]-1,end]]};
   }
   const line=lines[first], marker=line.indexOf(block.markup);
   const next=marker+block.markup.length;
@@ -63,7 +65,7 @@ function pageStyles(value){
     if(block.type==='table_open')tables.push([starts[block.map[0]],starts[block.map[1]]-1]);
     if(block.type==='heading_open'){
       heading=bits.heading;
-      headings.push(headingRange(block,lines,starts));
+      headings.push({...headingRange(block,lines,starts),level:Number(block.tag.slice(1))});
       result.fill(heading|syntax,starts[block.map[0]],starts[block.map[1]]);
     }
     if(block.type==='heading_close')heading=0;
@@ -118,8 +120,8 @@ function sharedStyles(value,start,end,styles){
   return active;
 }
 
-export function bindFormatting(field,buttons,insert){
-  let source,page;
+export function bindFormatting(field,buttons,insert,levels){
+  let source,page,preferred=2;
   function index(value){
     if(source!==value){
       page=pageStyles(value);
@@ -133,6 +135,11 @@ export function bindFormatting(field,buttons,insert){
     if(field.ownerDocument.activeElement===field){
       active=sharedStyles(value,start,end,index(value).styles);
       if(start===end)active=typing.active(active);
+      const selected=active&bits.heading?selectedHeadings(page.headings,start,end):[];
+      const level=selected[0]?.level;
+      levels.value=level&&selected.every(h=>h.level===level)?String(level):'';
+      const label=level&&!levels.value?'–':'H'+preferred;
+      if(levels.options[0].textContent!==label)levels.options[0].textContent=label;
     }
     for(const button of buttons){
       const pressed=String(!!(active&bits[button.dataset.format]));
@@ -143,16 +150,20 @@ export function bindFormatting(field,buttons,insert){
   for(const event of ['focus','blur','selectionchange','select','input','keyup','click'])
     field.addEventListener(event,update);
   update();
-  return (format,placeholder)=>{
+  return (format,requested)=>{
     const {value,selectionStart:start,selectionEnd:end}=field;
-    if(start===end){
-      if(format==='heading'){
-        const edit=toggleLineHeading(value,start,index(value));
-        if(edit&&insert(edit.text,edit.from,edit.to,edit.start,edit.end))typing.lineChanged(value,start);
-      }else typing.toggle(format);
+    if(start===end&&format!=='heading'){
+      typing.toggle(format);
       return;
     }
-    return toggleFormat(value,start,end,format,placeholder,index(value));
+    const level=requested||preferred;
+    const edit=start===end?toggleLineHeading(value,start,index(value),level,requested):
+      toggleFormat(value,start,end,format,index(value),level,requested);
+    if(edit?.error)return edit;
+    if(requested)preferred=requested;
+    if(start!==end)return edit;
+    if(edit&&insert(edit.text,edit.from,edit.to,edit.start,edit.end))typing.lineChanged(value,start);
+    else update();
   };
 }
 
@@ -264,9 +275,9 @@ function splitSpan(value,spans,span,start,end,units,flags){
 
 // A heading is a line prefix, not a persistent typing style. The textarea's
 // normal newline ends it and leaves the next line ready for ordinary text.
-function toggleLineHeading(value,at,{headings,code,tables,units,spans}){
+function toggleLineHeading(value,at,{headings,code,tables,units,spans},level,requested){
   const heading=headings.find(h=>h.start<=at&&at<=h.end);
-  if(heading)return removeHeadingMarkers(value,at,at,heading.cuts);
+  if(heading)return editHeadings(value,at,at,[heading],requested);
   const start=at?value.lastIndexOf('\n',at-1)+1:0;
   const newline=value.indexOf('\n',at),end=newline<0?value.length:newline;
   // Don't turn a table row into a heading or break a multiline construct.
@@ -275,19 +286,45 @@ function toggleLineHeading(value,at,{headings,code,tables,units,spans}){
     units.some(([a,b])=>crosses(a,b))||spans.some(s=>crosses(s.open,s.close)))return;
   const line=value.slice(start,end);
   // Retain quote and list markers outside the heading.
-  const prefix=line.match(/^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))* {0,3}/)[0];
-  const caret=Math.max(at-start,prefix.length)+3;
-  return {start,end,text:prefix+'## '+line.slice(prefix.length),from:caret,to:caret};
+  const prefix=containerPrefix(line);
+  const caret=Math.max(at-start,prefix.length)+level+1;
+  return {start,end,text:prefix+'#'.repeat(level)+' '+line.slice(prefix.length),from:caret,to:caret};
 }
 
-function removeHeadingMarkers(value,start,end,cuts){
+function containerPrefix(line){
+  return line.match(/^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))* {0,3}/)[0];
+}
+
+function selectedHeadings(headings,start,end){
+  return headings.filter(h=>start===end?h.start<=start&&start<=h.end:h.start<end&&start<h.end);
+}
+
+// The button removes formatting. The dropdown replaces just the markers,
+// keeping the selection anchored in the original content.
+function editHeadings(value,start,end,headings,level){
+  const cuts=[];
+  for(const h of headings){
+    if(!level){cuts.push(...h.cuts);continue;}
+    if(h.level===level)continue;
+    if(h.underline===undefined){
+      cuts.push([...h.cuts[0],'#'.repeat(level)+' ']);
+    }else if(level<=2){
+      cuts.push([h.underline,h.end,level===1?'===':'---']);
+    }else{
+      const line=value.slice(h.start,h.cuts[0][0]);
+      if(line.includes('\n'))return multilineHeading;
+      const pos=h.start+containerPrefix(line).length;
+      cuts.push([pos,pos,'#'.repeat(level)+' '],...h.cuts);
+    }
+  }
   if(!cuts.length)return;
   const begin=Math.min(start,cuts[0][0]),finish=Math.max(end,cuts.at(-1)[1]);
   let pos=begin,text='',from=start-begin,to=end-begin;
-  for(const [left,right] of cuts){
-    text+=value.slice(pos,left);
-    from-=Math.max(0,Math.min(right,start)-left);
-    to-=Math.max(0,Math.min(right,end)-left);
+  for(const [left,right,replacement=''] of cuts){
+    text+=value.slice(pos,left)+replacement;
+    const delta=at=>at>=right?replacement.length-(right-left):-Math.max(0,at-left);
+    from+=delta(start);
+    to+=delta(end);
     pos=right;
   }
   return {start:begin,end:finish,text:text+value.slice(pos,finish),from,to};
@@ -295,7 +332,7 @@ function removeHeadingMarkers(value,start,end,cuts){
 
 // The editor keeps just the words selected. Include adjacent Markdown when
 // the first opening and last closing markers are outside that selection.
-function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,headings,units,code}){
+function toggleFormat(value,start,end,format,{styles:flags,spans,headings,units,code,tables},level,requested){
   const heading=format==='heading';
   let source=value.slice(start,end);
   if(source){
@@ -342,10 +379,9 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
         return {start:begin,end:pos,text,from,to};
       }
     }
-    if(heading&&(sharedStyles(value,start,end,flags)&bits.heading)){
-      const cuts=headings.filter(h=>h.start<end&&start<h.end).flatMap(h=>h.cuts);
-      return removeHeadingMarkers(value,start,end,cuts);
-    }
+    if(heading&&(sharedStyles(value,start,end,flags)&bits.heading))
+      return editHeadings(value,start,end,selectedHeadings(headings,start,end),requested);
+    if(heading&&tables.some(([a,b])=>start<b&&end>a))return;
     // Markers inside code are literal. Avoid inserting Markdown in code
     // or interpreting a selected example as a formatted substring.
     if(code.some(([left,right,block])=>start<right&&end>left&&(block||start>left||end<right)))return;
@@ -358,7 +394,7 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
     const prefix=value.slice(value.lastIndexOf('\n',start-1)+1,start);
     if(heading&&/^#{1,6}[ \t]+$/.test(prefix))start-=prefix.length;
     source=value.slice(start,end);
-  }else source=placeholder;
+  }
 
   // A soft break inside a code span, link or existing emphasis pair
   // belongs to that inline construct. Never put markers on either side.
@@ -385,16 +421,17 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
   for(const [index,part] of parts.entries()){
     if(index)result+='\n';
     if(!part){result+=lines[index];continue;}
-    // ATX headings end at the first newline. A Setext H2 keeps a
+    // ATX headings end at the first newline. A Setext heading keeps a
     // multiline inline construct in one block without editing its content.
     if(heading&&lines[index].includes('\n')){
+      if(level>2)return multilineHeading;
       first??=result.length;
       result+=lines[index];
       last=result.length;
-      result+='\n---';
+      result+=level===1?'\n===':'\n---';
       continue;
     }
-    const {styles}=part,prefix=part.heading||(heading?'## ':'');
+    const {styles}=part,prefix=heading?'#'.repeat(level)+' ':part.heading;
     if(!heading&&!hasStyle(part)){
       const marker=markers[format];
       const explicit=marker.explicit&&needsExplicitMarkers(value,
