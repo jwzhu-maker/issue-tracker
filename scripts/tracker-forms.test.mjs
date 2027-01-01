@@ -12209,6 +12209,71 @@ test('Repository signal permissions need fresh consent after a selection changes
   assert.equal(find('[name=minLength]').value,'16');
 });
 
+test('Development syncs the selected repository once, refreshes in place and preserves issue edits',async t=>{
+  const targets=[{id:'one',provider:'github',path:'org/app',revision:4},
+    {id:'two',provider:'gitlab',path:'org/web',revision:8}];
+  const job=deferred(),writes=[];
+  let reads=0;
+  const {window,find,action,change}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[],syncTargets:targets,delayed:++reads===1};
+    if(route.startsWith('scm/connections/')){
+      writes.push([route,method,JSON.parse(body)]);
+      return job.promise;
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  const status=find('[data-form="update"] [name=status]');
+  status.value='Closed';
+  change(find('[data-sync-target]'),'two');
+  const sync=()=>find('[data-sync-now]');
+  sync().focus();
+  sync().click();
+  sync().click();
+  assert.equal(sync().getAttribute('aria-disabled'),'true');
+  job.resolve({id:'two',revision:9});
+  await settle();
+  assert.equal(reads,2);
+  assert.equal(find('[data-sync-notice]').textContent,'Sync requested');
+  assert.equal(find('[data-sync-target]').value,'two');
+  assert.equal(window.document.activeElement,sync());
+  assert.equal(find('[data-form="update"] [name=status]'),status);
+  assert.equal(status.value,'Closed');
+  sync().click();
+  assert.deepEqual(writes,[['scm/connections/two/sync','POST',{revision:8}]]);
+  change(find('[data-sync-target]'),'one');
+  assert.equal(sync().getAttribute('aria-disabled'),'false');
+  assert.equal(find('[data-sync-notice]').textContent,'');
+});
+
+test('Development offers one-click sync, shows errors and accepts a refreshed revision',async t=>{
+  const requests=[];
+  const {window,find,action}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[],syncTargets:[
+      {id:'one',provider:'github',path:'org/app',revision:4+requests.length}]};
+    if(route==='scm/connections/one/sync'){
+      requests.push(JSON.parse(body).revision);
+      return requests.length===1?{httpStatus:409,error:'Repository settings changed. Refresh and try again.'}:{revision:6};
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  assert.equal(find('[data-sync-target]'),null);
+  find('[data-sync-now]').click();
+  await settle();
+  assert.match(find('[data-sync-notice]').textContent,/Repository settings changed/);
+  find('[data-sync-now]').click();
+  await settle();
+  assert.deepEqual(requests,[4,5]);
+  assert.equal(find('[data-sync-notice]').textContent,'Sync requested');
+});
+
 test('Development localizes review counts and builds, keeps focus on refresh and clears removed signals',async t=>{
   const verified=Date.now(),source='a'.repeat(40),url='https://github.com/mobile/web/pull/27';
   const pr={provider:'GitHub',state:'Open',title:'MOBILE-001',repository:'mobile/web',number:'27',url,author:'Alex',verified,
@@ -12226,6 +12291,7 @@ test('Development localizes review counts and builds, keeps focus on refresh and
   assert.ok(find('.development + #activity-history-title'));
   assert.match(window.getComputedStyle(find('.development')).borderBlock,/1px solid/);
   assert.equal(find('.scm-title').textContent,pr.title);
+  assert.equal(find('[data-sync-now]'),null);
   assert.match(find('.scm-signals').textContent,/批准数 1/);
   assert.match(find('.scm-signals').textContent,/等待评审/);
   assert.match(find('.scm-signals').textContent,/失败 1\/3/);

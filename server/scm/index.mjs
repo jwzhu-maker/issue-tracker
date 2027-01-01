@@ -5,7 +5,7 @@ import {defer,hour,refresh,scan} from './jobs.mjs';
 import {publicSignals} from './signal-policy.mjs';
 import {signalDelivery} from './signals.mjs';
 import {recordRelease,releaseDetails,signedRelease} from './releases.mjs';
-import {activeAdmin,workflowContext} from './workflow-access.mjs';
+import {activeAdmin,workflowContext,workflowRoles} from './workflow-access.mjs';
 import {suggestions} from './transitions.mjs';
 
 export {references} from './links.mjs';
@@ -135,15 +135,18 @@ export async function development(env,user,number,key,cursor,fail){
   // prevents SQLite from starting with a site-wide scan of cached requests.
   // Only the final page needs full snapshots.
   const {results}=await env.DB.prepare(`WITH target AS MATERIALIZED (
-      SELECT i.id,i.workspace,l.id AS lifecycle FROM issues i
+      SELECT i.id,i.workspace,l.id AS lifecycle,u.role FROM issues i
       JOIN users reporter ON ${reporterMatch('reporter')}
       JOIN ${projects} l ON l.workspace=i.workspace AND l.delete_at IS NULL
       JOIN users u ON u.workspace=l.workspace AND u.id=? AND u.blocked=0 AND u.pending=0
       JOIN sessions s ON s.user_id=u.id AND s.token=? AND s.kind='browser' AND s.expires>?
       WHERE l.id=? AND i.id=(${issueTarget('l.workspace','?')})
     ), visible AS (
-      SELECT value AS binding,0 AS delayed FROM json_each(?)
-      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?) FROM target t
+      SELECT value AS binding,0 AS delayed,NULL AS sync FROM json_each(?)
+      UNION ALL SELECT c.id,(c.error IS NOT NULL OR c.verified<?),
+        CASE WHEN t.role IN ${workflowRoles} THEN
+          json_object('id',c.id,'provider',c.provider,'path',c.path,'revision',c.revision) END
+      FROM target t
       CROSS JOIN scm_connections c ON c.lifecycle=t.lifecycle AND c.workspace=t.workspace
       WHERE c.state='active' AND c.verified>? AND c.provider IN (SELECT value FROM json_each(?))
         AND ? IN (SELECT value FROM json_each(c.readers))
@@ -157,6 +160,8 @@ export async function development(env,user,number,key,cursor,fail){
         ORDER BY active DESC,updated DESC,p.id DESC LIMIT 51 OFFSET ?
     )
     SELECT p.snapshot,p.verified,EXISTS (SELECT 1 FROM visible) AS enabled,EXISTS (SELECT 1 FROM visible WHERE delayed) AS delayed,
+      (SELECT json_group_array(json(sync)) FROM visible
+        WHERE sync IS NOT NULL AND (page.id IS NULL OR binding=p.binding)) AS syncTargets,
       page.active,cfg.reviews,cfg.checks,EXISTS (SELECT 1 FROM scm_rules r WHERE r.workspace=target.workspace) AS rules,
       CASE WHEN p.head IS NOT NULL AND EXISTS (SELECT 1 FROM scm_policies b JOIN scm_connections c
         ON b.connection=c.id WHERE c.id=cfg.id AND ${activeAdmin('b.actor')})
@@ -173,9 +178,15 @@ export async function development(env,user,number,key,cursor,fail){
   if(env.SCM_SIGNAL_METRICS==='true')console.info('SCM development read',{durationMs:Date.now()-now});
   if(!results.length)fail(404,'Issue not found.');
   if(!results[0].enabled)return {enabled:false};
+  // Only offer managed connections represented on this page. An empty issue
+  // can discover its first PR from any connection the administrator can read.
+  const page=results.slice(0,50);
+  const targets=new Map();
+  for(const row of page)for(const target of JSON.parse(row.syncTargets))targets.set(target.id,target);
   const workflows=results[0].rules?await suggestions(workflowContext(env,user,key,fail),number):[];
   return {enabled:true,delayed:Boolean(results[0].delayed),more:results.length>50,nextCursor:results.length>50?btoa(String(offset+50)):null,
     ...(workflows.length?{workflows}:{}),
-    pulls:results.slice(0,50).filter(row=>row.snapshot)
+    ...(targets.size?{syncTargets:[...targets.values()]}:{}),
+    pulls:page.filter(row=>row.snapshot)
       .map(row=>({...JSON.parse(row.snapshot),verified:row.verified,...publicSignals(env,row,now),...releaseDetails(env,row)}))};
 }

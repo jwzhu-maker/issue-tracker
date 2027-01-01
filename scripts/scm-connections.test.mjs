@@ -158,6 +158,50 @@ test('Sync now advances the pending import without taking over a running scan',a
   assert.ok(fetch.mock.calls.some(c=>c.arguments[0].includes('/pulls?state=all')));
 });
 
+test('Development offers sync only to administrators who can read the managed repository',async t=>{
+  const {call,start,activate,pulls,db,drain}=await githubFixture(t);
+  const {id,revision}=await activate(await start());
+  const path='/'+id;
+  const shared=await call(path,'PATCH',{revision,readers:[1,2,4],approved:true});
+  const target={id,revision:shared.revision,provider:'github',path:'Team/Mobile'};
+  assert.equal((await pulls(7,2)).syncTargets,undefined);
+  await call(path+'/sync','POST',{revision:target.revision},2,403);
+  assert.deepEqual((await pulls(7,1)).syncTargets,[target]);
+  assert.deepEqual((await pulls(7,4)).syncTargets,[target]);
+  const synced=await call(path+'/sync','POST',{revision:target.revision},4);
+  await drain();
+  db.exec('DELETE FROM scm_links');
+  assert.deepEqual((await pulls(7,4)).syncTargets,[{...target,revision:synced.revision}]);
+  await call(path+'/sync','POST',{revision:synced.revision},4,429);
+  await call(path,'PATCH',{revision:synced.revision,readers:[1],approved:true});
+  assert.deepEqual(await pulls(7,4),{enabled:false});
+});
+
+test('Development matches the issue to its connected repository even when PR numbers repeat',async t=>{
+  const {call,start,activate,pulls,db,state,drain}=await githubFixture(t);
+  const {id,revision}=await activate(await start());
+  await call('/'+id,'PATCH',{revision,readers:[1],approved:true});
+  const other=crypto.randomUUID();
+  db.prepare(`INSERT INTO scm_connections(id,workspace,lifecycle,provider,path,repository,readers,state,creator,created,verified)
+    SELECT ?,workspace,lifecycle,provider,'Team/Server','10',readers,state,creator,created,verified
+    FROM scm_connections WHERE id=?`).run(other,id);
+  const second=db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,snapshot,verified,due)
+    SELECT workspace,lifecycle,?,external,json_set(snapshot,'$.repository','Team/Server'),verified,due
+    FROM scm_pulls WHERE binding=? RETURNING id`).get(other,id);
+  db.prepare(`INSERT INTO scm_links(issue,pull,code)
+    SELECT id,?,'app' FROM issues WHERE workspace='app' AND number=8`).run(second.id);
+  const app=await pulls(7,1);
+  assert.deepEqual(app.syncTargets.map(r=>r.id),[id]);
+  assert.deepEqual((await pulls(8,1)).syncTargets.map(r=>r.id).sort(),[id,other].sort());
+  const target=app.syncTargets[0];
+  state.pr.title='APP-007 Updated';
+  state.pr.updated_at=new Date().toISOString();
+  await call('/'+target.id+'/sync','POST',{revision:target.revision});
+  await drain();
+  assert.equal((await pulls(7,1)).pulls[0].title,state.pr.title);
+  assert.equal(db.prepare('SELECT revision FROM scm_connections WHERE id=?').get(other).revision,1);
+});
+
 test('GitHub connection requires a repository admin and never trusts supplied installation IDs',async t=>{
   const {start,call,state}=await githubFixture(t);
   state.repo.permissions.admin=false;

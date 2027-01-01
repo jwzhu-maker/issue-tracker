@@ -52,6 +52,8 @@ Complete authorization before the displayed expiry. GitHub codes last at most 15
 
 After setup, choose **Refresh**, expand **Readers**, select the approved members, confirm sharing and choose **Save readers**. Review the receiving member list under **Recent changes**. Choose **Sync now** to advance an unfinished import or start another one, at most once per minute per connection. The first import covers open requests and recent changes since setup. It does not import the entire closed history.
 
+Administrators with reader access can also use **Sync now** in an issue’s **Development** section. If the current page lists pull requests from several managed repositories, choose one from the menu. With no linked pull requests, the menu lists all active managed repositories you can read. Sync runs for the selected repository and shares the one-minute limit with Project settings. You can keep editing the issue while Development refreshes.
+
 The **Provider** list reflects the site's enabled providers and their configuration. For GitLab.com, Bitbucket Cloud and AWS CodeCommit, set `SCM_WEBHOOK_ORIGIN` to the public HTTPS origin of the tracker Worker and include the desired providers in `SCM_PROVIDERS`. For example, `github,gitlab,bitbucket,codecommit` allows all four. Deploy the updated settings and refresh the list. Enabling a provider grants no repository access on its own.
 
 ### GitHub.com

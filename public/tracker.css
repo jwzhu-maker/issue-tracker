@@ -1835,7 +1835,23 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 }
 .development-head { margin-block-end: 10px; }
 .development-head h4, .development > p, .development .scm-empty p { margin: 0; }
-.development-head [role=status] { display: flex; align-items: center; gap: 5px; color: #805212; }
+.development-head > [role=status] { display: flex; align-items: center; gap: 5px; color: #805212; }
+.development-sync {
+  display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; justify-content: flex-end;
+  max-width: 100%; margin-inline-start: auto;
+}
+.development-sync select {
+  flex: 1 1 140px; min-width: 0; max-width: min(100%, 260px); padding: 5px; border: 1px solid var(--line);
+  border-radius: 6px; background: white; color: inherit; font-size: 12px;
+}
+.development-sync [aria-disabled=true] { color: var(--muted); cursor: default; text-decoration: none; }
+.development-sync [role=status] { font-size: 12px; color: #325d50; }
+.development-sync [role=status]:empty { display: none; }
+.development-sync .scm-warning { color: #89332b; }
+@media (max-width: 480px) {
+  .development-head:has(.development-sync) > [role=status] { order: 1; flex-basis: 100%; }
+  .development-sync:has(select) { width: 100%; }
+}
 .development > ul { list-style: none; padding: 0; margin: 0; }
 .development li + li { border-block-start: 1px solid var(--line); margin-block-start: 14px; padding-block-start: 14px; }
 .scm-pull, .scm-empty {

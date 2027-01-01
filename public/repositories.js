@@ -2,7 +2,7 @@ import {t,locale,translateTree} from './i18n.js';
 import {ic} from './visuals.js';
 
 export const repositorySettings='<details class="assignment-settings scm-settings"><summary>Repository connections</summary><div class="scm-content"></div></details>';
-const names={github:'GitHub',gitlab:'GitLab',bitbucket:'Bitbucket Cloud',codecommit:'AWS CodeCommit'};
+export const providerNames={github:'GitHub',gitlab:'GitLab',bitbucket:'Bitbucket Cloud',codecommit:'AWS CodeCommit'};
 const states={pending:'Awaiting verification',active:'Connected',denied:'Access lost',paused:'Paused',expired:'Setup expired'};
 const changes={connect:'Setup started',verify:'Connected',share:'Readers saved',signals:'Permissions saved',rotate:'Credentials replaced',
   sync:'Sync requested',disconnect:'Disconnected',pause:'Paused',resume:'Resumed'};
@@ -142,7 +142,7 @@ export function bindRepositories(details,api,esc,current){
     const status=!available?'Disabled':row.state==='active'&&(!row.verified||Date.now()-row.verified>=86400000)?
       'Awaiting verification':states[row.state];
     return `<article data-connection="${esc(row.id)}">
-      <header><b data-no-i18n>${esc(names[row.provider])}</b><span class="pill ${status==='Connected'?'fixed':'closed'}">${status}</span></header>
+      <header><b data-no-i18n>${esc(providerNames[row.provider])}</b><span class="pill ${status==='Connected'?'fixed':'closed'}">${status}</span></header>
       <strong data-no-i18n>${esc(row.path)}</strong>
       ${showing?setupInstructions(setup,esc):''}
       ${row.error?`<p class="scm-warning">${warnings[row.error]}</p>`:''}
@@ -181,7 +181,7 @@ export function bindRepositories(details,api,esc,current){
     const provider=row?.provider||data.providers[0];
     container.innerHTML=`<form data-scm-form="${row?'rotate':'connect'}">
       ${row?'<p>Replacing credentials hides linked requests until verification succeeds.</p>':
-        `<label>Provider<select name="provider">${data.providers.map(key=>`<option data-no-i18n value="${esc(key)}">${esc(names[key])}</option>`).join('')}</select></label>`}
+        `<label>Provider<select name="provider">${data.providers.map(key=>`<option data-no-i18n value="${esc(key)}">${esc(providerNames[key])}</option>`).join('')}</select></label>`}
       <div data-scm-inputs>${providerInputs(provider,data,esc,row)}</div>
       ${row?'':'<p class="help">New repositories start with no readers.</p>'}${consent}
       <div class="scm-actions">${button('cancel','Cancel')}<button class="primary">Continue</button></div>

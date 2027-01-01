@@ -4804,7 +4804,11 @@ function bindIssueDetail(i,draft){
   if(me)stopDevelopment=watchDevelopment(root.querySelector('#modal .development'),
     (_active,cursor,signal)=>api('issues/'+i.id+'/pull-requests'+(cursor?'?cursor='+encodeURIComponent(cursor):''),
       {isCurrent:()=>false,signal}),esc,translateTree,()=>epoch===accountEpoch&&detail===i,code(i.id),
-      {label:statusLabel,decide:decision=>decideWorkflow(i,epoch,decision)});
+      {
+        label:statusLabel,decide:decision=>decideWorkflow(i,epoch,decision),
+        sync:({id,revision},signal)=>api('scm/connections/'+encodeURIComponent(id)+'/sync',
+          {method:'POST',body:JSON.stringify({revision}),signal,isCurrent:()=>false}),
+      });
   if(participant()&&!i.awaitingVersion){
     const picker=form.elements.assignee_id;
     picker.onchange=()=>{
