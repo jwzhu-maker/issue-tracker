@@ -31,7 +31,7 @@ function legacyArchive(entries,{keepBuilds=false}={}){
       const value=JSON.parse(original);
       if(name==='project.json'){delete value.workspace;value.formatVersion=1;value.deleteAt=1;}
       if(name.startsWith('members/'))for(const row of value){delete row.workspace;delete row.locale;
-        for(const key of ['issue_mail','digest_zone','digest_hour','digest_day','digest_retry','first_admin'])delete row[key];
+        for(const key of ['issue_mail','knowledge_mail','digest_zone','digest_hour','digest_day','digest_retry','first_admin'])delete row[key];
       }
       if(/^(issues|events)\//.test(name))for(const row of value)delete row.fixed_in_build_version;
       if(name.startsWith('events/')){
@@ -94,7 +94,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
     db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('source-session',1,?,'api')").bind(Date.now()+60000),
     db.prepare("INSERT INTO workspace_work_areas(workspace,project_type,work_areas,revision,handoff_rule,statuses,resolution_label) VALUES('fixture','Construction','[\"General\",\"Boring\"]',3,1,?,'Fixed')").bind('["Open","Review","Fixed","Closed"]'),
     db.prepare(issueInsert(1)),db.prepare(eventInsert(1)),
-    db.prepare("UPDATE users SET issue_mail='off',digest_zone='Asia/Tokyo',digest_hour=7,digest_day='2026-06-18',digest_retry=123 WHERE id=1"),
+    db.prepare("UPDATE users SET issue_mail='off',knowledge_mail=1,digest_zone='Asia/Tokyo',digest_hour=7,digest_day='2026-06-18',digest_retry=123 WHERE id=1"),
     db.prepare("UPDATE issues SET assigned_at=42,version=3 WHERE id=1"),
     db.prepare(`INSERT INTO events(issue_id,actor_id,status,created,version,kind,comment,comment_version)
       VALUES (1,1,'Open',2,2,'comment','Original',NULL),(1,1,'Open',3,3,'comment-edit','Correction',2)`),
@@ -121,7 +121,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,resolution_label:'Fixed',statuses:'["Open","Review","Fixed","Closed"]'}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit],[2,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,16);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,19);
   assert.deepEqual(records('links'),[{source:1,target:2,kind:'blocks'}]);
   assert.equal(records('knowledge')[0].id,pageId);
   assert.equal(records('pageHistory')[0].body,'Original');
@@ -149,10 +149,10 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
       const restoredDb=await restored.getD1Database('DB'),restoredBucket=await restored.getR2Bucket('BUCKET');
       const copy=await restoredDb.prepare('SELECT title,description,status,assignee_id,version,web_commit,api_commit,build_version FROM issues').first();
       assert.deepEqual(copy,{title:'Issue 1',description:'Description',status:'Open',assignee_id:1,version:archived?2:3,...builds});
-      const mail=await restoredDb.prepare('SELECT issue_mail,digest_zone,digest_hour,digest_day,digest_retry FROM users WHERE id=1').first();
+      const mail=await restoredDb.prepare('SELECT issue_mail,knowledge_mail,digest_zone,digest_hour,digest_day,digest_retry FROM users WHERE id=1').first();
       assert.deepEqual(mail,path===dest?
-        {issue_mail:'off',digest_zone:'Asia/Tokyo',digest_hour:7,digest_day:'2026-06-18',digest_retry:123}:
-        {issue_mail:null,digest_zone:'UTC',digest_hour:9,digest_day:null,digest_retry:0});
+        {issue_mail:'off',knowledge_mail:1,digest_zone:'Asia/Tokyo',digest_hour:7,digest_day:'2026-06-18',digest_retry:123}:
+        {issue_mail:null,knowledge_mail:null,digest_zone:'UTC',digest_hour:9,digest_day:null,digest_retry:0});
       assert.equal(await restoredDb.prepare('SELECT assigned_at FROM issues WHERE id=1').first('assigned_at'),path===dest?42:null);
       assert.equal(await restoredDb.prepare('SELECT password FROM users WHERE id=1').first('password'),'!unusable');
       assert.deepEqual(new Uint8Array(await (await restoredBucket.get(key)).arrayBuffer()),bytes);
@@ -226,7 +226,8 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   await assert.rejects(restoreProject(archive,dest),{code:'EEXIST'});
   // Version 15 archives predate the visibility setting. Their pages were open to every member.
   const relabel=change=>{
-    const copy=Buffer.from(change(payload.toString('latin1').replace('"formatVersion": 16','"formatVersion": 15')),'latin1');
+    const copy=Buffer.from(change(payload.toString('latin1').replace('"formatVersion": 19','"formatVersion": 15')
+      .replace(/,\s+"knowledge_mail": (?:null|0|1)/g,field=>' '.repeat(field.length))),'latin1');
     assert.equal(copy.length,payload.length);
     const {length,sha256}=JSON.parse(readTar(copy).get('integrity.json'));
     copy.write(createHash('sha256').update(copy.subarray(0,length)).digest('hex'),copy.indexOf(sha256));

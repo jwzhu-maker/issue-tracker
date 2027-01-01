@@ -81,11 +81,11 @@ test('anonymous sessions return public workspace metadata and password policy; b
   assert.equal(calls.length,3);
 });
 
-test('a signed-in project page loads settings and unread fixes in one batch without credential material',async()=>{
+test('a signed-in project page loads settings, unread Knowledge notifications and fixes in one batch without credential material',async()=>{
   const summary=[{day:'2026-11-02',count:2}];
   const {raw,calls}=handler({
     read:q=>q.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile-qa',name:'Mobile QA'}:null,
-    batch:()=>[{results:[{videoMiB:12,requireReporterVerification:1}]},{results:[{handoff_rule:1}]},
+    batch:()=>[{results:[{videoMiB:12,requireReporterVerification:1}]},{results:[{handoff_rule:1}]},{results:[{unread:3}]},
       {results:[{video_mib:24}]},{results:[{firstAdmin:user.id,request:null}]},{results:summary}],
   });
   const response=await raw('session?workspace=mobile-qa&includeFixSummary=1',{headers:{cookie:'it_session_mobile='+token}});
@@ -94,12 +94,13 @@ test('a signed-in project page loads settings and unread fixes in one batch with
   assert.equal(session.user.email,user.email);
   assert.deepEqual(session.workspace,{code:'mobile-qa',name:'Mobile QA',videoMiB:12,feedbackVideoMiB:24,handoffRule:true});
   assert.deepEqual(session.fixSummary,summary);
+  assert.equal(session.knowledgeUnread,3);
   assert.equal(session.firstAdmin,true);
   assert.equal(Object.hasOwn(session,'adminHandover'),false);
   assert.deepEqual(calls.map(c=>c.kind),['first','first','batch']);
   assert.doesNotMatch(calls[1].query,/u\.(?:\*|password|salt|verification_hash)/);
   assert.doesNotMatch(calls[1].query,/api_tokens/);
-  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],['uat'],['mobile','mobile',user.id,'mobile'],[user.id]]);
+  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],[user.id,'mobile'],['uat'],['mobile','mobile',user.id,'mobile'],[user.id]]);
 });
 
 test('one bearer lookup checks both stores without reading email or credential secrets',async()=>{

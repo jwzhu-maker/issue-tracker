@@ -61,6 +61,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const page=await json('POST','knowledge',{title:'Backups',kind:'decision',body:'First draft'},reporter,201);
   const pagePath='knowledge/'+page.id;
   await json('PATCH',pagePath,{version:1,body:'See [the report](?issue='+issue.id+')'},admin);
+  await json('PATCH',pagePath+'/readership',{version:2,read:true},reporter);
+  await json('PATCH',pagePath+'/labels',{version:2,label:'Operations',active:true},admin);
+  await json('PATCH',pagePath+'/reactions',{version:2,reaction:'like',active:true},reporter);
+  const {comment}=await json('POST',pagePath+'/comments',{version:2,comment:'Checked',anchor:{start:4,quote:'the report'}},reporter,201);
   const published=await json('PATCH',pagePath+'/share',{version:2,token:null,audience:'anyone'},reporter);
   assert.equal((await json('POST','shared-knowledge',{token:published.token})).title,'Backups');
   const liveBackup=await exported(admin);
@@ -68,6 +72,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const liveTar=Buffer.from(await liveBackup.arrayBuffer());
   assert.ok(liveTar.includes('Backups'));
   assert.ok(!liveTar.includes(published.token));
+  const {comment:reply}=await json('POST',pagePath+'/comments',{version:2,comment:'Confirmed',parentId:comment.id},admin,201);
+  const {comment:deleted}=await json('POST',pagePath+'/comments',{version:2,comment:'Remove this'},reporter,201);
+  const {comment:surviving}=await json('POST',pagePath+'/comments',{version:2,comment:'Keep this',parentId:deleted.id},admin,201);
+  await json('DELETE',pagePath+'/comments/'+deleted.id,{version:2},reporter);
   assert.equal((await json('GET',pagePath+'/share',undefined,reporter)).token,published.token);
   assert.equal((await json('GET','knowledge?issue='+issue.id,undefined,reporter)).items[0].id,page.id);
   assert.equal((await json('GET',pagePath+'/issues',undefined,reporter)).items[0].id,issue.id);
@@ -207,6 +215,9 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers','knowledge_pages','knowledge_shares']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE workspace=?').bind(project).first(),null);
   }
+  for(const name of ['knowledge_comments','knowledge_notifications','knowledge_reactions','knowledge_readers','knowledge_labels']){
+    assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE page_id=?').bind(page.id).first(),null);
+  }
   assert.equal((await json('GET','session?workspace='+project)).workspace,null);
   assert.equal((await json('GET','issues/17?workspace=uat',undefined,owner)).title,'Existing UAT ticket');
   assert.equal(await db.prepare("SELECT 1 FROM workspace_lifecycle WHERE workspace='uat'").first(),null);
@@ -237,6 +248,11 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   // A link needs a known kind, one direction and two issues of this archive.
   assert.equal((await restore(resign(savedTar,'"kind": "blocks"','"kind": "blockz"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"kind": "decision"','"kind": "unknown!"'))).status,400);
+  assert.equal((await restore(resign(savedTar,'"reaction": "like"','"reaction": "oops"'))).status,400);
+  assert.equal((await restore(resign(savedTar,'"read_version": 2','"read_version": 9'))).status,400);
+  const parent=id=>'"parent_id": "'+id+'"';
+  for(const invalid of ['0'.repeat(32),reply.id,deleted.id])
+    assert.equal((await restore(resign(savedTar,parent(comment.id),parent(invalid)))).status,400);
   // An unknown visibility must not restore an internal page as an open one.
   assert.equal((await restore(resign(savedTar,'"visibility": "admins"','"visibility": "owners"'))).status,400);
   assert.equal((await restore(resign(savedTar,'"page_id": "'+page.id+'"','"page_id": "'+'0'.repeat(32)+'"'))).status,400);
@@ -270,12 +286,41 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await json('POST','shared-knowledge',{token:published.token},undefined,404);
   assert.equal(await db.prepare('SELECT token FROM knowledge_shares WHERE workspace=?').bind(project).first(),null);
   assert.equal(await db.prepare('SELECT source FROM knowledge_links WHERE page_id=?').bind(page.id).first('source'),-1);
+  assert.equal(await db.prepare('SELECT read_version FROM knowledge_readers WHERE page_id=?').bind(page.id).first('read_version'),2);
+  assert.equal(await db.prepare('SELECT label FROM knowledge_labels WHERE page_id=?').bind(page.id).first('label'),'Operations');
+  assert.equal(await db.prepare('SELECT reaction FROM knowledge_reactions WHERE page_id=?').bind(page.id).first('reaction'),'like');
+  const storedMessage=id=>db.prepare('SELECT * FROM knowledge_comments WHERE page_id=? AND id=?').bind(page.id,id).first();
+  const restoredComment=await storedMessage(comment.id);
+  assert.equal(await db.prepare('SELECT 1 FROM knowledge_notifications WHERE page_id=?').bind(page.id).first(),null);
+  assert.equal(restoredComment.author_id,comment.author_id);
+  assert.equal(restoredComment.created,comment.created);
+  assert.deepEqual(JSON.parse(restoredComment.anchor),comment.anchor);
+  const restoredReply=await storedMessage(reply.id);
+  assert.equal(restoredReply.parent_id,comment.id);
+  assert.equal(restoredReply.author_id,reply.author_id);
+  assert.equal(restoredReply.created,reply.created);
+  assert.equal(restoredReply.comment,'Confirmed');
+  assert.equal((await storedMessage(deleted.id)).comment,null);
+  assert.equal((await storedMessage(surviving.id)).parent_id,deleted.id);
   const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
   assert.equal(await (await bucket.get(restoredFile)).text(),bytes);
   await login(lead,401);
-  await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
-  await tick(now+3600000);await tick(now+3600000);
-  assert.equal(await row(),null);
+  async function expireRestoredProject(){
+    await db.prepare('UPDATE workspace_lifecycle SET check_at=?,delete_at=? WHERE workspace=?').bind(now,now,project).run();
+    await tick(now+3600000);await tick(now+3600000);
+    assert.equal(await row(),null);
+  }
+  await expireRestoredProject();
+  // Replay an archive made before threads. The original message and quote
+  // survive as a top-level comment, ready to receive new replies.
+  let legacy=resign(liveTar,'"formatVersion": 19','"formatVersion": 17');
+  for(const field of ['"parent_id": null,','"knowledge_mail": null,']){
+    while(legacy.includes(field))legacy=resign(legacy,field,' '.repeat(field.length));
+  }
+  const previous=await restore(legacy);
+  assert.equal(previous.status,201,await previous.text());
+  assert.deepEqual(await storedMessage(comment.id),restoredComment);
+  await expireRestoredProject();
   const createAgain=()=>json('POST','workspaces',{code:project,name:'Reuse test',admin:lead},owner,201);
   await createAgain();
   const newId=(await row()).id;
@@ -297,6 +342,13 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await erase(stale,newAdmin,403);
   await json('POST',path+'/members',member,owner,201);
   await erase(stale,owner,409);
+  // Removing a comment changes the recovery copy without changing the article.
+  const article=await json('POST','knowledge',{title:'Guide',body:'Instructions'},newAdmin,201);
+  const discussion='knowledge/'+article.id+'/comments';
+  const note=await json('POST',discussion,{version:1,comment:'Remove me'},newAdmin,201);
+  const withNote=await getReceipt();
+  await json('DELETE',discussion+'/'+note.comment.id,{version:1},newAdmin);
+  await erase(withNote,owner,409);
   await mode('Archive',owner);
   // A milestone email that is being sent leaves its lease out of the download.
   const milestone=days=>db.prepare(`INSERT INTO deadline_emails(user_id,deadline,days,retry_at)

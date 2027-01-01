@@ -44,7 +44,7 @@ const issueScope='i.workspace='+projectScope;
 const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}='uat' AND ${user}.workspace=':feedback' AND ${user}.email='' AND ${user}.blocked=3
   AND EXISTS (SELECT 1 FROM issues i WHERE ${issueScope} AND i.reporter_id=${user}.id)))`;
 const sources=[
-  ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail digest_zone digest_hour digest_day digest_retry created first_admin',memberScope('r')],
+  ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail knowledge_mail digest_zone digest_hour digest_day digest_retry created first_admin',memberScope('r')],
   ['aliases','workspace_codes r','code workspace','r.workspace='+projectScope],
   ['workAreas','workspace_work_areas r','workspace project_type work_areas revision handoff_rule statuses resolution_label','r.workspace='+projectScope],
   ['reviews','project_reviews r','id workspace fingerprint created author context snapshot report','r.workspace='+projectScope],
@@ -54,6 +54,10 @@ const sources=[
   ['knowledge','knowledge_pages r','id workspace author_id created version title folder kind body archived editor_id updated visibility','r.workspace='+projectScope],
   ['pageHistory','knowledge_history r JOIN knowledge_pages p ON p.id=r.page_id','page_id version title folder kind body archived editor_id updated visibility','p.workspace='+projectScope],
   ['pageLinks','knowledge_links r JOIN knowledge_pages p ON p.id=r.page_id JOIN issues i ON i.id=r.issue_id AND i.workspace=p.workspace','page_id issue_id source',issueScope],
+  ['pageReaders','knowledge_readers r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility user_id read_version','p.workspace='+projectScope],
+  ['pageLabels','knowledge_labels r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility key label','p.workspace='+projectScope],
+  ['pageReactions','knowledge_reactions r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility reaction user_id','p.workspace='+projectScope],
+  ['pageComments','knowledge_comments r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility id parent_id author_id created version comment anchor','p.workspace='+projectScope],
   ['files','files r JOIN issues i ON i.id=r.issue_id','id issue_id name type size event_version bmp_source_id',issueScope],
   ['settings','workspace_limits r','workspace storage_mib video_mib password_min_length password_require_upper password_require_lower password_require_number password_require_symbol issue_limit deadline unresolved_days reporter_digest_hour require_reporter_verification','r.workspace='+projectScope],
   ['fixDays','reporter_fix_days r JOIN users u ON u.id=r.reporter_id','reporter_id day fixed_count seen_count retry_at',memberScope('u')],
@@ -136,7 +140,11 @@ export const attachmentFallback=(id,path)=>{
 // Version 14 adds links between issues.
 // Version 15 preserves Knowledge, previous page versions and issue references.
 // Version 16 preserves which Knowledge pages and versions only administrators can see.
-const projectArchiveVersion=16;
+// Version 17 keeps Knowledge readership, labels, reactions and discussion with their audience.
+// Version 18 preserves direct replies and deleted parents with surviving replies.
+// Version 19 keeps the Knowledge email preference. Inboxes are personal and
+// restoring a project must not trigger any notifications.
+const projectArchiveVersion=19;
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 
@@ -187,9 +195,14 @@ export function housekeepingSnapshotMatches(){
     const ignored=deliveryFields[section]??[];
     const columns=fields.split(' ').filter(name=>!ignored.includes(name)).map(name=>`'${name}',r.${name}`).join(',');
     const saved=ignored.length?`json_remove(saved.payload,${ignored.map(name=>`'$.${name}'`).join(',')})`:'saved.payload';
-    return `NOT EXISTS (SELECT 1 FROM ${from} WHERE ${where} AND NOT EXISTS (
+    const unchanged=`NOT EXISTS (SELECT 1 FROM ${from} WHERE ${where} AND NOT EXISTS (
       SELECT 1 FROM project_export_rows saved WHERE saved.run_id=?1 AND saved.section='${section}'
         AND saved.sequence=r.rowid AND ${saved}=json_object(${columns})))`;
+    // Removing a comment, label or reaction does not update the page version.
+    // A receipt from before that removal would restore the deleted activity.
+    if(!['pageComments','pageLabels','pageReactions'].includes(section))return unchanged;
+    return `${unchanged} AND (SELECT count(*) FROM ${from} WHERE ${where})=
+      (SELECT count(*) FROM project_export_rows WHERE run_id=?1 AND section='${section}')`;
   });
   return checks.join(' AND ');
 }

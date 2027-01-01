@@ -1,7 +1,9 @@
 import {t,translateTree} from './i18n.js';
 import {ic,brand} from './visuals.js';
 import {isTicketNumber,pageBodyLimit,pageKinds,pageVisibilities} from './knowledge-model.js';
-import {renderMarkdown} from './issue-markdown.js';
+import {pageText,renderMarkdown} from './issue-markdown.js';
+import {readingMinutes} from './knowledge-activity.js';
+import {minuteText} from './knowledge-discussion.js';
 
 // The fragment stays out of access logs and referrers. Only the anonymous
 // reader sends the grant, in a same-origin JSON body without login cookies.
@@ -155,9 +157,10 @@ export function showPublicKnowledge(root){
         const data=await get(offset);
         if(!active())return;
         if(data.type==='page'){
-          host.innerHTML='<div class="kb-kind"></div><h1 dir="auto"></h1><div class="kb-body body-copy" dir="auto"></div>';
+          host.innerHTML='<div class="kb-kind"></div><h1 dir="auto"></h1><div class="kb-stats"></div><div class="kb-body body-copy" dir="auto"></div>';
           host.querySelector('.kb-kind').textContent=t(pageKinds[data.kind]);
           host.querySelector('h1').textContent=data.title;
+          host.querySelector('.kb-stats').textContent=minuteText(readingMinutes(pageText(data.body)));
           document.title=data.title+' · '+t('Shared Knowledge');
           renderMarkdown(host.querySelector('.kb-body'),data.body,pageBodyLimit,publicLabel);
           return;

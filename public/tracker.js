@@ -1,12 +1,13 @@
 import {demoWork,workActionFilters,workPeriod} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionChanges,descriptionDiff} from './issue-history.js';
 import {nameRank} from './issue-people.js';
-import {markdownField,enableMarkdown,markdownLinks,renderMarkdown} from './issue-markdown.js';
+import {markdownField,enableMarkdown,markdownLinks,pageText,renderMarkdown} from './issue-markdown.js';
 import {createKnowledge} from './knowledge.js';
+import {createKnowledgeInbox} from './knowledge-notifications.js';
 import {knowledgeApiReference} from './knowledge-api.js';
 import {showPublicKnowledge} from './knowledge-sharing.js';
 import {isKnowledgeTarget,isPageId} from './knowledge-model.js';
-import {readDemoKnowledge,saveDemoPage} from './knowledge-demo.js';
+import {readDemoKnowledge,saveDemoActivity,saveDemoPage} from './knowledge-demo.js';
 import {bindRepositories,repositorySettings} from './repositories.js';
 import {watchDevelopment} from './development.js';
 import {workflowSettings,bindWorkflowSettings} from './workflow-rules.js';
@@ -365,6 +366,7 @@ async function enterDemo(){
   syncDemo();
 }
 function clearAccount() {
+  knowledgeInbox.reset();
   knowledge.reset();knowledgePage=null;knowledgeSupported=knowledgeSharing=knowledgeImport=knowledgeVisibility=false;
   workedList=null;workFilter={};savedViews=null;endSelection();
   window.clearTimeout(cleanupTimer);
@@ -927,6 +929,7 @@ async function refresh(includeFixSummary=false){
     if(epoch!==accountEpoch)return;
     otherWorkspaces=session.workspace?.otherWorkspaces??[];
     me=session.user;sessionExpires=session.sessionExpires;
+    knowledgeInbox.connect(knowledgeSupported?session.knowledgeUnread:undefined);
     isFirstAdmin=session.firstAdmin===true;adminHandover=session.adminHandover??null;
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
@@ -964,6 +967,7 @@ function render(){
   // The Recent issues list belongs to the dialog this removes. Its rows would hide newer ones.
   if(workspaceLoad?.list?.view==='overview')workspaceLoad.list=null;
   renderPage();
+  knowledgeInbox.mount();
   const library=root.querySelector('[data-knowledge]');
   if(library)void knowledge.show(library,knowledgePage);
   startDashboardUpdates();
@@ -4317,7 +4321,7 @@ function mayLeaveIssue(dialog){
   return !issueDraftChanged(dialog)||window.confirm(t('Discard unsaved changes and close this issue?'));
 }
 // Forms whose typed text, chosen options or files are lost when their dialog closes.
-const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"]';
+const draftForms='form[data-form="new"],form[data-form="feedback"],form[data-form="comment"],form[data-form="triage"],form[data-form="knowledge"],form[data-form="knowledge-comment"]';
 function formDraftChanged(container){
   if(container?.querySelector('form[data-form="knowledge-import"][data-changed]'))return true;
   const form=container?.querySelector(draftForms);
@@ -4593,7 +4597,13 @@ function issueEditor(field,value){
   if(!canUseKnowledge())return enableMarkdown(field,value);
   knowledge.editField(field,value);
 }
+function noticeUrl(pageId,id){
+  return referenceUrl('knowledge',pageId)+'&notification='+id;
+}
+const knowledgeInbox=createKnowledgeInbox({root,api,send,modal,currentDialog,esc,toast,href:noticeUrl,
+  open:(pageId,id)=>navigate('knowledge',null,false,{},pageId,id)});
 const knowledge=createKnowledge({
+  inbox:knowledgeInbox,
   root,esc,modal,toast,hint,code,issueText,statusLabel,displayPerson,newIssue,urlFor:referenceUrl,
   canShare:()=>!demo&&knowledgeSharing,share:(path,fields)=>send(path,fields,'PATCH'),
   resolveShare:token=>send('knowledge/resolve-share',{token}),
@@ -4607,6 +4617,8 @@ const knowledge=createKnowledge({
   read:async(path,isCurrent)=>demo?readDemoKnowledge(demo.state,issues,path,markdownLinks):api(path,{isCurrent}),
   write:(id,fields)=>demo?saveDemo(state=>saveDemoPage(state,id,fields,guest)):
     send(id?'knowledge/'+id:'knowledge',fields,id?'PATCH':'POST'),
+  writeActivity:(id,action,fields,method)=>demo?saveDemo(state=>saveDemoActivity(state,id,action,fields,guest,pageText)):
+    send('knowledge/'+id+'/'+action,fields,method),
   async findIssues(text,isCurrent){
     const number=issueReference(text,workspaceCode);
     if(number&&!workspaceLoad?.paged)return issues.filter(issue=>issue.id===number);
@@ -4783,12 +4795,13 @@ function savedTrackerView(){
   if(view.ownerId!==undefined)return owner() && view.ownerId===me.id ? view : null;
   return view.workspace===workspaceCode && view.accountId===(me?.id??null) ? view : null;
 }
-function trackerView(target,project,dialog=null,pageId=null){
+function trackerView(target,project,dialog=null,pageId=null,notification=null){
   return {workspace:workspaceCode,accountId:me?.id??null,target,...(target==='knowledge'&&pageId?{pageId}:{}),
+    ...(notification?{notification}:{}),
     project:project?{code:project.code,name:project.name}:null,dialog};
 }
 function visiblePage(dialog=null){
-  return trackerView(rosterProject?'users':page,rosterProject,dialog,knowledgePage);
+  return trackerView(rosterProject?'users':page,rosterProject,dialog,knowledgePage,knowledgeInbox.selection(knowledgePage)?.id);
 }
 function recordNavigation(view){
   const history=window.history;
@@ -4798,11 +4811,12 @@ function recordNavigation(view){
     history.replaceState({...history.state,trackerView:previous},'');
   }
   if(previous.target===view.target && previous.pageId===view.pageId && previous.project?.code===view.project?.code &&
-      (previous.dialog??null)===view.dialog)return;
+      (previous.notification??null)===(view.notification??null)&&(previous.dialog??null)===view.dialog)return;
   if(view.project && previous.target==='workspaces' && !previous.dialog)view.fromDirectory=true;
   history.pushState({...history.state,trackerView:view},'',viewUrl(view));
 }
 function viewUrl(view){
+  if(view.target==='knowledge'&&view.notification)return noticeUrl(view.pageId,view.notification);
   if(view.target==='knowledge')return referenceUrl('knowledge',view.pageId||'all');
   const params=new URLSearchParams(location.search);
   if(params.has('knowledge')||params.has('issue'))return workspaceUrl('/');
@@ -4915,7 +4929,7 @@ function bindTrafficPanel(){
     return isCurrent()&&isSiteOwner(user)&&user.id===me.id;
   });
 }
-function navigate(target,project=null,restoringHistory=false,initialFilters={},pageId=null){
+function navigate(target,project=null,restoringHistory=false,initialFilters={},pageId=null,notification=null){
   // A saved history entry can outlive a sign-out, or a Worker that has the home page.
   if(target==='home'&&!homeSupported)target='overview';
   if(target==='health'&&!participant()){destination='health';auth();return;}
@@ -4932,7 +4946,7 @@ function navigate(target,project=null,restoringHistory=false,initialFilters={},p
     if(!participant()){destination=pageId?'knowledge-page-'+pageId:'knowledge';auth();return;}
     toast('Knowledge is unavailable.','error');return;
   }
-  if(!restoringHistory)recordNavigation(trackerView(target,project,null,pageId));
+  if(!restoringHistory)recordNavigation(trackerView(target,project,null,pageId,notification));
   knowledgePage=target==='knowledge'&&isPageId(pageId)?pageId:null;
   navigationRequest++;
   rosterProject=project;
@@ -5065,6 +5079,8 @@ function openMenuDialog(a,sourceMode){
     modal('Settings',`<form data-form="settings"><p class="form-intro"><b>Language preference</b><br>Choose the language used for this issue tracker.</p>
       <label>Display language<select name="locale"><option value="auto" ${me.locale?'':'selected'}>Browser default</option>${languages.map(([code,name])=>`<option value="${code}" ${me.locale===code?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
       <p class="help">Use browser language: ${esc(browser)}</p>
+      ${typeof me.knowledgeMail==='boolean'?`<label class="kb-mail-choice"><input type="checkbox" name="knowledgeMail" ${me.knowledgeMail?'checked':''}>Knowledge emails</label>
+        <p class="help">Email me when someone comments on my articles or replies to my comments.</p>`:''}
       ${dailyDigestsEnabled?'':'<p class="help">Daily digest emails are disabled by your project administrator.</p>'}
       <label>Issue emails<select name="issueMail">${[['hybrid','Daily digest + urgent alerts'],['daily','Daily digest only'],['instant','Immediate assignments and reopens only'],['off','Off']].map(([value,label])=>`<option value="${value}" ${mail.mode===value?'selected':''} ${!dailyDigestsEnabled&&['hybrid','daily'].includes(value)?'disabled':''}>${label}</option>`).join('')}</select></label>
       <p class="help">Urgent alerts cover High priority assignments and reopened issues assigned to you. Empty digests are skipped. Saving settings replaces any separate project fix-count email.</p>
@@ -6086,6 +6102,8 @@ try{
    !window.confirm(t('Other sections have changes that are not saved. Save these settings and discard them?')))return;
  if(mode==='knowledge'){
    await knowledge.save(form,b);
+ }else if(mode==='knowledge-comment'){
+   await form.postComment();
  }else if(mode==='knowledge-import'){
    await knowledge.saveImport(form);
  }else if(mode==='bulk-edit'){
@@ -6232,7 +6250,7 @@ try{
    const preference=b.locale==='auto'?null:b.locale;
    // Leave a paused preference intact when saving unrelated settings.
    const issueMail=form.elements.issueMail.selectedOptions[0]?.disabled?undefined:{mode:b.issueMail,hour:Number(form.elements.digestHour.value),zone:form.elements.digestZone.value};
-   const response=await send('account/settings',{locale:preference,issueMail},'PATCH');
+   const response=await send('account/settings',{locale:preference,issueMail,knowledgeMail:form.elements.knowledgeMail?.checked},'PATCH');
    const language=locale();
    me=response.user;setLocale(me.locale);
    if(request===navigationRequest && form.isConnected){
@@ -6591,7 +6609,7 @@ try{
     link.href=workspaceUrl(isWorkspaceAdmin(me)?'/admin':'/login')+(accounts.enabled?'?account=new':'');link.textContent=t('Sign in in a new tab');
     el.append(' ',link);
   }
-  if(mode==='knowledge'&&error.status===409&&form.dataset.id){
+  if((mode==='knowledge'||mode==='knowledge-comment')&&error.status===409&&form.dataset.id){
     const link=document.createElement('a');
     link.href=referenceUrl('knowledge',form.dataset.id);
     link.target='_blank';link.rel='noopener';link.className='text-btn';
