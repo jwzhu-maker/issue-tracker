@@ -43,7 +43,8 @@ export function editMarkdown(field,value,options){
       shortcuts.set(key,button);
     }
     const levels=tools.querySelector('[data-heading-level]');
-    levels.title+=mac?' · Cmd+Option+1–6':' · Ctrl+Alt+1–6';
+    const headingKeys=mac?'Cmd+Option+':'Ctrl+Alt+';
+    levels.title+=' · '+headingKeys+'1–6 · '+t('Normal text')+' · '+headingKeys+'0';
     for(const option of levels.options){
       if(option.value)option.setAttribute('aria-keyshortcuts','Control+Alt+'+option.value+' Meta+Alt+'+option.value);
     }
@@ -59,8 +60,8 @@ export function editMarkdown(field,value,options){
       if(event.altKey){
         // Option can produce a symbol on Mac. Keep AltGr text input intact.
         const altGraph=event.ctrlKey&&event.getModifierState('AltGraph');
-        const digit=altGraph?event.key:event.code.match(/^Digit([1-6])$/)?.[1]??event.key;
-        if(!/^[1-6]$/.test(digit))return;
+        const digit=altGraph?event.key:event.code.match(/^Digit([0-6])$/)?.[1]??event.key;
+        if(!/^[0-6]$/.test(digit))return;
         event.preventDefault();
         const level=Number(digit);
         if(!event.repeat)applyFormat('heading',formatting.headingLevel()===level?undefined:level);

@@ -172,6 +172,9 @@ export function bindFormatting(field,buttons,insert,levels){
       typing.toggle(format);
       return;
     }
+    // Zero only removes existing headings, including in mixed selections.
+    if(format==='heading'&&requested===0)
+      return editHeadings(value,start,end,selectedHeadings(index(value).headings,start,end),0);
     const level=requested||preferred;
     const edit=start===end?toggleLineHeading(value,start,index(value),level,requested):
       toggleFormat(value,start,end,format,index(value),level,requested);

@@ -2614,7 +2614,7 @@ for(const modifier of ['ctrlKey','metaKey']){
     assert.equal(await press('1',keys,title),false);
     body.focus();
     assert.equal(await press('@',{ctrlKey:true,altKey:true,code:'Digit2',modifierAltGraph:true}),false);
-    for(const key of ['0','7','8','9'])assert.equal(await press(key,keys),false);
+    for(const key of ['7','8','9'])assert.equal(await press(key,keys),false);
     for(const key of ['b','i','u','h'])assert.equal(await press(key,keys),false);
     for(const extra of [{shiftKey:true},{[modifier]:false},{isComposing:true},{ctrlKey:true,metaKey:true}])
       assert.equal(await press('1',{...keys,...extra}),false);
@@ -2646,6 +2646,31 @@ for(const modifier of ['ctrlKey','metaKey']){
     assert.equal(heading.getAttribute('aria-pressed'),'false');
     await press('h',{[modifier]:true});
     assert.equal(body.value,'#### Heading\n#### Plain');
+  });
+
+  test('Knowledge resets any heading to normal text using Alt+0 and '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {body,title}=find('[data-form=knowledge]').elements;
+    const keys={[modifier]:true,altKey:true,code:'Digit0'};
+    assert.equal(await press('0',keys,title),false);
+    body.focus();
+    for(let level=1;level<=6;level++){
+      body.value='#'.repeat(level)+' **Title**\n# Next';
+      body.setSelectionRange(level+5,level+5);
+      assert.equal(await press('0',{[modifier]:true}),false);
+      assert.ok(await press(modifier==='metaKey'?'º':'0',keys));
+      assert.equal(body.value,'**Title**\n# Next');
+      assert.equal(body.selectionStart,4);
+      assert.equal(find('[data-format=heading]').getAttribute('aria-pressed'),'false');
+      await press('0',keys);
+      assert.equal(body.value,'**Title**\n# Next');
+    }
+    body.value='Title\n===\nplain\n###### Last';
+    body.select();
+    await press('0',keys);
+    assert.equal(body.value,'Title\nplain\nLast');
+    assert.equal(body.selectionEnd,body.value.length);
   });
 
   test('Knowledge number shortcuts change selected heading levels and restore plain text using Alt and '+modifier,async t=>{
