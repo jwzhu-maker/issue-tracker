@@ -57,9 +57,16 @@ function headingRange(block,lines,starts){
 function pageStyles(value){
   const result=new Uint8Array(value.length+1), lines=value.split('\n'), starts=[0];
   for(const line of lines)starts.push(starts.at(-1)+line.length+1);
-  const spans=[],headings=[],units=[],code=[],tables=[];
+  const spans=[],headings=[],units=[],code=[],tables=[],containers=[];
   let heading=0, row=0, column=0;
   for(const block of pageEditorTokens(value)){
+    if(block.type==='paragraph_open'&&block.level>0){
+      const [first,after]=block.map;
+      if(after>first+1){
+        const prefix=containerPrefix(lines[first]).replace(/[^> \t]/g,' ');
+        containers.push({start:starts[first],end:starts[after]-1,prefix});
+      }
+    }
     if(block.type==='fence'||block.type==='code_block')
       code.push([starts[block.map[0]],starts[block.map[1]]-1,true]);
     if(block.type==='table_open')tables.push([starts[block.map[0]],starts[block.map[1]]-1]);
@@ -106,7 +113,7 @@ function pageStyles(value){
       if(block.content[start]==='`')code.push(range);
     }
   }
-  return {styles:result,spans,headings,units,code,tables};
+  return {styles:result,spans,headings,units,code,tables,containers};
 }
 
 function sharedStyles(value,start,end,styles){
@@ -170,11 +177,10 @@ export function bindFormatting(field,buttons,insert,levels){
       toggleFormat(value,start,end,format,index(value),level,requested);
     if(edit?.error)return edit;
     if(requested)preferred=requested;
-    if(start!==end)return edit;
-    if(edit&&insert(edit.text,edit.from,edit.to,edit.start,edit.end))typing.lineChanged(value,start);
-    else update();
+    if(!edit&&start===end)update();
+    return edit;
   }
-  return {toggle,headingLevel};
+  return {toggle,headingLevel,lineChanged:typing.lineChanged};
 }
 
 // Ask the preview parser which styles wrap the entire line. This distinguishes
@@ -285,7 +291,7 @@ function splitSpan(value,spans,span,start,end,units,flags){
 
 // A heading is a line prefix, not a persistent typing style. The textarea's
 // normal newline ends it and leaves the next line ready for ordinary text.
-function toggleLineHeading(value,at,{headings,code,tables,units,spans},level,requested){
+function toggleLineHeading(value,at,{headings,code,tables,units,spans,containers},level,requested){
   const heading=headings.find(h=>h.start<=at&&at<=h.end);
   if(heading)return editHeadings(value,at,at,[heading],requested);
   const start=at?value.lastIndexOf('\n',at-1)+1:0;
@@ -295,10 +301,30 @@ function toggleLineHeading(value,at,{headings,code,tables,units,spans},level,req
   if(code.some(([a,b,block])=>block&&a<=at&&at<=b)||tables.some(([a,b])=>a<=at&&at<=b)||
     units.some(([a,b])=>crosses(a,b))||spans.some(s=>crosses(s.open,s.close)))return;
   const line=value.slice(start,end);
-  // Retain quote and list markers outside the heading.
-  const prefix=containerPrefix(line);
-  const caret=Math.max(at-start,prefix.length)+level+1;
-  return {start,end,text:prefix+'#'.repeat(level)+' '+line.slice(prefix.length),from:caret,to:caret};
+  // Markdown allows a paragraph to continue without repeating a quote or
+  // list indent. A heading breaks that paragraph on both sides, so make
+  // the missing prefixes explicit here and on the next line.
+  const container=containers.find(c=>c.start<=start&&end<=c.end);
+  const original=container&&start>container.start?continuationPrefix(line):containerPrefix(line);
+  const prefix=container&&start>container.start?completePrefix(original,container.prefix):original;
+  let text=prefix+'#'.repeat(level)+' '+line.slice(original.length),finish=end;
+  if(container&&end<container.end){
+    const next=continuationPrefix(value.slice(end+1));
+    const full=completePrefix(next,container.prefix);
+    if(next!==full){
+      text+='\n'+full;
+      finish=end+1+next.length;
+    }
+  }
+  const caret=Math.max(0,at-start-original.length)+prefix.length+level+1;
+  return {start,end:finish,text,from:caret,to:caret,restore:prefix!==original||finish!==end};
+}
+
+const continuationPrefix=line=>line.match(/^[> \t]*/)[0];
+function completePrefix(prefix,required){
+  const width=part=>part.replace(/\t/g,'    ').length;
+  const parts=prefix.split('>');
+  return required.split('>').some((part,i)=>i>=parts.length||width(parts[i])<width(part))?required:prefix;
 }
 
 function containerPrefix(line){

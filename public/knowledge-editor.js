@@ -150,8 +150,8 @@ export function editMarkdown(field,value,options){
       }).catch(()=>{}); // A valid link can still be saved when the lookup is unavailable.
     }
   });
-  // Undo generated line breaks and escapes only when toggling the same
-  // unchanged selection back to its original Markdown.
+  // Undo generated prefixes, line breaks and escapes only when toggling
+  // unchanged text back to its original Markdown.
   let reversibleEdit;
   field.addEventListener('input',()=>{reversibleEdit=null;});
   tools.addEventListener('click',event=>{
@@ -172,17 +172,19 @@ export function editMarkdown(field,value,options){
       reversibleEdit.from===start&&reversibleEdit.to===end?reversibleEdit:null;
     if(prior&&!level){
       const {text,originalStart,originalEnd,begin,finish}=prior;
-      insert(text,originalStart-begin,originalEnd-begin,begin,finish);
+      if(insert(text,originalStart-begin,originalEnd-begin,begin,finish)&&start===end)
+        formatting.lineChanged(value,start);
       return;
     }
     const edit=formatting.toggle(format,level);
     if(!edit)return;
     if(edit.error)return toast(edit.error,'warning');
     if(!insert(edit.text,edit.from,edit.to,edit.start,edit.end))return;
+    if(start===end)formatting.lineChanged(value,start);
     if(prior){
       reversibleEdit={...prior,value:field.value,from:field.selectionStart,to:field.selectionEnd,
         finish:prior.finish+field.value.length-value.length};
-    }else if(edit.restore&&start!==end){
+    }else if(edit.restore){
       reversibleEdit={format,value:field.value,from:field.selectionStart,to:field.selectionEnd,
         originalStart:start,originalEnd:end,
         begin:edit.start,finish:edit.start+edit.text.length,text:value.slice(edit.start,edit.end)};

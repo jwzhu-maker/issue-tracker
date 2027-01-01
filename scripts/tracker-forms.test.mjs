@@ -2897,14 +2897,14 @@ test('Knowledge toggles headings at line boundaries and preserves containers, co
     ...['- item\n\n  - nested\n\n    ','- item\n\n  - nested\n\n    > ','- item\n\n  - nested\n\n\t']
       .map(prefix=>[prefix+'paragraph',prefix+'## paragraph',prefix.length+2]),
   ]){
-    body.value='\n'+line+'\nAfter';
+    body.value='\n'+line+'\n\nAfter';
     body.setSelectionRange(1+at,1+at);
     await press('h',{ctrlKey:true});
-    assert.equal(body.value,'\n'+expected+'\nAfter');
+    assert.equal(body.value,'\n'+expected+'\n\nAfter');
     assert.equal(body.selectionStart,4+at);
     assert.equal(heading.getAttribute('aria-pressed'),'true');
     heading.click();
-    assert.equal(body.value,'\n'+line+'\nAfter');
+    assert.equal(body.value,'\n'+line+'\n\nAfter');
     assert.equal(body.selectionStart,1+at);
   }
   for(const source of ['# Title','### Title ###','Title\n=====']){
@@ -2919,6 +2919,32 @@ test('Knowledge toggles headings at line boundaries and preserves containers, co
     const at=source.indexOf('\n')+2;
     body.setSelectionRange(at,at);
     await press('h',{ctrlKey:true});
+    assert.equal(body.value,source);
+    assert.equal(body.selectionStart,at);
+  }
+});
+
+test('Knowledge headings keep lazy continuation lines inside their quote or list',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),keys={ctrlKey:true,altKey:true};
+  body.focus();
+  for(const [source,expected] of [
+    ['> first\nsecond','> first\n> ## second'],
+    ['- first\nsecond','- first\n  ## second'],
+    ['- first\n second\nthird','- first\n  ## second\n  third'],
+    ['> 10. first\n> second','> 10. first\n>     ## second'],
+    ['- first\n  - nested\nsecond','- first\n  - nested\n    ## second'],
+    ['> second\nthird','> ## second\n> third'],
+  ]){
+    body.value=source;
+    const at=source.indexOf('second')+3;
+    body.setSelectionRange(at,at);
+    await press('2',keys);
+    assert.equal(body.value,expected);
+    assert.equal(body.selectionStart,expected.indexOf('second')+3);
+    assert.equal(find('[data-format=heading]').getAttribute('aria-pressed'),'true');
+    await press('2',keys);
     assert.equal(body.value,source);
     assert.equal(body.selectionStart,at);
   }
