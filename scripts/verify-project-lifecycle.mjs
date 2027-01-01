@@ -337,6 +337,38 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const previous=await restore(legacy);
   assert.equal(previous.status,201,await previous.text());
   assert.deepEqual(await storedMessage(comment.id),restoredComment);
+
+  // Previous versions are full copies. A busy library exceeds the 12 MiB limit for other records.
+  const versions=21, busyPages=34, longBody='# 多语言\n'.padEnd(20000,'Long page. ');
+  const busy=n=>'b'.repeat(30)+String(n).padStart(2,'0');
+  await db.prepare(`INSERT INTO knowledge_pages(id,workspace,author_id,created,version,title,folder,kind,body,archived,editor_id,updated,visibility)
+    SELECT p.value,?1,u.id,?2,?3,'Busy page','','note',?4,0,u.id,?2,'members'
+    FROM json_each(?5) p JOIN (SELECT min(id) AS id FROM users WHERE workspace=?1) u`)
+    .bind(project,now,versions,versions+longBody,JSON.stringify(Array.from({length:busyPages},(_,i)=>busy(i)))).run();
+  await db.prepare(`INSERT INTO knowledge_history(page_id,version,title,folder,kind,body,archived,editor_id,updated,visibility)
+    SELECT p.id,v.value,p.title,p.folder,p.kind,v.value||?,0,p.editor_id,p.updated,p.visibility
+    FROM knowledge_pages p, json_each(?) v WHERE p.title='Busy page'`)
+    .bind(longBody,JSON.stringify(Array.from({length:versions-1},(_,i)=>i+1))).run();
+  const largeExport=await exported(owner);
+  assert.equal(largeExport.status,200);
+  const largeTar=Buffer.from(await largeExport.arrayBuffer());
+  assert.ok([...readTar(largeTar)].reduce((sum,[name,data])=>sum+(name.startsWith('pageHistory/')?data.length:0),0)>12*1024**2);
+  await expireRestoredProject();
+  const stagedText=()=>db.prepare(`SELECT (SELECT count(*) FROM project_export_runs WHERE workspace LIKE ':restore:%')
+    +(SELECT count(*) FROM project_export_rows WHERE section IN ('knowledge','pageHistory')) AS n`).first('n');
+  // A refusal after the text was staged leaves neither pages nor staged text behind.
+  const damagedLarge=Buffer.from(largeTar);
+  damagedLarge[damagedLarge.lastIndexOf('Long page.')]^=1;
+  assert.equal((await restore(damagedLarge)).status,400);
+  assert.equal(await row(),null);
+  assert.equal(await stagedText(),0);
+  const large=await restore(largeTar);
+  assert.equal(large.status,201,await large.text());
+  assert.equal(await stagedText(),0);
+  const copies=busyPages*(versions-1);
+  assert.deepEqual(await db.prepare(`SELECT count(*) AS n,count(DISTINCT page_id) AS pages,sum(body=version||?) AS exact
+    FROM knowledge_history WHERE title='Busy page'`).bind(longBody).first(),{n:copies,pages:busyPages,exact:copies});
+  assert.equal(await db.prepare('SELECT body FROM knowledge_pages WHERE id=?').bind(busy(7)).first('body'),versions+longBody);
   await expireRestoredProject();
   const createAgain=()=>json('POST','workspaces',{code:project,name:'Reuse test',admin:lead},owner,201);
   await createAgain();

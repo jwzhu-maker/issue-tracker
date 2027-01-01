@@ -2,8 +2,14 @@
 
 This is separate from the in-app project TAR export. It preserves the **entire
 native D1 SQL dump** (including multiple workspaces, credential records and
-migration history) and every R2 object in one fingerprinted directory. It does not
-send data through the Issue Tracker website or create a web backup endpoint.
+migration history) and every R2 object except the traffic archive in one fingerprinted
+directory. It does not send data through the Issue Tracker website or create a web
+backup endpoint.
+
+The traffic archive under `!traffic/` holds visitor IP addresses, which the site deletes
+after 31 days. Capture leaves it out, so a backup cannot keep them for longer. A backup
+captured with an earlier version of this tool can still contain these logs. Delete it
+once you have a new one.
 
 **Hosting boundary:** capture requires provider access to export the live D1
 database and to list/read the exact live R2 bucket. The current ChatGPT Sites
