@@ -11,6 +11,18 @@ const encode=value=>base64url(encoder.encode(JSON.stringify(value)));
 const pathOK=path=>typeof path==='string'&&path.length<=150&&
   /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(path)&&!['.','..'].includes(path.split('/')[1]);
 const api=(path,token,body)=>request('github',path,{Authorization:'Bearer '+token},body);
+const canReadPulls=permissions=>['read','write'].includes(permissions?.pull_requests);
+const selectRepo='Check the repository path and select this repository in the GitHub App installation. Then choose Restart authorization.';
+const approveAccess='In GitHub, approve the updated Pull requests permission for this installation. Then choose Restart authorization.';
+
+// Keep provider responses private and let the shared handler deal with outages and rate limits.
+async function checkAccess(read,fail,message){
+  try{return await read();}
+  catch(error){
+    if([403,404,422].includes(error.status))fail(422,message);
+    throw error;
+  }
+}
 
 async function appToken(env){
   const now=Math.floor(Date.now()/1000);
@@ -48,6 +60,13 @@ export const github={
   identity:r=>['github',r.installation,r.repository,r.path.toLowerCase()].join(':'),
   async begin(env,input,fail){
     if(!pathOK(input.path))fail(400,'Enter a GitHub repository as owner/repository.');
+    // The app registration can be installed with no repository permissions. Check
+    // the app itself here, and defer all repository lookups until user authorization.
+    const app=await api('/app',await appToken(env));
+    if(app.client_id&&app.client_id!==env.GITHUB_APP_CLIENT_ID)
+      fail(422,'Ask the site owner to check the GitHub App ID and client ID.');
+    if(!canReadPulls(app.permissions))
+      fail(422,'In the GitHub App’s Permissions & events, set Pull requests to Read-only. Then approve the update and select the repository.');
     const code=await request('githubLogin','/login/device/code',{}, {client_id:env.GITHUB_APP_CLIENT_ID});
     if(!code.device_code||!code.user_code||!positive(code.expires_in))throw Error('Device flow unavailable');
     return {path:input.path,credentials:{device:code.device_code},expires:Date.now()+Math.min(code.expires_in,900)*1000,
@@ -63,13 +82,14 @@ export const github={
       fail(409,'Finish authorization on GitHub, then wait a few seconds and check again.');
     if(!grant.access_token)fail(400,'GitHub authorization expired or was declined. Restart setup.');
     const target='/repos/'+repo.path;
-    const info=await api(target,grant.access_token);
+    const info=await checkAccess(()=>api(target,grant.access_token),fail,selectRepo);
     if(!positive(info.id)||info.full_name?.toLowerCase()!==repo.path.toLowerCase()||info.permissions?.admin!==true)
       fail(403,'Authorize with a GitHub repository administrator account.');
-    const installation=await api(target+'/installation',await appToken(env));
-    if(!positive(installation.id)||installation.suspended_at)fail(409,'Install the GitHub App on this repository first.');
+    const installation=await checkAccess(async()=>api(target+'/installation',await appToken(env)),fail,selectRepo);
+    if(!positive(installation.id)||installation.suspended_at)fail(409,selectRepo);
+    if(installation.permissions&&!canReadPulls(installation.permissions))fail(422,approveAccess);
     const selected={repository:info.id,installation:installation.id,path:info.full_name};
-    await api(target+'/pulls?per_page=1',await installationToken(env,selected));
+    await checkAccess(async()=>api(target+'/pulls?per_page=1',await installationToken(env,selected)),fail,approveAccess);
     return selected;
   },
   async receive(req,bytes,env,repos){

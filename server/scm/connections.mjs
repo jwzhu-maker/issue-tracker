@@ -5,6 +5,7 @@ import {kinds,siteSignals} from './signal-policy.mjs';
 
 const changed='Repository settings changed. Refresh and try again.';
 const duplicate='This repository is already connected to this workspace.';
+const pendingGitHub='This repository is already listed. Choose Restart authorization on its connection to get a new code.';
 const retry='The provider could not verify this repository. Check its path, access and permissions.';
 const approval='Confirm that the repository owner approves sharing with the selected members.';
 const signalApproval='Confirm owner approval for sharing reviews and build results with these readers.';
@@ -87,11 +88,23 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
   const connection=id||crypto.randomUUID();
   const where=`id=? AND workspace=? AND lifecycle=? AND revision=? AND ${admin}`;
   const args=[id,workspace,lifecycle,row?.revision,...actor];
+  const requestedPath=(body.path??row?.path)?.trim?.();
+  const otherPath='workspace=? AND provider=? AND lower(path)=lower(?) AND id<>?';
+  const rejectExistingGitHub=async()=>{
+    if(provider!=='github'||typeof requestedPath!=='string')return;
+    const existing=await sql(`SELECT state FROM scm_connections WHERE ${otherPath}
+      AND lifecycle=? AND ${admin}`,workspace,provider,requestedPath,connection,lifecycle,...actor).first();
+    if(existing)fail(409,['pending','expired'].includes(existing.state)?pendingGitHub:duplicate);
+  };
   const write=async(statement,operation,grants=null,signals=null)=>{
     try{
       const [,entry]=await db.batch([statement,sql(`INSERT INTO scm_audit(workspace,connection,actor,action,created,readers,signals)
         SELECT ?,?,?,?,?,?,? WHERE changes()=1`,workspace,connection,user.id,operation,Date.now(),grants,signals)]);
-      if(!entry.meta.changes)fail(409,changed);
+      if(!entry.meta.changes){
+        // Another admin may have started setup while we were contacting GitHub.
+        if(operation==='connect'||operation==='rotate')await rejectExistingGitHub();
+        fail(409,changed);
+      }
     }catch(error){
       if(String(error.message).includes('UNIQUE constraint failed: scm_connections'))fail(409,duplicate);
       throw error;
@@ -159,7 +172,9 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
   };
   if(!row||action==='rotate'){
     if(body.approved!==true)fail(400,approval);
-    const input={...body,path:(body.path??row?.path)?.trim?.()};
+    // Keep the existing code valid. Only an explicit restart may replace it.
+    await rejectExistingGitHub();
+    const input={...body,path:requestedPath};
     const pending=await checkProvider(reject=>adapter.begin(env,input,reject),fail);
     if(row?.repository&&pending.repository&&row.repository!==String(pending.repository))
       fail(409,'The replacement credential must belong to the same repository.');
@@ -167,21 +182,24 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
     const secret=await seal(env,target,pending.credentials);
     const expires=pending.expires??now+hour;
     const remote=pending.repository==null?null:String(pending.repository);
+    const uniquePath=`NOT EXISTS (SELECT 1 FROM scm_connections WHERE ${otherPath})`;
+    const pathArgs=[workspace,provider,pending.path,connection];
     const statement=row?
       sql(`UPDATE scm_connections SET credentials=?,path=?,state='pending',creator=?,expires=?,revision=revision+1,
         epoch=epoch+1,hook_at=NULL,verified=NULL,synced=NULL,cursor=NULL,lease=NULL,due=NULL,attempts=0,
-        error=NULL,sequence=0 WHERE ${where}`,secret,pending.path,user.id,expires,...args):
+        error=NULL,sequence=0 WHERE ${where} AND ${uniquePath}`,secret,pending.path,user.id,expires,...args,...pathArgs):
       sql(`INSERT INTO scm_connections(id,workspace,lifecycle,provider,path,repository,credentials,state,creator,created,expires)
         SELECT ?,?,?,?,?,?,?,'pending',?,?,? WHERE ${admin}
         AND (SELECT count(*) FROM scm_connections WHERE workspace=?)<50
-        AND NOT EXISTS (SELECT 1 FROM scm_connections WHERE workspace=? AND provider=? AND lower(path)=lower(?))`,
+        AND ${uniquePath}`,
         connection,workspace,lifecycle,provider,pending.path,remote,secret,user.id,now,expires,
-        ...actor,workspace,workspace,provider,pending.path);
+        ...actor,workspace,...pathArgs);
     const result=await write(statement,row?'rotate':'connect');
     return {...result,expires,hook:hookUrl(env,provider,connection),...pending.setup};
   }
   if(action==='verify'&&row.state==='pending'&&adapter.verify){
-    if(row.creator!==user.id||row.expires<=now)fail(403,'Restart setup from your own administrator account.');
+    if(row.creator!==user.id)fail(403,'Restart setup from your own administrator account.');
+    if(row.expires<=now)fail(409,'This GitHub code expired. Choose Restart authorization to get a new code.');
     await limit('scm-verify:'+id,1,5000,1,'Wait a few seconds before checking authorization again.');
     const repo=await repository(env,row);
     const verified=await checkProvider(reject=>adapter.verify(env,repo,reject),fail);
@@ -202,7 +220,11 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
         crypto.randomUUID(),...args),'sync');
     }
     const cursor=JSON.stringify({mode:'open',number:1,start:now,since:row.synced?row.synced-300000:row.created});
-    const result=await write(sql(`UPDATE scm_connections SET due=?,lease=NULL,cursor=?,revision=revision+1
+    // A second click should advance a paged import, never discard the next
+    // page or invalidate an active worker's lease. scan() reclaims stale leases.
+    const result=await write(sql(`UPDATE scm_connections SET
+      due=CASE WHEN lease IS NULL THEN ? ELSE due END,
+      cursor=CASE WHEN lease IS NULL THEN coalesce(cursor,?) ELSE cursor END,revision=revision+1
       WHERE ${where} AND (error IS NOT 'throttled' OR due<=?)`,now,cursor,...args,now),'sync');
     defer(ctx,start());
     return result;

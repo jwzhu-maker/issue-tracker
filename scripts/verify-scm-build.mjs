@@ -46,8 +46,9 @@ const options={
     }
     if(u.hostname==='api.github.com'){
       const path=u.pathname;
+      if(path==='/app')return Response.json({id:5001,client_id:'testABC',permissions:{pull_requests:'read'}});
       if(path==='/repos/test/site')return Response.json(githubRepo);
-      if(path==='/repos/test/site/installation')return Response.json({id:7001});
+      if(path==='/repos/test/site/installation')return Response.json({id:7001,permissions:{pull_requests:'read'}});
       if(path==='/app/installations/7001/access_tokens'){
         const grant=await req.json();
         assert.deepEqual(grant.repository_ids,[351]);

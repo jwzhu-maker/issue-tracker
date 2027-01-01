@@ -1861,6 +1861,10 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .scm-content[aria-busy] { cursor: progress; }
 .scm-content article, .scm-content .scm-log { border-block-start: 1px solid var(--line); margin-block-start: 14px; padding-block-start: 14px; }
 .scm-content article > strong { font-size: 15px; display: block; margin-block: 5px 10px; }
+.scm-content article > strong:focus { outline: 2px solid var(--purple); outline-offset: 2px; }
+.scm-content .scm-github-help { margin-block-end: 12px; }
+.scm-content .scm-github-help p { margin-block-start: 6px; }
+.scm-message .text-btn { text-align: start; overflow-wrap: anywhere; max-width: 100%; }
 .scm-content header, .scm-toolbar, .scm-actions {
   display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between;
 }
@@ -1889,7 +1893,11 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .scm-capabilities summary .scm-warning { margin-inline-start: 6px; font-size: 12px; }
 .scm-content input[type=checkbox] { flex: none; margin: 2px 0; width: 16px; height: 16px; }
 .scm-consent + button { margin-block-start: 10px; }
-.scm-setup code, .scm-setup input { display: block; padding: 8px; border: 1px solid #d8d1de; border-radius: 6px; background: white; width: 100%; margin-block: 4px 10px; }
+.scm-device-code, .scm-setup input { display: block; padding: 8px; border: 1px solid #d8d1de; border-radius: 6px; background: white; width: 100%; margin-block: 4px 10px; }
+.scm-device-code { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; }
+.scm-device-code code { flex: none; margin-inline-end: auto; font-size: 1rem; user-select: all; }
+.scm-device-code [role=status] { min-width: 0; color: var(--muted); font-size: 0.875rem; }
+.scm-device-code:has(.copied) [role=status] { color: #137348; }
 .scm-copy { display: flex; gap: 8px; align-items: center; }
 .scm-copy label { min-width: 0; flex: 1; }
 .scm-copy button { flex: none; max-width: 42%; white-space: normal; }
