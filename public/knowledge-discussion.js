@@ -1,7 +1,6 @@
 import {ic} from './visuals.js';
 import {t,tf,translateTree} from './i18n.js';
-import {commentLimit} from './issue-options.js';
-import {pageText} from './issue-markdown.js';
+import {markdownField,pageText,renderKnowledgeComment} from './issue-markdown.js';
 import {newPageId} from './knowledge-model.js';
 import {mountThreads} from './knowledge-threads.js';
 import {indexPassages} from './knowledge-passages.js';
@@ -106,7 +105,7 @@ function feedback(host,page,change,toast){
   };
 }
 
-export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,toast,stamp,displayPerson,notification}){
+export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,toast,stamp,displayPerson,notification,editField,link:internalLink}){
   const article=host.querySelector('article'), body=article.querySelector('.kb-body');
   const archived=Boolean(page.archived);
   const active=()=>article.isConnected;
@@ -173,7 +172,7 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
     return positions;
   }
   const insert=mountThreads({section,page,user,read,change,notification,onReply:parent=>compose(null,parent),
-    count,markers,passages,displayPerson,stamp,esc,toast});
+    count,markers,passages,displayPerson,stamp,esc,toast,internalLink});
 
   function compose(anchor,parent){
     if(archived||!active())return;
@@ -181,22 +180,23 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
     modal(parent?'Reply':'Add comment',`<form data-form="knowledge-comment" data-id="${page.id}">
       ${parent?`<blockquote class="kb-reply-to" data-no-i18n>
         <strong>${esc(tf('Reply to {name}',{name:displayPerson(parent.author)}))}</strong>
-        <p dir="auto">${esc(parent.comment)}</p></blockquote>`:''}
+        <div class="body-copy" dir="auto"></div></blockquote>`:''}
       ${anchor?`<blockquote class="kb-quote"><span dir="auto" data-no-i18n>${esc(anchor.quote)}</span>
         <button type="button" class="iconbtn" aria-label="Remove quote" title="Remove quote">${ic('x',16)}</button></blockquote>`:''}
-      <label>${parent?'Reply':'Comment'}<textarea dir="auto" name="comment" rows="5" required maxlength="${commentLimit}" autofocus></textarea></label>
+      ${markdownField('comment',{discussion:true,reply:!!parent})}
       ${page.shared?'<p class="help">People using the public link cannot see comments.</p>':''}
       <p class="form-error" role="alert" data-message="error" hidden></p>
       <div class="modal-actions"><button type="button" class="outline" data-action="dismiss">Cancel</button>
         <button class="primary"${hint('submit')}>${parent?'Post reply':'Post comment'}</button></div></form>`,'kb-comment-editor');
     const form=root.querySelector('[data-form=knowledge-comment]'), field=form.elements.comment;
+    if(parent)renderKnowledgeComment(form.querySelector('.kb-reply-to .body-copy'),parent.comment,(a,target)=>internalLink(a,target,true));
+    editField(field);
     if(anchor)form.querySelector('blockquote button').onclick=()=>{
       anchor=null;
       form.querySelector('blockquote').remove();
       field.focus();
     };
     field.focus();
-    field.oninput=()=>field.setCustomValidity(field.value&&!field.value.trim()?t('Enter a valid comment (up to 4000 characters).'):'');
     form.postComment=async()=>{
       form.inert=true;
       try{
@@ -241,7 +241,7 @@ function passageMarkers(article,list){
       button.type='button';
       button.className='kb-marker';
       button.style.top=top+'px';
-      button.title=comments(count)+' · '+item.querySelector('strong').textContent+' · '+item.querySelector('p').textContent.slice(0,100);
+      button.title=comments(count)+' · '+item.querySelector('.kb-author strong').textContent+' · '+item.querySelector('.body-copy').textContent.slice(0,100);
       button.setAttribute('aria-label',button.title);
       button.innerHTML=ic('comment',15);
       button.onclick=()=>{

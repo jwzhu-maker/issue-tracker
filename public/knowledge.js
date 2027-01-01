@@ -434,7 +434,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       for(const button of actions)button.disabled=false;
     }
     if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:changeActivity,notification,
-      esc,hint,toast,stamp,displayPerson});
+      esc,hint,toast,stamp,displayPerson,editField,link});
     if(issueList.isConnected)void related(host.querySelector('.kb-related'),path,false,0,links);
   }
 

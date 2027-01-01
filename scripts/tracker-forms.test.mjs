@@ -2079,13 +2079,14 @@ test('Knowledge counts a visible reader once and keeps selected text, attributio
   find('.kb-on-selection').click();
   assert.equal(find('#modal .kb-quote span').textContent,'Pay button');
   const now=Date.now();
-  find('#modal textarea').value='Should this say <b>Confirm</b>?';
+  find('#modal textarea').value='1. Should this say <b>Confirm</b>?';
   await submit();
   assert.equal(find('.kb-author strong').textContent,'Guest user');
   const created=Date.parse(find('.kb-author time').dateTime);
   assert.ok(created>=now&&created<=Date.now());
-  assert.equal(find('.kb-discussion li p').textContent,'Should this say <b>Confirm</b>?');
-  assert.equal(find('.kb-discussion li p b'),null);
+  assert.equal(find('.kb-discussion .body-copy ol li').textContent,'Should this say <b>Confirm</b>?');
+  assert.equal(find('.kb-discussion .body-copy b'),null);
+  assert.match(find('.kb-marker').title,/Should this say <b>Confirm/);
   assert.equal(find('[data-discussion]').textContent,'1 comment');
   await action('knowledge-home');
   assert.equal(find('.kb-row-title .kb-tag').textContent,'Mobile <QA>');
@@ -2123,6 +2124,60 @@ test('Knowledge counts a visible reader once and keeps selected text, attributio
   assert.deepEqual(calls.map(call=>call.route),['session']);
 });
 
+test('Knowledge comments and replies preview and render Markdown after posting and reopening',async t=>{
+  const {action,find,submit,window,document}=await knowledgeDemo(t);
+  const open='knowledge-page-'+'2'.padStart(32,'0');
+  await action('nav-knowledge');
+  await action(open);
+  await action('knowledge-comment');
+  const field=find('#modal textarea');
+  assert.equal(field.maxLength,4000);
+  assert.equal(field.getAttribute('aria-describedby'),'markdown-support');
+  assert.equal(find('#comment-mention-help'),null);
+  assert.equal(find('#comment-label').textContent,'Comment');
+  field.value='   ';
+  field.dispatchEvent(new window.Event('input'));
+  find('#preview-tab').click();
+  await submit();
+  assert.equal(document.activeElement,field);
+  assert.equal(find('#write-panel').hidden,false);
+  field.value='Where can I find build b97bcf1?';
+  field.setSelectionRange(field.value.indexOf('b97bcf1'),field.value.length-1);
+  find('[data-format=bold]').click();
+  assert.equal(field.value,'Where can I find build **b97bcf1**?');
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel strong').textContent,'b97bcf1');
+  await submit();
+  assert.equal(find('.kb-message .body-copy strong').textContent,'b97bcf1');
+  find('.kb-message [data-reply]').click();
+  assert.equal(find('.kb-reply-to .body-copy strong').textContent,'b97bcf1');
+  assert.equal(find('#comment-label').textContent,'Reply');
+  const reply=find('#modal textarea');
+  reply.value='See [builds](?knowledge=all) and `git log`.\n\n<img src="bad">';
+  reply.setSelectionRange(0,3);
+  reply.dispatchEvent(new window.KeyboardEvent('keydown',{key:'u',ctrlKey:true,bubbles:true,cancelable:true}));
+  assert.ok(reply.value.startsWith('<u>See</u>'));
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel a').target,'_blank');
+  assert.equal(find('#preview-panel u').textContent,'See');
+  assert.equal(find('#preview-panel code').textContent,'git log');
+  assert.equal(find('#preview-panel img'),null);
+  await submit();
+  const checkReply=()=>{
+    const body=find('.kb-thread .kb-message .body-copy');
+    assert.equal(body.querySelector('a').dataset.action,'knowledge-page-all');
+    assert.equal(body.querySelector('u').textContent,'See');
+    assert.equal(body.querySelector('code').textContent,'git log');
+    assert.equal(body.querySelector('img'),null);
+    assert.equal(body.lastElementChild.textContent,'<img src="bad">');
+  };
+  checkReply();
+  await action('knowledge-home');
+  await action(open);
+  assert.equal(find('.kb-message .body-copy strong').textContent,'b97bcf1');
+  checkReply();
+});
+
 test('Knowledge shows replies under their parent, loads earlier replies and keeps children when a comment is removed',async t=>{
   const {action,find,document,window,submit,calls}=await knowledgeDemo(t);
   const open='knowledge-page-'+'2'.padStart(32,'0'), root='.kb-discussion > ol > li';
@@ -2155,7 +2210,7 @@ test('Knowledge shows replies under their parent, loads earlier replies and keep
   assert.equal(find('[data-discussion]').textContent,'6 comments');
   await action('knowledge-home');
   await action(open);
-  const answers=()=>[...document.querySelectorAll(child+' > .kb-message > p')].map(p=>p.textContent);
+  const answers=()=>[...document.querySelectorAll(child+' > .kb-message > .body-copy')].map(p=>p.textContent);
   assert.deepEqual(answers(),['Answer 2','Answer 3','Answer 4']);
   const earlier=find(root+' > .kb-thread > .kb-earlier button');
   assert.equal(earlier.textContent,'Show earlier replies');
@@ -2167,7 +2222,7 @@ test('Knowledge shows replies under their parent, loads earlier replies and keep
   assert.equal(nested.textContent,'View replies (1)');
   nested.focus();
   nested.click();await settle();
-  assert.equal(find(child+' .kb-thread .kb-message > p').textContent,'Follow-up');
+  assert.equal(find(child+' .kb-thread .kb-message > .body-copy').textContent,'Follow-up');
   const followUp=find(child+' .kb-thread .kb-message');
   assert.equal(document.activeElement,followUp);
   followUp.querySelector('[data-reply]').click();
@@ -2272,8 +2327,8 @@ test('Knowledge notifications open the exact reply with its context and let read
   assert.deepEqual(updates,[]);
   find('.kb-inbox .kb-unread').click();await settle();
   assert.equal(new URLSearchParams(window.location.search).get('notification'),'42');
-  assert.equal(find('.kb-highlight > p').textContent,reply.comment);
-  assert.equal(find('.kb-discussion li > .kb-message > p').textContent,parent.comment);
+  assert.equal(find('.kb-highlight > .body-copy').textContent,reply.comment);
+  assert.equal(find('.kb-discussion li > .kb-message > .body-copy').textContent,parent.comment);
   assert.equal(document.activeElement,find('.kb-highlight'));
   assert.equal(find('.kb-bell b').textContent,'1');
   assert.deepEqual(updates,[{id:42}]);

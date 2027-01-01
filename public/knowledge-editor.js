@@ -1,5 +1,5 @@
 import {enablePageFiles} from './knowledge-attachments.js';
-import {enableMarkdown} from './issue-markdown.js';
+import {enableMarkdown,isKnowledgeField} from './issue-markdown.js';
 import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
 import {appleKeyboard} from './shortcuts.js';
@@ -10,10 +10,11 @@ export function editMarkdown(field,value,options){
   const {read,findIssues,code,issueText,link,esc,toast,workspace,demo}=options;
   let fileLink;
   enableMarkdown(field,value,(a,target)=>link(a,target,true),(a,ref)=>fileLink?fileLink(a,ref):a.replaceWith(...a.childNodes));
-  const editor=field.closest('.markdown-editor'), page=field.name==='body';
+  const editor=field.closest('.markdown-editor');
+  const showFormatting=isKnowledgeField(field);
   const tools=document.createElement('div');
   tools.className='knowledge-tools';
-  tools.innerHTML=`${page?`<span class="kb-heading-tool">
+  tools.innerHTML=`${showFormatting?`<span class="kb-heading-tool">
       <button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
       <select data-heading-level aria-label="Heading level" title="Heading level">
         <option value="0">Normal text</option>
@@ -37,7 +38,7 @@ export function editMarkdown(field,value,options){
   }
   translateTree(tools);
   let formatting;
-  if(page){
+  if(showFormatting){
     const shortcuts=new Map(), mac=appleKeyboard(), mod=mac?'Cmd':'Ctrl';
     for(const [key,format] of Object.entries({b:'bold',i:'italic',u:'underline',h:'heading'})){
       const button=tools.querySelector('[data-format="'+format+'"]');

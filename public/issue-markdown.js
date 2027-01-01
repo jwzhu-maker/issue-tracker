@@ -77,7 +77,13 @@ const allowedTags=[
 ];
 const purifiers=new WeakMap();
 
-export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,fileLink){
+export const isKnowledgeField=field=>field.name==='body'||field.form?.dataset.form==='knowledge-comment';
+
+export function renderKnowledgeComment(host,source,internalLink){
+  renderMarkdown(host,source,commentLimit,internalLink,undefined,true);
+}
+
+export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,fileLink,knowledge=limit===pageBodyLimit){
   const doc=host.ownerDocument, view=doc.defaultView;
   host.classList.remove('markdown');
   if(!source || source.length>limit){host.textContent=source;return;}
@@ -86,7 +92,7 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,f
     const purifier=purifiers.get(view);
     if(!purifier.isSupported){host.textContent=source;return;}
     // Limit the number of empty cells the parser can add to sparse tables.
-    const html=markdown.render(source,{tableCellBudget:512,knowledge:limit===pageBodyLimit}).trim();
+    const html=markdown.render(source,{tableCellBudget:512,knowledge}).trim();
     const content=purifier.sanitize(html,{
       RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:allowedTags, ALLOWED_ATTR:['href','start'], ADD_URI_SAFE_ATTR:['start'],
       ALLOW_DATA_ATTR:false, ALLOW_ARIA_ATTR:false,
@@ -138,16 +144,17 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,f
   }
 }
 
-export function markdownField(name){
+export function markdownField(name,{discussion=false,reply=false}={}){
   const comment=name==='comment', page=name==='body';
+  const mentions=comment&&!discussion;
   const settings=page
     ? `maxlength="${pageBodyLimit}" rows="14" placeholder="Write your page in Markdown…"`
     : comment
-    ? `maxlength="${commentLimit}" rows="8"`
+    ? `maxlength="${commentLimit}" rows="${discussion?5:8}"`
     : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."`;
   return `<div class="markdown-editor">
     <div class="markdown-heading">
-      <label id="${name}-label" for="issue-${name}">${page?'Page content':comment?'Comment':'Description'}</label>
+      <label id="${name}-label" for="issue-${name}">${page?'Page content':reply?'Reply':comment?'Comment':'Description'}</label>
       <div class="markdown-controls">
         <span id="markdown-support">
           <svg aria-hidden="true" class="icon" width="16" height="10" viewBox="0 0 32 20" fill="currentColor">
@@ -162,8 +169,8 @@ export function markdownField(name){
     </div>
     <div id="write-panel" role="tabpanel" aria-labelledby="write-tab">
       <textarea name="${name}" id="issue-${name}" dir="auto" data-no-i18n required
-        aria-describedby="markdown-support${comment?' comment-mention-help':''}" ${settings}></textarea>
-      ${comment?'<p class="help" id="comment-mention-help">Type @ to mention a team member.</p>':''}
+        aria-describedby="markdown-support${mentions?' comment-mention-help':''}" ${settings}></textarea>
+      ${mentions?'<p class="help" id="comment-mention-help">Type @ to mention a team member.</p>':''}
     </div>
     <div id="preview-panel" role="tabpanel" aria-labelledby="preview-tab" class="body-copy" dir="auto" tabindex="0" hidden></div>
     <div class="markdown-footer">
@@ -196,7 +203,7 @@ export function enableMarkdown(field,value,internalLink,fileLink){
   field.addEventListener('input',syncField);
   syncField();
   editor.querySelector('details pre').textContent=[
-    '## '+t('Heading'),'**'+t('Bold')+'**   *'+t('Italic')+'*'+(field.name==='body'?'   <u>'+t('Underline')+'</u>':''),
+    '## '+t('Heading'),'**'+t('Bold')+'**   *'+t('Italic')+'*'+(isKnowledgeField(field)?'   <u>'+t('Underline')+'</u>':''),
     '- '+t('List item'),'1. '+t('List item'),
     '> '+t('Quote'),'['+t('Link')+'](https://example.com)','`'+t('Code')+'`','```','console.log(42)','```',
     '| A | B |','|---|---|','| 1 | 2 |','','---',
@@ -211,7 +218,7 @@ export function enableMarkdown(field,value,internalLink,fileLink){
     if(tab===preview){
       // Page bodies keep leading indentation, including Markdown code blocks.
       const source=field.name==='body'?field.value:field.value.trim();
-      renderMarkdown(output,source,field.maxLength,internalLink,fileLink);
+      renderMarkdown(output,source,field.maxLength,internalLink,fileLink,isKnowledgeField(field));
       if(!source.trim())output.textContent=t('Nothing to preview yet.');
       output.scrollTop=0;
       syncField();
