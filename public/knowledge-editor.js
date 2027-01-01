@@ -22,12 +22,16 @@ export function editMarkdown(field,value,options){
         <option value="" hidden disabled>–</option>
       </select>
     </span>
-    <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
-    <button type="button" data-format="italic" aria-label="Italic" title="Italic"><i>I</i></button>
-    <button type="button" data-format="underline" aria-label="Underline" title="Underline"><u>U</u></button>
-    <button type="button" data-format="list" aria-label="List item" title="List item">${ic('list',16)}</button>
-    <button type="button" data-insert="issue">${ic('issues',15)}Insert issue</button>`:''}
-    <button type="button" data-insert="knowledge">${ic('knowledge',15)}Insert page</button>`;
+    <span class="kb-tool-group">
+      <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
+      <button type="button" data-format="italic" aria-label="Italic" title="Italic"><i>I</i></button>
+      <button type="button" data-format="underline" aria-label="Underline" title="Underline"><u>U</u></button>
+      <button type="button" data-format="list" aria-label="List item" title="List item">${ic('list',16)}</button>
+    </span>`:''}
+    <span class="kb-tool-group">
+      ${showFormatting?`<button type="button" data-insert="issue">${ic('issues',15)}Insert issue</button>`:''}
+      <button type="button" data-insert="knowledge">${ic('knowledge',15)}Insert page</button>
+    </span>`;
   const picker=document.createElement('div');
   picker.hidden=true;
   picker.className='knowledge-picker';
