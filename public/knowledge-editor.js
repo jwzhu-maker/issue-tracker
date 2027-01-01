@@ -8,10 +8,11 @@ export function editMarkdown(field,value,options){
   const {read,findIssues,code,issueText,link,esc,toast,workspace,demo}=options;
   let fileLink;
   enableMarkdown(field,value,(a,target)=>link(a,target,true),(a,ref)=>fileLink?fileLink(a,ref):a.replaceWith(...a.childNodes));
-  const editor=field.closest('.markdown-editor'), page=field.name==='body';
+  const editor=field.closest('.markdown-editor');
+  const showFormatting=field.name==='body'||field.form.dataset.form==='knowledge-comment';
   const tools=document.createElement('div');
   tools.className='knowledge-tools';
-  tools.innerHTML=`${page?`<button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
+  tools.innerHTML=`${showFormatting?`<button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
     <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
     <button type="button" data-format="italic" aria-label="Italic" title="Italic"><i>I</i></button>
     <button type="button" data-format="list" aria-label="List item" title="List item">${ic('list',16)}</button>

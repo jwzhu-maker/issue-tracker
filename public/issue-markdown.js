@@ -79,16 +79,17 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,f
   }
 }
 
-export function markdownField(name){
+export function markdownField(name,{discussion=false,reply=false}={}){
   const comment=name==='comment', page=name==='body';
+  const mentions=comment&&!discussion;
   const settings=page
     ? `maxlength="${pageBodyLimit}" rows="14" placeholder="Write your page in Markdown…"`
     : comment
-    ? `maxlength="${commentLimit}" rows="8"`
+    ? `maxlength="${commentLimit}" rows="${discussion?5:8}"`
     : `maxlength="${descriptionLimit}" rows="5" placeholder="What happened? Include steps to reproduce and the expected result."`;
   return `<div class="markdown-editor">
     <div class="markdown-heading">
-      <label id="${name}-label" for="issue-${name}">${page?'Page content':comment?'Comment':'Description'}</label>
+      <label id="${name}-label" for="issue-${name}">${page?'Page content':reply?'Reply':comment?'Comment':'Description'}</label>
       <div class="markdown-controls">
         <span id="markdown-support">
           <svg aria-hidden="true" class="icon" width="16" height="10" viewBox="0 0 32 20" fill="currentColor">
@@ -103,8 +104,8 @@ export function markdownField(name){
     </div>
     <div id="write-panel" role="tabpanel" aria-labelledby="write-tab">
       <textarea name="${name}" id="issue-${name}" dir="auto" data-no-i18n required
-        aria-describedby="markdown-support${comment?' comment-mention-help':''}" ${settings}></textarea>
-      ${comment?'<p class="help" id="comment-mention-help">Type @ to mention a team member.</p>':''}
+        aria-describedby="markdown-support${mentions?' comment-mention-help':''}" ${settings}></textarea>
+      ${mentions?'<p class="help" id="comment-mention-help">Type @ to mention a team member.</p>':''}
     </div>
     <div id="preview-panel" role="tabpanel" aria-labelledby="preview-tab" class="body-copy" dir="auto" tabindex="0" hidden></div>
     <div class="markdown-footer">

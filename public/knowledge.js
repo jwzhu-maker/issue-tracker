@@ -311,7 +311,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     renderMarkdown(host.querySelector('.kb-body'),page.body,pageBodyLimit,link,fileRenderer(page.files,fileOptions(id)));
     outline(host);
     if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:writeActivity,notification:inbox.selection(id),
-      esc,hint,toast,stamp,displayPerson});
+      esc,hint,toast,stamp,displayPerson,editField,link});
     void related(host.querySelector('.kb-related'),'knowledge/'+id+'/issues');
   }
 

@@ -1,12 +1,14 @@
 import {ic} from './visuals.js';
 import {locale,t,tf} from './i18n.js';
 import {isWorkspaceAdmin} from './project-admins.js';
+import {renderMarkdown} from './issue-markdown.js';
+import {commentLimit} from './issue-options.js';
 import {commentPosition,pageChanged} from './knowledge-activity.js';
 import {revealPassage} from './knowledge-passages.js';
 
 // Each list pages independently. Article comments are newest first. Replies
 // read in conversation order, with earlier messages available above them.
-export function mountThreads({section,page,user,read,change,onReply,count,markers,passages,displayPerson,stamp,esc,toast,notification}){
+export function mountThreads({section,page,user,read,change,onReply,count,markers,passages,displayPerson,stamp,esc,toast,notification,internalLink}){
   const list=section.querySelector('ol'), entries=new WeakMap();
   const find=id=>entries.get(list.querySelector('[data-comment-id="'+id+'"]'));
   const main=group(list,section.querySelector('[role=status]'));
@@ -204,10 +206,11 @@ export function mountThreads({section,page,user,read,change,onReply,count,marker
           <span>v${row.version}</span></span></div>
         ${row.anchor?`<blockquote class="kb-quote">${range?`<button type="button" title="${esc(t('Show in article'))}"><span dir="auto" data-no-i18n>${esc(row.anchor.quote)}</span>${ic('arrow',15)}</button>`:
           `<span dir="auto" data-no-i18n>${esc(row.anchor.quote)}</span><small>${esc(t('Original passage changed'))}</small>`}</blockquote>`:''}
-        <p dir="auto" data-no-i18n>${esc(row.comment)}</p>
+        <div class="body-copy" dir="auto" data-no-i18n></div>
         ${page.archived?'':`<div class="kb-message-actions">
           ${row.replyCount==null?'':`<button type="button" class="text-btn" data-reply aria-label="${esc(tf('Reply to {name}',{name:author}))}">${ic('reply',15)}${esc(t('Reply'))}</button>`}
           ${canDelete?`<button type="button" class="text-btn" data-delete>${esc(t('Delete comment'))}</button>`:''}</div>`}`;
+      renderMarkdown(post.querySelector('.body-copy'),row.comment,commentLimit,internalLink);
       if(range){
         markers.ranges.set(li,range);
         post.querySelector('blockquote button').onclick=()=>revealPassage(range);
