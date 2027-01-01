@@ -5035,8 +5035,78 @@ test('still image cards share raster previews and preserve original downloads in
   assert.equal(resolveObjectURL(url),undefined);
 });
 
+test('audio attachments start muted and paused, share one download with history and stop on dismissal',async t=>{
+  const files=['Voice.MP3','音乐.wav','note.m4a'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Recordings'}];
+  const {window,document,find,calls,action}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response('bytes for '+route);
+  });
+  await settle();
+  const urls=[];
+  for(const [i,type] of ['audio/mpeg','audio/wav','audio/mp4'].entries()){
+    const card=' [data-file-id="'+i+'"]';
+    const player=find('.media'+card+' audio');
+    const copy=find('.history-documents'+card+' audio');
+    for(const audio of [player,copy]){
+      assert.ok(audio.controls&&audio.muted&&audio.defaultMuted&&audio.paused&&!audio.autoplay);
+      assert.equal(audio.getAttribute('aria-label'),files[i].name);
+      assert.equal(audio.closest('a,button'),null);
+      assert.equal(audio.nextElementSibling.download,files[i].name);
+      assert.ok(audio.nextElementSibling.href.endsWith('/files/'+i+'?workspace=mobile'));
+    }
+    assert.equal(player.src,copy.src);
+    urls.push(player.src);
+    const blob=resolveObjectURL(player.src);
+    assert.equal(blob.type,type);
+    assert.equal(await blob.text(),'bytes for files/'+i);
+  }
+  assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>[c.route,c.workspace]),
+    files.map(f=>['files/'+f.id,'mobile']));
+  await action('show-attachments');
+  const first=find('.media audio'),next=find('.history-documents audio');
+  assert.equal(document.activeElement,first);
+  for(const audio of [first,next]){
+    Object.defineProperty(audio,'paused',{value:false,writable:true});
+    audio.pause=()=>{audio.paused=true;};
+    audio.dispatchEvent(new window.Event('play'));
+  }
+  assert.ok(first.paused&&!next.paused&&next.muted);
+  next.muted=false;
+  assert.ok(first.muted);
+  await action('dismiss');
+  assert.ok(next.paused);
+  for(const url of urls)assert.equal(resolveObjectURL(url),undefined);
+});
+
+test('failed audio reads and playback errors restore both download cards and release the shared URL',async t=>{
+  const files=['unavailable.aac','bad.ogg'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Recordings'}];
+  const {window,document,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route==='files/0')return new Response(null,{status:404});
+    if(route==='files/1')return new Response('broken');
+  });
+  await settle();
+  assert.equal(find('[data-format=aac] audio'),null);
+  const audio=find('.history-documents audio');
+  const url=audio.src;
+  audio.focus();
+  audio.dispatchEvent(new window.Event('error'));
+  assert.equal(document.activeElement,find('.history-documents [data-format=ogg] a'));
+  assert.equal(resolveObjectURL(url),undefined);
+  assert.equal(find('.document-card audio'),null);
+  for(const group of ['.media','.history-documents']){
+    assert.equal(find(group).querySelectorAll('[data-icon=audio] a[download] .file-placeholder').length,2);
+  }
+});
+
 test('download-only cards show file icons in the gallery and matching comment without preview requests',async t=>{
-  const names=['1797861806411.BMP','资料.zip','音频.mp3','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
+  const names=['1797861806411.BMP','资料.zip','音频.mid','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
   const files=names.map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
   const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
   const {find,calls,document,action,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{

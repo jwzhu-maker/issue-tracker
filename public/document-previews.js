@@ -1,3 +1,4 @@
+import {audioFormats,bindAudio} from './audio-previews.js';
 import {renderInWorker} from './preview-worker.js';
 import {streamCopy,videoFormats,videoPreview} from './video-previews.js';
 import {MiB} from './upload-limits.js';
@@ -183,6 +184,7 @@ async function preview(card,file,signal){
   const bytes=new Uint8Array(await source.arrayBuffer());
   if(!bytes.length||bytes.length>5*MiB||signal.aborted)return null;
   const format=card.dataset.format;
+  if(audioFormats.includes(format))return bytes;
   if(videoFormats.includes(format))return videoPreview(bytes,format,signal);
   if(format==='gif')return gifPreview(bytes,signal);
   if(previewImageFormats.includes(format))return stillPreview(bytes,format,signal);
@@ -236,6 +238,10 @@ export function bindDocumentPreviews(details,files){
       const file=originals.get(first.dataset.fileId);
       const content=await preview(first,file,signal).catch(()=>null);
       if(signal.aborted)return;
+      if(audioFormats.includes(first.dataset.format)){
+        bindAudio(job,content,signal);
+        continue;
+      }
       for(const card of job){
         const button=card.querySelector('button');
         if(!content){button.remove();continue;}
@@ -259,7 +265,7 @@ export function bindDocumentPreviews(details,files){
     const link=links.get(card.dataset.eventVersion);
     if(link)job.push(copyHistoryCard(card,link));
     // Download-only cards belong in history too, but need no network request.
-    if(!card.querySelector('button'))continue;
+    if(!card.querySelector('button,audio'))continue;
     copies.set(card.dataset.fileId,job);
     for(const item of job){
       if(observer)observer.observe(item);
