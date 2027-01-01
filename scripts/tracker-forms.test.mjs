@@ -2327,6 +2327,21 @@ test('Knowledge typing mode keeps the draft clean and inserts at the caret',asyn
   assert.equal(body.value,'***left***X***right***');
 });
 
+test('Knowledge typing mode keeps inherited strikethrough when switching off bold',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='**~~leftright~~**';
+  body.setSelectionRange(8,8);
+  find('[data-format=bold]').click();
+  typeInPage(ui,body,'new text');
+  assert.equal(body.value,'**~~left~~**~~new text~~**~~right~~**');
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.deepEqual([...panel.querySelectorAll('s')].map(n=>n.textContent),['left','new text','right']);
+  assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['left','right']);
+});
+
 test('Knowledge typing mode preserves code and link destinations and handles native input',async t=>{
   const ui=await knowledgeDemo(t), {action,find,window}=ui;
   await action('nav-knowledge');await action('knowledge-new');

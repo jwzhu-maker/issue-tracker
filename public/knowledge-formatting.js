@@ -12,8 +12,8 @@ const closing=styles=>styles.map(marker=>marker.close).reverse().join('');
 
 // Each position stores the active styles at the caret just before that
 // character. Ignore delimiter characters when checking a range of text.
-const bits={bold:1,italic:2,underline:4,heading:8}, syntax=16;
-const inlineBits={strong:bits.bold,em:bits.italic,u:bits.underline,s:32};
+const bits={bold:1,italic:2,underline:4,heading:8,strike:32}, syntax=16;
+const inlineBits={strong:bits.bold,em:bits.italic,u:bits.underline,s:bits.strike};
 function inlineStyles(block,base,spans){
   const result=new Uint8Array(block.content.length+1), stack=[];
   let current=base, pos=0;

@@ -35,7 +35,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
   }
 
   function wrap(start,end,raw,mask){
-    const styles=['underline','bold','italic'].filter(f=>mask&bits[f]).map(f=>markers[f]);
+    const styles=['strike','underline','bold','italic'].filter(f=>mask&bits[f]).map(f=>markers[f]);
     const open=styles.map(m=>m.open).join(''),close=styles.reverse().map(m=>m.close).join('');
     // Trailing spaces must stay outside emphasis. Bring them back inside
     // when the next word arrives, leaving the draft valid at every step.
@@ -109,12 +109,12 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
 
   field.addEventListener('beforeinput',event=>{
     if(writing||composition||event.isComposing||event.defaultPrevented||!event.cancelable||
-      !(enabled||suppressed)||field.selectionStart!==field.selectionEnd)return;
+      !(enabled||suppressed||run)||field.selectionStart!==field.selectionEnd)return;
     const data=event.inputType==='insertLineBreak'?'\n':event.inputType==='insertText'?event.data:null;
     if(data)commit(field.value,field.selectionStart,data,event);
   });
   field.addEventListener('input',event=>{
-    if(writing||composition||event.isComposing||!(enabled||suppressed))return;
+    if(writing||composition||event.isComposing||!(enabled||suppressed||run))return;
     const {value,selectionStart:caret}=field;
     if(current(value,caret))return;
     if(event.inputType==='insertText'&&event.data){
@@ -135,7 +135,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     }
   },true);
   field.addEventListener('compositionstart',()=>{
-    if((enabled||suppressed)&&field.selectionStart===field.selectionEnd)
+    if((enabled||suppressed||run)&&field.selectionStart===field.selectionEnd)
       composition={value:field.value,at:field.selectionStart};
   });
   field.addEventListener('compositionend',event=>{
