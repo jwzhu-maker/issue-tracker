@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {resolveObjectURL} from 'node:buffer';
+import {once} from 'node:events';
+import {Worker} from 'node:worker_threads';
 import {readdirSync, readFileSync} from 'node:fs';
 import test from 'node:test';
 import {setImmediate as settle, setTimeout as delay} from 'node:timers/promises';
@@ -10,7 +13,7 @@ import {hasTranslation, languages, requiredTranslationKeys} from '../public/i18n
 import {clarificationStatus, handoffMessages} from '../public/issue-workflow.js';
 import {buildMarkdown} from './build-markdown.mjs';
 import {buildKnowledgeDocuments} from './build-knowledge-documents.mjs';
-import {verifyDocuments,sampleWorkbook} from './verify-knowledge-documents.mjs';
+import {verifyDocuments,sampleWorkbook,officeFile} from './verify-knowledge-documents.mjs';
 import {buildDemoExport} from './build-demo-export.mjs';
 
 await Promise.all([buildMarkdown('public'),buildKnowledgeDocuments('public')]);
@@ -925,7 +928,7 @@ test('a concurrent attachment appears with its history count without replacing t
       {kind:'comment',actor:'Dev',version:2,created:2,status:'Open',comment:'**Checking**'}]});
   await settle();
   assert.equal(find('.history .fix-note strong').textContent,'Checking');
-  assert.equal(find('.media a[download]').textContent,'trace.log');
+  assert.equal(find('.media a[download] bdi').textContent,'trace.log');
   assert.equal(find('.history-attachments').textContent,'1 attachment');
   await action('show-attachments');
   assert.equal(document.activeElement,find('.media a[download]'));
@@ -934,7 +937,7 @@ test('a concurrent attachment appears with its history count without replacing t
   draft.value='';
   await action('comment');find('[name=comment]').value='Done';await submit();
   assert.equal(reads,2);
-  assert.equal(find('.media a[download]').textContent,'trace.log');
+  assert.equal(find('.media a[download] bdi').textContent,'trace.log');
 });
 
 test('comments, evidence and triage preserve deletion until a later status change',async t=>{
@@ -3375,6 +3378,33 @@ test('Knowledge formatting keeps adjacent text out of headings and treats raw HT
   assert.ok(panel.textContent.endsWith('<u>unclosed'));
 });
 
+test('Knowledge library opens a blank page with n or N and keeps R for reporting issues',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');
+  for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{isComposing:true},{repeat:true}]){
+    assert.equal(await press('n',options),false);
+  }
+  assert.equal(await press('N',{shiftKey:true},find('#knowledge-search')),false);
+  assert.equal(find('#modal[open]'),null);
+  for(const [key,options] of [['n',{}],['N',{shiftKey:true}],['N',{}]]){
+    assert.equal(await press(key,options,document.body),true);
+    const form=find('#modal[open] form[data-form=knowledge]');
+    assert.ok(form);
+    assert.equal(form.elements.title.value,'');
+    assert.equal(form.elements.kind.value,'note');
+    assert.equal(await press('n',{},form.elements.body),false);
+    await action('dismiss');
+  }
+  assert.equal(find('[data-action=knowledge-new]').getAttribute('aria-keyshortcuts'),'n');
+  assert.equal(find('[data-action=new]').getAttribute('aria-keyshortcuts'),'r');
+  await action('shortcuts');
+  assert.match(find('.shortcut-help').textContent,/New page\s*N/);
+  assert.doesNotMatch(find('.shortcut-help').textContent,/R \/ N/);
+  await press('Escape',{},find('.shortcut-help button'));
+  assert.ok(await press('r',{},document.body));
+  assert.ok(find('#modal[open] form[data-form=new]'));
+});
+
 test('Knowledge uses Alt+Enter throughout the editor and leaves F and browser Find alone',async t=>{
   const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
   await action('nav-knowledge');
@@ -5689,6 +5719,394 @@ test('pasted comment attachments get distinct names and history jumps to only th
   assert.equal(find('.attachment-drop'),null);
 });
 
+test('comment document previews share gallery reads, preserve downloads and show only visible Office text',async t=>{
+  const files=['Report.DOCX','Launch.xlsx','empty.pdf','trace.txt'].map((name,i)=>({
+    name,id:String(i),event_version:i===1?2:3,type:'application/octet-stream',
+  }));
+  const history=[3,2].map(version=>({kind:version===3?'comment':'status',version,created:version,actor:'Dev',status:'Fixed',comment:'Updated'}));
+  const watched=new Set();
+  let notify;
+  const {find,calls,action,document}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:3,files,history};
+    if(route==='files/0')return new Response(officeFile('Report.docx',{
+      'word/document.xml':'<document><body><p><r><t>&lt;img src="bad"&gt; 项目</t></r><r><vanish/><t>Hidden</t></r></p></body></document>',
+    }));
+    if(route==='files/1')return new Response(sampleWorkbook());
+    if(route==='files/2')return new Response(null,{status:404});
+  },{prepare(window){
+    window.IntersectionObserver=class {
+      constructor(callback){notify=()=>callback([...watched].map(target=>({target,isIntersecting:true})));}
+      observe(target){watched.add(target);}
+      unobserve(target){watched.delete(target);}
+      disconnect(){watched.clear();}
+    };
+  }});
+  assert.equal(watched.size,6);
+  const reads=()=>calls.filter(c=>c.route.startsWith('files/')).map(c=>[c.route,c.workspace]);
+  assert.deepEqual(reads(),[]);
+  const groups=document.querySelectorAll('.history-documents');
+  assert.deepEqual([...groups].map(group=>[...group.querySelectorAll('a')].map(a=>a.download)),[['Report.DOCX','empty.pdf','trace.txt'],['Launch.xlsx']]);
+  notify();
+  for(let i=0;i<150&&find('.document-card button:disabled');i++)await delay(10);
+  assert.deepEqual(reads(),[['files/0','mobile'],['files/1','mobile'],['files/2','mobile']]);
+  assert.equal(find('.media .document-excerpt').textContent,'<img src="bad"> 项目');
+  const opener=groups[0].querySelector('button');
+  opener.click();await settle();
+  assert.equal(find('.attachment-viewer .document-excerpt').textContent,'<img src="bad"> 项目');
+  assert.equal(find('.attachment-viewer img'),null);
+  assert.equal(find('.attachment-viewer a').href,find('.media a').href);
+  find('.attachment-viewer [autofocus]').click();
+  assert.equal(document.activeElement,opener);
+  const sheet=groups[1].querySelector('.document-excerpt');
+  assert.match(sheet.textContent,/LaunchTask nameDueFirst \| phase/);
+  assert.doesNotMatch(sheet.textContent,/Hidden|Later|11\+3/);
+  assert.equal(sheet.querySelector('.document-row').children[1].textContent,'');
+  assert.equal(find('[data-format=pdf] button'),null);
+  assert.match(find('[data-format=pdf] a').href,/files\/2\?workspace=mobile$/);
+  assert.ok(find('.media [data-format=pdf] a .file-placeholder'));
+  assert.ok(groups[0].querySelector('[data-format=pdf] a .file-placeholder'));
+  assert.ok(find('.media [data-format=txt] a[download]'));
+  await action('show-attachments');
+  assert.equal(document.activeElement,find('.media .document-card button'));
+});
+
+function previewWorker(t,module){
+  // Run the real browser worker module in isolation with Node's message bridge.
+  const worker=new Worker(`
+    const {parentPort,workerData}=require('node:worker_threads');
+    globalThis.postMessage=value=>parentPort.postMessage(value);
+    import(workerData).then(()=>parentPort.on('message',data=>globalThis.onmessage({data})));
+  `,{eval:true,workerData:new URL('../public/'+module,import.meta.url).href});
+  t.after(()=>worker.terminate());
+  return async bytes=>{
+    const result=once(worker,'message');
+    worker.postMessage(bytes);
+    return (await result)[0];
+  };
+}
+
+test('archive file lists preserve nested Unicode paths, skip folders and bound large results',async t=>{
+  const {zipSync,strToU8}=await import('fflate');
+  const render=previewWorker(t,'archive-worker.js');
+  const zip=entries=>render({format:'zip',bytes:zipSync(entries,{level:0})});
+  const empty=new Uint8Array();
+  assert.deepEqual(await zip({'docs/':empty,'docs/计划.txt':strToU8('hello'),'file <b>.txt':empty}),{
+    total:2,files:[{path:'docs/计划.txt',size:5},{path:'file <b>.txt',size:0}]
+  });
+  assert.deepEqual(await zip({}),{total:0,files:[]});
+  const large=await zip(Object.fromEntries(Array.from({length:1002},(_,i)=>[i+'.txt',empty])));
+  assert.equal(large.total,1002);
+  assert.equal(large.files.length,1000);
+  // A small solid 7z sample, including a nested archive and a Unicode path.
+  const bytes=Buffer.from('N3q8ryccAASi1k1zygAAAAAAAAAiAAAAAAAAAAVKJGEBABJhcmNoaXZlUmVwb3J0SGVsbG8hAAAAgTMHrg/Pbu6MB8hDf0Gx+v3nLX3pdSAsCm7mq0V1pP7Bet2Z/7tW+HJpToSgR18XOJBTbrvembI7iWc96XiWv75nqWGXxl3TH9RIgDo66qkkM7Zu9MvgQBZvcJ/VZxkbbIvJt5wRZmqmWUK3jo7XHZ0F0E1RqT4KFV54wX23ZMKw8vkqvKq1UlhCJjUVNXvO3XUGVTu7oLnDs50UXGupoeT72tR8v1pjcUX45XcwAAAAFwYXAQmAswAHCwEAASMDAQEFXQAQAAAMgQIKAbX1cCQAAA==','base64');
+  const listing=await render({format:'7z',bytes});
+  assert.equal(listing.total,4);
+  assert.ok(listing.files.some(file=>file.path==='文档/发布计划.txt'));
+  assert.ok(listing.files.some(file=>file.path==='notes.zip'));
+  for(const format of ['zip','rar','7z'])assert.equal(await render({format,bytes:strToU8('not an archive')}),null);
+});
+
+test('archive previews share a read across attachments and comments and search literal paths',async t=>{
+  const files=['Plan.ZIP','More.RAR','Data.7z','Release.tar.gz','bad.zip'].map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
+  const entries=['资料/文档.txt','<b>.png','project/file.xlsx','more/Notes.pdf'].map(path=>({path,size:42}));
+  const formats=[];
+  const {find,calls,document,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response(route);
+  },{prepare(window){
+    window.Worker=class {
+      postMessage({format,bytes}){
+        formats.push(format);
+        const broken=new TextDecoder().decode(bytes)==='files/4';
+        this.onmessage({data:broken?null:{total:4,files:entries}});
+      }
+      terminate(){}
+    };
+  }});
+  await settle();
+  assert.deepEqual(formats,['zip','rar','7z','tar.gz','zip']);
+  assert.equal(calls.filter(c=>c.route.startsWith('files/')).length,files.length);
+  for(const group of ['.media','.history-documents']){
+    const cards=[...find(group).querySelectorAll('.document-card')];
+    assert.ok(cards.every(card=>card.dataset.icon==='archive'));
+    assert.equal(cards[4].querySelector('button'),null);
+    assert.ok(cards[4].querySelector('a .file-placeholder'));
+    assert.equal(cards[4].querySelector('a').download,'bad.zip');
+    const opener=cards[0].querySelector('button');
+    assert.equal(opener.querySelectorAll('.archive-row').length,3);
+    assert.match(opener.textContent,/4 files/);
+    assert.equal(opener.querySelector('b'),null);
+    opener.click();
+    await settle();
+    const viewer=find('.attachment-viewer');
+    assert.equal(viewer.querySelectorAll('.archive-row').length,4);
+    assert.equal(viewer.querySelector('small').textContent,'42 B');
+    assert.match(viewer.querySelector('a').href,/files\/0\?workspace=mobile$/);
+    const input=viewer.querySelector('input');
+    input.value='MORE/n';
+    input.dispatchEvent(new window.Event('input',{bubbles:true}));
+    assert.equal(viewer.querySelectorAll('.archive-row').length,1);
+    assert.equal(viewer.querySelector('bdi').textContent,'more/Notes.pdf');
+    viewer.querySelector('[autofocus]').click();
+    assert.equal(document.activeElement,opener);
+  }
+});
+
+test('PowerPoint thumbnails skip hidden slides, later slides and notes',async t=>{
+  const {default:PowerPoint}=await import('../public/vendor/knowledge/slides.js');
+  const deck=new PowerPoint();
+  const hidden=deck.addSlide();
+  hidden.hidden=true;
+  hidden.addText('Private');
+  const slide=deck.addSlide();
+  slide.addText('Release review',{x:1,y:1,w:8,h:1});
+  slide.addNotes('Speaker secret');
+  deck.addSlide().addText('Later');
+
+  const render=previewWorker(t,'powerpoint-worker.js');
+  const {svg,width,height}=await render(await deck.write({outputType:'arraybuffer'}));
+  assert.ok(width>height&&height>0);
+  assert.match(svg,/Release review/);
+  assert.doesNotMatch(svg,/Private|Later|Speaker secret/);
+  assert.equal(await render(new Uint8Array([1,2,3])),null);
+});
+
+test('PPT and PPTX cards share each read with history and retain the download if rendering fails',async t=>{
+  const files=['Plan.PPT','Release.pptx','other.ppt.txt'].map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Slides'}];
+  let stopped=0;
+  const {find,calls,document}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response('unreadable');
+  },{prepare(window){
+    window.Worker=class {
+      postMessage(){this.onmessage({data:null});}
+      terminate(){stopped++;}
+    };
+  }});
+  await settle();
+  assert.equal(stopped,2);
+  assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>c.route),['files/0','files/1']);
+  assert.deepEqual([...document.querySelectorAll('.history-documents a')].map(a=>a.download),['Plan.PPT','Release.pptx','other.ppt.txt']);
+  assert.equal(find('.document-card button'),null);
+  assert.equal(find('.media [data-format=txt] bdi').textContent,'other.ppt.txt');
+});
+
+test('animated GIFs keep the same original bytes in the gallery, comment and viewer until dismissal',async t=>{
+  // Two frames with a 120 ms delay and a loop extension.
+  const gif=Buffer.from('R0lGODlhCAAGAPAAAAAA/wAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAACAAGAAACBoSPqct9BQAh+QQADAAAACwAAAAACAAGAIAAgAAAAAACBoSPqct9BQA7','base64');
+  const files=[{name:'1797861806411.GIF',id:'gif',type:'application/octet-stream',event_version:2}];
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Recording'}];
+  const {find,calls,action}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route==='files/gif')return new Response(gif);
+  },{prepare(window){
+    window.HTMLImageElement.prototype.decode=async()=>{};
+  }});
+  const url=find('.media [data-format=gif] img').src;
+  const blob=resolveObjectURL(url);
+  assert.equal(blob.type,'image/gif');
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()),gif);
+  assert.equal(find('.history-documents img').src,url);
+  find('.history-documents button').click();await settle();
+  assert.equal(find('.attachment-viewer img').src,url);
+  assert.match(find('.attachment-viewer a').href,/files\/gif\?workspace=mobile$/);
+  assert.equal(calls.filter(c=>c.route==='files/gif').length,1);
+  find('.attachment-viewer [autofocus]').click();
+  assert.ok(resolveObjectURL(url));
+  await action('dismiss');
+  assert.equal(resolveObjectURL(url),undefined);
+});
+
+test('invalid, oversized and undecodable GIFs retain download cards and release failed previews',async t=>{
+  const payloads=['not a GIF','GIF89a\xff\xff\xff\xffabc','GIF87a\x02\0\x02\0abc'];
+  const files=payloads.map((_,i)=>({id:String(i),name:i+'.gif',type:'application/octet-stream',event_version:1}));
+  const decoded=[];
+  const {document}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,files,history:[]};
+    if(route.startsWith('files/'))return new Response(Buffer.from(payloads[Number(route.slice(6))],'latin1'));
+  },{prepare(window){
+    window.HTMLImageElement.prototype.decode=async function(){decoded.push(this.src);throw Error('Broken GIF');};
+  }});
+  await settle();
+  assert.equal(decoded.length,1);
+  assert.equal(resolveObjectURL(decoded[0]),undefined);
+  assert.equal(document.querySelectorAll('.media .file-placeholder').length,3);
+  assert.equal(document.querySelector('.media button'),null);
+});
+
+test('image worker decodes the first TIFF page and primary HEIC photo and rejects damaged or excessive images',async t=>{
+  const render=previewWorker(t,'image-worker.js');
+  const {default:tiff}=await import('../public/vendor/knowledge/tiff.js');
+  const pixels=[251,23,42,255,40,50,60,255];
+  const scan=new Uint8Array(tiff.encodeImage(pixels,2,1,{t274:[6]}));
+  const page=await render(scan);
+  assert.deepEqual([page.width,page.height,page.orientation],[2,1,6]);
+  assert.deepEqual([...page.data],pixels);
+  assert.equal(await render(scan.slice(0,-1)),null);
+  assert.equal(await render(new Uint8Array(tiff.encodeImage(pixels,2,1,{t256:[8192],t257:[8192]}))),null);
+  // A 64x48 solid red HEVC image with a clean aperture crop.
+  const photo=new Uint8Array(Buffer.from('AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAX1tZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAABoQABAAAAAAAAAB8AAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAA5waXRtAAAAAAABAAAA/WlwcnAAAADdaXBjbwAAAHZodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQGEAAQAqQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbq5Ka5uAhoMCAAAAMDIAAAAwAhYgABAAZEAcFzwIkAAAATY29scm5jbHgAAQANAAaAAAAAFGlzcGUAAAAAAAAAQAAAAEAAAAAoY2xhcAAAAEAAAAABAAAAMAAAAAEAAAAAAAAAAv////AAAAACAAAAEHBpeGkAAAAAAwgICAAAABhpcG1hAAAAAAAAAAEAAQWBAgMFhAAAACdtZGF0AAAAGygBrwU4eKPJu3+ODn//6Ri3Q/2XXsMoWa1b/g==','base64'));
+  const decoded=await render(photo);
+  assert.deepEqual([decoded.width,decoded.height,decoded.data.length],[64,48,64*48*4]);
+  assert.ok(decoded.data[0]>220&&decoded.data[1]<40&&decoded.data[2]<40&&decoded.data[3]===255);
+  assert.equal(await render(photo.slice(0,24)),null);
+});
+
+test('still image cards share raster previews and preserve original downloads in comments and the viewer',async t=>{
+  const files=['scan.TIF','photo.tiff','camera.HEIC','camera.heif','one.AVIF','diagram.svg','icon.ico'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Images'}];
+  const sources=[];
+  let stopped=0;
+  const {document,find,calls,action}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response('<svg><script>bad()</script></svg>');
+  },{prepare(window){
+    window.Worker=class {
+      postMessage(){this.onmessage({data:null});}
+      terminate(){stopped++;}
+    };
+    window.HTMLImageElement.prototype.decode=async function(){
+      sources.push(resolveObjectURL(this.src)?.type??this.src.split(',')[0]);
+      Object.defineProperties(this,{naturalWidth:{value:80},naturalHeight:{value:40}});
+    };
+    window.HTMLCanvasElement.prototype.getContext=()=>({drawImage(){}});
+    window.HTMLCanvasElement.prototype.toBlob=callback=>callback(new Blob(['pixels'],{type:'image/png'}));
+  }});
+  await settle();
+  assert.equal(stopped,4);
+  assert.equal(calls.filter(c=>c.route.startsWith('files/')).length,files.length);
+  assert.deepEqual(sources,['image/avif','data:image/svg+xml;charset=utf-8','image/x-icon']);
+  for(const group of ['.media','.history-documents']){
+    const cards=[...find(group).querySelectorAll('.document-card')];
+    assert.deepEqual(cards.map(c=>c.querySelector('a').download),files.map(f=>f.name));
+    assert.ok(cards.every(c=>c.dataset.icon==='images'));
+    assert.ok(cards.slice(0,4).every(c=>!c.querySelector('button')&&c.querySelector('.file-placeholder')));
+    assert.ok(cards.slice(4).every(c=>resolveObjectURL(c.querySelector('img').src).type==='image/png'));
+    assert.equal(document.querySelector(group+' script'),null);
+  }
+  const url=find('.media [data-format=svg] img').src;
+  assert.equal(find('.history-documents [data-format=svg] img').src,url);
+  find('.history-documents [data-format=svg] button').click();await settle();
+  assert.equal(find('.attachment-viewer img').src,url);
+  assert.match(find('.attachment-viewer a').href,/files\/5\?workspace=mobile$/);
+  find('.attachment-viewer [autofocus]').click();
+  await action('dismiss');
+  assert.equal(resolveObjectURL(url),undefined);
+});
+
+test('audio attachments start muted and paused, share one download with history and stop on dismissal',async t=>{
+  const files=['Voice.MP3','音乐.wav','note.m4a'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Recordings'}];
+  const {window,document,find,calls,action}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response('bytes for '+route);
+  });
+  await settle();
+  const urls=[];
+  for(const [i,type] of ['audio/mpeg','audio/wav','audio/mp4'].entries()){
+    const card=' [data-file-id="'+i+'"]';
+    const player=find('.media'+card+' audio');
+    const copy=find('.history-documents'+card+' audio');
+    for(const audio of [player,copy]){
+      assert.ok(audio.controls&&audio.muted&&audio.defaultMuted&&audio.paused&&!audio.autoplay);
+      assert.equal(audio.getAttribute('aria-label'),files[i].name);
+      assert.equal(audio.closest('a,button'),null);
+      assert.equal(audio.nextElementSibling.download,files[i].name);
+      assert.ok(audio.nextElementSibling.href.endsWith('/files/'+i+'?workspace=mobile'));
+    }
+    assert.equal(player.src,copy.src);
+    urls.push(player.src);
+    const blob=resolveObjectURL(player.src);
+    assert.equal(blob.type,type);
+    assert.equal(await blob.text(),'bytes for files/'+i);
+  }
+  assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>[c.route,c.workspace]),
+    files.map(f=>['files/'+f.id,'mobile']));
+  await action('show-attachments');
+  const first=find('.media audio'),next=find('.history-documents audio');
+  assert.equal(document.activeElement,first);
+  for(const audio of [first,next]){
+    Object.defineProperty(audio,'paused',{value:false,writable:true});
+    audio.pause=()=>{audio.paused=true;};
+    audio.dispatchEvent(new window.Event('play'));
+  }
+  assert.ok(first.paused&&!next.paused&&next.muted);
+  next.muted=false;
+  assert.ok(first.muted);
+  await action('dismiss');
+  assert.ok(next.paused);
+  for(const url of urls)assert.equal(resolveObjectURL(url),undefined);
+});
+
+test('failed audio reads and playback errors restore both download cards and release the shared URL',async t=>{
+  const files=['unavailable.aac','bad.ogg'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Recordings'}];
+  const {window,document,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route==='files/0')return new Response(null,{status:404});
+    if(route==='files/1')return new Response('broken');
+  });
+  await settle();
+  assert.equal(find('[data-format=aac] audio'),null);
+  const audio=find('.history-documents audio');
+  const url=audio.src;
+  audio.focus();
+  audio.dispatchEvent(new window.Event('error'));
+  assert.equal(document.activeElement,find('.history-documents [data-format=ogg] a'));
+  assert.equal(resolveObjectURL(url),undefined);
+  assert.equal(find('.document-card audio'),null);
+  for(const group of ['.media','.history-documents']){
+    assert.equal(find(group).querySelectorAll('[data-icon=audio] a[download] .file-placeholder').length,2);
+  }
+});
+
+test('download-only cards show file icons in the gallery and matching comment without preview requests',async t=>{
+  const names=['1797861806411.BMP','资料.xz','音频.mid','log.json','data.csv','unknown.bin','README','<tag>.bmp'];
+  const files=names.map((name,id)=>({id:String(id),name,event_version:2,type:'application/octet-stream'}));
+  const history=[{version:2,kind:'comment',actor:'Dev',status:'Open',created:2,comment:'Files'}];
+  const {find,calls,document,action,window}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+  });
+  for(const group of ['.media','.history-documents']){
+    const cards=[...find(group).querySelectorAll('.document-card')];
+    assert.deepEqual(cards.map(c=>c.dataset.icon),['images','archive','audio','code','table','file','file','images']);
+    assert.deepEqual(cards.map(c=>c.querySelector('a').download),names);
+    assert.equal(find(group+' button'),null);
+    assert.equal(find(group+' tag'),null);
+    for(const card of cards){
+      assert.ok(card.querySelector('a .file-placeholder svg'));
+      assert.equal(window.getComputedStyle(card.querySelector('.file-placeholder')).height,'110px');
+    }
+    assert.equal(cards[0].querySelector('strong').textContent,'BMP');
+    assert.match(cards[0].querySelector('a').href,/files\/0\?workspace=mobile$/);
+  }
+  await action('show-attachments');
+  assert.equal(document.activeElement,find('.media a'));
+  assert.ok(!calls.some(c=>c.route.startsWith('files/')));
+});
+
+test('closing an issue cancels pending document reads',async t=>{
+  const files=['one.pdf','two.pdf'].map(name=>({id:name,name,event_version:1}));
+  const pending=deferred();
+  const {action,calls,find}=await app(t,'/?issue=1&workspace=mobile',tester,route=>{
+    if(route==='issues/1')return {...ticket,history:[],files};
+    if(route.startsWith('files/'))return pending.promise;
+  });
+  assert.ok(find('.document-card button:disabled'));
+  await action('dismiss');
+  pending.resolve(new Response(null,{status:404}));
+  await settle();
+  assert.equal(calls.filter(c=>c.route.startsWith('files/')).length,1);
+});
+
 test('a saved image whose preview fails to load shows the original once',async t=>{
   const files=[{id:'big',name:'photo.jpg',type:'image/jpeg',event_version:1}];
   const {window,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
@@ -5699,11 +6117,122 @@ test('a saved image whose preview fails to load shows the original once',async t
   assert.match(image.src,/files\/big\/thumbnail\?workspace=mobile$/);
   image.dispatchEvent(new window.Event('error'));
   assert.match(image.src,/files\/big\?workspace=mobile$/);
-  // If the original fails too, keep it rather than retrying in a loop.
+  // If the original fails too, keep the download and stop retrying.
   image.dispatchEvent(new window.Event('error'));
-  assert.match(image.src,/files\/big\?workspace=mobile$/);
-  find('.media .attachment-preview').click();
-  assert.match(find('.attachment-viewer img').src,/files\/big\?workspace=mobile$/);
+  assert.equal(find('.media img'),null);
+  assert.ok(find('.media [data-icon=images] .file-placeholder'));
+  assert.match(find('.media a').href,/files\/big\?workspace=mobile$/);
+});
+
+test('MOV, AVI and MKV share video frames with their comment and open the player with original downloads',async t=>{
+  const files=['Screen.MOV','Clip.AVI','report.mkv','broken.avi'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:2,
+  }));
+  const payloads=['1234ftypqt  ','RIFF1234AVI ','\x1a\x45\xdf\xa3webm','bad'];
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Clips'}];
+  const conversions=[],decoded=[];
+  const {find,action,calls,document}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+    if(route.startsWith('files/'))return new Response(Buffer.from(payloads[Number(route.slice(6))],'latin1'));
+  },{prepare(window){
+    window.Worker=class{
+      postMessage({container}){conversions.push(container);this.onmessage({data:new Uint8Array([1,2,3])});}
+      terminate(){}
+    };
+    window.HTMLCanvasElement.prototype.getContext=()=>({drawImage(){}});
+    window.HTMLCanvasElement.prototype.toDataURL=()=>'data:image/jpeg;base64,ABCD';
+    Object.defineProperties(window.HTMLVideoElement.prototype,{
+      videoWidth:{value:1280},videoHeight:{value:720},
+      src:{get(){return this.getAttribute('src');},set(url){
+        this.setAttribute('src',url);
+        if(!this.onloadeddata)return;
+        decoded.push(url);
+        if(resolveObjectURL(url).type==='video/x-msvideo')this.onerror();
+        else this.onloadeddata();
+      }},
+    });
+  }});
+  await settle();
+  assert.deepEqual(conversions,['avi']);
+  assert.equal(resolveObjectURL(decoded[1]),undefined);
+  assert.deepEqual(calls.filter(c=>c.route.startsWith('files/')).map(c=>c.workspace),Array(4).fill('mobile'));
+  for(const [index,format] of ['mov','avi','mkv'].entries()){
+    const card=' [data-format='+format+']';
+    const frame=find('.media'+card+' img');
+    assert.equal(find('.history-documents'+card+' img').dataset.video,frame.dataset.video);
+    const opener=find('.history-documents'+card+' button');
+    opener.click();await settle();
+    const video=find('.attachment-viewer video');
+    assert.ok(video.controls&&video.playsInline);
+    assert.equal(video.src,frame.dataset.video);
+    assert.equal(find('.attachment-viewer a').href,find('.media'+card+' a').href);
+    assert.equal(find('.attachment-viewer a').download,files[index].name);
+    find('.attachment-viewer [autofocus]').click();
+    assert.equal(document.activeElement,opener);
+  }
+  assert.equal(document.querySelectorAll('[data-file-id="3"] button').length,0);
+  assert.equal(document.querySelectorAll('[data-file-id="3"] .file-placeholder').length,2);
+  await action('dismiss');
+  assert.ok(decoded.every(url=>!resolveObjectURL(url)));
+});
+
+test('a pending video conversion allows other previews to load and stops on dismissal',async t=>{
+  const files=['pending.avi','later.mov','notes.docx'].map((name,id)=>({
+    id:String(id),name,type:'application/octet-stream',event_version:1,
+  }));
+  let stopped=0;
+  const {action,calls,find}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,files,history:[]};
+    if(route==='files/0')return new Response('RIFF1234AVI ');
+    if(route==='files/2')return new Response(officeFile('notes.docx',{
+      'word/document.xml':'<document><body><p><r><t>Ready</t></r></p></body></document>',
+    }));
+  },{prepare(window){
+    window.Worker=class {postMessage(){} terminate(){stopped++;}};
+    Object.defineProperty(window.HTMLVideoElement.prototype,'src',{set(){this.onerror();}});
+  }});
+  for(let i=0;i<100&&!find('.document-excerpt');i++)await delay(10);
+  assert.equal(find('.document-excerpt').textContent,'Ready');
+  assert.ok(find('[data-format=avi] button:disabled'));
+  await action('dismiss');
+  assert.equal(stopped,1);
+  assert.ok(!calls.some(c=>c.route==='files/1'));
+});
+
+test('MP4 and WebM comments reuse gallery streams and retain one download after a media failure',async t=>{
+  const files=['mp4','webm'].map(ext=>({id:ext,name:'clip.'+ext,type:'video/'+ext,event_version:2}));
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Clips'}];
+  const {window,find,calls,document}=await app(t,'/?workspace=mobile&issue=1',tester,route=>{
+    if(route==='issues/1')return {...ticket,version:2,files,history};
+  });
+  assert.equal(find('.history-documents video'),null);
+  assert.ok(!calls.some(c=>c.route.startsWith('files/')));
+  for(const file of files){
+    const selector=' [data-file-id="'+file.id+'"]';
+    const video=find('.media'+selector+' video');
+    const opener=find('.history-documents'+selector);
+    opener.click();await settle();
+    assert.equal(find('.attachment-viewer video').src,video.src);
+    assert.equal(find('.attachment-viewer a').download,file.name);
+    find('.attachment-viewer [autofocus]').click();
+    video.dispatchEvent(new window.Event('error'));
+    assert.equal(document.querySelectorAll('.history-documents'+selector).length,1);
+    assert.equal(document.activeElement,find('.history-documents'+selector+' a'));
+    assert.equal(find('.history-documents'+selector+' a').href,video.src);
+  }
+});
+
+test('unplayable videos turn into download cards in the gallery and their own activity',async t=>{
+  const files=[{name:'clip.mp4',id:'clip',type:'video/mp4',event_version:2}];
+  const history=[{kind:'comment',version:2,actor:'Dev',status:'Open',created:2,comment:'Clip'}];
+  const {window,document,find,action}=await app(t,'/?workspace=mobile&issue=1',tester,route=>
+    route==='issues/1'?{...ticket,version:2,files,history}:undefined);
+  await action('show-attachments');
+  find('.media video').dispatchEvent(new window.Event('error'));
+  assert.equal(find('.media video'),null);
+  assert.equal(document.activeElement,find('.media .history-match a'));
+  assert.equal(find('.history-documents [data-icon=play] a').download,'clip.mp4');
+  assert.match(find('.history-documents a').href,/files\/clip\?workspace=mobile$/);
 });
 
 test('only the selected original image can finish loading in the viewer',async t=>{
@@ -7866,7 +8395,7 @@ test('names people chose for accounts, tokens and files are shown as typed, neve
   await action('dismiss');await action('nav-api');
   await action('revoke-token-31');assert.equal(find('dialog p b').textContent,'Settings');
   await action('dismiss');await action('nav-issues');await action('issue-1');
-  assert.deepEqual([...document.querySelectorAll('.media span,.media small,.media a[download]')].map(e=>e.textContent),['Overview','Reporter','Remove']);
+  assert.deepEqual([...document.querySelectorAll('.media .attachment-preview span,.media a[download] bdi')].map(e=>e.textContent),['Overview','Reporter','Remove']);
   await action('delete-issue');assert.equal(find('dialog p b').textContent,'Closed');
 });
 

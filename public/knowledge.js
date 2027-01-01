@@ -67,7 +67,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
   // The team choice covers a page that also has a public link. Limiting it to admins turns the link off.
   const visibilityField=(label,selected='members',shared=false)=>canRestrict()?`<label>${label}<select name="visibility">${
     options(shared?{...pageVisibilities,members:'Anyone with the link'}:pageVisibilities,selected)}</select></label>`:'';
-  const button=(name,label,icon,style='outline')=>`<button type="button" class="${style}" data-action="knowledge-${name}">${ic(icon,16)}${label}</button>`;
+  const button=(name,label,icon,style='outline')=>`<button type="button" class="${style}" data-action="knowledge-${name}"${hint('knowledge-'+name)}>${ic(icon,16)}${label}</button>`;
   const tool=(name,label,icon)=>`<button type="button" data-action="knowledge-${name}" class="outline kb-tool"
     aria-label="${label}" title="${label}">${ic(icon,16)}<span>${label}</span></button>`;
   const shareButton=tool('share','Share','share'), exportButton=tool('export','Export','download');
