@@ -3909,6 +3909,96 @@ test('Knowledge shows Option+Return on Mac and preserves Command+F and Command+E
   assert.equal(find('.kb-body').textContent.trim(),'Feature details');
 });
 
+test('Knowledge animates both editor sizes and reverses from the visible size on Escape',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');
+  // jsdom has no layout or animation clock. Supply measured sizes and record the requested keyframes.
+  const animations=[];
+  window.Element.prototype.animate=function(frames,options){
+    const animation={element:this,frames,options,cancel:t.mock.fn(()=>{this.style.width='';})};
+    animations.push(animation);
+    return animation;
+  };
+  const css=document.createElement('style');
+  css.textContent='dialog.kb-editor {width:810px;height:640px} dialog.kb-fullscreen {width:1280px;height:800px}';
+  document.head.append(css);
+  await action('knowledge-new');
+  const dialog=find('#modal'), fields=find('.kb-fields'), body=find('#issue-body');
+  const full=()=>dialog.classList.contains('kb-fullscreen');
+  fields.getBoundingClientRect=()=>({width:full()?1200:750});
+  fields.querySelector('label').getBoundingClientRect=()=>({width:full()?480:750});
+  fields.querySelector('.form-grid').getBoundingClientRect=()=>({width:full()?704:750});
+  const sizes=()=>animations.find(a=>a.element===dialog).frames.map(f=>[f.width,f.height]);
+  body.value='Stay selected';body.focus();body.setSelectionRange(5,13);
+  assert.equal(animations.length,0);
+  assert.ok(await press('Enter',{altKey:true},body));
+  assert.deepEqual(sizes(),[['810px','640px'],['1280px','800px']]);
+  assert.ok(animations.every(a=>a.options.duration>0&&a.options.duration<500));
+  assert.ok(animations.some(a=>a.element===body));
+  const title=animations.find(a=>a.element===fields.querySelector('label'));
+  assert.deepEqual(title.frames.map(f=>f.width),['100%','40%','40%']);
+  const expanding=animations.splice(0);
+  dialog.style.width='978px';
+  assert.ok(await press('Escape',{},body));
+  assert.ok(expanding.every(a=>a.cancel.mock.callCount()===1));
+  assert.deepEqual(sizes(),[['978px','800px'],['810px','640px']]);
+  assert.equal(document.activeElement,body);
+  assert.deepEqual([body.value,body.selectionStart,body.selectionEnd],['Stay selected',5,13]);
+  find('#preview-tab').click();
+  find('.kb-resize').click();
+  assert.ok(animations.some(a=>a.element===find('#preview-panel')));
+  animations.length=0;
+  find('.kb-resize').click();
+  assert.deepEqual(sizes(),[['1280px','800px'],['810px','640px']]);
+  dialog.dispatchEvent(new window.Event('close'));
+  assert.ok(animations.every(a=>a.cancel.mock.callCount()===1));
+});
+
+test('Knowledge keeps the end of a long draft visible without overriding a scroll during resizing',async t=>{
+  const {action,find,window}=await knowledgeDemo(t);
+  await action('nav-knowledge');await action('knowledge-new');
+  const dialog=find('#modal'), body=find('#issue-body'), toggle=find('.kb-resize');
+  let resize;
+  window.Element.prototype.animate=function(){
+    const animation={cancel(){}};
+    if(this===dialog)resize=animation;
+    return animation;
+  };
+  Object.defineProperties(body,{
+    scrollHeight:{value:1000},
+    clientHeight:{get:()=>dialog.classList.contains('kb-fullscreen')?600:300},
+    scrollTop:{get(){return this.top??0;},set(y){this.top=Math.min(y,this.scrollHeight-this.clientHeight);}},
+  });
+  toggle.click();
+  body.scrollTop=400;
+  toggle.click();
+  resize.onfinish();
+  assert.equal(body.scrollTop,700);
+  toggle.click();
+  body.scrollTop=200;
+  resize.onfinish();
+  assert.equal(body.scrollTop,200);
+});
+
+test('Knowledge respects reduced motion on each toggle without delaying the size or shortcuts',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  let reduce=true;
+  window.matchMedia=query=>({matches:reduce&&query==='(prefers-reduced-motion: reduce)'});
+  const animate=t.mock.fn(()=>({cancel(){}}));
+  window.Element.prototype.animate=animate;
+  const toggle=find('.kb-resize');
+  toggle.click();
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'Alt+Enter Escape');
+  assert.ok(await press('Escape',{},toggle));
+  assert.ok(!find('.kb-fullscreen'));
+  assert.equal(animate.mock.callCount(),0);
+  reduce=false;
+  toggle.click();
+  assert.ok(animate.mock.callCount()>0);
+});
+
 test('Knowledge full screen preserves the draft, selection, picker, preview and the usual save shortcut',async t=>{
   const ui=await knowledgeDemo(t), {action,find,document}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');

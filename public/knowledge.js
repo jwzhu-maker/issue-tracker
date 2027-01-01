@@ -33,6 +33,31 @@ const privacyLabel=page=>restricted(page)?`<span class="kb-private">${ic('lock',
 const folderLabel=({folder,kind})=>[pageKinds[kind],t(pageKinds[kind])]
   .some(label=>label.toLowerCase()===folder.toLowerCase())?'':folder;
 
+// Use actual dimensions so text stays sharp as the centered dialog and its rows resize.
+function editorFrames(dialog,form,fields,panel){
+  const frames=new Map();
+  function frame(element,keys,values={}){
+    const style=window.getComputedStyle(element);
+    for(const key of keys)values[key]=style[key];
+    frames.set(element,values);
+  }
+  frame(dialog,['width','height','borderRadius'],{margin:'auto',maxWidth:'none',maxHeight:'none',borderWidth:'0'});
+  frame(dialog.querySelector('.dialog-head'),['paddingTop','paddingBottom']);
+  frame(form,['paddingTop']);
+  frame(form.querySelector('.markdown-editor'),['marginBottom']);
+  frame(panel,['height'],{flex:'none',maxHeight:'none'});
+  // Anchor opposite corners while the fields change from two rows to one.
+  const rowWidth=fields.getBoundingClientRect().width;
+  if(rowWidth){
+    const title=fields.querySelector('label'), metadata=fields.querySelector('.form-grid');
+    const width=el=>el.getBoundingClientRect().width/rowWidth*100+'%';
+    frame(fields,['height'],{position:'relative',display:'block'});
+    frames.set(title,{width:width(title)});
+    frames.set(metadata,{width:width(metadata),position:'absolute',insetInlineEnd:'0',bottom:'0'});
+  }
+  return frames;
+}
+
 // Keep the same form, selection, undo stack and preview when resizing.
 function addSizeControl(form){
   const dialog=form.closest('dialog'), close=dialog.querySelector('.dialog-head [data-action=dismiss]');
@@ -53,7 +78,45 @@ function addSizeControl(form){
   resize.onmousedown=event=>{
     if(event.button===0&&form.contains(document.activeElement))event.preventDefault();
   };
-  resize.onclick=()=>setSize(!dialog.classList.contains('kb-fullscreen'));
+  const fields=form.querySelector('.kb-fields'), title=fields.querySelector('label');
+  const motion=[];
+  function stopMotion(){
+    if(motion.length)motion[0].onfinish=null;
+    for(const animation of motion)animation.cancel();
+    motion.length=0;
+  }
+  resize.onclick=()=>{
+    const preview=form.querySelector('#preview-panel'), panel=preview.hidden?form.elements.body:preview;
+    const top=panel.scrollTop;
+    const atEnd=top>0&&panel.scrollHeight-panel.clientHeight-top<=1;
+    function keepEndVisible(){
+      // Keep a long draft at the bottom unless the reader scrolled during the transition.
+      if(atEnd&&panel.scrollTop===top)panel.scrollTop=panel.scrollHeight;
+    }
+    // Sample before cancelling so a second toggle reverses from the current size.
+    const animate=typeof dialog.animate==='function'&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const from=animate&&editorFrames(dialog,form,fields,panel);
+    stopMotion();
+    const full=!dialog.classList.contains('kb-fullscreen');
+    setSize(full);
+    if(!from)return keepEndVisible();
+    const target=editorFrames(dialog,form,fields,panel);
+    const stacked=from.get(title)?.width==='100%'&&target.get(title)?.width==='100%';
+    for(const [element,to] of target){
+      if(stacked&&fields.contains(element))continue;
+      const start=from.get(element), frames=[start,to];
+      // Fit the title and metadata side by side before bringing the two rows together.
+      if(element.parentElement===fields){
+        frames.splice(1,0,full?{...to,offset:.17}:{...start,offset:.83});
+      }
+      motion.push(element.animate(frames,{duration:240,easing:'cubic-bezier(.4,0,.2,1)'}));
+    }
+    motion[0].onfinish=()=>{
+      motion.length=0;
+      keepEndVisible();
+    };
+    dialog.addEventListener('close',stopMotion,{once:true});
+  };
   setSize(false);
   close.before(resize);
 }

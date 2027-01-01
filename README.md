@@ -127,7 +127,7 @@ A page can contain up to 10 files. Each file or image can be up to 5 MiB. The pr
 
 Files require a signed-in account with access to the page and a version containing the file. A public page shows the link label, which defaults to the filename. Its public link grants no file access. The demo keeps attachments on your device.
 
-Press **Alt+Enter** (**Option+Return** on Mac) to toggle full screen while writing, previewing a page or reviewing an import. You can also use the full-screen button beside Close. Press **Esc** to restore the editor without closing your draft. The issue list still uses **F** to filter by status.
+Press **Alt+Enter** (**Option+Return** on Mac) to toggle full screen while writing, previewing a page or reviewing an import. You can also use the full-screen button beside Close. Press **Esc** to restore the editor without closing your draft. The editor expands and shrinks instantly if you turn on reduced motion in your system settings. The issue list still uses **F** to filter by status.
 
 - **From an issue**, choose **Insert page** when writing or editing the description or a comment. Search for a page and select it. You can also paste a team link from **Share**. Use **Link to all pages** in the picker to share the project library itself. **Link page** in the issue’s Knowledge section starts a comment with the picker open. **New page** there starts an issue resolution with the issue already linked.
 - **From a page**, use **Insert issue** to search by issue key or title, or paste a URL from **Share issue**. **Insert page** links related documentation. Select text first to use it as the link label. **Report issue** opens a report with the page linked in the description.
