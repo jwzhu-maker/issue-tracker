@@ -72,7 +72,8 @@ export async function githubFixture(t){
   const repo={id:9,full_name:'Team/Mobile',permissions:{admin:true}};
   const pr={number:41,title:'Fix APP-007 and WEB-007',state:'open',base:{repo},head:{ref:'app-8'},user:{login:'dev'},
     updated_at:new Date().toISOString()};
-  const state={repo,pr,reads:0};
+  const state={repo,pr,reads:0,app:{id:1234,client_id:'client',permissions:{pull_requests:'read'}},
+    installation:{id:102,permissions:{pull_requests:'read'}}};
   t.mock.method(globalThis,'fetch',async(url,options)=>{
     assert.equal(options.redirect,'manual');
     const u=new URL(url);
@@ -82,11 +83,16 @@ export async function githubFixture(t){
       return Response.json({access_token:'user-token'});
     }
     assert.equal(u.hostname,'api.github.com');
+    if(u.pathname==='/app'){
+      assert.equal(options.method,'GET');
+      assert.match(options.headers.Authorization,/^Bearer [^.]+\.[^.]+\.[^.]+$/);
+      return Response.json(state.app);
+    }
     if(u.pathname==='/repos/team/mobile'){
       assert.equal(options.headers.Authorization,'Bearer user-token');
       return Response.json(repo);
     }
-    if(u.pathname==='/repos/team/mobile/installation')return Response.json({id:102});
+    if(u.pathname==='/repos/team/mobile/installation')return Response.json(state.installation,{status:state.installStatus||200});
     if(u.pathname==='/app/installations/102/access_tokens'){
       if(state.signal&&JSON.parse(options.body).permissions.checks){
         assert.deepEqual(JSON.parse(options.body),{repository_ids:[9],permissions:{checks:'read',statuses:'read'}});

@@ -11978,8 +11978,9 @@ test('Repository connections require an explicit reader grant and preserve the p
       members:[{id:1,name:'Dev <img>'}],audit:[]};
     if(route==='scm/connections'&&method==='POST'){
       assert.deepEqual(JSON.parse(body),{path:'team/project',provider:'github',approved:true});
-      rows.push({id:'example',path:'team/project',provider:'github',state:'pending',readers:[],revision:1,canVerify:true});
-      return {id:'example',userCode:'AAAA-BBBB',expires:Date.now()+60000};
+      const expires=Date.now()+60000;
+      rows.push({id:'example',path:'team/project',provider:'github',state:'pending',readers:[],revision:1,canVerify:true,expires});
+      return {id:'example',userCode:'AAAA-BBBB',expires};
     }
     if(route==='scm/connections/example/verify'){
       Object.assign(rows[0],{state:'active',revision:2});
@@ -12007,9 +12008,29 @@ test('Repository connections require an explicit reader grant and preserve the p
   form.requestSubmit();
   await settle();
   assert.equal(find('.scm-setup code').textContent,'AAAA-BBBB');
+  assert.match(find('.scm-message').textContent,/Check authorization/);
+  const copy=find('.scm-device-code .copy-button');
+  assert.equal(copy.type,'button');
+  assert.equal(copy.getAttribute('aria-label'),'Copy authorization code');
+  assert.equal(copy.title,'Copy authorization code');
+  let copied;
+  window.navigator.clipboard={writeText:async value=>{copied=value;}};
+  copy.querySelector('svg path').dispatchEvent(new window.MouseEvent('click',{bubbles:true}));
+  await settle();
+  assert.equal(copied,'AAAA-BBBB');
+  assert.ok(copy.classList.contains('copied'));
+  assert.equal(find('.scm-device-code [role=status]').textContent,'Copied');
+  window.navigator.clipboard.writeText=async()=>{throw Error('denied');};
+  copy.click();
+  await settle();
+  assert.equal(window.getSelection().toString(),'AAAA-BBBB');
+  assert.ok(!copy.classList.contains('copied'));
+  assert.equal(find('.scm-device-code [role=status]').textContent,'Copy manually');
+  assert.ok(copy.querySelector('svg'));
   find('[data-scm=verify]').click();
   await settle();
   assert.equal(find('.scm-setup'),null);
+  assert.doesNotMatch(section.innerHTML,/AAAA-BBBB/);
   const share=find('[data-scm-form=share]');
   assert.equal(share.querySelector('img'),null);
   assert.equal(share.elements.reader.checked,false);
@@ -12020,6 +12041,57 @@ test('Repository connections require an explicit reader grant and preserve the p
   assert.equal(find('[name=reader]').checked,true);
   assert.equal(find('[name=minLength]').value,'15');
   assert.equal(find('.scm-message').textContent,'Readers saved');
+});
+
+test('a GitHub duplicate leads to the matching card without restarting a different connection',async t=>{
+  const rows=['team/github-app','Team/Project'].map((path,i)=>({
+    id:'repo-'+i,path,provider:'github',state:'pending',revision:1,readers:[],canVerify:true,expires:Date.now()+60000,
+  }));
+  const {action,find,window,calls}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
+    if(route==='scm/connections'&&method==='GET')return {providers:['github'],members:[],audit:[],connections:rows};
+    if(route==='scm/connections'&&method==='POST')return {error:'Choose Restart authorization.',httpStatus:409};
+    if(route==='scm/connections/repo-1/rotate'){
+      assert.deepEqual(JSON.parse(body),{path:'Team/Project',approved:true,revision:1});
+      rows[1].revision++;
+      return {id:rows[1].id,revision:2,userCode:'NEW-CODE',expires:rows[1].expires};
+    }
+  });
+  await action('workspace-settings');
+  find('[name=minLength]').value='15';
+  const section=find('.scm-settings');
+  section.open=true;
+  section.dispatchEvent(new window.Event('toggle'));
+  await settle();
+  find('[data-scm=new]').click();
+  const form=find('[data-scm-form=connect]');
+  assert.match(form.querySelector('.scm-github-help').textContent,/No repositories.*Pull requests/s);
+  form.elements.path.value=' team/project ';
+  form.elements.approved.checked=true;
+  form.requestSubmit();
+  await settle();
+  const jump=find('.scm-message button');
+  assert.match(jump.textContent,/Team\/Project/);
+  jump.click();
+  assert.equal(window.document.activeElement.textContent,'Team/Project');
+  assert.equal(find('[data-scm-form=connect]'),null);
+  assert.equal(calls.filter(c=>c.method==='POST').length,1);
+  find('[data-connection=repo-1] [data-scm=rotate]').click();
+  const restart=find('[data-scm-form=rotate]');
+  assert.equal(restart.elements.path.value,'Team/Project');
+  assert.equal(restart.elements.approved.checked,false);
+  restart.elements.approved.checked=true;
+  restart.requestSubmit();
+  await settle();
+  assert.equal(find('[data-connection=repo-1] .scm-setup code').textContent,'NEW-CODE');
+  assert.equal(find('[data-connection=repo-0] .scm-setup'),null);
+  rows[1].expires+=30000;
+  rows[1].revision++;
+  find('[data-scm=refresh]').click();
+  await settle();
+  assert.equal(find('.scm-device-code'),null);
+  assert.doesNotMatch(section.innerHTML,/NEW-CODE/);
+  assert.equal(find('[name=minLength]').value,'15');
 });
 
 test('Repository connections localize setup, reset consent, copy the secret and clear it on dialog close',async t=>{

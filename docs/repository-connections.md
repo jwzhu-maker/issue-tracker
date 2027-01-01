@@ -50,15 +50,18 @@ Sign in through the browser as an administrator **in the target project**. Open 
 
 Complete authorization before the displayed expiry. GitHub codes last at most 15 minutes. Other pending setups expire after one hour. Save the webhook secret directly to the provider when shown. It cannot be retrieved later from the tracker. Use **Rotate credentials** or **Restart authorization** if setup details are lost.
 
-After setup, choose **Refresh**, expand **Readers**, select the approved members, confirm sharing and choose **Save readers**. Review the receiving member list under **Recent changes**. Choose **Sync now** to start another import, at most once per minute per connection. The first import covers open requests and recent changes since setup. It does not import the entire closed history.
+After setup, choose **Refresh**, expand **Readers**, select the approved members, confirm sharing and choose **Save readers**. Review the receiving member list under **Recent changes**. Choose **Sync now** to advance an unfinished import or start another one, at most once per minute per connection. The first import covers open requests and recent changes since setup. It does not import the entire closed history.
+
+The **Provider** list reflects the site's enabled providers and their configuration. For GitLab.com, Bitbucket Cloud and AWS CodeCommit, set `SCM_WEBHOOK_ORIGIN` to the public HTTPS origin of the tracker Worker and include the desired providers in `SCM_PROVIDERS`. For example, `github,gitlab,bitbucket,codecommit` allows all four. Deploy the updated settings and refresh the list. Enabling a provider grants no repository access on its own.
 
 ### GitHub.com
 
 1. The site operator registers a GitHub App with **Pull requests** read-only and required **Metadata** read access. Enable the device flow. Enable JSON webhooks with TLS verification at `https://<worker-host>/api/scm/hooks/github`. Configure a random webhook secret, subscribe to pull requests and keep installation and repository selection events enabled.
 2. Convert GitHub's generated private key locally with `openssl pkcs8 -topk8 -nocrypt -in github-app.pem -out app-pkcs8.pem`. Protect both files. Configure the GitHub settings above.
-3. The repository administrator installs the app on the selected repository. In the tracker, enter `owner/repository`. Open **Authorize on GitHub**, verify the app, and enter only the code generated in your own tracker session.
-4. Choose **Check authorization** in the initiating tracker account. The tracker checks GitHub administrator access, derives the installation and tests read access using a token restricted to that repository. The user token is discarded. No personal access token is needed.
-5. Open or edit a test PR. Confirm **Last webhook** updates. A successful read allows the initial import even before the first webhook arrives. An installation suspension, removal or repository deselection disables affected bindings.
+3. The repository administrator installs the app and chooses **Only select repositories**. If GitHub shows **No repositories**, the app owner should open **App settings → Permissions & events → Repository permissions**, set **Pull requests** to **Read-only** and save. In the installed app, approve the new permission request and select the target repository.
+4. In the tracker, enter the `owner/repository` from the repository URL. If the repository already has a pending connection, choose **Restart authorization** on that entry. Use **Copy authorization code** beside the code, open **Authorize on GitHub**, verify the app and paste only a code you requested yourself.
+5. Choose **Check authorization** in the initiating tracker account. The tracker checks GitHub administrator access, derives the installation and tests read access using a token restricted to that repository. The user token is discarded. No personal access token is needed.
+6. Open or edit a test PR, then choose **Refresh** and confirm **Last webhook** updates. A PR without an issue key tests delivery without creating an issue link. An installation suspension, removal or repository deselection disables affected bindings.
 
 ### GitLab.com
 

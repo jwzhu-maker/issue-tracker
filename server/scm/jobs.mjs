@@ -144,6 +144,11 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
   if(invalid)console.warn('SCM scan skipped invalid requests',repo.provider,repo.id,invalid);
   if(queued.meta.changes)console.info('SCM reconciliation queued',repo.provider,queued.meta.changes);
   if(immediate){
+    // A new GitHub connection often has no matching open PRs. Use the spare
+    // detail-read budget for one recent page so a small import can finish now.
+    // The follow-up runs without immediate mode and cannot chain another page.
+    if(repo.provider==='github'&&!queued.meta.changes&&!invalid&&cursor.mode==='open'&&next?.mode==='recent')
+      await scan(env,repo);
     const {results}=await db.prepare('SELECT id FROM scm_pulls WHERE lifecycle=? AND binding=? AND due<=? ORDER BY due,id LIMIT 4')
       .bind(repo.lifecycle,repo.id,Date.now()).all();
     for(const job of results)await refresh(env,repo,job.id);
