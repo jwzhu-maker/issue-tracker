@@ -2342,21 +2342,22 @@ test('Knowledge typing mode keeps inherited strikethrough when switching off bol
   assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['left','right']);
 });
 
-test('Knowledge typing mode preserves path separators at the end of styled text',async t=>{
+test('Knowledge typing mode preserves path separators on both sides of styled text',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui;
   await action('nav-knowledge');await action('knowledge-new');
   const body=find('#issue-body');
   for(const style of ['bold','italic','underline']){
     const button=find('[data-format='+style+']');
+    typeInPage(ui,body,'C:\\');
     button.click();
-    typeInPage(ui,body,'C:\\tmp\\');
+    typeInPage(ui,body,'tmp\\new\\');
     button.click();
     typeInPage(ui,body,' ');
   }
   find('#preview-tab').click();
   const panel=find('#preview-panel');
-  for(const tag of ['strong','em','u'])assert.equal(panel.querySelector(tag).textContent,'C:\\tmp\\');
-  assert.equal(panel.textContent.trim(),'C:\\tmp\\ C:\\tmp\\ C:\\tmp\\');
+  for(const tag of ['strong','em','u'])assert.equal(panel.querySelector(tag).textContent,'tmp\\new\\');
+  assert.equal(panel.textContent.trim(),Array(3).fill('C:\\tmp\\new\\').join(' '));
 });
 
 test('Knowledge typing mode preserves code and link destinations and handles native input',async t=>{
@@ -2692,7 +2693,7 @@ test('Knowledge formats selected punctuation and trailing backslashes reversibly
   await action('nav-knowledge');await action('knowledge-new');
   const body=find('#issue-body');
   for(const [key,tag] of [['b','strong'],['i','em'],['u','u']]){
-    for(const [source,selected] of [['Hello!','!'],['“Hello','“'],['C:\\','C:\\']]){
+    for(const [source,selected] of [['Hello!','!'],['“Hello','“'],['C:\\','C:\\'],['C:\\folder','folder']]){
       body.value=source;
       body.focus();
       const start=source.indexOf(selected);

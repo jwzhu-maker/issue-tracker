@@ -7,10 +7,12 @@ export function needsExplicitMarkers(value,start,end,first,last=first){
     first.startsWith('*')||last.trimEnd().endsWith('*');
 }
 
-export function closingEscape(line){
-  let pos=line.length;
+// A generated marker after an odd run of backslashes needs one extra
+// backslash to preserve the literal text on the left of the marker.
+export function markerEscape(line,at=line.length){
+  let pos=at;
   while(pos&&line[pos-1]==='\\')pos--;
-  return (line.length-pos)%2?'\\':'';
+  return (at-pos)%2?'\\':'';
 }
 
 // Typing styles belong to this editor only. Keep the choice separate from
@@ -59,9 +61,10 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     // A final unpaired backslash escapes the closing marker. Keep its
     // temporary escape after the caret so further typing can replace it.
     let suffix=close;
-    function surround(line){
-      suffix=close&&closingEscape(line)+close;
-      return open+line+suffix;
+    function surround(line,offset=0){
+      const prefix=open&&!offset?markerEscape(field.value,start):'';
+      suffix=close&&markerEscape(line)+close;
+      return prefix+open+line+suffix;
     }
     const text=prior?surround(prior+raw.trimEnd())+raw.slice(raw.trimEnd().length):
       raw.replace(/\S(?:[^\n]*\S)?/g,surround);

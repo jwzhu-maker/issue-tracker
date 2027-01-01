@@ -1,5 +1,5 @@
 import {pageEditorTokens,pageInlineTokens} from './issue-markdown.js';
-import {bindTypingStyles,closingEscape,needsExplicitMarkers} from './knowledge-typing.js';
+import {bindTypingStyles,markerEscape,needsExplicitMarkers} from './knowledge-typing.js';
 
 const markers={
   bold:{style:'bold',open:'**',close:'**',explicit:{open:'<strong>',close:'</strong>'}},
@@ -376,11 +376,15 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
         index||prefix||part.leading?0:start,index<parts.length-1||part.trailing?value.length:end,part.text);
       styles.push(explicit?marker.explicit:marker);
     }
+    if(styles.length&&!index&&!prefix&&!part.leading&&markerEscape(value,start)){
+      result+='\\';
+      escaped=true;
+    }
     result+=prefix+part.leading+opening(styles);
     first??=result.length;
     result+=part.text;
     last=result.length;
-    if(styles.length&&closingEscape(part.text)){
+    if(styles.length&&markerEscape(part.text)){
       result+='\\';
       escaped=true;
     }
