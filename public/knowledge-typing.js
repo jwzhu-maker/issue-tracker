@@ -1,8 +1,3 @@
-const explicit={
-  bold:{open:'<strong>',close:'</strong>'},
-  italic:{open:'<em>',close:'</em>'},
-};
-
 // Typing styles belong to this editor only. Keep the choice separate from
 // the Markdown so an empty toggle never changes the draft or its length.
 export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSpan}){
@@ -47,7 +42,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
       word.test(field.value[end]||'')&&/[\p{P}\p{S}]$/u.test(raw)||
       textStart.startsWith('*')||raw.trimEnd().endsWith('*');
     const styles=['strike','underline','bold','italic'].filter(f=>mask&bits[f])
-      .map(f=>(tags&&explicit[f])||markers[f]);
+      .map(f=>(tags&&markers[f].explicit)||markers[f]);
     const open=styles.map(m=>m.open).join(''),close=styles.reverse().map(m=>m.close).join('');
     // Trailing spaces must stay outside emphasis. Bring them back inside
     // when the next word arrives, leaving the draft valid at every step.

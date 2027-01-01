@@ -2387,6 +2387,25 @@ test('Knowledge typing mode formats punctuation next to words in Preview and sav
   }
 });
 
+test('Knowledge typing mode keeps punctuation styled when switching off inside a phrase',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='**hello(world)** and *hello(world)*';
+  const insertPlain=(style,at)=>{
+    body.setSelectionRange(at,at);
+    find('[data-format='+style+']').click();
+    typeInPage(ui,body,'X');
+  };
+  insertPlain('bold',body.value.indexOf('world'));
+  insertPlain('italic',body.value.lastIndexOf('('));
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.equal(panel.textContent.trim(),'hello(Xworld) and helloX(world)');
+  assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['hello(','world)']);
+  assert.deepEqual([...panel.querySelectorAll('em')].map(n=>n.textContent),['hello','(world)']);
+});
+
 test('Knowledge typing mode continues existing bold and italic spans on either side',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui;
   await action('nav-knowledge');await action('knowledge-new');

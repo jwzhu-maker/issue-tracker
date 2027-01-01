@@ -2,8 +2,8 @@ import {pageEditorTokens,pageInlineTokens} from './issue-markdown.js';
 import {bindTypingStyles} from './knowledge-typing.js';
 
 const markers={
-  bold:{style:'bold',open:'**',close:'**'},
-  italic:{style:'italic',open:'*',close:'*'},
+  bold:{style:'bold',open:'**',close:'**',explicit:{open:'<strong>',close:'</strong>'}},
+  italic:{style:'italic',open:'*',close:'*',explicit:{open:'<em>',close:'</em>'}},
   underline:{style:'underline',open:'<u>',close:'</u>'},
   strike:{style:'strike',open:'~~',close:'~~'},
 };
@@ -218,6 +218,11 @@ function splitSpan(value,spans,span,start,end,units,flags){
     events.push({at:item.open,next:item.start,item,open:true},{at:item.end,next:item.close,item,open:false});
   }
   events.sort((a,b)=>a.at-b.at);
+  const punctuationAtCut=[
+    start===end&&/[\p{P}\p{S}]$/u.test(value.slice(Math.max(0,start-2),start)),
+    false,
+    start===end&&/^[\p{P}\p{S}]/u.test(value.slice(end,end+2)),
+  ];
   const stack=[];
   let parts=['','',''],pos=span.open;
   for(const {at,next,item,open} of events){
@@ -231,13 +236,13 @@ function splitSpan(value,spans,span,start,end,units,flags){
       continue;
     }
     const parent=stack.pop();
-    // A cut can fall inside a word, where Markdown rejects underscore
-    // emphasis. Use the toolbar's asterisk delimiters for split fragments.
-    const {open:left,close:right}=value[item.open]==='<'?
-      {open:value.slice(item.open,item.start),close:value.slice(item.end,item.close)}:
-      item.flag===inlineBits.s?markers.strike:
+    // Use stars inside words. When typing, punctuation on either side of
+    // the caret must stay in its original fragment, even beside a letter.
+    const marker=item.flag===inlineBits.s?markers.strike:item.flag===bits.underline?markers.underline:
       item.flag===bits.bold?markers.bold:markers.italic;
     for(const [i,text] of parts.entries()){
+      const explicit=value[item.open]==='<'||punctuationAtCut[i];
+      const {open:left,close:right}=explicit&&marker.explicit?marker.explicit:marker;
       if(!text.trim()||i===1&&item.flag===span.flag)parent[i]+=text;
       else if(item.flag===bits.underline)parent[i]+=left+text+right;
       else parent[i]+=wrapFragment(text,left,right);
