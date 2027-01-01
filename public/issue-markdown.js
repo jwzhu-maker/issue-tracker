@@ -1,9 +1,9 @@
 import {MarkdownIt,createDOMPurify} from './vendor/markdown.js';
 import {t} from './i18n.js';
 import {commentLimit,descriptionLimit} from './issue-options.js';
-import {httpsLink,linkedIds,pageBodyLimit,knowledgeUnderline,trackerMarkdown,trackerTarget} from './knowledge-model.js';
+import {httpsLink,linkedIds,pageBodyLimit,knowledgeInlineStyles,trackerMarkdown,trackerTarget} from './knowledge-model.js';
 
-const markdown=trackerMarkdown(MarkdownIt).use(knowledgeUnderline);
+const markdown=trackerMarkdown(MarkdownIt).use(knowledgeInlineStyles);
 export const markdownLinks=(source,type)=>linkedIds(markdown,source,type);
 export const pageInlineTokens=text=>markdown.parseInline(text,{knowledge:true})[0].children;
 export function pageEditorTokens(text){
@@ -29,7 +29,7 @@ export function pageEditorTokens(text){
 markdown.inline.ruler.before('strikethrough','editor_offsets',(state,silent)=>{
   if(silent||!state.env.trackMarkers)return false;
   const {src,pos}=state, char=src[pos];
-  if(!'*_~'.includes(char)&&!src.startsWith('<u>',pos)&&!src.startsWith('</u>',pos))return false;
+  if(!'*_~'.includes(char))return false;
   const offsets=state.editorOffsets??=[];
   // Pushing the next token first flushes pending text. Each star or underscore
   // in an emphasis run then gets its own token until fragments are joined.

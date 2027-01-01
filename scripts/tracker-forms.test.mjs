@@ -2358,6 +2358,35 @@ test('Knowledge typing mode preserves code and link destinations and handles nat
   assert.equal(body.value,'`codes` [link](?issue=12) **typed**');
 });
 
+test('Knowledge typing mode formats punctuation next to words in Preview and saved pages',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,submit}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const {title,body}=find('[data-form=knowledge]').elements;
+  title.value='Punctuation';
+  body.value='Hello';
+  body.setSelectionRange(5,5);
+  const bold=find('[data-format=bold]'),italic=find('[data-format=italic]');
+  bold.click();
+  typeInPage(ui,body,'! ');
+  bold.click();
+  typeInPage(ui,body,'Yes');
+  italic.click();
+  typeInPage(ui,body,'?');
+  italic.click();
+  body.setSelectionRange(0,0);
+  italic.click();
+  typeInPage(ui,body,'“');
+  italic.click();
+  find('#preview-tab').click();
+  for(const host of ['#preview-panel','.kb-body']){
+    if(host==='.kb-body')await submit();
+    const panel=find(host);
+    assert.equal(panel.textContent.trim(),'“Hello! Yes?');
+    assert.equal(panel.querySelector('strong').textContent,'!');
+    assert.deepEqual([...panel.querySelectorAll('em')].map(n=>n.textContent),['“','?']);
+  }
+});
+
 test('Knowledge typing mode continues existing bold and italic spans on either side',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui;
   await action('nav-knowledge');await action('knowledge-new');

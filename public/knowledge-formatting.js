@@ -21,7 +21,7 @@ function inlineStyles(block,base,spans){
     const flag=inlineBits[token.tag], offset=token.meta?.offset;
     if(!flag||offset===undefined)continue;
     result.fill(current,pos,offset);
-    pos=offset+(token.tag==='u'?(token.nesting===1?3:4):token.markup.length);
+    pos=offset+token.markup.length;
     result.fill(current|syntax,offset,pos);
     if(token.nesting===1){
       stack.push({current,open:offset,start:pos});
@@ -168,7 +168,7 @@ function readLine(line){
       const first=tokens[i],last=tokens.at(-1-i);
       const style={strong_open:'bold',em_open:'italic',u_open:'underline',s_open:'strike'}[first.type];
       if(!style||firstClose[first.level]!==last)break;
-      const marker=style==='underline'?markers.underline:{style,open:first.markup,close:last.markup};
+      const marker={style,open:first.markup,close:last.markup};
       styles.push(marker);
       text=text.slice(marker.open.length,-marker.close.length);
     }
@@ -233,7 +233,9 @@ function splitSpan(value,spans,span,start,end,units,flags){
     const parent=stack.pop();
     // A cut can fall inside a word, where Markdown rejects underscore
     // emphasis. Use the toolbar's asterisk delimiters for split fragments.
-    const {open:left,close:right}=item.flag===inlineBits.s?markers.strike:item.flag===bits.underline?markers.underline:
+    const {open:left,close:right}=value[item.open]==='<'?
+      {open:value.slice(item.open,item.start),close:value.slice(item.end,item.close)}:
+      item.flag===inlineBits.s?markers.strike:
       item.flag===bits.bold?markers.bold:markers.italic;
     for(const [i,text] of parts.entries()){
       if(!text.trim()||i===1&&item.flag===span.flag)parent[i]+=text;

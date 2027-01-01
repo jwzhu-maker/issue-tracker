@@ -1,8 +1,8 @@
 import {MarkdownIt} from './vendor/markdown.js';
-import {knowledgeUnderline,trackerMarkdown,trackerTarget,httpsLink} from './knowledge-model.js';
+import {knowledgeInlineStyles,trackerMarkdown,trackerTarget,httpsLink} from './knowledge-model.js';
 import {formats,short} from './knowledge-documents.js';
 
-const markdown=trackerMarkdown(MarkdownIt).use(knowledgeUnderline);
+const markdown=trackerMarkdown(MarkdownIt).use(knowledgeInlineStyles);
 const ink='332741', accent='67408B', quiet='685D73';
 const clean=text=>text.replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,'');
 const plain=runs=>runs.map(run=>run.text).join('');

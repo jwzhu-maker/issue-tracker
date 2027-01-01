@@ -104,6 +104,7 @@ test('Demo pages survive upgrades and edits, keep bounded history and index each
 test('Library previews read as plain text, including links that the 240-character limit cuts in half',()=>{
   const page=trackerLink('knowledge',pageId,'Order [v2] rules');
   for(const [source,expected] of [
+    ['<u>Hello</u><strong>!</strong> Yes<em>?</em>','Hello! Yes?'],
     ['## Context\n\nGroup by order_id before _adding_ **amounts**.','Group by order_id before adding amounts.'],
     ['See the [checklist](https://example.com/a?b=3) and '+trackerLink('issue',2,'TOA-SIT-002')+'.','See the checklist and TOA-SIT-002.'],
     ['See '+page+' first.','See Order [v2] rules first.'],
