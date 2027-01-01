@@ -60,7 +60,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal((await json('GET','issues/'+issue.id,undefined,reporter)).description,description);
   const page=await json('POST','knowledge',{title:'Backups',kind:'decision',body:'First draft'},reporter,201);
   const pagePath='knowledge/'+page.id;
-  await json('PATCH',pagePath,{version:1,body:'See [the report](?issue='+issue.id+')'},admin);
+  const pageRef='a'.repeat(32), pageKey=crypto.randomUUID();
+  await json('PATCH',pagePath,{version:1,body:'See [the report](?issue='+issue.id+') and [notes](?attachment='+pageRef+')'},admin);
   await json('PATCH',pagePath+'/readership',{version:2,read:true},reporter);
   await json('PATCH',pagePath+'/labels',{version:2,label:'Operations',active:true},admin);
   await json('PATCH',pagePath+'/reactions',{version:2,reaction:'like',active:true},reporter);
@@ -72,6 +73,10 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   const liveTar=Buffer.from(await liveBackup.arrayBuffer());
   assert.ok(liveTar.includes('Backups'));
   assert.ok(!liveTar.includes(published.token));
+  // Keep the legacy export free of attachments, introduced in format 20.
+  await bucket.put(pageKey,'page bytes');
+  await db.prepare("INSERT INTO knowledge_files(id,page_id,ref,version,name,type,size) VALUES(?,?,?,2,'page.txt','application/octet-stream',10)")
+    .bind(pageKey,page.id,pageRef).run();
   const {comment:reply}=await json('POST',pagePath+'/comments',{version:2,comment:'Confirmed',parentId:comment.id},admin,201);
   const {comment:deleted}=await json('POST',pagePath+'/comments',{version:2,comment:'Remove this'},reporter,201);
   const {comment:surviving}=await json('POST',pagePath+'/comments',{version:2,comment:'Keep this',parentId:deleted.id},admin,201);
@@ -185,6 +190,8 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
     }
   }
   assert.equal(files.get('attachments/notes.txt').toString(),bytes);
+  assert.equal(files.get('attachments/page.txt').toString(),'page bytes');
+  assert.equal(JSON.parse(files.get('pageFiles/pageFiles-1.json'))[0].ref,pageRef);
   assert.equal(JSON.parse(files.get('issues/issues-1.json'))[0].title,'Backup ticket');
   assert.equal(JSON.parse(files.get('members/members-1.json')).length,3);
   assert.doesNotMatch(files.get('members/members-1.json').toString(),/password|verification_hash|salt/);
@@ -212,6 +219,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await tick(now+3600000);await tick(now+3600000);
   assert.equal(await row(),null);
   assert.equal(await bucket.head(file),null);
+  assert.equal(await bucket.head(pageKey),null);
   for(const name of ['issues','users','project_reviews','workspace_codes','workspace_limits','workspace_work_areas','admin_handovers','knowledge_pages','knowledge_shares']){
     assert.equal(await db.prepare('SELECT 1 FROM '+name+' WHERE workspace=?').bind(project).first(),null);
   }
@@ -302,6 +310,15 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   assert.equal(restoredReply.comment,'Confirmed');
   assert.equal((await storedMessage(deleted.id)).comment,null);
   assert.equal((await storedMessage(surviving.id)).parent_id,deleted.id);
+  const restoredPageKey=await db.prepare('SELECT id FROM knowledge_files WHERE page_id=? AND ref=?').bind(page.id,pageRef).first('id');
+  assert.notEqual(restoredPageKey,pageKey);
+  assert.equal(await (await bucket.get(restoredPageKey)).text(),'page bytes');
+  const cleanup=path+'/attachments';
+  const listed=(await json('GET',cleanup,undefined,owner)).items.find(file=>file.id===restoredPageKey);
+  assert.equal(listed.number,null);
+  assert.equal(listed.name,'page.txt');
+  await json('DELETE',cleanup+'/'+restoredPageKey,undefined,owner);
+  assert.equal(await bucket.head(restoredPageKey),null);
   const restoredFile=await db.prepare('SELECT f.id FROM files f JOIN issues i ON i.id=f.issue_id WHERE i.workspace=?').bind(project).first('id');
   assert.equal(await (await bucket.get(restoredFile)).text(),bytes);
   await login(lead,401);
@@ -313,7 +330,7 @@ export async function verifyProjectLifecycle({db,bucket,call,json,owner,password
   await expireRestoredProject();
   // Replay an archive made before threads. The original message and quote
   // survive as a top-level comment, ready to receive new replies.
-  let legacy=resign(liveTar,'"formatVersion": 19','"formatVersion": 17');
+  let legacy=resign(liveTar,'"formatVersion": 20','"formatVersion": 17');
   for(const field of ['"parent_id": null,','"knowledge_mail": null,']){
     while(legacy.includes(field))legacy=resign(legacy,field,' '.repeat(field.length));
   }

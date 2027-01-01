@@ -18,7 +18,7 @@ const allowedTags=[
 ];
 const purifiers=new WeakMap();
 
-export function renderMarkdown(host,source,limit=descriptionLimit,internalLink){
+export function renderMarkdown(host,source,limit=descriptionLimit,internalLink,fileLink){
   const doc=host.ownerDocument, view=doc.defaultView;
   host.classList.remove('markdown');
   if(!source || source.length>limit){host.textContent=source;return;}
@@ -31,11 +31,16 @@ export function renderMarkdown(host,source,limit=descriptionLimit,internalLink){
     const content=purifier.sanitize(html,{
       RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:allowedTags, ALLOWED_ATTR:['href','start'], ADD_URI_SAFE_ATTR:['start'],
       ALLOW_DATA_ATTR:false, ALLOW_ARIA_ATTR:false,
-      ALLOWED_URI_REGEXP:/^(?:https:\/\/|\?knowledge=(?:[a-f0-9]{32}|all)$|\?issue=[1-9]\d{0,15}$)/i,
+      ALLOWED_URI_REGEXP:/^(?:https:\/\/|\?knowledge=(?:[a-f0-9]{32}|all)$|\?attachment=[a-f0-9]{32}$|\?issue=[1-9]\d{0,15}$)/i,
     });
     if(!content.hasChildNodes()){host.textContent=source;return;}
     for(const link of content.querySelectorAll('a')){
       const target=trackerTarget(link.getAttribute('href'));
+      if(target?.type==='attachment'){
+        if(fileLink)fileLink(link,target.id);
+        else link.replaceWith(...link.childNodes);
+        continue;
+      }
       if(target&&internalLink){
         internalLink(link,target);
         continue;
@@ -109,7 +114,7 @@ export function markdownField(name){
   </div>`;
 }
 
-export function enableMarkdown(field,value,internalLink){
+export function enableMarkdown(field,value,internalLink,fileLink){
   if(!field)return;
   if(value!==undefined){
     // Match textarea.value line endings so a title-only edit never resends a CRLF description.
@@ -146,7 +151,7 @@ export function enableMarkdown(field,value,internalLink){
     if(tab===preview){
       // Page bodies keep leading indentation, including Markdown code blocks.
       const source=field.name==='body'?field.value:field.value.trim();
-      renderMarkdown(output,source,field.maxLength,internalLink);
+      renderMarkdown(output,source,field.maxLength,internalLink,fileLink);
       if(!source.trim())output.textContent=t('Nothing to preview yet.');
       output.scrollTop=0;
       syncField();

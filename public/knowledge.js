@@ -1,3 +1,4 @@
+import {fileRenderer} from './knowledge-attachments.js';
 import {ic} from './visuals.js';
 import {locale,t,tf,translateTree} from './i18n.js';
 import {isWorkspaceAdmin} from './project-admins.js';
@@ -58,7 +59,7 @@ function addSizeControl(form){
 }
 
 export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toast,hint,user,demo,workspace,urlFor,inbox,
-  canShare,share,resolveShare,canImport,writeImport,canRestrict,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
+  fileOptions,canShare,share,resolveShare,canImport,writeImport,canRestrict,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null, discussion=null;
   const reset=()=>{filters=emptyFilters();folders=[];current=discussion=null;};
   document.addEventListener('selectionchange',()=>discussion?.selection?.changed());
@@ -92,8 +93,8 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       a.rel='noopener noreferrer';
     }else a.dataset.action=type==='issue'?'issue-'+id:'knowledge-page-'+id;
   }
-  function editField(field,value){
-    if(field)editMarkdown(field,value,{read,findIssues,code,issueText,esc,toast,link,workspace:workspace(),demo:demo(),
+  function editField(field,value,attachments){
+    if(field)editMarkdown(field,value,{attachments,read,findIssues,code,issueText,esc,toast,link,workspace:workspace(),demo:demo(),
       resolveShare:canShare()?resolveShare:null});
   }
   function failure(host,error,retry){
@@ -307,7 +308,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
         </div>
       </div>`;
     translateTree(host);
-    renderMarkdown(host.querySelector('.kb-body'),page.body,pageBodyLimit,link);
+    renderMarkdown(host.querySelector('.kb-body'),page.body,pageBodyLimit,link,fileRenderer(page.files,fileOptions(id)));
     outline(host);
     if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:writeActivity,notification:inbox.selection(id),
       esc,hint,toast,stamp,displayPerson});
@@ -341,7 +342,10 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       cancel.dataset.action='issue-'+issue.id;
       cancel.textContent=t('Back');
     }
-    const fillFolders=()=>form.querySelector('datalist').innerHTML=folders.map(f=>`<option value="${esc(f)}"></option>`).join('');
+    const fillFolders=()=>{
+      const suggestions=new Set([...Object.values(pageKinds).map(label=>t(label)),...folders]);
+      form.querySelector('datalist').innerHTML=[...suggestions].map(f=>`<option value="${esc(f)}"></option>`).join('');
+    };
     fillFolders();
     if(!folders.length){
       void read('knowledge',()=>form.isConnected).then(result=>{
@@ -351,7 +355,8 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       }).catch(()=>{}); // Typing a folder always works, even if suggestions are unavailable.
     }
     let template=preface+templateText(kind);
-    editField(fields.body,source?.body??template);
+    const optionsForFiles=fileOptions(page?.id);
+    editField(fields.body,source?.body??template,optionsForFiles&&{...optionsForFiles,saved:source?.files??[],toast});
     if(source&&source!==page){
       // Restoring a snapshot is an edit against the current version, with a chance
       // to review and amend the old content before committing a new version.
@@ -388,7 +393,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     if(form.querySelector('[data-public-edit]'))fields.shared=true;
     form.inert=true;
     try{
-      const saved=await write(id,fields);
+      const saved=await write(id,fields,form.pageUploads?.());
       if(!form.isConnected||!form.closest('dialog').open)return;
       go(saved.id,form.dataset.issue);
       toast('Page saved');
@@ -461,8 +466,9 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
             restricted(snapshot)&&t(pageVisibilities.admins),snapshot.archived&&t('Archived')].filter(Boolean).map(esc).join(' · ')}</small>
           <div class="body-copy kb-body" data-no-i18n dir="auto"></div>
           ${page.archived||snapshot===page?'':`<button class="outline" type="button">${esc(t('Restore in editor'))}</button>`}`;
-        renderMarkdown(contents.querySelector('.kb-body'),snapshot.body,pageBodyLimit,(a,target)=>link(a,target,true));
-        const restore=contents.querySelector('button');
+        renderMarkdown(contents.querySelector('.kb-body'),snapshot.body,pageBodyLimit,(a,target)=>link(a,target,true),
+          fileRenderer(snapshot.files,fileOptions(page.id)));
+        const restore=contents.querySelector(':scope > button');
         if(restore)restore.onclick=()=>editor({page,source:snapshot});
       }catch(error){if(latest())failure(contents,error,preview);}
     }

@@ -121,7 +121,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   assert.ok(payload.includes('attachments/22222222-0000-4000-8000-000000000003.png\0'));
   assert.deepEqual(records('workAreas'),[{workspace:'fixture',project_type:'Construction',work_areas:'["General","Boring"]',revision:3,handoff_rule:1,resolution_label:'Fixed',statuses:'["Open","Review","Fixed","Closed"]'}]);
   assert.deepEqual(records('issues').map(r=>[r.id,r.web_commit,r.api_commit]),[[1,webCommit,apiCommit],[2,webCommit,apiCommit]]);
-  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,19);
+  assert.equal(JSON.parse(entries.get('project.json')).formatVersion,20);
   assert.deepEqual(records('links'),[{source:1,target:2,kind:'blocks'}]);
   assert.equal(records('knowledge')[0].id,pageId);
   assert.equal(records('pageHistory')[0].body,'Original');
@@ -226,7 +226,7 @@ test('a live project export restores one consistent D1 snapshot and its exact R2
   await assert.rejects(restoreProject(archive,dest),{code:'EEXIST'});
   // Version 15 archives predate the visibility setting. Their pages were open to every member.
   const relabel=change=>{
-    const copy=Buffer.from(change(payload.toString('latin1').replace('"formatVersion": 19','"formatVersion": 15')
+    const copy=Buffer.from(change(payload.toString('latin1').replace('"formatVersion": 20','"formatVersion": 15')
       .replace(/,\s+"knowledge_mail": (?:null|0|1)/g,field=>' '.repeat(field.length))),'latin1');
     assert.equal(copy.length,payload.length);
     const {length,sha256}=JSON.parse(readTar(copy).get('integrity.json'));

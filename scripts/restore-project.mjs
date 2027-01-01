@@ -39,7 +39,7 @@ function recordStatement(db,section,row){
 }
 
 async function finishRestore(db,project,counters,attachments,attachmentBytes,sha256){
-  const missing=await db.prepare('SELECT count(*) AS n FROM files f LEFT JOIN recovery_verified_files v ON f.id=v.id WHERE v.id IS NULL').first('n');
+  const missing=await db.prepare('SELECT count(*) AS n FROM workspace_attachments f LEFT JOIN recovery_verified_files v ON f.id=v.id WHERE v.id IS NULL').first('n');
   const unmatched=await db.prepare(`SELECT 1 FROM files f WHERE NOT EXISTS
     (SELECT 1 FROM events e WHERE e.issue_id=f.issue_id AND e.version=f.event_version)
     UNION ALL SELECT 1 FROM issues i WHERE i.version<>(SELECT COALESCE(MAX(version),0) FROM events e WHERE e.issue_id=i.id) LIMIT 1`).first();
@@ -85,7 +85,7 @@ async function restoreArchive(file,db,bucket){
     records:(section,rows)=>db.batch(rows.map(row=>recordStatement(db,section,row))),
     async attachment(id,data){
       const length=data.length;
-      const size=await db.prepare('SELECT size FROM files WHERE id=?').bind(id).first('size');
+      const size=await db.prepare('SELECT size FROM workspace_attachments WHERE id=?').bind(id).first('size');
       if(size!==length)throw Error('Attachment manifest mismatch');
       const checksum=createHash('sha256').update(data).digest('hex');
       await bucket.put(id,data);

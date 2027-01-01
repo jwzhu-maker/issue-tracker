@@ -54,6 +54,7 @@ const sources=[
   ['knowledge','knowledge_pages r','id workspace author_id created version title folder kind body archived editor_id updated visibility','r.workspace='+projectScope],
   ['pageHistory','knowledge_history r JOIN knowledge_pages p ON p.id=r.page_id','page_id version title folder kind body archived editor_id updated visibility','p.workspace='+projectScope],
   ['pageLinks','knowledge_links r JOIN knowledge_pages p ON p.id=r.page_id JOIN issues i ON i.id=r.issue_id AND i.workspace=p.workspace','page_id issue_id source',issueScope],
+  ['pageFiles','knowledge_files r JOIN knowledge_pages p ON p.id=r.page_id','id page_id ref version name type size','p.workspace='+projectScope],
   ['pageReaders','knowledge_readers r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility user_id read_version','p.workspace='+projectScope],
   ['pageLabels','knowledge_labels r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility key label','p.workspace='+projectScope],
   ['pageReactions','knowledge_reactions r JOIN knowledge_pages p ON p.id=r.page_id','page_id visibility reaction user_id','p.workspace='+projectScope],
@@ -144,7 +145,9 @@ export const attachmentFallback=(id,path)=>{
 // Version 18 preserves direct replies and deleted parents with surviving replies.
 // Version 19 keeps the Knowledge email preference. Inboxes are personal and
 // restoring a project must not trigger any notifications.
-const projectArchiveVersion=19;
+// Version 20 includes Knowledge attachment manifests and their original bytes.
+const projectArchiveVersion=20;
+const hasObjects=section=>section==='files'||section==='pageFiles';
 export const projectArchiveFields=Object.fromEntries(sources.map(([section,,fields])=>[section,fields.split(' ')]));
 const leaseMs=15*60000;
 
@@ -173,7 +176,7 @@ async function snapshot(db,project,id,now,credential){
       ? `CASE WHEN r.workspace='uat' AND r.role='admin' THEN '' ELSE r.email END` : 'r.'+name;
     const columns=fields.split(' ').map(name=>`'${name}',${value(name)}`).join(',');
     statements.push(db.prepare(`INSERT INTO project_export_rows(run_id,section,sequence,payload,object_key)
-      SELECT ?1,?2,r.rowid,json_object(${columns}),${section==='files'?'r.id':'NULL'}
+      SELECT ?1,?2,r.rowid,json_object(${columns}),${hasObjects(section)?'r.id':'NULL'}
       FROM ${from} WHERE ${where}`).bind(id,section));
   }
   if(credential.housekeeping)statements.push(db.prepare(`INSERT INTO project_export_rows(run_id,section,sequence,payload)
@@ -221,15 +224,18 @@ async function* archive(env,id,metadata,now,housekeeping){
   // Collisions span the whole project, so name every attachment before streaming any.
   async function attachmentNames(){
     const files=[];
-    for(let cursor=0;;){
-      await keepAlive();
-      const {results}=await db.prepare(`SELECT sequence,json_extract(payload,'$.id') AS id,
-        json_extract(payload,'$.name') AS name,json_extract(payload,'$.type') AS type FROM project_export_rows
-        WHERE run_id=? AND section='files' AND sequence>? ORDER BY sequence LIMIT 500`).bind(id,cursor).all();
-      if(!results.length)return attachmentPaths(files);
-      files.push(...results);
-      cursor=results.at(-1).sequence;
+    for(const section of ['files','pageFiles']){
+      for(let cursor=0;;){
+        await keepAlive();
+        const {results}=await db.prepare(`SELECT sequence,json_extract(payload,'$.id') AS id,
+          json_extract(payload,'$.name') AS name,json_extract(payload,'$.type') AS type FROM project_export_rows
+          WHERE run_id=? AND section=? AND sequence>? ORDER BY sequence LIMIT 500`).bind(id,section,cursor).all();
+        if(!results.length)break;
+        files.push(...results);
+        cursor=results.at(-1).sequence;
+      }
     }
+    return attachmentPaths(files);
   }
   let paths;
   async function* contents(){
@@ -252,9 +258,9 @@ async function* archive(env,id,metadata,now,housekeeping){
         if(!results.length)break;
         cursor=results.at(-1).sequence;
         let rows=results.map(r=>JSON.parse(r.payload));
-        if(section==='files')rows=rows.map(file=>({...file,path:paths.get(file.id)}));
+        if(hasObjects(section))rows=rows.map(file=>({...file,path:paths.get(file.id)}));
         yield* jsonEntry(section+'/'+section+'-'+ ++page+'.json',rows,now);
-        if(section==='files'){
+        if(hasObjects(section)){
           for(const file of rows){
             await keepAlive();
             const object=await env.BUCKET.get(file.id);
