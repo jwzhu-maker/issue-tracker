@@ -1,8 +1,7 @@
 import {ic} from './visuals.js';
 import {locale,t,tf} from './i18n.js';
 import {isWorkspaceAdmin} from './project-admins.js';
-import {renderMarkdown} from './issue-markdown.js';
-import {commentLimit} from './issue-options.js';
+import {renderKnowledgeComment} from './issue-markdown.js';
 import {commentPosition,pageChanged} from './knowledge-activity.js';
 import {revealPassage} from './knowledge-passages.js';
 
@@ -210,7 +209,7 @@ export function mountThreads({section,page,user,read,change,onReply,count,marker
         ${page.archived?'':`<div class="kb-message-actions">
           ${row.replyCount==null?'':`<button type="button" class="text-btn" data-reply aria-label="${esc(tf('Reply to {name}',{name:author}))}">${ic('reply',15)}${esc(t('Reply'))}</button>`}
           ${canDelete?`<button type="button" class="text-btn" data-delete>${esc(t('Delete comment'))}</button>`:''}</div>`}`;
-      renderMarkdown(post.querySelector('.body-copy'),row.comment,commentLimit,internalLink);
+      renderKnowledgeComment(post.querySelector('.body-copy'),row.comment,internalLink);
       if(range){
         markers.ranges.set(li,range);
         post.querySelector('blockquote button').onclick=()=>revealPassage(range);

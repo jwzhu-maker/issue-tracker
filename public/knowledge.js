@@ -1,4 +1,5 @@
 import {fileRenderer} from './knowledge-attachments.js';
+import {fileRefs} from './knowledge-media.js';
 import {ic} from './visuals.js';
 import {locale,t,tf,translateTree} from './i18n.js';
 import {isWorkspaceAdmin} from './project-admins.js';
@@ -19,6 +20,7 @@ const templates={
   resolution:['Symptoms','Root cause','Resolution','Verification'],
   release:['Highlights','Changes','Fixes','Known issues'],
 };
+const libraryCacheMs=2*60_000;
 const emptyFilters=()=>({q:'',folder:null,kind:'',archived:false});
 const templateText=kind=>templates[kind].map(section=>'## '+t(section)+'\n\n').join('\n');
 const stamp=(time,withTime=false)=>new Date(time).toLocaleString(locale(),{
@@ -32,6 +34,31 @@ const privacyLabel=page=>restricted(page)?`<span class="kb-private">${ic('lock',
 // A folder named after the page type repeats the label beside it.
 const folderLabel=({folder,kind})=>[pageKinds[kind],t(pageKinds[kind])]
   .some(label=>label.toLowerCase()===folder.toLowerCase())?'':folder;
+
+// Use actual dimensions so text stays sharp as the centered dialog and its rows resize.
+function editorFrames(dialog,form,fields,panel){
+  const frames=new Map();
+  function frame(element,keys,values={}){
+    const style=window.getComputedStyle(element);
+    for(const key of keys)values[key]=style[key];
+    frames.set(element,values);
+  }
+  frame(dialog,['width','height','borderRadius'],{margin:'auto',maxWidth:'none',maxHeight:'none',borderWidth:'0'});
+  frame(dialog.querySelector('.dialog-head'),['paddingTop','paddingBottom']);
+  frame(form,['paddingTop']);
+  frame(form.querySelector('.markdown-editor'),['marginBottom']);
+  frame(panel,['height'],{flex:'none',maxHeight:'none'});
+  // Anchor opposite corners while the fields change from two rows to one.
+  const rowWidth=fields.getBoundingClientRect().width;
+  if(rowWidth){
+    const title=fields.querySelector('label'), metadata=fields.querySelector('.form-grid');
+    const width=el=>el.getBoundingClientRect().width/rowWidth*100+'%';
+    frame(fields,['height'],{position:'relative',display:'block'});
+    frames.set(title,{width:width(title)});
+    frames.set(metadata,{width:width(metadata),position:'absolute',insetInlineEnd:'0',bottom:'0'});
+  }
+  return frames;
+}
 
 // Keep the same form, selection, undo stack and preview when resizing.
 function addSizeControl(form){
@@ -53,7 +80,45 @@ function addSizeControl(form){
   resize.onmousedown=event=>{
     if(event.button===0&&form.contains(document.activeElement))event.preventDefault();
   };
-  resize.onclick=()=>setSize(!dialog.classList.contains('kb-fullscreen'));
+  const fields=form.querySelector('.kb-fields'), title=fields.querySelector('label');
+  const motion=[];
+  function stopMotion(){
+    if(motion.length)motion[0].onfinish=null;
+    for(const animation of motion)animation.cancel();
+    motion.length=0;
+  }
+  resize.onclick=()=>{
+    const preview=form.querySelector('#preview-panel'), panel=preview.hidden?form.elements.body:preview;
+    const top=panel.scrollTop;
+    const atEnd=top>0&&panel.scrollHeight-panel.clientHeight-top<=1;
+    function keepEndVisible(){
+      // Keep a long draft at the bottom unless the reader scrolled during the transition.
+      if(atEnd&&panel.scrollTop===top)panel.scrollTop=panel.scrollHeight;
+    }
+    // Sample before cancelling so a second toggle reverses from the current size.
+    const animate=typeof dialog.animate==='function'&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const from=animate&&editorFrames(dialog,form,fields,panel);
+    stopMotion();
+    const full=!dialog.classList.contains('kb-fullscreen');
+    setSize(full);
+    if(!from)return keepEndVisible();
+    const target=editorFrames(dialog,form,fields,panel);
+    const stacked=from.get(title)?.width==='100%'&&target.get(title)?.width==='100%';
+    for(const [element,to] of target){
+      if(stacked&&fields.contains(element))continue;
+      const start=from.get(element), frames=[start,to];
+      // Fit the title and metadata side by side before bringing the two rows together.
+      if(element.parentElement===fields){
+        frames.splice(1,0,full?{...to,offset:.17}:{...start,offset:.83});
+      }
+      motion.push(element.animate(frames,{duration:240,easing:'cubic-bezier(.4,0,.2,1)'}));
+    }
+    motion[0].onfinish=()=>{
+      motion.length=0;
+      keepEndVisible();
+    };
+    dialog.addEventListener('close',stopMotion,{once:true});
+  };
   setSize(false);
   close.before(resize);
 }
@@ -61,9 +126,20 @@ function addSizeControl(form){
 export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toast,hint,user,demo,workspace,urlFor,inbox,
   fileOptions,canShare,share,resolveShare,canImport,writeImport,canRestrict,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null, discussion=null;
-  const reset=()=>{filters=emptyFilters();folders=[];current=discussion=null;};
+  // Keep just one first batch in this tab. A cache hit never extends its lifetime.
+  let batch=null, generation=0;
+  const scope=()=>JSON.stringify([workspace(),user()?.id,user()?.role]);
+  const invalidate=()=>{batch=null;generation++;};
+  function cached(){
+    if(batch&&(demo()||batch.scope!==scope()||Date.now()>=batch.expires))invalidate();
+    return batch;
+  }
+  const reset=()=>{invalidate();filters=emptyFilters();folders=[];current=discussion=null;};
   document.addEventListener('selectionchange',()=>discussion?.selection?.changed());
-  document.addEventListener('visibilitychange',()=>discussion?.recordView());
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)invalidate();
+    else discussion?.recordView();
+  });
   const pageAnchor=(page,content)=>`<a href="${esc(urlFor('knowledge',page.id))}" data-action="knowledge-page-${page.id}">${content}</a>`;
   // The team choice covers a page that also has a public link. Limiting it to admins turns the link off.
   const visibilityField=(label,selected='members',shared=false)=>canRestrict()?`<label>${label}<select name="visibility">${
@@ -182,8 +258,19 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       async function fetchPages(){
         if(!isCurrent())return;
         try{
-          const result=await read('knowledge?'+params,isCurrent);
-          if(!isCurrent())return;
+          const preload=!offset&&!demo();
+          if(preload)params.set('preload','1');
+          const path='knowledge?'+params, saved=preload&&cached();
+          let result;
+          if(saved?.path===path)result=saved.result;
+          else{
+            if(preload)invalidate();
+            const owner=scope(), started=generation, expires=Date.now()+libraryCacheMs;
+            result=await read(path,isCurrent);
+            if(!isCurrent())return;
+            if(preload&&started===generation&&owner===scope()&&result.items.some(row=>typeof row.body==='string'))
+              batch={path,scope:owner,expires,result};
+          }
           if(result.groups){
             groups=result.groups;
             rememberFolders(groups);
@@ -209,12 +296,12 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
 
   // A link can originate in either editor. Read current titles and statuses
   // independently of cached issue details, whose versions don't change on a page edit.
-  async function related(host,path,issueSide=false,offset=0){
+  async function related(host,path,issueSide=false,offset=0,initial=null){
     const list=host.querySelector('ul'), notice=host.querySelector('[role=status]');
     const active=()=>list.isConnected;
     notice.textContent=t('Loading…');
     try{
-      const result=await read(path+(path.includes('?')?'&':'?')+'offset='+offset,active);
+      const result=initial??await read(path+(path.includes('?')?'&':'?')+'offset='+offset,active);
       if(!active())return;
       for(const row of result.items){
         const title=issueSide?row.title:issueText(row,'title');
@@ -277,8 +364,13 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     translateTree(host);
     const notice=host.querySelector('[role=status]');
     const active=()=>notice.isConnected;
+    const notification=inbox.selection(id);
+    if(notification)invalidate();
+    // The reader and editor need the file metadata supplied by the detail endpoint.
+    const row=cached()?.result.items.find(item=>item.id===id&&typeof item.body==='string'&&
+      (item.files||!fileRefs(item.body).size));
     let page;
-    try{page=await read('knowledge/'+id,active);}
+    try{page=row?{...row}:await read('knowledge/'+id,active);}
     catch(error){if(active())failure(notice,error,()=>show(host,id));return;}
     if(!active())return;
     current=page;
@@ -310,9 +402,57 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     translateTree(host);
     renderMarkdown(host.querySelector('.kb-body'),page.body,pageBodyLimit,link,fileRenderer(page.files,fileOptions(id)));
     outline(host);
-    if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:writeActivity,notification:inbox.selection(id),
+    const path='knowledge/'+id+'/issues';
+    const issueList=host.querySelector('.kb-related ul');
+    let links;
+    if(row){
+      // Paint the Markdown immediately. Confirm access and version in the usual
+      // linked-issues request before enabling edits or recording a view.
+      const article=host.querySelector('article'), connected=()=>article.isConnected, started=generation;
+      const actions=host.querySelectorAll('.kb-actions button, .kb-reader button[data-action]');
+      for(const button of actions)button.disabled=true;
+      try{
+        links=await read(path+'?reader=1',connected);
+      }catch(error){
+        if(started===generation)invalidate();
+        if(!connected())return;
+        current=null;
+        document.title=t('Knowledge')+' · '+t('Issue tracker');
+        host.innerHTML=`<div class="kb-top">${back()}</div><div role="status"></div>`;
+        translateTree(host);
+        failure(host.lastElementChild,error,()=>show(host,id));
+        return;
+      }
+      const reader=links.reader;
+      if(!reader||reader.version!==page.version||reader.visibility!==page.visibility||reader.shared!==page.shared){
+        if(started===generation)invalidate();
+        if(connected())return show(host,id);
+        return;
+      }
+      if(!connected())return;
+      page.activity=row.activity=reader.activity;
+      for(const button of actions)button.disabled=false;
+    }
+    if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:changeActivity,notification,
       esc,hint,toast,stamp,displayPerson,editField,link});
-    void related(host.querySelector('.kb-related'),'knowledge/'+id+'/issues');
+    if(issueList.isConnected)void related(host.querySelector('.kb-related'),path,false,0,links);
+  }
+
+  async function changeActivity(id,action,fields,method){
+    const saved=cached();
+    try{
+      const result=await writeActivity(id,action,fields,method);
+      // A label change can change the membership of a search result.
+      if(action==='labels')invalidate();
+      else if(saved&&saved===cached()){
+        const row=saved.result.items.find(item=>item.id===id);
+        if(row)row.activity=result.activity;
+      }
+      return result;
+    }catch(error){
+      if([403,404,409].includes(error.status))invalidate();
+      throw error;
+    }
   }
 
   function editor({page,source=page,kind=source?.kind??'note',issue}={}){
@@ -393,7 +533,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     if(form.querySelector('[data-public-edit]'))fields.shared=true;
     form.inert=true;
     try{
-      const saved=await write(id,fields,form.pageUploads?.());
+      const saved=await write(id,fields,form.pageUploads?.()).finally(invalidate);
       if(!form.isConnected||!form.closest('dialog').open)return;
       go(saved.id,form.dataset.issue);
       toast('Page saved');
@@ -403,18 +543,18 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     const page=current;
     if(!window.confirm(t(page.archived?'Reopen this page for editing?':
       page.shared?'Archive this page and turn off its public link?':'Archive this page? Existing links will still work.')))return;
-    await write(page.id,{version:page.version,archived:!page.archived});
+    await write(page.id,{version:page.version,archived:!page.archived}).finally(invalidate);
     if(current!==page||!root.querySelector('[data-knowledge]'))return;
     go(page.id);
     toast(page.archived?'Page reopened':'Page archived');
   }
   async function saveImport(form){
-    const batch=form.reviewedImport();
+    const imported=form.reviewedImport();
     form.inert=true;
     try{
-      const {ids}=await writeImport(batch);
+      const {ids}=await writeImport(imported).finally(invalidate);
       if(!form.isConnected||!form.closest('dialog').open)return;
-      filters={...emptyFilters(),folder:batch.pages[0].folder||null};
+      filters={...emptyFilters(),folder:imported.pages[0].folder||null};
       go(ids.length===1?ids[0]:null);
       toast('Pages imported');
     }finally{form.inert=false;}
@@ -424,6 +564,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     return openSharing({root,page,modal,read,update:share,toast,enabled:canShare(),demo:demo(),
       teamUrl:new URL(urlFor('knowledge',page?.id??'all'),location.origin).href,
       onAccess(shared){
+        if(Boolean(page.shared)!==shared)invalidate();
         if(current!==page)return;
         page.shared=shared;
         const badge=root.querySelector('[data-knowledge] [data-shared]');
@@ -443,7 +584,10 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       versions=(await read(path,active)).items;
       // Another editor can save while the reader is open. A snapshot of the
       // displayed version means it is no longer the current one.
-      if(active()&&versions[0]?.version>=page.version)page=await read('knowledge/'+page.id,active);
+      if(active()&&versions[0]?.version>=page.version){
+        invalidate();
+        page=await read('knowledge/'+page.id,active);
+      }
     }catch(error){if(active())failure(notice,error,history);return;}
     if(!active())return;
     if(!versions.length){notice.textContent=t('No previous versions.');return;}

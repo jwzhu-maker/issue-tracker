@@ -79,7 +79,7 @@ async function app(t,path,user,onRequest=()=>undefined,page={}) {
     const url=new URL(path,'https://tracker.test');
     const route=url.pathname.replace(/^\/api\/v2\//,''),method=options.method||'GET';
     calls.push({route,method,search:url.search,workspace:url.searchParams.get('workspace'),format:url.searchParams.get('format'),includeReviews:url.searchParams.get('includeReviews'),before:url.searchParams.get('before'),body:options.body});
-    const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/site-storage':null};
+    const defaults={session:{user,workspace:{name:url.searchParams.get('workspace')==='uat'?'UAT workspace':user?'Mobile <QA>':url.searchParams.get('workspace'),code:url.searchParams.get('workspace')}},issues:[ticket],activity:[],'issue-worked':{items:[],next:null,total:0},workspaces:[],users:[],tokens:[],assignees:[],'work-areas':{workAreas:templateAreas(defaultProjectType)},'admin/site-storage':null};
     const value=await onRequest(route,method,options.body,url,options.headers) ?? defaults[route];
     assert.notEqual(value,undefined,'Unhandled test endpoint '+method+' '+route);
     if (value instanceof Response) return value;
@@ -1038,8 +1038,9 @@ test('My work loads personal activity independently, ignores stale responses and
   await action('nav-mine');
   assert.equal(find('main h1').textContent,'My work');
   assert.equal(find('.reports-heading h2').textContent,'My reports');
-  assert.equal(searches.length,0);
-  find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-panel').open,true);
+  await delay(5);
+  assert.equal(searches.length,1);
   assert.equal(find('#work-period').value,'1');
   assert.ok(searches[0].has('start')&&searches[0].has('end'));
   change(find('#work-period'),'all');await settle();
@@ -1063,6 +1064,7 @@ test('My work loads personal activity independently, ignores stale responses and
   assert.match(find('.work-results .work-actions').textContent,/^Added a comment ×3 · Fixed the issue/);
   assert.equal(find('.work-results').querySelectorAll('.issue-link').length,2);
   find('.work-panel summary').click();await delay(5);
+  assert.equal(find('.work-panel').open,false);
   assert.equal(find('.work-results .issue-link'),null);
   assert.equal(find('#results .issue-link b').textContent,ticket.title);
 });
@@ -1081,8 +1083,7 @@ test('My work combines actions and dates across pages, drops stale results and c
     return {items:[{...ticket,id:after?2:1,workedAt:+now,workActions:[{kind:'comment',count:1,lastAt:+now}]}],
       next:after?null:'[100,1]',total:after?undefined:2};
   });
-  await action('nav-mine');
-  find('.work-panel summary').click();await delay(5);
+  await action('nav-mine');await delay(5);
   const count=()=>find('.work-result-count').textContent;
   const selector=find('#actions-filter');
   const option=value=>find(`#actions-options input[value="${value}"]`);
@@ -1141,8 +1142,7 @@ test('My work restores relative dates and actions on return, recalculating the r
       return {items:[],next:null,total:0};
     }
   });
-  await action('nav-mine');
-  find('.work-panel summary').click();await delay(5);
+  await action('nav-mine');await delay(5);
   change(find('#work-period'),'7');
   find('#actions-filter').click();
   find('#actions-options input[value=fixed]').click();
@@ -1151,11 +1151,10 @@ test('My work restores relative dates and actions on return, recalculating the r
   now.setDate(12);
   const reads=queries.length;
   await action('nav-mine');
-  assert.equal(find('.work-panel').open,false);
-  assert.equal(queries.length,reads);
+  assert.equal(find('.work-panel').open,true);
   assert.equal(find('#work-period').value,'7');
   assert.equal(find('#actions-filter').textContent,'Fixed the issue, Added a comment');
-  find('.work-panel summary').click();await delay(5);
+  await delay(5);
   assert.equal(queries.length,reads+1);
   assert.equal(Number(queries.at(-1).get('start')),+new Date(2026,2,6));
   assert.equal(Number(queries.at(-1).get('end')),+new Date(2026,2,13));
@@ -1170,8 +1169,7 @@ test('My work restores relative dates and actions on return, recalculating the r
 test('My work restores custom dates across reloads only for the same account and project',async t=>{
   const request=route=>route==='issue-worked'?{items:[],next:null,total:0}:undefined;
   const {action,find,change,window}=await app(t,'/?workspace=mobile',tester,request);
-  await action('nav-mine');
-  find('.work-panel summary').click();await delay(5);
+  await action('nav-mine');await delay(5);
   change(find('#work-period'),'custom');
   change(find('#work-from'),'2026-02-12');
   change(find('#work-to'),'2026-02-14');
@@ -1206,7 +1204,6 @@ test('My work handles malformed preferences and keeps choices in memory if stora
   assert.equal(find('#work-period').value,'1');
   assert.equal(find('#actions-filter').textContent,'Fixed the issue');
   Object.defineProperty(window,'localStorage',{get(){throw Error('Storage disabled');}});
-  find('.work-panel summary').click();await delay(5);
   change(find('#work-period'),'yesterday');
   await action('nav-issues');await action('nav-mine');
   assert.equal(find('#work-period').value,'yesterday');
@@ -1215,8 +1212,7 @@ test('My work handles malformed preferences and keeps choices in memory if stora
 
 test('renaming the resolved stage keeps the active My work action and updates its label',async t=>{
   const {action,find,change}=await app(t,'/',null);
-  await action('nav-mine');
-  find('.work-panel summary').click();await delay(5);
+  await action('nav-mine');await delay(5);
   find('#actions-filter').click();
   find('#actions-options input[value=fixed]').click();
   await action('workspace-settings');
@@ -1237,8 +1233,7 @@ test('work actions follow resolution terminology and show custom status names as
       {kind:'status',status:'<b>Testing</b>',count:1,lastAt:80},
     ]}],next:null};
   });
-  await action('nav-mine');
-  find('.work-panel summary').click();await delay(5);
+  await action('nav-mine');await delay(5);
   assert.equal(find('#actions-options input[value=fixed] + span').textContent,'Completed the issue');
   assert.equal(find('.work-actions').textContent,'Completed the issue · Changed status to <b>Testing</b>');
   assert.equal(find('.work-actions b'),null);
@@ -1251,8 +1246,7 @@ test('custom work dates reject reversed ranges and recover from a failed read',a
     searches.push(url.searchParams);
     return searches.length===1?{error:'Offline',httpStatus:503}:{items:[],next:null,total:0};
   });
-  await action('nav-mine');
-  find('.work-panel summary').click();await delay(5);
+  await action('nav-mine');await delay(5);
   assert.equal(find('[data-action=more-work]').textContent,'Retry');
   assert.equal(find('.work-result-count').textContent,'');
   await action('more-work');
@@ -2031,6 +2025,28 @@ function knowledgeDemo(t,locale='en',page){
     {user:null,workspace:{name:'Issue tracker',code:'issue-tracker',isDefaultWorkspace:true}}:undefined,page);
 }
 
+test('Knowledge supports passage comments on headings with paired style markers',async t=>{
+  const {action,find,submit,window,document}=await knowledgeDemo(t);
+  window.Range.prototype.getClientRects=()=>[{top:123,height:18}];
+  await action('nav-knowledge');await action('knowledge-new');
+  const {title,body}=find('[data-form=knowledge]').elements;
+  title.value='Styled heading';
+  body.value='## <u>Check</u><strong>!</strong> <em>Now</em>\n\nDetails';
+  await submit();
+  const range=document.createRange();
+  range.selectNodeContents(find('.kb-body h2 em'));
+  const selection=window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new window.Event('selectionchange'));
+  assert.equal(find('.kb-on-selection').hidden,false);
+  find('.kb-on-selection').click();
+  assert.equal(find('#modal .kb-quote span').textContent,'Now');
+  find('#modal textarea').value='Check the timing.';
+  await submit();
+  assert.equal(find('.kb-discussion li p').textContent,'Check the timing.');
+});
+
 test('Knowledge counts a visible reader once and keeps selected text, attribution and feedback in the private demo',async t=>{
   const {action,find,submit,window,document,calls}=await knowledgeDemo(t);
   // jsdom has selections but no layout. Supply one line for the margin button.
@@ -2138,14 +2154,19 @@ test('Knowledge comments and replies preview and render Markdown after posting a
   assert.equal(find('#comment-label').textContent,'Reply');
   const reply=find('#modal textarea');
   reply.value='See [builds](?knowledge=all) and `git log`.\n\n<img src="bad">';
+  reply.setSelectionRange(0,3);
+  reply.dispatchEvent(new window.KeyboardEvent('keydown',{key:'u',ctrlKey:true,bubbles:true,cancelable:true}));
+  assert.ok(reply.value.startsWith('<u>See</u>'));
   find('#preview-tab').click();
   assert.equal(find('#preview-panel a').target,'_blank');
+  assert.equal(find('#preview-panel u').textContent,'See');
   assert.equal(find('#preview-panel code').textContent,'git log');
   assert.equal(find('#preview-panel img'),null);
   await submit();
   const checkReply=()=>{
     const body=find('.kb-thread .kb-message .body-copy');
     assert.equal(body.querySelector('a').dataset.action,'knowledge-page-all');
+    assert.equal(body.querySelector('u').textContent,'See');
     assert.equal(body.querySelector('code').textContent,'git log');
     assert.equal(body.querySelector('img'),null);
     assert.equal(body.lastElementChild.textContent,'<img src="bad">');
@@ -2565,7 +2586,8 @@ test('Knowledge inserts and removes files at the cursor, previews media and save
       page={...fields,files,id,version:1,editor:'Dev',author:'Dev',author_id:1,updated:1,created:1};
       return {id,version:1};
     }
-    if(route==='knowledge'||route===path+'/issues')return {items:[],groups:[]};
+    if(route==='knowledge')return {items:page?[{...page,files:undefined}]:[],groups:[],next:null};
+    if(route===path+'/issues')return {items:[],reader:{version:page.version}};
     if(route===path)return page;
     if(route.startsWith(path+'/files/'))return new Response(sampleWorkbook());
   },{prepare(window){
@@ -2616,6 +2638,10 @@ test('Knowledge inserts and removes files at the cursor, previews media and save
   assert.equal(find('.kb-body video').src,find('.kb-body [data-format=webm] a').href);
   for(let i=0;i<150&&find('.kb-body .document-card button:disabled');i++)await delay(10);
   assert.match(find('.kb-body .document-excerpt').textContent,/Launch/);
+  // The library preloads Markdown without the attachment metadata.
+  await action('knowledge-home');
+  await action('knowledge-page-'+id);
+  assert.ok(find('.kb-body img'));
   await action('knowledge-edit');
   assert.equal(document.querySelectorAll('.kb-file-strip .document-card').length,3);
   assert.deepEqual(find('form[data-form=knowledge]').pageUploads(),[]);
@@ -2709,6 +2735,1137 @@ test('Knowledge keyboard navigation, templates, formatting, preview, editing and
   assert.equal(find('[data-folder][aria-current]').dataset.folder,'My folder');
   assert.equal(find('.kb-row-title strong').textContent,title.value);
   assert.deepEqual(calls.map(c=>c.route),['session']);
+});
+
+for(const [platform,mod,modifier] of [['Win32','Ctrl','ctrlKey'],['MacIntel','Cmd','metaKey']]){
+  test('Knowledge formats selected page content with '+mod+'+B/I/U/H',async t=>{
+    const ui=await knowledgeDemo(t,'en',{prepare(window){
+      Object.defineProperty(window.navigator,'platform',{value:platform});
+    }});
+    const {action,find,document,submit}=ui, press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {title,body}=find('[data-form=knowledge]').elements;
+    title.value='Formatting';
+    body.value='Intro\nSummary\nBold Italic Underline';
+    const keys={[modifier]:true};
+    title.select();
+    assert.equal(await press('b',keys,title),false);
+    assert.equal(await press('h',keys,title),false);
+    body.focus();
+    body.setSelectionRange(0,5);
+    for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
+      assert.equal(await press('b',{...keys,...extra}),false);
+    for(const [key,label,format] of [['b','Bold','bold'],['I','Italic','italic'],['u','Underline','underline'],['h','Summary','heading']]){
+      const original=body.value;
+      const start=body.value.indexOf(label);
+      body.setSelectionRange(start,start+label.length);
+      assert.ok(await press(key,keys));
+      assert.equal(document.activeElement,body);
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),label);
+      const button=find('[data-format='+format+']');
+      assert.equal(button.getAttribute('aria-pressed'),'true');
+      assert.ok(button.title.includes(mod+'+'+key.toUpperCase()));
+      assert.ok(button.hasAttribute('aria-keyshortcuts'));
+      const value=body.value;
+      assert.ok(await press(key,{...keys,repeat:true}));
+      assert.equal(body.value,value);
+      assert.ok(await press(key,keys));
+      assert.equal(body.value,original);
+      assert.equal(button.getAttribute('aria-pressed'),'false');
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),label);
+      assert.ok(await press(key,keys));
+      assert.equal(body.value,value);
+    }
+    assert.equal(body.value,'Intro\n## Summary\n**Bold** *Italic* <u>Underline</u>');
+    assert.equal(find('.markdown-count').textContent,body.value.length+' / 32000');
+    find('#preview-tab').click();
+    for(const host of ['#preview-panel','.kb-body']){
+      if(host==='.kb-body')await submit();
+      for(const [tag,text] of [['h2','Summary'],['strong','Bold'],['em','Italic'],['u','Underline']])
+        assert.equal(find(host+' '+tag).textContent,text);
+    }
+    await action('knowledge-edit');
+    const saved=find('[name=body]'), caret=saved.value.indexOf('Underline')+2;
+    saved.setSelectionRange(caret,caret);
+    saved.focus();
+    assert.equal(find('[data-format=underline]').getAttribute('aria-pressed'),'true');
+    find('[name=title]').focus();
+    assert.equal(find('.knowledge-tools [aria-pressed=true]'),null);
+  });
+}
+
+// jsdom does not perform the browser's default textarea edit after beforeinput.
+function typeInPage(ui,field,text){
+  for(const char of text){
+    const inputType=char==='\n'?'insertLineBreak':'insertText';
+    const init={bubbles:true,inputType,data:char==='\n'?null:char};
+    if(!field.dispatchEvent(new ui.window.InputEvent('beforeinput',{...init,cancelable:true})))continue;
+    field.setRangeText(char,field.selectionStart,field.selectionEnd,'end');
+    field.dispatchEvent(new ui.window.InputEvent('input',init));
+  }
+}
+
+for(const modifier of ['ctrlKey','metaKey']){
+  test('Knowledge number shortcuts toggle H1 through H6 at the caret using Alt and '+modifier,async t=>{
+    const mac=modifier==='metaKey';
+    const ui=await knowledgeDemo(t,'en',{prepare(window){
+      Object.defineProperty(window.navigator,'platform',{value:mac?'MacIntel':'Win32'});
+    }});
+    const {action,find}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {body,title}=find('[data-form=knowledge]').elements;
+    const levels=find('[data-heading-level]'),heading=find('[data-format=heading]'),keys={[modifier]:true,altKey:true};
+    assert.ok(levels.title.includes(mac?'Cmd+Option+1–6':'Ctrl+Alt+1–6'));
+    for(let n=0;n<=6;n++){
+      const label=n?'H'+n:'Normal text';
+      assert.equal(levels.options[n].text,label+' · '+(mac?'Cmd+Option+':'Ctrl+Alt+')+n);
+    }
+    assert.equal(await press('1',keys,title),false);
+    body.focus();
+    assert.equal(await press('@',{ctrlKey:true,altKey:true,code:'Digit2',modifierAltGraph:true}),false);
+    for(const key of ['7','8','9'])assert.equal(await press(key,keys),false);
+    for(const key of ['b','i','u','h'])assert.equal(await press(key,keys),false);
+    for(const extra of [{shiftKey:true},{[modifier]:false},{isComposing:true},{ctrlKey:true,metaKey:true}])
+      assert.equal(await press('1',{...keys,...extra}),false);
+    const original='Before\nTitle\nAfter';
+    body.value=original;
+    body.setSelectionRange(9,9);
+    for(let n=1;n<=6;n++){
+      const key=String(n),formatted='Before\n'+'#'.repeat(n)+' Title\nAfter';
+      assert.equal(levels.options[n].getAttribute('aria-keyshortcuts'),'Control+Alt+'+n+' Meta+Alt+'+n);
+      assert.equal(await press(key,{[modifier]:true,code:'Digit'+n}),false);
+      assert.equal(body.value,original);
+      assert.ok(await press(key,keys));
+      assert.equal(body.value,formatted);
+      assert.equal(levels.value,key);
+      assert.equal(heading.getAttribute('aria-pressed'),'true');
+      assert.equal(body.selectionStart,10+n);
+      assert.equal(body.selectionEnd,body.selectionStart);
+      assert.ok(await press(key,{...keys,repeat:true}));
+      assert.equal(body.value,formatted);
+      assert.ok(await press(key,keys));
+      assert.equal(body.value,original);
+      assert.equal(body.selectionStart,9);
+      assert.equal(heading.getAttribute('aria-pressed'),'false');
+    }
+    body.value='';
+    assert.ok(await press(mac?'¢':'4',{...keys,code:'Digit4'}));
+    typeInPage(ui,body,'Heading\nPlain');
+    assert.equal(body.value,'#### Heading\nPlain');
+    assert.equal(heading.getAttribute('aria-pressed'),'false');
+    await press('h',{[modifier]:true});
+    assert.equal(body.value,'#### Heading\n#### Plain');
+  });
+
+  test('Knowledge resets any heading to normal text using Alt+0 and '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {body,title}=find('[data-form=knowledge]').elements;
+    const keys={[modifier]:true,altKey:true,code:'Digit0'};
+    assert.equal(await press('0',keys,title),false);
+    body.focus();
+    for(let level=1;level<=6;level++){
+      body.value='#'.repeat(level)+' **Title**\n# Next';
+      body.setSelectionRange(level+5,level+5);
+      assert.equal(await press('0',{[modifier]:true}),false);
+      assert.ok(await press(modifier==='metaKey'?'º':'0',keys));
+      assert.equal(body.value,'**Title**\n# Next');
+      assert.equal(body.selectionStart,4);
+      assert.equal(find('[data-format=heading]').getAttribute('aria-pressed'),'false');
+      await press('0',keys);
+      assert.equal(body.value,'**Title**\n# Next');
+    }
+    body.value='Title\n===\nplain\n###### Last';
+    body.select();
+    await press('0',keys);
+    assert.equal(body.value,'Title\nplain\nLast');
+    assert.equal(body.selectionEnd,body.value.length);
+  });
+
+  test('Knowledge number shortcuts change selected heading levels and restore plain text using Alt and '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui),keys={[modifier]:true,altKey:true};
+    await action('nav-knowledge');await action('knowledge-new');
+    const body=find('[name=body]');
+    body.focus();
+    body.value='Before **Title** after';
+    body.setSelectionRange(9,14);
+    await press('2',keys);
+    await press('5',keys);
+    assert.equal(body.value,'Before \n##### **Title**\n after');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+    await press('5',keys);
+    assert.equal(body.value,'Before **Title** after');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+    body.value='# One\n## Two';
+    body.select();
+    await press('1',keys);
+    assert.equal(body.value,'# One\n# Two');
+    await press('1',keys);
+    assert.equal(body.value,'One\nTwo');
+    body.value='### First\n### Second';
+    body.setSelectionRange(5,5);
+    await press('3',keys);
+    assert.equal(body.value,'First\n### Second');
+  });
+
+  test('Knowledge toggles the current line as a heading and Enter starts a paragraph using '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find,submit}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {title,body}=find('[data-form=knowledge]').elements;
+    const heading=find('[data-format=heading]'),keys={[modifier]:true};
+    title.value='Headings';
+    body.focus();
+    const check=(value,at,active)=>{
+      assert.equal(body.value,value);
+      assert.equal(body.selectionStart,at);
+      assert.equal(body.selectionEnd,at);
+      assert.equal(heading.getAttribute('aria-pressed'),String(active));
+    };
+    for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
+      assert.equal(await press('h',{...keys,...extra}),false);
+    assert.ok(await press('h',keys));
+    check('## ',3,true);
+    assert.ok(await press('h',{...keys,repeat:true}));
+    check('## ',3,true);
+    heading.click();
+    check('',0,false);
+    heading.click();
+    typeInPage(ui,body,'Overview\n');
+    check('## Overview\n',12,false);
+    typeInPage(ui,body,'Details\nNext');
+    const draft=body.value,at=draft.indexOf('Details')+3;
+    body.setSelectionRange(at,at);
+    assert.ok(await press('H',keys));
+    check('## Overview\n## Details\nNext',at+3,true);
+    assert.ok(await press('h',keys));
+    check(draft,at,false);
+    body.setSelectionRange(draft.length,draft.length);
+    assert.ok(await press('h',keys));
+    typeInPage(ui,body,'\nParagraph');
+    check('## Overview\nDetails\n## Next\nParagraph',body.value.length,false);
+    find('#preview-tab').click();
+    for(const host of ['#preview-panel','.kb-body']){
+      if(host==='.kb-body')await submit();
+      assert.deepEqual([...find(host).querySelectorAll('h2,p')].map(el=>[el.localName,el.textContent]),
+        [['h2','Overview'],['p','Details'],['h2','Next'],['p','Paragraph']]);
+    }
+  });
+
+  test('Knowledge toggles typing styles without a selection using '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find,document,submit}=ui,press=keyboard(ui);
+    await action('nav-knowledge');await action('knowledge-new');
+    const {title,body}=find('[data-form=knowledge]').elements;
+    title.value='Typing';
+    const button=format=>find('[data-format='+format+']');
+    const keys={[modifier]:true};
+    body.focus();
+    assert.equal(await press('b',{...keys,shiftKey:true}),false);
+    assert.equal(await press('i',{...keys,isComposing:true}),false);
+    assert.ok(await press('b',keys));
+    assert.ok(await press('b',{...keys,repeat:true}));
+    assert.equal(button('bold').getAttribute('aria-pressed'),'true');
+    assert.equal(body.value,'');
+    assert.equal(find('.markdown-count').textContent,'0 / 32000');
+    typeInPage(ui,body,'Hello world');
+    assert.equal(body.value,'**Hello world**');
+    button('bold').click();
+    button('bold').click();
+    typeInPage(ui,body,'!');
+    assert.equal(body.value,'**Hello world!**');
+    assert.ok(await press('b',keys));
+    assert.equal(button('bold').getAttribute('aria-pressed'),'false');
+    typeInPage(ui,body,' plain ');
+    button('italic').click();
+    assert.equal(document.activeElement,body);
+    typeInPage(ui,body,'italic ');
+    assert.ok(await press('u',keys));
+    assert.equal(button('italic').getAttribute('aria-pressed'),'true');
+    assert.equal(button('underline').getAttribute('aria-pressed'),'true');
+    typeInPage(ui,body,'both');
+    assert.ok(await press('i',keys));
+    typeInPage(ui,body,' under\nnext');
+    button('underline').click();
+    typeInPage(ui,body,' end');
+    assert.equal(body.selectionStart,body.value.length);
+    assert.equal(body.selectionEnd,body.selectionStart);
+    assert.equal(find('.markdown-count').textContent,body.value.length+' / 32000');
+    find('#preview-tab').click();
+    for(const host of ['#preview-panel','.kb-body']){
+      if(host==='.kb-body')await submit();
+      const panel=find(host);
+      assert.equal(panel.querySelector('strong').textContent,'Hello world!');
+      assert.equal(panel.querySelector('em').textContent,'italic');
+      assert.equal(panel.querySelector('em u,u em').textContent,'both');
+      assert.equal([...panel.querySelectorAll('u')].map(node=>node.textContent).join(' '),'both under next');
+      assert.ok(panel.textContent.endsWith('next end'));
+    }
+  });
+}
+
+test('Knowledge heading dropdown applies all six levels and keeps them in Preview and saved pages',async t=>{
+  const ui=await knowledgeDemo(t,'en',{prepare(window){
+    window.CSS={supports:(property,value)=>property==='appearance'&&value==='base-select'};
+    Object.defineProperty(window.navigator,'platform',{value:'Win32'});
+  }}), {action,find,change,document,submit}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const {title,body}=find('[data-form=knowledge]').elements;
+  const button=find('[data-format=heading]'),levels=button.nextElementSibling;
+  assert.equal(levels.getAttribute('aria-label'),'Heading level');
+  assert.deepEqual([...levels.options].filter(o=>!o.hidden).map(o=>o.text),['Normal text','H1','H2','H3','H4','H5','H6']);
+  assert.deepEqual([...levels.options].filter(o=>!o.hidden).map(o=>o.dataset.shortcut),
+    [0,1,2,3,4,5,6].map(n=>'Ctrl+Alt+'+n));
+  assert.equal(levels.options[0].getAttribute('aria-keyshortcuts'),'Control+Alt+0 Meta+Alt+0');
+  title.value='Hierarchy';
+  body.focus();
+  for(let n=1;n<=6;n++){
+    levels.focus();
+    change(levels,String(n));
+    assert.equal(document.activeElement,body);
+    assert.equal(levels.value,String(n));
+    assert.equal(button.getAttribute('aria-pressed'),'true');
+    typeInPage(ui,body,'Title '+n+'\n');
+    assert.equal(button.getAttribute('aria-pressed'),'false');
+    assert.ok(body.value.endsWith('#'.repeat(n)+' Title '+n+'\n'));
+  }
+  typeInPage(ui,body,'Body');
+  find('#preview-tab').click();
+  for(const host of ['#preview-panel','.kb-body']){
+    if(host==='.kb-body')await submit();
+    for(let n=1;n<=6;n++)assert.equal(find(host+' h'+n).textContent,'Title '+n);
+    assert.equal(find(host+' p').textContent,'Body');
+  }
+  await action('knowledge-edit');
+  const saved=find('[name=body]');
+  saved.setSelectionRange(2,2);
+  saved.focus();
+  assert.equal(find('[data-heading-level]').value,'1');
+});
+
+test('Knowledge heading dropdown returns headings and mixed selections to Normal text',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,change,document,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]'),levels=find('[data-heading-level]'),heading=find('[data-format=heading]');
+  body.value='**Title**';
+  body.setSelectionRange(4,4);
+  body.focus();
+  const normal=()=>{
+    assert.notEqual(levels.value,'0');
+    levels.focus();
+    change(levels,'0');
+    assert.equal(document.activeElement,body);
+    assert.equal(levels.value,'0');
+    assert.equal(heading.getAttribute('aria-pressed'),'false');
+  };
+  for(let n=1;n<=6;n++){
+    levels.focus();
+    change(levels,String(n));
+    assert.equal(body.value,'#'.repeat(n)+' **Title**');
+    normal();
+    assert.equal(body.value,'**Title**');
+    assert.equal(body.selectionStart,4);
+    assert.equal(body.selectionEnd,4);
+  }
+  heading.click();
+  assert.equal(body.value,'###### **Title**');
+  body.value='## **Title**\nPlain\n\nLast\n===';
+  body.select();
+  body.dispatchEvent(new window.Event('select'));
+  assert.equal(levels.value,'');
+  normal();
+  assert.equal(body.value,'**Title**\nPlain\n\nLast');
+  assert.equal(body.selectionStart,0);
+  assert.equal(body.selectionEnd,body.value.length);
+});
+
+test('Knowledge heading dropdown changes existing levels and keeps the caret and shortcuts in sync',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,change,window}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]'),levels=find('[data-heading-level]');
+  body.focus();
+  for(const [source,expected] of [['Plain','#### Plain'],['> ## Plain','> #### Plain'],
+    ['- ### Plain','- #### Plain'],['###### Plain ###','#### Plain ###'],['Plain\n===','#### Plain']]){
+    body.value=source;
+    const at=source.indexOf('Plain')+2;
+    body.setSelectionRange(at,at);
+    levels.focus();
+    change(levels,'4');
+    assert.equal(body.value,expected);
+    assert.equal(body.selectionStart,expected.indexOf('Plain')+2);
+    assert.equal(body.selectionEnd,body.selectionStart);
+    assert.equal(levels.value,'4');
+  }
+  await press('h',{ctrlKey:true});
+  assert.equal(body.value,'Plain');
+  await press('h',{metaKey:true});
+  assert.equal(body.value,'#### Plain');
+  body.value='### A\n# B';
+  body.setSelectionRange(4,4);
+  body.dispatchEvent(new window.Event('select'));
+  assert.equal(levels.value,'3');
+  body.select();
+  change(levels,'2');
+  assert.equal(body.value,'## A\n## B');
+  assert.equal(levels.value,'2');
+});
+
+test('Knowledge heading dropdown preserves selections across level changes and toggles',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,change}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]'),levels=find('[data-heading-level]');
+  const original='Before **Title** after';
+  body.value=original;
+  body.focus();
+  body.setSelectionRange(9,14);
+  for(const n of [2,5,1]){
+    levels.focus();
+    change(levels,String(n));
+    assert.equal(body.value,'Before \n'+'#'.repeat(n)+' **Title**\n after');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+  }
+  find('[data-format=heading]').click();
+  assert.equal(body.value,original);
+  assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+  body.value='Line one\nLine two';
+  body.select();
+  change(levels,'6');
+  assert.equal(body.value,'###### Line one\n###### Line two');
+  change(levels,'3');
+  assert.equal(body.value,'### Line one\n### Line two');
+  find('[data-format=heading]').click();
+  assert.equal(body.value,'Line one\nLine two');
+  body.value='First\nSecond\n---';
+  body.setSelectionRange(2,2);
+  levels.focus();
+  change(levels,'1');
+  assert.equal(body.value,'First\nSecond\n===');
+  levels.focus();
+  change(levels,'5');
+  assert.equal(body.value,'First\nSecond\n===');
+  assert.equal(levels.value,'1');
+  assert.match(find('.toast').textContent,/Choose H1 or H2/);
+});
+
+test('Knowledge toggles headings without splitting active inline formatting on Enter',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.focus();
+  await press('b',{ctrlKey:true});
+  typeInPage(ui,body,'Title');
+  await press('h',{ctrlKey:true});
+  typeInPage(ui,body,'\n');
+  assert.equal(body.value,'## **Title**\n');
+  assert.equal(find('[data-format=heading]').getAttribute('aria-pressed'),'false');
+  assert.equal(find('[data-format=bold]').getAttribute('aria-pressed'),'true');
+  await press('b',{ctrlKey:true});
+  typeInPage(ui,body,'Body');
+  assert.equal(body.value,'## **Title**\nBody');
+});
+
+test('Knowledge toggles headings at line boundaries and preserves containers, code and limits',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),heading=find('[data-format=heading]');
+  body.focus();
+  for(const [line,expected,at] of [
+    ['','## ',0],['**bold**','## **bold**',0],['word','## word',4],
+    ['> Title','> ## Title',3],['- Title','- ## Title',7],['1. Title','1. ## Title',5],
+    ...['- item\n\n  - nested\n\n    ','- item\n\n  - nested\n\n    > ','- item\n\n  - nested\n\n\t']
+      .map(prefix=>[prefix+'paragraph',prefix+'## paragraph',prefix.length+2]),
+  ]){
+    body.value='\n'+line+'\n\nAfter';
+    body.setSelectionRange(1+at,1+at);
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,'\n'+expected+'\n\nAfter');
+    assert.equal(body.selectionStart,4+at);
+    assert.equal(heading.getAttribute('aria-pressed'),'true');
+    heading.click();
+    assert.equal(body.value,'\n'+line+'\n\nAfter');
+    assert.equal(body.selectionStart,1+at);
+  }
+  for(const source of ['# Title','### Title ###','Title\n=====']){
+    body.value=source;
+    body.setSelectionRange(source.length,source.length);
+    heading.click();
+    assert.equal(body.value,'Title');
+    assert.equal(body.selectionStart,5);
+  }
+  for(const source of ['~~~\ncode\n~~~','one\n**two\nthree**','| column |\n|---|\n| row |','x'.repeat(body.maxLength-2)]){
+    body.value=source;
+    const at=source.indexOf('\n')+2;
+    body.setSelectionRange(at,at);
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,source);
+    assert.equal(body.selectionStart,at);
+  }
+});
+
+test('Knowledge headings keep lazy continuation lines inside their quote or list',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),keys={ctrlKey:true,altKey:true};
+  body.focus();
+  for(const [source,expected] of [
+    ['> first\nsecond','> first\n> ## second'],
+    ['- first\nsecond','- first\n  ## second'],
+    ['- first\n second\nthird','- first\n  ## second\n  third'],
+    ['> 10. first\n> second','> 10. first\n>     ## second'],
+    ['- first\n  - nested\nsecond','- first\n  - nested\n    ## second'],
+    ['> second\nthird','> ## second\n> third'],
+  ]){
+    body.value=source;
+    const at=source.indexOf('second')+3;
+    body.setSelectionRange(at,at);
+    await press('2',keys);
+    assert.equal(body.value,expected);
+    assert.equal(body.selectionStart,expected.indexOf('second')+3);
+    assert.equal(find('[data-format=heading]').getAttribute('aria-pressed'),'true');
+    await press('2',keys);
+    assert.equal(body.value,source);
+    assert.equal(body.selectionStart,at);
+  }
+});
+
+test('Knowledge typing mode keeps the draft clean and inserts at the caret',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='Before  After';
+  body.focus();
+  body.setSelectionRange(7,7);
+  const button=find('[data-format=underline]');
+  button.click();button.click();
+  assert.equal(body.value,'Before  After');
+  assert.equal(body.selectionStart,7);
+  button.click();
+  typeInPage(ui,body,'new');
+  await press('u',{ctrlKey:true});
+  typeInPage(ui,body,'!');
+  assert.equal(body.value,'Before <u>new</u>! After');
+  body.value='**leftright**';
+  body.setSelectionRange(6,6);
+  await press('b',{ctrlKey:true});
+  typeInPage(ui,body,'X');
+  assert.equal(body.value,'**left**X**right**');
+  body.value='***leftright***';
+  body.setSelectionRange(7,7);
+  await press('b',{ctrlKey:true});
+  await press('i',{ctrlKey:true});
+  typeInPage(ui,body,'X');
+  assert.equal(body.value,'***left***X***right***');
+});
+
+test('Knowledge typing mode keeps inherited strikethrough when switching off bold',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='**~~leftright~~**';
+  body.setSelectionRange(8,8);
+  find('[data-format=bold]').click();
+  typeInPage(ui,body,'new text');
+  assert.equal(body.value,'**~~left~~**~~new text~~**~~right~~**');
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.deepEqual([...panel.querySelectorAll('s')].map(n=>n.textContent),['left','new text','right']);
+  assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['left','right']);
+});
+
+test('Knowledge typing mode preserves path separators on both sides of styled text',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const style of ['bold','italic','underline']){
+    const button=find('[data-format='+style+']');
+    typeInPage(ui,body,'C:\\');
+    button.click();
+    typeInPage(ui,body,'tmp\\new\\');
+    button.click();
+    typeInPage(ui,body,' ');
+  }
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  for(const tag of ['strong','em','u'])assert.equal(panel.querySelector(tag).textContent,'tmp\\new\\');
+  assert.equal(panel.textContent.trim(),Array(3).fill('C:\\tmp\\new\\').join(' '));
+});
+
+test('Knowledge formatting protects link destinations while allowing labels and whole links',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.focus();
+  for(const [source,selected] of [
+    ['[website](https://example.com)','example'],
+    ['**[website](https://example.com/a[b])**','example'],
+    ['[website](https://example.com)','site](https://ex'],
+    ['<https://example.com>','example'],
+    ['[ticket](?issue=12)','issue'],
+    ['[website][ref]\n\n[ref]: https://example.com','ref'],
+    ['[website][]\n\n[website]: https://example.com','website'],
+  ]){
+    body.value=source;
+    const at=source.indexOf(selected);
+    body.setSelectionRange(at,at+selected.length);
+    for(const key of ['b','i','u','h']){
+      await press(key,{ctrlKey:true});
+      assert.equal(body.value,source);
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    }
+  }
+  const link='[website](https://example.com)';
+  body.value=link;
+  body.setSelectionRange(1,8);
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,'[**website**](https://example.com)');
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,link);
+  await press('h',{ctrlKey:true});
+  assert.equal(body.value,'## '+link);
+  await press('h',{ctrlKey:true});
+  assert.equal(body.value,link);
+  body.select();
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'*'+link+'*');
+});
+
+test('Knowledge typing mode preserves code and link destinations and handles native input',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='`code` [link](?issue=1) ';
+  body.setSelectionRange(5,5);
+  find('[data-format=bold]').click();
+  typeInPage(ui,body,'s');
+  const at=body.value.indexOf(')');
+  body.setSelectionRange(at,at);
+  typeInPage(ui,body,'2');
+  body.setRangeText('typed',body.value.length,body.value.length,'end');
+  body.dispatchEvent(new window.InputEvent('input',{inputType:'insertText',data:'typed',bubbles:true}));
+  assert.equal(body.value,'`codes` [link](?issue=12) **typed**');
+  for(const source of ['    code','~~~\ncode']){
+    body.value=source;
+    body.setSelectionRange(source.length,source.length);
+    typeInPage(ui,body,'xyz');
+    assert.equal(body.value,source+'xyz');
+  }
+});
+
+test('Knowledge typing mode formats punctuation next to words in Preview and saved pages',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,submit}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const {title,body}=find('[data-form=knowledge]').elements;
+  title.value='Punctuation';
+  body.value='Hello';
+  body.setSelectionRange(5,5);
+  const bold=find('[data-format=bold]'),italic=find('[data-format=italic]');
+  bold.click();
+  typeInPage(ui,body,'! ');
+  bold.click();
+  typeInPage(ui,body,'Yes');
+  italic.click();
+  typeInPage(ui,body,'?');
+  italic.click();
+  body.setSelectionRange(0,0);
+  italic.click();
+  typeInPage(ui,body,'“');
+  italic.click();
+  find('#preview-tab').click();
+  for(const host of ['#preview-panel','.kb-body']){
+    if(host==='.kb-body')await submit();
+    const panel=find(host);
+    assert.equal(panel.textContent.trim(),'“Hello! Yes?');
+    assert.equal(panel.querySelector('strong').textContent,'!');
+    assert.deepEqual([...panel.querySelectorAll('em')].map(n=>n.textContent),['“','?']);
+  }
+});
+
+test('Knowledge typing mode keeps punctuation styled when switching off inside a phrase',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='**hello(world)** and *hello(world)*';
+  const insertPlain=(style,at)=>{
+    body.setSelectionRange(at,at);
+    find('[data-format='+style+']').click();
+    typeInPage(ui,body,'X');
+  };
+  insertPlain('bold',body.value.indexOf('world'));
+  insertPlain('italic',body.value.lastIndexOf('('));
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.equal(panel.textContent.trim(),'hello(Xworld) and helloX(world)');
+  assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['hello(','world)']);
+  assert.deepEqual([...panel.querySelectorAll('em')].map(n=>n.textContent),['hello','(world)']);
+});
+
+test('Knowledge typing mode preserves emphasis when prepending punctuation after a word',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  body.value='Hello**world** and Hello*world*';
+  for(const [format,marker] of [['bold','**'],['italic','*']]){
+    const at=body.value.indexOf(marker+'world');
+    body.setSelectionRange(at,at);
+    const button=find('[data-format='+format+']');
+    button.click();
+    typeInPage(ui,body,'!');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionStart+5),'world');
+    button.click();
+  }
+  find('#preview-tab').click();
+  assert.equal(find('#preview-panel').textContent.trim(),'Hello!world and Hello!world');
+  for(const tag of ['strong','em'])assert.equal(find('#preview-panel '+tag).textContent,'!world');
+});
+
+test('Knowledge typing mode continues existing bold and italic spans on either side',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [style,marker] of [['bold','**'],['italic','*']]){
+    const button=find('[data-format='+style+']');
+    body.value=marker+'hello'+marker;
+    body.setSelectionRange(body.value.length,body.value.length);
+    button.click();
+    typeInPage(ui,body,'world and more');
+    button.click();
+    typeInPage(ui,body,'!');
+    assert.equal(body.value,marker+'helloworld and more'+marker+'!');
+    body.setSelectionRange(0,0);
+    button.click();
+    typeInPage(ui,body,'hi');
+    assert.equal(body.value,marker+'hihelloworld and more'+marker+'!');
+    assert.equal(body.selectionStart,marker.length+2);
+    button.click();
+  }
+});
+
+test('Knowledge typing mode keeps adjacent styles distinct in Preview',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [format,text] of [['bold','one'],['italic','two'],['bold','three'],
+    ['underline','four'],['italic','five'],['underline','six']]){
+    find('[data-format='+format+']').click();
+    typeInPage(ui,body,text);
+  }
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.equal(panel.textContent.trim(),'onetwothreefourfivesix');
+  assert.deepEqual([...panel.querySelectorAll('strong')].map(n=>n.textContent),['one','two']);
+  assert.deepEqual([...panel.querySelectorAll('em')].map(n=>n.textContent),['two','three','four']);
+  assert.deepEqual([...panel.querySelectorAll('u')].map(n=>n.textContent),['four','five']);
+});
+
+test('Knowledge typing mode uses native edits for undoable marker changes without duplicating input',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,document,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),edits=[];
+  // jsdom has no editing commands. Emulate the synchronous input generated
+  // when a browser accepts an insertText command.
+  document.execCommand=(command,showUI,data)=>{
+    assert.equal(command,'insertText');
+    assert.equal(document.activeElement,body);
+    edits.push([body.selectionStart,body.selectionEnd,data]);
+    body.setRangeText(data,body.selectionStart,body.selectionEnd,'end');
+    body.dispatchEvent(new window.InputEvent('input',{inputType:command,data,bubbles:true}));
+    return true;
+  };
+  find('[data-format=bold]').click();
+  typeInPage(ui,body,'Hi ');
+  assert.deepEqual(edits,[[0,0,'**H**'],[0,6,'**Hi** ']]);
+  assert.equal(body.value,'**Hi** ');
+  document.execCommand=()=>false;
+  typeInPage(ui,body,'there');
+  assert.equal(body.value,'**Hi there**');
+  assert.equal(body.selectionStart,10);
+});
+
+test('Knowledge typing mode handles backspace, composition and the character limit',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),bold=find('[data-format=bold]');
+  const backspace=()=>{
+    body.setRangeText('',body.selectionStart-1,body.selectionStart,'end');
+    body.dispatchEvent(new window.InputEvent('input',{inputType:'deleteContentBackward',bubbles:true}));
+  };
+  bold.click();
+  typeInPage(ui,body,'a b');
+  backspace();
+  assert.equal(body.value,'**a** ');
+  backspace();backspace();
+  assert.equal(body.value,'');
+  assert.equal(bold.getAttribute('aria-pressed'),'true');
+  body.dispatchEvent(new window.CompositionEvent('compositionstart'));
+  body.setRangeText('你好',0,0,'end');
+  body.dispatchEvent(new window.InputEvent('input',{inputType:'insertCompositionText',data:'你好',isComposing:true,bubbles:true}));
+  assert.equal(body.value,'你好');
+  body.dispatchEvent(new window.CompositionEvent('compositionend',{data:'你好'}));
+  assert.equal(body.value,'**你好**');
+  typeInPage(ui,body,'!');
+  assert.equal(body.value,'**你好!**');
+  assert.equal(find('.markdown-count').textContent,'7 / 32000');
+  body.value='a'.repeat(body.maxLength-1);
+  typeInPage(ui,body,'x');
+  assert.equal(body.value,'a'.repeat(body.maxLength-1));
+  bold.click();
+  typeInPage(ui,body,'x');
+  assert.equal(body.value,'a'.repeat(body.maxLength-1)+'x');
+});
+
+test('Knowledge toolbar follows the caret and highlights only styles shared by the selection',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  const active=()=>['heading','bold','italic','underline'].filter(format=>
+    find('[data-format='+format+']').getAttribute('aria-pressed')==='true');
+  const select=(label,offset,length,event='selectionchange')=>{
+    const index=body.value.indexOf(label);
+    assert.ok(index>=0);
+    body.setSelectionRange(index+offset,index+offset+length);
+    body.dispatchEvent(new window.Event(event));
+    return active();
+  };
+  body.value='Plain **bold text** next *emphasis* and <u>underlined</u>\n\n## Title ***<u>combined</u>***\n\n__first__\n**second**';
+  assert.deepEqual(select('bold text',3,0),['bold']);
+  assert.deepEqual(select('bold text',0,0),['bold']);
+  assert.deepEqual(select('bold text',9,0),['bold']);
+  assert.deepEqual(select('bold text',2,5,'select'),['bold']);
+  assert.deepEqual(select('**bold text**',0,13),['bold']);
+  assert.deepEqual(select('next',1,0,'click'),[]);
+  assert.deepEqual(select('emphasis',2,0,'keyup'),['italic']);
+  assert.deepEqual(select('underlined',1,3),['underline']);
+  assert.deepEqual(select('Plain',0,11),[]);
+  assert.deepEqual(select('Title',1,0),['heading']);
+  assert.deepEqual(select('combined',4,0),['heading','bold','italic','underline']);
+  assert.deepEqual(select('combined',0,8),['heading','bold','italic','underline']);
+  assert.deepEqual(select('## Title',0,19),['heading']);
+  assert.deepEqual(select('first',0,14),['bold']);
+  assert.equal(find('[data-format=list]').hasAttribute('aria-pressed'),false);
+  body.value='## Plain';
+  assert.deepEqual(select('Plain',2,0,'input'),['heading']);
+  body.value='Plain';
+  assert.deepEqual(select('Plain',2,0,'input'),[]);
+  body.value='Escaped \\*literal\\* and `**sample**`\n\n~~~\n## **example**\n~~~';
+  for(const word of ['literal','sample','example'])assert.deepEqual(select(word,2,0),[]);
+  body.value='- List **item**\n\n> _quote_\n\n|Column|Other|\n|---|---|\n|plain|<u>cell</u>|';
+  assert.deepEqual(select('item',2,0),['bold']);
+  assert.deepEqual(select('quote',1,2),['italic']);
+  assert.deepEqual(select('cell',1,0),['underline']);
+  body.value='**on two\nlines** and [*a link*](?issue=7)';
+  assert.deepEqual(select('two',1,6),['bold']);
+  assert.deepEqual(select('a link',3,0),['italic']);
+  assert.deepEqual(select('issue',1,0),[]);
+});
+
+test('Knowledge removes a highlighted style from selected words or their heading line',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  for(const [key,format,source,selected,expected] of [
+    ['u','underline','<u>hello world</u>','lo wo','<u>hel</u>lo wo<u>rld</u>'],
+    ['u','underline','<u>C:\\folder</u>','folder','<u>C:\\\\</u>folder'],
+    ['u','underline','<u>C:\\folder</u>','C:\\','C:\\\\<u>folder</u>'],
+    ['u','underline','**<u>hello world</u>**','world','**<u>hello </u>world**'],
+    ['b','bold','**hello world**','world','**hello** world'],
+    ['i','italic','*hello world*','hello','hello *world*'],
+    ['b','bold','**one two three**','two','**one** two **three**'],
+    ['b','bold','**hello(world)**','world','**hello**(world)'],
+    ['i','italic','*before “word” after*','word','*before* “word” *after*'],
+    ['b','bold','__hello world__','lo wo','**hel**lo wo**rld**'],
+    ['i','italic','_hello world_','lo wo','*hel*lo wo*rld*'],
+    ['b','bold','**outer *inner* text**','inner','**outer** *inner* **text**'],
+    ['b','bold','**outer *some inner content* text**','inner','**outer *some*** *inner* ***content* text**'],
+    ['b','bold','**outer ~~removed~~ text**','removed','**outer** ~~removed~~ **text**'],
+    ['b','bold','**outer ~~some old content~~ text**','old','**outer ~~some~~** ~~old~~ **~~content~~ text**'],
+    ['i','italic','***hello world***','world','***hello*** **world**'],
+    ['b','bold','**[hello world](https://example.com)**','world','[hello world](https://example.com)'],
+    ['b','bold','**a `foo bar` z**','foo','**a** `foo bar` **z**'],
+    ['b','bold','**a [see *issue*](?issue=7) z**','see','**a** [see *issue*](?issue=7) **z**'],
+    ['h','heading','## The **new** title','title','The **new** title'],
+    ['h','heading','> ## Title','Title','> Title'],
+    ['h','heading','- ### Title ###','Title','- Title'],
+    ['h','heading','1. ## Title','Title','1. Title'],
+  ]){
+    body.value='Start\n'+source+'\nEnd';
+    const offset=body.value.indexOf(selected);
+    body.setSelectionRange(offset,offset+selected.length);
+    body.dispatchEvent(new window.Event('select'));
+    const button=find('[data-format='+format+']');
+    assert.equal(button.getAttribute('aria-pressed'),'true');
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,'Start\n'+expected+'\nEnd');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    assert.equal(button.getAttribute('aria-pressed'),'false');
+    if(selected==='inner')assert.equal(find('[data-format=italic]').getAttribute('aria-pressed'),'true');
+  }
+  for(const [source,expected] of [['Title\n=====','Title'],['> Title\n> ---','> Title'],['- Title\n  ===','- Title']]){
+    body.value=source+'\n\nEnd';
+    const offset=body.value.indexOf('Title');
+    body.setSelectionRange(offset,offset+5);
+    body.dispatchEvent(new window.Event('select'));
+    const button=find('[data-format=heading]');
+    assert.equal(button.getAttribute('aria-pressed'),'true');
+    button.click();
+    assert.equal(body.value,expected+'\n\nEnd');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'Title');
+    assert.equal(button.getAttribute('aria-pressed'),'false');
+  }
+  for(const [key,source] of [['u','<u>one\ntwo</u>'],['i','*one\ntwo*'],['b','**one\ntwo**'],
+    ['b','**one** **two**'],['u','<u>one</u> <u>two</u>']]){
+    body.value=source;
+    body.select();
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,source.includes('\n')?'one\ntwo':'one two');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),body.value);
+  }
+});
+
+test('Knowledge formatting preserves quote prefixes and escaped pipes when splitting emphasis',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body'),bold=find('[data-format=bold]');
+  body.focus();
+  const table='| Name | Value |\n| --- | --- |\n| a\\|b | ';
+  for(const [source,selected,expected] of [
+    ['> **one\n> two**','two','> **one**\n> two'],
+    ['> **one\n> two**','one','> one\n> **two**'],
+    ['> > **one\n> > two\n> > three**','two','> > **one**\n> > two\n> > **three**'],
+    [table+'**hello\\|world** |','world',table+'**hello**\\|world |'],
+    [table+'**hello\\|world** |','hello',table+'hello\\|**world** |'],
+  ]){
+    body.value=source;
+    const start=source.indexOf(selected);
+    body.setSelectionRange(start,start+selected.length);
+    body.dispatchEvent(new window.Event('select'));
+    assert.equal(bold.getAttribute('aria-pressed'),'true',source);
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,expected);
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    assert.equal(bold.getAttribute('aria-pressed'),'false');
+  }
+});
+
+test('Knowledge uses a single H2 for a multiline code span or link and keeps the preceding paragraph separate',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  for(const [source,tag] of [['Use `one\ntwo` here','code'],['Read [one\ntwo](?issue=2) here','a']]){
+    const draft='Before\n'+source+'\nAfter';
+    body.value=draft;
+    body.focus();
+    body.setSelectionRange(7,7+source.length);
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,'Before\n\n'+source+'\n---\nAfter');
+    find('#preview-tab').click();
+    assert.ok(find('#preview-panel h2 '+tag));
+    assert.equal(find('#preview-panel p').textContent,'Before');
+    find('#write-tab').click();
+    body.focus();
+    await press('h',{ctrlKey:true});
+    assert.equal(body.value,draft);
+  }
+});
+
+test('Knowledge clears repeated styles without changing literal markers in code',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  body.value='<u>one <u>two</u> <u>**three**</u> four</u>';
+  body.select();
+  await press('u',{ctrlKey:true});
+  assert.equal(body.value,'one two **three** four');
+  body.value='\\<u>word</u>';
+  body.setSelectionRange(4,8);
+  await press('u',{ctrlKey:true});
+  assert.equal(body.value,'\\<u><u>word</u></u>');
+  assert.equal(find('[data-format=underline]').getAttribute('aria-pressed'),'true');
+  await press('u',{ctrlKey:true});
+  assert.equal(body.value,'\\<u>word</u>');
+  for(const source of ['Use `foo` here','Use `one\ntwo` here','Read [one\ntwo](?issue=2) here']){
+    body.value=source;
+    body.select();
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,'**'+source+'**');
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
+  for(const source of ['~~~\n**literal**\n~~~','    **literal**','Example `**literal**` here']){
+    body.value=source;
+    const start=source.indexOf('**');
+    body.setSelectionRange(start,start+'**literal**'.length);
+    await press('b',{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
+});
+
+test('Knowledge keeps literal punctuation when clearing styles next to a link destination',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [key,source,selected,visible] of [
+    ['b','**[website]**(https://example.com)','**[website]**','[website](https://example.com)'],
+    ['u','[issue]<u>(?issue=1)</u>','(?issue=1)','[issue](?issue=1)'],
+    ['i','*[website]*(https://example.com)','[website]','[website](https://example.com)'],
+    ['u','<u><</u>https://example.com>','<u><</u>','<https://example.com>'],
+  ]){
+    body.value=source;
+    body.focus();
+    const start=source.indexOf(selected);
+    body.setSelectionRange(start,start+selected.length);
+    await press(key,{ctrlKey:true});
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel a'),null,source);
+    assert.equal(find('#preview-panel p').textContent,visible);
+    find('#write-tab').click();
+    body.focus();
+    await press(key,{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
+});
+
+test('Knowledge keeps paragraph text when clearing styles exposes Markdown block markers',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [key,source,visible,end=source.length] of [
+    ['b','**---**','---'],['b','**1. Item**','1. Item'],['b','**# Title**','# Title'],
+    ['i','*+ Item*','+ Item'],['u','<u>> Quote</u>','> Quote'],['b','**-** Item','- Item',5],
+  ]){
+    body.value=source;
+    body.focus();
+    body.setSelectionRange(0,end);
+    await press(key,{ctrlKey:true});
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel p')?.textContent,visible,source);
+    assert.equal(find('#preview-panel :is(hr,h1,ul,ol,blockquote,strong,em,u)'),null,source);
+    find('#write-tab').click();
+    body.focus();
+    await press(key,{ctrlKey:true});
+    assert.equal(body.value,source);
+  }
+  body.value='**# Title**\n\n**1. Item**';
+  body.select();
+  await press('b',{ctrlKey:true});
+  assert.equal(body.value,'\\# Title\n\n1\\. Item');
+});
+
+test('Knowledge formats escaped markers without changing literal text or the selection',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  for(const [key,tag,selected] of [['i','em','*word*'],['b','strong','_word_'],['3','h3','*word*'],['2','h2','# Title']]){
+    const keys={ctrlKey:true,altKey:tag.startsWith('h')};
+    body.value='\\'+selected;
+    body.focus();
+    body.setSelectionRange(1,body.value.length);
+    await press(key,keys);
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    find('#preview-tab').click();
+    assert.equal(find('#preview-panel').textContent.trim(),selected);
+    assert.equal(find('#preview-panel '+tag).textContent,selected);
+    find('#write-tab').click();
+    body.focus();
+    await press(key,keys);
+    assert.equal(body.value,'\\'+selected);
+    assert.equal(body.selectionStart,1);
+    assert.equal(body.selectionEnd,body.value.length);
+  }
+});
+
+test('Knowledge formats selected punctuation and trailing backslashes reversibly',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [key,tag] of [['b','strong'],['i','em'],['u','u']]){
+    for(const [source,selected] of [['Hello!','!'],['“Hello','“'],['C:\\','C:\\'],['C:\\folder','folder']]){
+      body.value=source;
+      body.focus();
+      const start=source.indexOf(selected);
+      body.setSelectionRange(start,start+selected.length);
+      await press(key,{ctrlKey:true});
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+      find('#preview-tab').click();
+      const panel=find('#preview-panel');
+      assert.equal(panel.textContent.trim(),source);
+      assert.equal(panel.querySelector(tag).textContent,selected);
+      find('#write-tab').click();
+      body.focus();
+      await press(key,{ctrlKey:true});
+      assert.equal(body.value,source);
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    }
+  }
+});
+
+test('Knowledge toggles selected Markdown, preserves other styles and keeps the selection active',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  for(const [format,source] of [['bold','**word**'],['italic','*word*'],['underline','<u>word</u>'],['heading','## word']]){
+    body.value='Before\n'+source+'\nAfter';
+    body.setSelectionRange(7,7+source.length);
+    find('[data-format='+format+']').click();
+    assert.equal(body.value,'Before\nword\nAfter');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'word');
+  }
+  for(const [key,expected] of [['b','**word**'],['i','***word***'],['u','***<u>word</u>***'],
+    ['i','**<u>word</u>**'],['b','<u>word</u>'],['u','word']]){
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,'Before\n'+expected+'\nAfter');
+    assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),'word');
+  }
+  for(const key of ['b','i','u','h']){
+    const source='\n  First \n\nSecond \n';
+    body.value=source;
+    body.select();
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.ok(await press(key,{ctrlKey:true}));
+    assert.equal(body.value,source);
+  }
+  body.value='One **bold** word';
+  body.select();
+  await press('i',{ctrlKey:true});
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'One **bold** word');
+  body.value='*one*\n\ntwo';
+  body.select();
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'*one*\n\n*two*');
+  await press('i',{ctrlKey:true});
+  assert.equal(body.value,'one\n\ntwo');
+});
+
+test('Knowledge formatting keeps adjacent text out of headings and treats raw HTML and code literally',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]');
+  body.focus();
+  body.value='BeforeFirst\nSecondAfter';
+  body.setSelectionRange(6,18);
+  assert.ok(await press('h',{ctrlKey:true}));
+  assert.equal(body.value,'Before\n## First\n## Second\nAfter');
+  assert.ok(await press('h',{ctrlKey:true}));
+  assert.equal(body.value,'BeforeFirst\nSecondAfter');
+  body.value='First \n\nSecond ';
+  body.select();
+  assert.ok(await press('i',{ctrlKey:true}));
+  assert.equal(body.value,'*First* \n\n*Second* ');
+  body.value='a'.repeat(body.maxLength);
+  body.select();
+  assert.ok(await press('u',{ctrlKey:true}));
+  assert.equal(body.value,'a'.repeat(body.maxLength));
+  body.value='word **nested** and <u class="bad">plain</u> and `<u>code</u>` and <u>unclosed';
+  body.setSelectionRange(0,15);
+  find('[data-format=underline]').click();
+  find('#preview-tab').click();
+  const panel=find('#preview-panel');
+  assert.equal(panel.querySelectorAll('u').length,1);
+  assert.equal(panel.querySelector('u strong').textContent,'nested');
+  assert.equal(panel.querySelector('code').textContent,'<u>code</u>');
+  assert.ok(panel.textContent.includes('<u class="bad">plain</u>'));
+  assert.ok(panel.textContent.endsWith('<u>unclosed'));
 });
 
 test('Knowledge library opens a blank page with n or N and keeps R for reporting issues',async t=>{
@@ -2810,6 +3967,96 @@ test('Knowledge shows Option+Return on Mac and preserves Command+F and Command+E
   assert.ok(await press('Enter',{metaKey:true},body));
   assert.equal(find('.kb-reader h1').textContent,'Release notes');
   assert.equal(find('.kb-body').textContent.trim(),'Feature details');
+});
+
+test('Knowledge animates both editor sizes and reverses from the visible size on Escape',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window,document}=ui, press=keyboard(ui);
+  await action('nav-knowledge');
+  // jsdom has no layout or animation clock. Supply measured sizes and record the requested keyframes.
+  const animations=[];
+  window.Element.prototype.animate=function(frames,options){
+    const animation={element:this,frames,options,cancel:t.mock.fn(()=>{this.style.width='';})};
+    animations.push(animation);
+    return animation;
+  };
+  const css=document.createElement('style');
+  css.textContent='dialog.kb-editor {width:810px;height:640px} dialog.kb-fullscreen {width:1280px;height:800px}';
+  document.head.append(css);
+  await action('knowledge-new');
+  const dialog=find('#modal'), fields=find('.kb-fields'), body=find('#issue-body');
+  const full=()=>dialog.classList.contains('kb-fullscreen');
+  fields.getBoundingClientRect=()=>({width:full()?1200:750});
+  fields.querySelector('label').getBoundingClientRect=()=>({width:full()?480:750});
+  fields.querySelector('.form-grid').getBoundingClientRect=()=>({width:full()?704:750});
+  const sizes=()=>animations.find(a=>a.element===dialog).frames.map(f=>[f.width,f.height]);
+  body.value='Stay selected';body.focus();body.setSelectionRange(5,13);
+  assert.equal(animations.length,0);
+  assert.ok(await press('Enter',{altKey:true},body));
+  assert.deepEqual(sizes(),[['810px','640px'],['1280px','800px']]);
+  assert.ok(animations.every(a=>a.options.duration>0&&a.options.duration<500));
+  assert.ok(animations.some(a=>a.element===body));
+  const title=animations.find(a=>a.element===fields.querySelector('label'));
+  assert.deepEqual(title.frames.map(f=>f.width),['100%','40%','40%']);
+  const expanding=animations.splice(0);
+  dialog.style.width='978px';
+  assert.ok(await press('Escape',{},body));
+  assert.ok(expanding.every(a=>a.cancel.mock.callCount()===1));
+  assert.deepEqual(sizes(),[['978px','800px'],['810px','640px']]);
+  assert.equal(document.activeElement,body);
+  assert.deepEqual([body.value,body.selectionStart,body.selectionEnd],['Stay selected',5,13]);
+  find('#preview-tab').click();
+  find('.kb-resize').click();
+  assert.ok(animations.some(a=>a.element===find('#preview-panel')));
+  animations.length=0;
+  find('.kb-resize').click();
+  assert.deepEqual(sizes(),[['1280px','800px'],['810px','640px']]);
+  dialog.dispatchEvent(new window.Event('close'));
+  assert.ok(animations.every(a=>a.cancel.mock.callCount()===1));
+});
+
+test('Knowledge keeps the end of a long draft visible without overriding a scroll during resizing',async t=>{
+  const {action,find,window}=await knowledgeDemo(t);
+  await action('nav-knowledge');await action('knowledge-new');
+  const dialog=find('#modal'), body=find('#issue-body'), toggle=find('.kb-resize');
+  let resize;
+  window.Element.prototype.animate=function(){
+    const animation={cancel(){}};
+    if(this===dialog)resize=animation;
+    return animation;
+  };
+  Object.defineProperties(body,{
+    scrollHeight:{value:1000},
+    clientHeight:{get:()=>dialog.classList.contains('kb-fullscreen')?600:300},
+    scrollTop:{get(){return this.top??0;},set(y){this.top=Math.min(y,this.scrollHeight-this.clientHeight);}},
+  });
+  toggle.click();
+  body.scrollTop=400;
+  toggle.click();
+  resize.onfinish();
+  assert.equal(body.scrollTop,700);
+  toggle.click();
+  body.scrollTop=200;
+  resize.onfinish();
+  assert.equal(body.scrollTop,200);
+});
+
+test('Knowledge respects reduced motion on each toggle without delaying the size or shortcuts',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,window}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  let reduce=true;
+  window.matchMedia=query=>({matches:reduce&&query==='(prefers-reduced-motion: reduce)'});
+  const animate=t.mock.fn(()=>({cancel(){}}));
+  window.Element.prototype.animate=animate;
+  const toggle=find('.kb-resize');
+  toggle.click();
+  assert.ok(find('.kb-fullscreen'));
+  assert.equal(toggle.getAttribute('aria-keyshortcuts'),'Alt+Enter Escape');
+  assert.ok(await press('Escape',{},toggle));
+  assert.ok(!find('.kb-fullscreen'));
+  assert.equal(animate.mock.callCount(),0);
+  reduce=false;
+  toggle.click();
+  assert.ok(animate.mock.callCount()>0);
 });
 
 test('Knowledge full screen preserves the draft, selection, picker, preview and the usual save shortcut',async t=>{
@@ -3157,6 +4404,124 @@ test('Knowledge tables fill the page, keep ticket numbers whole and leave long l
   // Only a column made up entirely of ticket numbers shrinks to fit them.
   assert.deepEqual([...table.querySelectorAll('.kb-key-column')].map(cell=>cell.textContent),['Ticket']);
   assert.equal(empty.querySelector('.kb-key-column'),null);
+});
+
+const libraryPage=(digit,body)=>({
+  id:digit.repeat(32),title:'Article '+digit,kind:'note',folder:'Team',author:'Jo',editor:'Dev',author_id:2,
+  created:1,updated:2,version:1,shared:0,visibility:'members',excerpt:'Preview',body,
+  activity:{viewers:1,comments:0,labels:[]},
+});
+const readerContext=page=>({items:[],next:null,reader:{version:page.version,visibility:page.visibility,shared:page.shared,
+  activity:{...page.activity,viewed:1,read:0,readers:0,reactions:[]}}});
+
+test('Knowledge displays recent and searched bodies before live activity arrives and reuses the matching list',async t=>{
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const recent=libraryPage('a','Recent **content**'), match=libraryPage('b','Search match'), older=libraryPage('c');
+  const pending=deferred(), search=deferred();
+  const {find,action,calls,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true};
+    if(route==='knowledge'){
+      if(url.searchParams.get('q')==='match')search.resolve();
+      const items=url.searchParams.has('q')?[match]:[recent,older];
+      return {items,next:null,groups:[]};
+    }
+    if(route==='knowledge/'+recent.id+'/issues')return pending.promise;
+    if(route==='knowledge/'+match.id+'/issues')return readerContext(match);
+    if(route==='knowledge/'+older.id)return {...older,body:'Older content',activity:null};
+    if(route==='knowledge/'+older.id+'/issues')return {items:[],next:null};
+  });
+  const requests=()=>calls.filter(call=>call.route.startsWith('knowledge'));
+  await action('nav-knowledge');
+  assert.deepEqual(requests().map(call=>call.route),['knowledge']);
+  assert.match(requests()[0].search,/preload=1/);
+  now+=119_999;
+  await action('knowledge-page-'+recent.id);
+  assert.equal(requests().at(-1).route,'knowledge/'+recent.id+'/issues');
+  assert.equal(find('.kb-body strong').textContent,'content');
+  assert.equal(find('[data-action=knowledge-edit]').disabled,true);
+  assert.match(requests().at(-1).search,/reader=1/);
+  pending.resolve(readerContext(recent));
+  await settle();
+  assert.ok(find('.kb-discussion'));
+  assert.equal(find('[data-action=knowledge-edit]').disabled,false);
+  await action('knowledge-home');
+  await action('knowledge-page-'+older.id);
+  assert.equal(find('.kb-body').textContent.trim(),'Older content');
+  await action('knowledge-home');
+  const field=find('#knowledge-search');
+  field.value='match';
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await search.promise;
+  await settle();
+  assert.match(requests().at(-1).search,/preload=1/);
+  // A different search gets its own two minutes, starting from its request.
+  now+=119_999;
+  await action('knowledge-page-'+match.id);
+  assert.equal(find('.kb-body').textContent.trim(),'Search match');
+  await action('nav-knowledge');
+  assert.equal(find('#knowledge-search').value,'match');
+  assert.deepEqual(requests().map(call=>call.route),['knowledge','knowledge/'+recent.id+'/issues',
+    'knowledge/'+older.id,'knowledge/'+older.id+'/issues','knowledge','knowledge/'+match.id+'/issues']);
+  now++;
+  await action('nav-knowledge');
+  assert.equal(requests().at(-1).route,'knowledge');
+  assert.match(requests().at(-1).search,/q=match/);
+});
+
+test('Knowledge replaces stale preloads, drops revoked content and expires article bodies at two minutes',async t=>{
+  const first=libraryPage('a','Old body'), latest={...first,version:2,body:'New body'}, path='knowledge/'+first.id;
+  let revoked=false;
+  const {action,find,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,body,url)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route==='knowledge')return {items:[first],next:null,groups:[]};
+    if(route===path)return {...latest,activity:null};
+    if(route===path+'/issues'&&url.searchParams.has('reader'))return revoked?
+      {httpStatus:404,error:'Knowledge page not found.'}:readerContext(latest);
+    if(route===path+'/issues')return {items:[],next:null};
+  });
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-body').textContent.trim(),'New body');
+  await action('knowledge-home');
+  revoked=true;
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-reader'),null);
+  assert.match(find('.kb-error').textContent,/not found/);
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  await action('knowledge-home');
+  assert.equal(calls.filter(call=>call.route==='knowledge').length,3);
+  now+=120_000;
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-body').textContent.trim(),'New body');
+  assert.equal(calls.filter(call=>call.route===path).length,2);
+});
+
+test('Knowledge ignores a superseded list and invalidates cached Markdown before reopening a saved edit',async t=>{
+  const slow=deferred(), page=libraryPage('e','Original'), path='knowledge/'+page.id;
+  let latest=page;
+  const {action,change,find,submit,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true};
+    if(route==='knowledge')return url.searchParams.has('kind')?{items:[latest],next:null,groups:[]}:slow.promise;
+    if(route===path+'/issues')return readerContext(latest);
+    if(route===path&&method==='PATCH'){
+      latest={...page,body:JSON.parse(body).body,version:2};
+      return {id:page.id,version:2};
+    }
+    if(route===path)return {...latest,activity:null};
+  });
+  change(find('.kb-toolbar select'),'note');
+  await settle();
+  slow.resolve({items:[libraryPage('d','Late result')],next:null,groups:[]});
+  await settle();
+  assert.equal(find('.kb-results li a').dataset.action,'knowledge-page-'+page.id);
+  await action('knowledge-page-'+page.id);
+  assert.equal(calls.filter(call=>call.route===path).length,0);
+  await action('knowledge-edit');
+  find('#issue-body').value='Revised';
+  await submit();
+  assert.equal(find('.kb-body').textContent.trim(),'Revised');
+  assert.deepEqual(calls.filter(call=>call.route===path).map(call=>call.method),['PATCH','GET']);
 });
 
 test('Knowledge rows drop a folder that repeats the page type, in English or the current language',async t=>{
@@ -9149,8 +10514,7 @@ test('the demo supports issue shortcuts without copying private links or writing
   await ui.action('issue-56');
   assert.equal(ui.find('select[name=status]').value,'In progress');
   await ui.action('dismiss');
-  await ui.action('nav-mine');
-  ui.find('.work-panel summary').click();await delay(5);
+  await ui.action('nav-mine');await delay(5);
   const row=ui.find('.work-results [data-action="issue-56"]').closest('li');
   assert.match(row.textContent,/Added a comment/);
   assert.match(row.textContent,/Changed status to In progress/);
@@ -11077,8 +12441,7 @@ test('My work moves to the new day at midnight and keeps chosen dates',async t=>
   });
   Object.defineProperty(document,'hidden',{value:false,configurable:true});
   const focus=async()=>{window.dispatchEvent(new window.Event('focus'));await settle();await settle();};
-  await action('nav-mine');
-  find('.work-panel summary').click();await delay(5);
+  await action('nav-mine');await delay(5);
   change(find('#work-period'),'1');await settle();
   assert.equal(worked.at(-1),10);
   const reads=worked.length;
@@ -11264,7 +12627,7 @@ test('My work rows keep the description a search already read',async t=>{
     if(route==='issue-search'){if(url.searchParams.get('q'))await held.promise;return {items:[row],total:1,next:null};}
   });
   await action('nav-issues');await action('nav-mine');
-  find('.work-panel').open=true;await delay(5);await settle();
+  await delay(5);await settle();
   const field=find('#query');field.value='kiosk';field.dispatchEvent(new window.Event('input',{bubbles:true}));
   await delay(5);
   assert.match(find('#results').textContent,/Payment/);

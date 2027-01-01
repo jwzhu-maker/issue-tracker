@@ -1,7 +1,6 @@
 import {ic} from './visuals.js';
 import {t,tf,translateTree} from './i18n.js';
-import {commentLimit} from './issue-options.js';
-import {markdownField,pageText,renderMarkdown} from './issue-markdown.js';
+import {markdownField,pageText,renderKnowledgeComment} from './issue-markdown.js';
 import {newPageId} from './knowledge-model.js';
 import {mountThreads} from './knowledge-threads.js';
 import {indexPassages} from './knowledge-passages.js';
@@ -190,7 +189,7 @@ export function mountDiscussion({root,host,page,user,modal,read,write,esc,hint,t
       <div class="modal-actions"><button type="button" class="outline" data-action="dismiss">Cancel</button>
         <button class="primary"${hint('submit')}>${parent?'Post reply':'Post comment'}</button></div></form>`,'kb-comment-editor');
     const form=root.querySelector('[data-form=knowledge-comment]'), field=form.elements.comment;
-    if(parent)renderMarkdown(form.querySelector('.kb-reply-to .body-copy'),parent.comment,commentLimit,(a,target)=>internalLink(a,target,true));
+    if(parent)renderKnowledgeComment(form.querySelector('.kb-reply-to .body-copy'),parent.comment,(a,target)=>internalLink(a,target,true));
     editField(field);
     if(anchor)form.querySelector('blockquote button').onclick=()=>{
       anchor=null;

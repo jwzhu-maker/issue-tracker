@@ -60,6 +60,15 @@ export async function verifyKnowledge({db,json,call,knowledgeAttempts}){
   const found=await get('knowledge?q=RÉSUMÉ&kind=decision&folder=Payments');
   assert.equal(found.items[0].editor,'Ben');
   assert.equal(found.items[0].body,undefined);
+  const warm=await get('knowledge?preload=1&q=RÉSUMÉ&kind=decision&folder=Payments');
+  assert.equal(warm.items[0].body,(await get(path)).body);
+  assert.equal(warm.items[0].author,first.author);
+  assert.deepEqual(warm.groups,found.groups);
+  const context=await get(path+'/issues?reader=1');
+  assert.deepEqual(context.items.map(row=>row.id),[issue.id]);
+  assert.equal(context.reader.version,2);
+  assert.equal(context.reader.body,undefined);
+  await get(path+'/issues?reader=1',other,404);
   assert.deepEqual(found.groups,[{folder:'Payments',archived:0,count:1}]);
   assert.deepEqual((await get('knowledge?q=%25')).items,[]);
   assert.deepEqual((await get('knowledge?folder=Checkout')).items,[]);
@@ -113,6 +122,17 @@ export async function verifyKnowledge({db,json,call,knowledgeAttempts}){
   const batch=await get('knowledge?kind=release&folder=');
   assert.equal(batch.items.length,pageSize);
   assert.equal(batch.next,pageSize);
+  for(const filter of ['','&q=Release&kind=release&folder=']){
+    const preloaded=await get('knowledge?preload=1'+filter);
+    const ordinary=await get('knowledge?offset=0'+filter);
+    assert.deepEqual(preloaded.items.map(row=>row.id),ordinary.items.map(row=>row.id));
+    assert.equal(preloaded.next,pageSize);
+    assert.deepEqual(preloaded.items.filter(row=>row.body).map(row=>row.id),ordinary.items.slice(0,10).map(row=>row.id));
+  }
+  for(const filter of ['picker=1','offset=30','issue='+issue.id]){
+    assert.ok((await get('knowledge?preload=1&'+filter)).items.every(item=>item.body===undefined));
+  }
+  assert.deepEqual((await get('knowledge?preload=1',other)).items,[]);
   const last=await get('knowledge?kind=release&folder=&offset='+batch.next);
   assert.equal(last.next,null);
   assert.equal(last.groups,undefined);
@@ -404,6 +424,10 @@ async function verifyActivity({db,get,post,patch,json,author,editor,admin,other}
   await Promise.all([' Testing ','testing'].map(label=>update('labels',{label,active:true})));
   assert.equal((await get(path)).activity.labels.length,1);
   assert.equal((await get('knowledge?q=TeStInG')).items[0].id,id);
+  assert.equal((await get('knowledge?q=TeStInG&preload=1')).items[0].body,initial.body);
+  for(const who of [editor,author]){
+    assert.deepEqual((await get(path+'/issues?reader=1',who)).reader.activity,(await get(path,who)).activity);
+  }
   await update('labels',{label:'TESTING',active:false});
   assert.deepEqual((await get(path)).activity.labels,[]);
   const labels=Array.from({length:12},(_,i)=>'Label '+i);
@@ -504,7 +528,7 @@ async function verifyVisibility({db,member,get,post,patch,report,send,json,autho
   const path='knowledge/'+id;
   const listed=async (query,token)=>(await get('knowledge?'+query,token)).items.some(page=>page.id===id);
   const folders=async token=>(await get('knowledge',token)).groups.map(group=>group.folder);
-  const queries=['','q=zebra','q=Vendor','folder=Internal','kind=project','picker=1','q=zebra&picker=1','issue='+issue.id];
+  const queries=['','preload=1','q=zebra&preload=1','q=zebra','q=Vendor','folder=Internal','kind=project','picker=1','q=zebra&picker=1','issue='+issue.id];
   assert.equal((await get(path,admin)).visibility,'admins');
   for(const query of queries)assert.equal(await listed(query,admin),true,query);
   assert.ok((await folders(admin)).includes('Internal'));
@@ -517,6 +541,7 @@ async function verifyVisibility({db,member,get,post,patch,report,send,json,autho
       await get(path+'/versions/1',token,404);
       assert.deepEqual((await get(path+'/versions',token)).items,[]);
       assert.deepEqual((await get(path+'/issues',token)).items,[]);
+      await get(path+'/issues?reader=1',token,404);
       // The same answer as an address that was never used, even with the right version.
       for(const fields of [{title:'Taken over'},{visibility:'members'},{archived:true}])await patch(id,{version,...fields},token,404);
     }

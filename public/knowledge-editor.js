@@ -1,7 +1,9 @@
 import {enablePageFiles} from './knowledge-attachments.js';
-import {enableMarkdown} from './issue-markdown.js';
+import {enableMarkdown,isKnowledgeField} from './issue-markdown.js';
 import {pageKinds,pageVisibilities,sharedTarget,trackerLink} from './knowledge-model.js';
 import {ic} from './visuals.js';
+import {appleKeyboard} from './shortcuts.js';
+import {bindFormatting} from './knowledge-formatting.js';
 import {t,translateTree} from './i18n.js';
 
 export function editMarkdown(field,value,options){
@@ -9,12 +11,20 @@ export function editMarkdown(field,value,options){
   let fileLink;
   enableMarkdown(field,value,(a,target)=>link(a,target,true),(a,ref)=>fileLink?fileLink(a,ref):a.replaceWith(...a.childNodes));
   const editor=field.closest('.markdown-editor');
-  const showFormatting=field.name==='body'||field.form.dataset.form==='knowledge-comment';
+  const showFormatting=isKnowledgeField(field);
   const tools=document.createElement('div');
   tools.className='knowledge-tools';
-  tools.innerHTML=`${showFormatting?`<button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
+  tools.innerHTML=`${showFormatting?`<span class="kb-heading-tool">
+      <button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
+      <select data-heading-level aria-label="Heading level" title="Heading level">
+        <option value="0">Normal text</option>
+        ${[1,2,3,4,5,6].map(n=>`<option value="${n}">H${n}</option>`).join('')}
+        <option value="" hidden disabled>–</option>
+      </select>
+    </span>
     <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
     <button type="button" data-format="italic" aria-label="Italic" title="Italic"><i>I</i></button>
+    <button type="button" data-format="underline" aria-label="Underline" title="Underline"><u>U</u></button>
     <button type="button" data-format="list" aria-label="List item" title="List item">${ic('list',16)}</button>
     <button type="button" data-insert="issue">${ic('issues',15)}Insert issue</button>`:''}
     <button type="button" data-insert="knowledge">${ic('knowledge',15)}Insert page</button>`;
@@ -27,6 +37,51 @@ export function editMarkdown(field,value,options){
     button.setAttribute('aria-controls',picker.id);
   }
   translateTree(tools);
+  let formatting;
+  if(showFormatting){
+    const shortcuts=new Map(), mac=appleKeyboard(), mod=mac?'Cmd':'Ctrl';
+    for(const [key,format] of Object.entries({b:'bold',i:'italic',u:'underline',h:'heading'})){
+      const button=tools.querySelector('[data-format="'+format+'"]');
+      button.title+=' · '+mod+'+'+key.toUpperCase();
+      button.setAttribute('aria-keyshortcuts','Control+'+key+' Meta+'+key);
+      shortcuts.set(key,button);
+    }
+    const levels=tools.querySelector('[data-heading-level]');
+    const headingKeys=mac?'Cmd+Option+':'Ctrl+Alt+';
+    levels.title+=' · '+headingKeys+'1–6 · '+t('Normal text')+' · '+headingKeys+'0';
+    const styledPicker=window.CSS?.supports?.('appearance','base-select');
+    for(const option of levels.options){
+      if(!option.value)continue;
+      const shortcut=headingKeys+option.value;
+      option.setAttribute('aria-keyshortcuts','Control+Alt+'+option.value+' Meta+Alt+'+option.value);
+      // Native system pickers can only display the option's plain text.
+      if(styledPicker)option.dataset.shortcut=shortcut;
+      else option.append(' · '+shortcut);
+    }
+    formatting=bindFormatting(field,[...shortcuts.values()],insert,levels);
+    levels.addEventListener('change',()=>{
+      if(levels.value!=='')applyFormat('heading',Number(levels.value));
+      field.focus();
+    });
+    field.addEventListener('keydown',event=>{
+      if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.shiftKey||
+        event.ctrlKey===event.metaKey)return;
+      if(event.altKey){
+        // Option can produce a symbol on Mac. Keep AltGr text input intact.
+        const altGraph=event.ctrlKey&&event.getModifierState('AltGraph');
+        const digit=altGraph?event.key:event.code.match(/^Digit([0-6])$/)?.[1]??event.key;
+        if(!/^[0-6]$/.test(digit))return;
+        event.preventDefault();
+        const level=Number(digit);
+        if(!event.repeat)applyFormat('heading',formatting.headingLevel()===level?undefined:level);
+        return;
+      }
+      const button=shortcuts.get(event.key?.toLowerCase());
+      if(!button)return;
+      event.preventDefault();
+      if(!event.repeat)button.click();
+    });
+  }
   const write=editor.querySelector('#write-panel');
   write.prepend(tools,picker);
   let trigger, timer, request=0;
@@ -39,8 +94,7 @@ export function editMarkdown(field,value,options){
     picker.replaceChildren();
     if(focus)field.focus();
   }
-  function insert(text,selectStart=text.length,selectEnd=selectStart){
-    const start=field.selectionStart, end=field.selectionEnd;
+  function insert(text,selectStart=text.length,selectEnd=selectStart,start=field.selectionStart,end=field.selectionEnd){
     if(field.value.length+text.length-(end-start)>field.maxLength){
       toast('The link or formatting would exceed the character limit.','error');
       return;
@@ -50,6 +104,7 @@ export function editMarkdown(field,value,options){
     field.focus();
     field.setSelectionRange(start+selectStart,start+selectEnd);
     field.dispatchEvent(new window.Event('input',{bubbles:true}));
+    return true;
   }
   // Everyone who can read this text sees the link label, so an admins-only title stays out of it.
   // Administrators still see the title: a "Knowledge page" label is filled in on the issue.
@@ -107,18 +162,46 @@ export function editMarkdown(field,value,options){
       }).catch(()=>{}); // A valid link can still be saved when the lookup is unavailable.
     }
   });
+  // Undo generated prefixes, line breaks and escapes only when toggling
+  // unchanged text back to its original Markdown.
+  let reversibleEdit;
+  field.addEventListener('input',()=>{reversibleEdit=null;});
   tools.addEventListener('click',event=>{
     const button=event.target.closest('button');
     if(!button||button.dataset.insert==='file')return;
     if(button.dataset.insert)return trigger===button?close(true):open(button);
-    const format=button.dataset.format;
-    const [before,placeholder,after]={
-      heading:['## ','Heading',''],bold:['**','Bold','**'],italic:['*','Italic','*'],list:['- ','List item',''],
-    }[format];
-    const newline=!after&&field.selectionStart>0&&field.value[field.selectionStart-1]!=='\n'?'\n':'';
-    const text=selected()||t(placeholder), start=newline.length+before.length;
-    insert(newline+before+text+after,start,start+text.length);
+    applyFormat(button.dataset.format);
   });
+  function applyFormat(format,level){
+    const {value,selectionStart:start,selectionEnd:end}=field;
+    if(format==='list'){
+      const prefix=start&&value[start-1]!=='\n'?'\n- ':'- ';
+      const text=selected()||t('List item');
+      insert(prefix+text,prefix.length,prefix.length+text.length);
+      return;
+    }
+    const prior=reversibleEdit?.format===format&&reversibleEdit.value===value&&
+      reversibleEdit.from===start&&reversibleEdit.to===end?reversibleEdit:null;
+    if(prior&&!level){
+      const {text,originalStart,originalEnd,begin,finish}=prior;
+      if(insert(text,originalStart-begin,originalEnd-begin,begin,finish)&&start===end)
+        formatting.lineChanged(value,start);
+      return;
+    }
+    const edit=formatting.toggle(format,level);
+    if(!edit)return;
+    if(edit.error)return toast(edit.error,'warning');
+    if(!insert(edit.text,edit.from,edit.to,edit.start,edit.end))return;
+    if(start===end)formatting.lineChanged(value,start);
+    if(prior){
+      reversibleEdit={...prior,value:field.value,from:field.selectionStart,to:field.selectionEnd,
+        finish:prior.finish+field.value.length-value.length};
+    }else if(edit.restore){
+      reversibleEdit={format,value:field.value,from:field.selectionStart,to:field.selectionEnd,
+        originalStart:start,originalEnd:end,
+        begin:edit.start,finish:edit.start+edit.text.length,text:value.slice(edit.start,edit.end)};
+    }
+  }
   function open(button){
     close();
     trigger=button;
