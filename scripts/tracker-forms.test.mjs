@@ -2958,6 +2958,113 @@ test('Knowledge tables fill the page, keep ticket numbers whole and leave long l
   assert.equal(empty.querySelector('.kb-key-column'),null);
 });
 
+const libraryPage=(digit,body)=>({
+  id:digit.repeat(32),title:'Article '+digit,kind:'note',folder:'Team',author:'Jo',editor:'Dev',author_id:2,
+  created:1,updated:2,version:1,shared:0,visibility:'members',excerpt:'Preview',body,
+  activity:{viewers:1,comments:0,labels:[]},
+});
+const readerContext=page=>({items:[],next:null,reader:{version:page.version,visibility:page.visibility,shared:page.shared,
+  activity:{...page.activity,viewed:1,read:0,readers:0,reactions:[]}}});
+
+test('Knowledge displays recent and searched bodies before live activity arrives and reuses the matching list',async t=>{
+  const recent=libraryPage('a','Recent **content**'), match=libraryPage('b','Search match'), older=libraryPage('c');
+  const pending=deferred(), search=deferred();
+  const {find,action,calls,window}=await app(t,'/?workspace=mobile',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true};
+    if(route==='knowledge'){
+      if(url.searchParams.get('q')==='match')search.resolve();
+      const items=url.searchParams.has('q')?[match]:[recent,older];
+      return {items,next:null,groups:[]};
+    }
+    if(route==='knowledge/'+recent.id+'/issues')return pending.promise;
+    if(route==='knowledge/'+match.id+'/issues')return readerContext(match);
+    if(route==='knowledge/'+older.id)return {...older,body:'Older content',activity:null};
+    if(route==='knowledge/'+older.id+'/issues')return {items:[],next:null};
+  });
+  const requests=()=>calls.filter(call=>call.route.startsWith('knowledge'));
+  await action('nav-knowledge');
+  assert.deepEqual(requests().map(call=>call.route),['knowledge']);
+  assert.match(requests()[0].search,/preload=1/);
+  await action('knowledge-page-'+recent.id);
+  assert.equal(find('.kb-body strong').textContent,'content');
+  assert.equal(find('[data-action=knowledge-edit]').disabled,true);
+  assert.match(requests().at(-1).search,/reader=1/);
+  pending.resolve(readerContext(recent));
+  await settle();
+  assert.ok(find('.kb-discussion'));
+  assert.equal(find('[data-action=knowledge-edit]').disabled,false);
+  await action('knowledge-home');
+  await action('knowledge-page-'+older.id);
+  assert.equal(find('.kb-body').textContent.trim(),'Older content');
+  await action('knowledge-home');
+  const field=find('#knowledge-search');
+  field.value='match';
+  field.dispatchEvent(new window.Event('input',{bubbles:true}));
+  await search.promise;
+  await settle();
+  assert.match(requests().at(-1).search,/preload=1/);
+  await action('knowledge-page-'+match.id);
+  assert.equal(find('.kb-body').textContent.trim(),'Search match');
+  await action('nav-knowledge');
+  assert.equal(find('#knowledge-search').value,'match');
+  assert.deepEqual(requests().map(call=>call.route),['knowledge','knowledge/'+recent.id+'/issues',
+    'knowledge/'+older.id,'knowledge/'+older.id+'/issues','knowledge','knowledge/'+match.id+'/issues']);
+});
+
+test('Knowledge replaces stale preloads, drops revoked content and expires the batch without sliding on use',async t=>{
+  const first=libraryPage('a','Old body'), latest={...first,version:2,body:'New body'}, path='knowledge/'+first.id;
+  let revoked=false;
+  const {action,find,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,body,url)=>{
+    if(route==='session')return {knowledge:true,user:tester};
+    if(route==='knowledge')return {items:[first],next:null,groups:[]};
+    if(route===path)return {...latest,activity:null};
+    if(route===path+'/issues'&&url.searchParams.has('reader'))return revoked?
+      {httpStatus:404,error:'Knowledge page not found.'}:readerContext(latest);
+    if(route===path+'/issues')return {items:[],next:null};
+  });
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-body').textContent.trim(),'New body');
+  await action('knowledge-home');
+  revoked=true;
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-reader'),null);
+  assert.match(find('.kb-error').textContent,/not found/);
+  await action('knowledge-home');
+  assert.equal(calls.filter(call=>call.route==='knowledge').length,3);
+  const now=Date.now();
+  t.mock.method(Date,'now',()=>now+31000);
+  await action('knowledge-page-'+first.id);
+  assert.equal(find('.kb-body').textContent.trim(),'New body');
+  assert.equal(calls.filter(call=>call.route===path).length,2);
+});
+
+test('Knowledge ignores a superseded list and invalidates cached Markdown before reopening a saved edit',async t=>{
+  const slow=deferred(), page=libraryPage('e','Original'), path='knowledge/'+page.id;
+  let latest=page;
+  const {action,change,find,submit,calls}=await app(t,'/?workspace=mobile&knowledge=all',tester,(route,method,body,url)=>{
+    if(route==='session')return {user:tester,knowledge:true};
+    if(route==='knowledge')return url.searchParams.has('kind')?{items:[latest],next:null,groups:[]}:slow.promise;
+    if(route===path+'/issues')return readerContext(latest);
+    if(route===path&&method==='PATCH'){
+      latest={...page,body:JSON.parse(body).body,version:2};
+      return {id:page.id,version:2};
+    }
+    if(route===path)return {...latest,activity:null};
+  });
+  change(find('.kb-toolbar select'),'note');
+  await settle();
+  slow.resolve({items:[libraryPage('d','Late result')],next:null,groups:[]});
+  await settle();
+  assert.equal(find('.kb-results li a').dataset.action,'knowledge-page-'+page.id);
+  await action('knowledge-page-'+page.id);
+  assert.equal(calls.filter(call=>call.route===path).length,0);
+  await action('knowledge-edit');
+  find('#issue-body').value='Revised';
+  await submit();
+  assert.equal(find('.kb-body').textContent.trim(),'Revised');
+  assert.deepEqual(calls.filter(call=>call.route===path).map(call=>call.method),['PATCH','GET']);
+});
+
 test('Knowledge rows drop a folder that repeats the page type, in English or the current language',async t=>{
   const rows=[['release','Release notes'],['release','发布说明'],['release','RELEASE NOTES'],['release','Mobile'],['note','Release notes']];
   const user={...tester,locale:'zh-CN'};

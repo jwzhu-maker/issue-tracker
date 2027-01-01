@@ -60,9 +60,20 @@ function addSizeControl(form){
 export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toast,hint,user,demo,workspace,urlFor,inbox,
   canShare,share,resolveShare,canImport,writeImport,canRestrict,findIssues,issueText,code,statusLabel,displayPerson,newIssue}){
   let filters=emptyFilters(), folders=[], current=null, discussion=null;
-  const reset=()=>{filters=emptyFilters();folders=[];current=discussion=null;};
+  // Keep just one first batch in this tab. A cache hit never extends its lifetime.
+  let batch=null, generation=0;
+  const scope=()=>JSON.stringify([workspace(),user()?.id,user()?.role]);
+  const invalidate=()=>{batch=null;generation++;};
+  function cached(){
+    if(batch&&(demo()||batch.scope!==scope()||Date.now()>=batch.expires))invalidate();
+    return batch;
+  }
+  const reset=()=>{invalidate();filters=emptyFilters();folders=[];current=discussion=null;};
   document.addEventListener('selectionchange',()=>discussion?.selection?.changed());
-  document.addEventListener('visibilitychange',()=>discussion?.recordView());
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)invalidate();
+    else discussion?.recordView();
+  });
   const pageAnchor=(page,content)=>`<a href="${esc(urlFor('knowledge',page.id))}" data-action="knowledge-page-${page.id}">${content}</a>`;
   // The team choice covers a page that also has a public link. Limiting it to admins turns the link off.
   const visibilityField=(label,selected='members',shared=false)=>canRestrict()?`<label>${label}<select name="visibility">${
@@ -181,8 +192,19 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       async function fetchPages(){
         if(!isCurrent())return;
         try{
-          const result=await read('knowledge?'+params,isCurrent);
-          if(!isCurrent())return;
+          const preload=!offset&&!demo();
+          if(preload)params.set('preload','1');
+          const path='knowledge?'+params, saved=preload&&cached();
+          let result;
+          if(saved?.path===path)result=saved.result;
+          else{
+            if(preload)invalidate();
+            const owner=scope(), started=generation, expires=Date.now()+30_000;
+            result=await read(path,isCurrent);
+            if(!isCurrent())return;
+            if(preload&&started===generation&&owner===scope()&&result.items.some(row=>typeof row.body==='string'))
+              batch={path,scope:owner,expires,result};
+          }
           if(result.groups){
             groups=result.groups;
             rememberFolders(groups);
@@ -208,12 +230,12 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
 
   // A link can originate in either editor. Read current titles and statuses
   // independently of cached issue details, whose versions don't change on a page edit.
-  async function related(host,path,issueSide=false,offset=0){
+  async function related(host,path,issueSide=false,offset=0,initial=null){
     const list=host.querySelector('ul'), notice=host.querySelector('[role=status]');
     const active=()=>list.isConnected;
     notice.textContent=t('Loading…');
     try{
-      const result=await read(path+(path.includes('?')?'&':'?')+'offset='+offset,active);
+      const result=initial??await read(path+(path.includes('?')?'&':'?')+'offset='+offset,active);
       if(!active())return;
       for(const row of result.items){
         const title=issueSide?row.title:issueText(row,'title');
@@ -276,8 +298,11 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     translateTree(host);
     const notice=host.querySelector('[role=status]');
     const active=()=>notice.isConnected;
+    const notification=inbox.selection(id);
+    if(notification)invalidate();
+    const row=cached()?.result.items.find(item=>item.id===id&&typeof item.body==='string');
     let page;
-    try{page=await read('knowledge/'+id,active);}
+    try{page=row?{...row}:await read('knowledge/'+id,active);}
     catch(error){if(active())failure(notice,error,()=>show(host,id));return;}
     if(!active())return;
     current=page;
@@ -309,9 +334,57 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     translateTree(host);
     renderMarkdown(host.querySelector('.kb-body'),page.body,pageBodyLimit,link);
     outline(host);
-    if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:writeActivity,notification:inbox.selection(id),
+    const path='knowledge/'+id+'/issues';
+    const issueList=host.querySelector('.kb-related ul');
+    let links;
+    if(row){
+      // Paint the Markdown immediately. Confirm access and version in the usual
+      // linked-issues request before enabling edits or recording a view.
+      const article=host.querySelector('article'), connected=()=>article.isConnected, started=generation;
+      const actions=host.querySelectorAll('.kb-actions button, .kb-reader button[data-action]');
+      for(const button of actions)button.disabled=true;
+      try{
+        links=await read(path+'?reader=1',connected);
+      }catch(error){
+        if(started===generation)invalidate();
+        if(!connected())return;
+        current=null;
+        document.title=t('Knowledge')+' · '+t('Issue tracker');
+        host.innerHTML=`<div class="kb-top">${back()}</div><div role="status"></div>`;
+        translateTree(host);
+        failure(host.lastElementChild,error,()=>show(host,id));
+        return;
+      }
+      const reader=links.reader;
+      if(!reader||reader.version!==page.version||reader.visibility!==page.visibility||reader.shared!==page.shared){
+        if(started===generation)invalidate();
+        if(connected())return show(host,id);
+        return;
+      }
+      if(!connected())return;
+      page.activity=row.activity=reader.activity;
+      for(const button of actions)button.disabled=false;
+    }
+    if(page.activity)discussion=mountDiscussion({root,host,page,user:user(),modal,read,write:changeActivity,notification,
       esc,hint,toast,stamp,displayPerson});
-    void related(host.querySelector('.kb-related'),'knowledge/'+id+'/issues');
+    if(issueList.isConnected)void related(host.querySelector('.kb-related'),path,false,0,links);
+  }
+
+  async function changeActivity(id,action,fields,method){
+    const saved=cached();
+    try{
+      const result=await writeActivity(id,action,fields,method);
+      // A label change can change the membership of a search result.
+      if(action==='labels')invalidate();
+      else if(saved&&saved===cached()){
+        const row=saved.result.items.find(item=>item.id===id);
+        if(row)row.activity=result.activity;
+      }
+      return result;
+    }catch(error){
+      if([403,404,409].includes(error.status))invalidate();
+      throw error;
+    }
   }
 
   function editor({page,source=page,kind=source?.kind??'note',issue}={}){
@@ -388,7 +461,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     if(form.querySelector('[data-public-edit]'))fields.shared=true;
     form.inert=true;
     try{
-      const saved=await write(id,fields);
+      const saved=await write(id,fields).finally(invalidate);
       if(!form.isConnected||!form.closest('dialog').open)return;
       go(saved.id,form.dataset.issue);
       toast('Page saved');
@@ -398,18 +471,18 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     const page=current;
     if(!window.confirm(t(page.archived?'Reopen this page for editing?':
       page.shared?'Archive this page and turn off its public link?':'Archive this page? Existing links will still work.')))return;
-    await write(page.id,{version:page.version,archived:!page.archived});
+    await write(page.id,{version:page.version,archived:!page.archived}).finally(invalidate);
     if(current!==page||!root.querySelector('[data-knowledge]'))return;
     go(page.id);
     toast(page.archived?'Page reopened':'Page archived');
   }
   async function saveImport(form){
-    const batch=form.reviewedImport();
+    const imported=form.reviewedImport();
     form.inert=true;
     try{
-      const {ids}=await writeImport(batch);
+      const {ids}=await writeImport(imported).finally(invalidate);
       if(!form.isConnected||!form.closest('dialog').open)return;
-      filters={...emptyFilters(),folder:batch.pages[0].folder||null};
+      filters={...emptyFilters(),folder:imported.pages[0].folder||null};
       go(ids.length===1?ids[0]:null);
       toast('Pages imported');
     }finally{form.inert=false;}
@@ -419,6 +492,7 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     return openSharing({root,page,modal,read,update:share,toast,enabled:canShare(),demo:demo(),
       teamUrl:new URL(urlFor('knowledge',page?.id??'all'),location.origin).href,
       onAccess(shared){
+        if(Boolean(page.shared)!==shared)invalidate();
         if(current!==page)return;
         page.shared=shared;
         const badge=root.querySelector('[data-knowledge] [data-shared]');
@@ -438,7 +512,10 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       versions=(await read(path,active)).items;
       // Another editor can save while the reader is open. A snapshot of the
       // displayed version means it is no longer the current one.
-      if(active()&&versions[0]?.version>=page.version)page=await read('knowledge/'+page.id,active);
+      if(active()&&versions[0]?.version>=page.version){
+        invalidate();
+        page=await read('knowledge/'+page.id,active);
+      }
     }catch(error){if(active())failure(notice,error,history);return;}
     if(!active())return;
     if(!versions.length){notice.textContent=t('No previous versions.');return;}
