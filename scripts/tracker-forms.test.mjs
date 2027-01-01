@@ -2601,21 +2601,31 @@ function typeInPage(ui,field,text){
 }
 
 for(const modifier of ['ctrlKey','metaKey']){
-  test('Knowledge number shortcuts toggle H1 through H6 at the caret using '+modifier,async t=>{
-    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui);
+  test('Knowledge number shortcuts toggle H1 through H6 at the caret using Alt and '+modifier,async t=>{
+    const mac=modifier==='metaKey';
+    const ui=await knowledgeDemo(t,'en',{prepare(window){
+      Object.defineProperty(window.navigator,'platform',{value:mac?'MacIntel':'Win32'});
+    }});
+    const {action,find}=ui,press=keyboard(ui);
     await action('nav-knowledge');await action('knowledge-new');
     const {body,title}=find('[data-form=knowledge]').elements;
-    const levels=find('[data-heading-level]'),heading=find('[data-format=heading]'),keys={[modifier]:true};
+    const levels=find('[data-heading-level]'),heading=find('[data-format=heading]'),keys={[modifier]:true,altKey:true};
+    assert.ok(levels.title.includes(mac?'Cmd+Option+1–6':'Ctrl+Alt+1–6'));
     assert.equal(await press('1',keys,title),false);
     body.focus();
+    assert.equal(await press('@',{ctrlKey:true,altKey:true,code:'Digit2',modifierAltGraph:true}),false);
     for(const key of ['0','7','8','9'])assert.equal(await press(key,keys),false);
-    for(const extra of [{shiftKey:true},{altKey:true},{isComposing:true},{ctrlKey:true,metaKey:true}])
+    for(const key of ['b','i','u','h'])assert.equal(await press(key,keys),false);
+    for(const extra of [{shiftKey:true},{[modifier]:false},{isComposing:true},{ctrlKey:true,metaKey:true}])
       assert.equal(await press('1',{...keys,...extra}),false);
     const original='Before\nTitle\nAfter';
     body.value=original;
     body.setSelectionRange(9,9);
     for(let n=1;n<=6;n++){
       const key=String(n),formatted='Before\n'+'#'.repeat(n)+' Title\nAfter';
+      assert.equal(levels.options[n].getAttribute('aria-keyshortcuts'),'Control+Alt+'+n+' Meta+Alt+'+n);
+      assert.equal(await press(key,{[modifier]:true,code:'Digit'+n}),false);
+      assert.equal(body.value,original);
       assert.ok(await press(key,keys));
       assert.equal(body.value,formatted);
       assert.equal(levels.value,key);
@@ -2630,16 +2640,16 @@ for(const modifier of ['ctrlKey','metaKey']){
       assert.equal(heading.getAttribute('aria-pressed'),'false');
     }
     body.value='';
-    await press('4',keys);
+    assert.ok(await press(mac?'¢':'4',{...keys,code:'Digit4'}));
     typeInPage(ui,body,'Heading\nPlain');
     assert.equal(body.value,'#### Heading\nPlain');
     assert.equal(heading.getAttribute('aria-pressed'),'false');
-    await press('h',keys);
+    await press('h',{[modifier]:true});
     assert.equal(body.value,'#### Heading\n#### Plain');
   });
 
-  test('Knowledge number shortcuts change selected heading levels and restore plain text using '+modifier,async t=>{
-    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui),keys={[modifier]:true};
+  test('Knowledge number shortcuts change selected heading levels and restore plain text using Alt and '+modifier,async t=>{
+    const ui=await knowledgeDemo(t), {action,find}=ui,press=keyboard(ui),keys={[modifier]:true,altKey:true};
     await action('nav-knowledge');await action('knowledge-new');
     const body=find('[name=body]');
     body.focus();
@@ -3352,17 +3362,18 @@ test('Knowledge formats escaped markers without changing literal text or the sel
   await action('nav-knowledge');await action('knowledge-new');
   const body=find('[name=body]');
   for(const [key,tag,selected] of [['i','em','*word*'],['b','strong','_word_'],['3','h3','*word*'],['2','h2','# Title']]){
+    const keys={ctrlKey:true,altKey:tag.startsWith('h')};
     body.value='\\'+selected;
     body.focus();
     body.setSelectionRange(1,body.value.length);
-    await press(key,{ctrlKey:true});
+    await press(key,keys);
     assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
     find('#preview-tab').click();
     assert.equal(find('#preview-panel').textContent.trim(),selected);
     assert.equal(find('#preview-panel '+tag).textContent,selected);
     find('#write-tab').click();
     body.focus();
-    await press(key,{ctrlKey:true});
+    await press(key,keys);
     assert.equal(body.value,'\\'+selected);
     assert.equal(body.selectionStart,1);
     assert.equal(body.selectionEnd,body.value.length);

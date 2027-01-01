@@ -35,7 +35,7 @@ export function editMarkdown(field,value,options){
   translateTree(tools);
   let formatting;
   if(page){
-    const shortcuts=new Map(), mod=appleKeyboard()?'Cmd':'Ctrl';
+    const shortcuts=new Map(), mac=appleKeyboard(), mod=mac?'Cmd':'Ctrl';
     for(const [key,format] of Object.entries({b:'bold',i:'italic',u:'underline',h:'heading'})){
       const button=tools.querySelector('[data-format="'+format+'"]');
       button.title+=' · '+mod+'+'+key.toUpperCase();
@@ -43,9 +43,9 @@ export function editMarkdown(field,value,options){
       shortcuts.set(key,button);
     }
     const levels=tools.querySelector('[data-heading-level]');
-    levels.title+=' · '+mod+'+1–6';
+    levels.title+=mac?' · Cmd+Option+1–6':' · Ctrl+Alt+1–6';
     for(const option of levels.options){
-      if(option.value)option.setAttribute('aria-keyshortcuts','Control+'+option.value+' Meta+'+option.value);
+      if(option.value)option.setAttribute('aria-keyshortcuts','Control+Alt+'+option.value+' Meta+Alt+'+option.value);
     }
     formatting=bindFormatting(field,[...shortcuts.values()],insert,levels);
     levels.addEventListener('change',()=>{
@@ -54,15 +54,22 @@ export function editMarkdown(field,value,options){
       field.focus();
     });
     field.addEventListener('keydown',event=>{
-      if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.shiftKey||
+      if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.shiftKey||
         event.ctrlKey===event.metaKey)return;
-      const level=/^[1-6]$/.test(event.key)?Number(event.key):0;
+      if(event.altKey){
+        // Option can produce a symbol on Mac. Keep AltGr text input intact.
+        const altGraph=event.ctrlKey&&event.getModifierState('AltGraph');
+        const digit=altGraph?event.key:event.code.match(/^Digit([1-6])$/)?.[1]??event.key;
+        if(!/^[1-6]$/.test(digit))return;
+        event.preventDefault();
+        const level=Number(digit);
+        if(!event.repeat)applyFormat('heading',formatting.headingLevel()===level?undefined:level);
+        return;
+      }
       const button=shortcuts.get(event.key?.toLowerCase());
-      if(!button&&!level)return;
+      if(!button)return;
       event.preventDefault();
-      if(event.repeat)return;
-      if(level)applyFormat('heading',formatting.headingLevel()===level?undefined:level);
-      else button.click();
+      if(!event.repeat)button.click();
     });
   }
   const write=editor.querySelector('#write-panel');

@@ -131,7 +131,7 @@ With no text selected, toggle bold, italic or underline before you type. You can
 
 Choose **H1** through **H6** from the dropdown beside **H** to format the current line or selected text. Choose another level to change an existing heading. The **H** button and **Ctrl+H** (**Cmd+H** on Mac) toggle the last level you chose in this editor, starting with **H2**. Press **Enter** to start a normal paragraph.
 
-In **Page content**, press **Ctrl+1** through **Ctrl+6** (**Cmd+1** through **Cmd+6** on Mac) to apply the matching heading level. Press the same shortcut again to return to normal text. If your browser uses these shortcuts to switch tabs, use the heading dropdown.
+In **Page content**, press **Ctrl+Alt+1** through **Ctrl+Alt+6** (**Cmd+Option+1** through **Cmd+Option+6** on Mac) to apply the matching heading level. Press the same shortcut again to return to normal text. **Ctrl+1–6** and **Cmd+1–6** remain available for switching browser tabs.
 
 Use **Preview** to check the Markdown, then **Save page**. Members of this project can read and edit the page unless it is limited to admins. The team address stays the same when the title or folder changes.
 
