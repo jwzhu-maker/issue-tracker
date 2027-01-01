@@ -1,5 +1,5 @@
 import {pageEditorTokens,pageInlineTokens} from './issue-markdown.js';
-import {bindTypingStyles} from './knowledge-typing.js';
+import {bindTypingStyles,closingEscape,needsExplicitMarkers} from './knowledge-typing.js';
 
 const markers={
   bold:{style:'bold',open:'**',close:'**',explicit:{open:'<strong>',close:'</strong>'}},
@@ -356,7 +356,7 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
   const active=parts.filter(Boolean);
   if(!active.length)return;
   const hasStyle=part=>heading?part.heading:part.styles.some(marker=>marker.style===format);
-  let first,last,result='';
+  let first,last,result='',escaped=false;
   for(const [index,part] of parts.entries()){
     if(index)result+='\n';
     if(!part){result+=lines[index];continue;}
@@ -370,11 +370,20 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
       continue;
     }
     const {styles}=part,prefix=part.heading||(heading?'## ':'');
-    if(!heading&&!hasStyle(part))styles.push(markers[format]);
+    if(!heading&&!hasStyle(part)){
+      const marker=markers[format];
+      const explicit=marker.explicit&&needsExplicitMarkers(value,
+        index||prefix||part.leading?0:start,index<parts.length-1||part.trailing?value.length:end,part.text);
+      styles.push(explicit?marker.explicit:marker);
+    }
     result+=prefix+part.leading+opening(styles);
     first??=result.length;
     result+=part.text;
     last=result.length;
+    if(styles.length&&closingEscape(part.text)){
+      result+='\\';
+      escaped=true;
+    }
     result+=closing(styles)+part.trailing;
   }
   let before=heading&&start&&value[start-1]!=='\n'?'\n':'';
@@ -382,5 +391,5 @@ function toggleFormat(value,start,end,format,placeholder,{styles:flags,spans,hea
   if(heading&&lines[0].includes('\n')&&start&&!value.slice(0,start).endsWith('\n\n'))before+='\n';
   const after=heading&&end<value.length&&value[end]!=='\n'&&!result.endsWith('\n')?'\n':'';
   return {start,end,text:before+result+after,from:before.length+first,to:before.length+last,
-    split:!!(before||after)};
+    restore:!!(before||after||escaped)};
 }

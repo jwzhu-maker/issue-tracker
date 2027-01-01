@@ -124,10 +124,10 @@ export function editMarkdown(field,value,options){
       }).catch(()=>{}); // A valid link can still be saved when the lookup is unavailable.
     }
   });
-  // A heading inserted mid-paragraph adds line breaks. Only undo those
-  // breaks when toggling the same unchanged selection back to plain text.
-  let splitHeading;
-  field.addEventListener('input',()=>{splitHeading=null;});
+  // Undo generated line breaks and escapes only when toggling the same
+  // unchanged selection back to its original Markdown.
+  let reversibleEdit;
+  field.addEventListener('input',()=>{reversibleEdit=null;});
   tools.addEventListener('click',event=>{
     const button=event.target.closest('button');
     if(!button)return;
@@ -140,15 +140,15 @@ export function editMarkdown(field,value,options){
       insert(prefix+text,prefix.length,prefix.length+text.length);
       return;
     }
-    if(format==='heading'&&splitHeading?.value===value&&splitHeading.from===start&&splitHeading.to===end){
-      const {text,originalStart,originalEnd,begin,finish}=splitHeading;
+    if(reversibleEdit?.format===format&&reversibleEdit.value===value&&reversibleEdit.from===start&&reversibleEdit.to===end){
+      const {text,originalStart,originalEnd,begin,finish}=reversibleEdit;
       insert(text,originalStart-begin,originalEnd-begin,begin,finish);
       return;
     }
     const edit=toggleFormat(format,button.getAttribute('aria-label'));
     if(!edit)return;
-    if(insert(edit.text,edit.from,edit.to,edit.start,edit.end)&&edit.split&&start!==end){
-      splitHeading={value:field.value,from:field.selectionStart,to:field.selectionEnd,
+    if(insert(edit.text,edit.from,edit.to,edit.start,edit.end)&&edit.restore&&start!==end){
+      reversibleEdit={format,value:field.value,from:field.selectionStart,to:field.selectionEnd,
         originalStart:start,originalEnd:end,
         begin:edit.start,finish:edit.start+edit.text.length,text:value.slice(edit.start,edit.end)};
     }

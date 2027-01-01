@@ -1,3 +1,18 @@
+// Stars cannot open between a word and punctuation, or close between
+// punctuation and a word. Both typing and selections need paired tags there.
+export function needsExplicitMarkers(value,start,end,first,last=first){
+  const word=/[^\s\p{P}\p{S}]/u;
+  return word.test(value[start-1]||'')&&/^[\p{P}\p{S}]/u.test(first)||
+    word.test(value[end]||'')&&/[\p{P}\p{S}]$/u.test(last)||
+    first.startsWith('*')||last.trimEnd().endsWith('*');
+}
+
+export function closingEscape(line){
+  let pos=line.length;
+  while(pos&&line[pos-1]==='\\')pos--;
+  return (line.length-pos)%2?'\\':'';
+}
+
 // Typing styles belong to this editor only. Keep the choice separate from
 // the Markdown so an empty toggle never changes the draft or its length.
 export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSpan}){
@@ -35,12 +50,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
   }
 
   function wrap(start,end,raw,mask,prior=''){
-    // Stars cannot open between a word and punctuation, or close between
-    // punctuation and a word. Use paired markers at those boundaries.
-    const word=/[^\s\p{P}\p{S}]/u, textStart=prior||raw;
-    const tags=word.test(field.value[start-1]||'')&&/^[\p{P}\p{S}]/u.test(textStart)||
-      word.test(field.value[end]||'')&&/[\p{P}\p{S}]$/u.test(raw)||
-      textStart.startsWith('*')||raw.trimEnd().endsWith('*');
+    const tags=needsExplicitMarkers(field.value,start,end,prior||raw,raw);
     const styles=['strike','underline','bold','italic'].filter(f=>mask&bits[f])
       .map(f=>(tags&&markers[f].explicit)||markers[f]);
     const open=styles.map(m=>m.open).join(''),close=styles.reverse().map(m=>m.close).join('');
@@ -50,9 +60,7 @@ export function bindTypingStyles(field,{bits,markers,index,update,insert,splitSp
     // temporary escape after the caret so further typing can replace it.
     let suffix=close;
     function surround(line){
-      let pos=line.length;
-      while(pos&&line[pos-1]==='\\')pos--;
-      suffix=close&&(line.length-pos)%2?'\\'+close:close;
+      suffix=close&&closingEscape(line)+close;
       return open+line+suffix;
     }
     const text=prior?surround(prior+raw.trimEnd())+raw.slice(raw.trimEnd().length):

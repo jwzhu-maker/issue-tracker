@@ -2687,6 +2687,31 @@ test('Knowledge clears repeated styles without changing literal markers in code'
   }
 });
 
+test('Knowledge formats selected punctuation and trailing backslashes reversibly',async t=>{
+  const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('#issue-body');
+  for(const [key,tag] of [['b','strong'],['i','em'],['u','u']]){
+    for(const [source,selected] of [['Hello!','!'],['“Hello','“'],['C:\\','C:\\']]){
+      body.value=source;
+      body.focus();
+      const start=source.indexOf(selected);
+      body.setSelectionRange(start,start+selected.length);
+      await press(key,{ctrlKey:true});
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+      find('#preview-tab').click();
+      const panel=find('#preview-panel');
+      assert.equal(panel.textContent.trim(),source);
+      assert.equal(panel.querySelector(tag).textContent,selected);
+      find('#write-tab').click();
+      body.focus();
+      await press(key,{ctrlKey:true});
+      assert.equal(body.value,source);
+      assert.equal(body.value.slice(body.selectionStart,body.selectionEnd),selected);
+    }
+  }
+});
+
 test('Knowledge toggles selected Markdown, preserves other styles and keeps the selection active',async t=>{
   const ui=await knowledgeDemo(t), {action,find}=ui, press=keyboard(ui);
   await action('nav-knowledge');await action('knowledge-new');
