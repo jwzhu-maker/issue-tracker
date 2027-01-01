@@ -1,6 +1,6 @@
 import {issueTarget,reporterMatch} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
-import {defer,hour,refresh,scan} from './jobs.mjs';
+import {defer,hour,refresh,retryAt,scan} from './jobs.mjs';
 import {matches} from './links.mjs';
 import {callbackOrigin,seal} from './security.mjs';
 import {enabledSignals,kinds,siteSignals} from './signal-policy.mjs';
@@ -266,7 +266,18 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
         const issue=await sql(empty,...params).first('id');
         if(!issue)fail(409,'Could not refresh pull requests.');
         const repo=await repository(env,row);
-        const page=await checkProvider(()=>adapter.list(env,repo,{mode:'recent',number:1}),fail);
+        let page;
+        try{page=await adapter.list(env,repo,{mode:'recent',number:1});}
+        catch(error){
+          if(error.status!==429)fail(422,retry);
+          // Keep the cursor but retire a concurrent scan's lease so its
+          // completion cannot overwrite the provider's retry deadline.
+          await sql(`UPDATE scm_connections SET error='throttled',attempts=attempts+1,lease=NULL,
+            due=max(CASE WHEN error='throttled' THEN coalesce(due,0) ELSE 0 END,?)
+            WHERE ${where} AND state='active' AND epoch=? AND ? IN (SELECT value FROM json_each(readers))`,
+            retryAt(error,row.attempts),...args,row.epoch,user.id).run();
+          fail(429,'Provider rate limit reached. Sync will retry.');
+        }
         const entries=[];
         for(const pr of page.items){
           try{
