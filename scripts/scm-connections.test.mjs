@@ -4,6 +4,21 @@ import {api} from '../server/api.mjs';
 import {refreshDue} from '../server/scm/index.mjs';
 import {githubFixture,sha,sign} from './scm-fixture.mjs';
 
+test('the provider menu requires both site approval and a public webhook origin across projects',async t=>{
+  const {call,env}=await githubFixture(t);
+  const origin=env.SCM_WEBHOOK_ORIGIN;
+  const providers=async as=>(await call('','GET',undefined,as)).providers;
+  env.SCM_PROVIDERS='github';
+  assert.deepEqual(await providers(1),['github']);
+  env.SCM_PROVIDERS='github,gitlab,bitbucket,codecommit';
+  delete env.SCM_WEBHOOK_ORIGIN;
+  assert.deepEqual(await providers(1),['github']);
+  env.SCM_WEBHOOK_ORIGIN=origin;
+  for(const user of [1,3])assert.deepEqual(await providers(user),['github','gitlab','bitbucket','codecommit']);
+  env.SCM_WORKSPACES='app';
+  assert.deepEqual(await providers(3),[]);
+});
+
 test('only a signed-in local administrator can manage bindings, with no secret readback',async t=>{
   const {env,start,call,db,ctx,tokens}=await githubFixture(t);
   await call('','GET',undefined,2,403);
@@ -20,9 +35,127 @@ test('only a signed-in local administrator can manage bindings, with no secret r
   await call('/'+setup.id,'DELETE',{revision:1},3,404);
   assert.equal((await call('','GET',undefined,3)).connections.length,0);
   db.exec('UPDATE scm_connections SET expires=0');
+  assert.match((await call('/'+setup.id+'/verify','POST',{revision:1},1,409)).error,/expired.*Restart authorization/);
+  await call('/'+setup.id+'/verify','POST',{revision:1},4,403);
   await refreshDue(env);
   assert.equal((await call()).connections.length,0);
   assert.equal(db.prepare('SELECT count(*) AS n FROM scm_audit').get().n,1);
+});
+
+test('a duplicate GitHub setup points to the pending connection without requesting another code',async t=>{
+  const {call,start,db,activate}=await githubFixture(t);
+  const setup=await start();
+  const duplicate=()=>call('','POST',{provider:'github',path:' Team/MOBILE ',approved:true},1,409);
+  const before=fetch.mock.callCount();
+  assert.match((await duplicate()).error,/Restart authorization/);
+  assert.equal(fetch.mock.callCount(),before);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_audit').get().n,1);
+  assert.equal((await call()).connections[0].revision,1);
+  const other=await call('','POST',{provider:'github',path:'team/mobile',approved:true},3);
+  assert.notEqual(other.id,setup.id);
+  const restarted=await call('/'+setup.id+'/rotate','POST',{revision:1,approved:true});
+  assert.equal(restarted.id,setup.id);
+  await activate(restarted);
+  assert.match((await duplicate()).error,/already connected/);
+  assert.match((await call('/'+setup.id+'/rotate','POST',{revision:1,approved:true},1,409)).error,/settings changed/);
+});
+
+test('a racing GitHub setup preserves the first saved connection and explains how to restart it',async t=>{
+  const {call,start,db}=await githubFixture(t);
+  const {github}=await import('../server/scm/github.mjs');
+  const begin=github.begin,started=Promise.withResolvers(),release=Promise.withResolvers();
+  t.mock.method(github,'begin',async(...args)=>{
+    started.resolve();
+    await release.promise;
+    return begin(...args);
+  },{times:1});
+  const delayed=call('','POST',{provider:'github',approved:true,path:'Team/Mobile'},4,409);
+  await started.promise;
+  const winner=await start();
+  release.resolve();
+  assert.match((await delayed).error,/Restart authorization/);
+  const {connections,audit}=await call();
+  assert.deepEqual(connections.map(c=>c.id),[winner.id]);
+  assert.equal(connections[0].canVerify,true);
+  assert.equal(audit.length,1);
+  assert.equal(db.prepare('SELECT revision FROM scm_connections').get().revision,1);
+});
+
+test('GitHub checks the app before issuing a device code and keeps the existing setup on failure',async t=>{
+  const {state,call,start,activate,db}=await githubFixture(t);
+  const input={provider:'github',path:'team/mobile',approved:true};
+  state.app.permissions={};
+  const blocked=await call('','POST',input,1,422);
+  assert.match(blocked.error,/Permissions & events.*Pull requests.*Read-only/);
+  assert.deepEqual(fetch.mock.calls.map(c=>c.arguments[0]),['https://api.github.com/app']);
+  assert.equal((await call()).connections.length,0);
+  state.app.permissions.pull_requests='read';
+  state.app.client_id='other-app';
+  assert.match((await call('','POST',input,1,422)).error,/App ID and client ID/);
+  assert.equal((await call()).connections.length,0);
+  state.app.client_id='client';
+  const active=await activate(await start());
+  state.app.permissions={metadata:'read'};
+  await call('/'+active.id+'/rotate','POST',{approved:true,revision:active.revision},1,422);
+  const row=(await call()).connections[0];
+  assert.equal(row.state,'active');
+  assert.equal(row.revision,active.revision);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_audit').get().n,2);
+});
+
+test('GitHub distinguishes a missing installation from a pending permission update and can recover',async t=>{
+  const {call,start,state,activate,clearLimits}=await githubFixture(t);
+  let setup=await start();
+  const route='/'+setup.id;
+  const verify=()=>call(route+'/verify','POST',{revision:setup.revision},1,422);
+  state.installStatus=404;
+  assert.match((await verify()).error,/select this repository.*Restart authorization/);
+  state.installStatus=200;
+  state.installation.permissions={metadata:'read'};
+  clearLimits();
+  setup=await call(route+'/rotate','POST',{revision:setup.revision,approved:true});
+  assert.match((await verify()).error,/approve.*Pull requests.*Restart authorization/);
+  assert.ok(!fetch.mock.calls.some(c=>c.arguments[0].includes('/app/installations/')));
+  assert.equal((await call()).connections[0].state,'pending');
+  clearLimits();
+  state.installation.permissions.pull_requests='read';
+  await activate(await call(route+'/rotate','POST',{revision:setup.revision,approved:true}));
+  assert.equal((await call()).connections[0].state,'active');
+});
+
+test('a small GitHub import with no matching requests can finish before the first scheduled run',async t=>{
+  const {state,call,start,activate,db}=await githubFixture(t);
+  state.pr.title='Unrelated internal cleanup';
+  state.pr.head.ref='fix/cleanup';
+  await activate(await start());
+  const [row]=(await call()).connections;
+  assert.equal(row.scanning,0);
+  assert.ok(row.synced);
+  assert.equal(state.reads,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM scm_pulls').get().n,0);
+  const pages=fetch.mock.calls.map(c=>new URL(c.arguments[0]).searchParams.get('state')).filter(Boolean);
+  assert.deepEqual(pages,['open','all']);
+});
+
+test('Sync now advances the pending import without taking over a running scan',async t=>{
+  const {call,start,activate,drain,db,clearLimits}=await githubFixture(t);
+  const {id,revision}=await activate(await start());
+  const sync=revision=>call('/'+id+'/sync','POST',{revision});
+  const read=()=>db.prepare('SELECT synced,cursor,lease,due FROM scm_connections').get();
+  const pending=JSON.parse(read().cursor);
+  assert.equal(pending.mode,'recent');
+  db.prepare("UPDATE scm_connections SET lease='busy',due=?").run(Date.now()+60000);
+  const active=read();
+  const busy=await sync(revision);
+  await drain();
+  assert.deepEqual(read(),active);
+  clearLimits();
+  db.exec('UPDATE scm_connections SET lease=NULL,due=0');
+  await sync(busy.revision);
+  await drain();
+  assert.equal(read().cursor,null);
+  assert.equal(read().synced,pending.start);
+  assert.ok(fetch.mock.calls.some(c=>c.arguments[0].includes('/pulls?state=all')));
 });
 
 test('GitHub connection requires a repository admin and never trusts supplied installation IDs',async t=>{

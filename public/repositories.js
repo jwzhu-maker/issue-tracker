@@ -1,4 +1,5 @@
 import {t,locale,translateTree} from './i18n.js';
+import {ic} from './visuals.js';
 
 export const repositorySettings='<details class="assignment-settings scm-settings"><summary>Repository connections</summary><div class="scm-content"></div></details>';
 const names={github:'GitHub',gitlab:'GitLab',bitbucket:'Bitbucket Cloud',codecommit:'AWS CodeCommit'};
@@ -52,7 +53,11 @@ function providerInputs(provider,data,esc,row){
   const path=`<label>Repository path<input name="path" required autocomplete="off" autocapitalize="off" maxlength="255"
     value="${esc(row?.path)}" placeholder="${provider==='gitlab'?'group/project':'owner/repository'}"></label>`;
   if(provider==='github')return `<p class="help">Install the GitHub App on the repository, then authorize as a repository administrator.</p>
-    ${data.githubInstall?`<a href="${esc(data.githubInstall)}" target="_blank" rel="noopener noreferrer">Install GitHub App</a>`:''}${path}`;
+    ${data.githubInstall?`<a href="${esc(data.githubInstall)}" target="_blank" rel="noopener noreferrer">Install GitHub App</a>`:''}
+    <details class="scm-github-help"><summary>Why does GitHub show “No repositories”?</summary>
+      <p>In the GitHub App’s Permissions &amp; events, set Pull requests to Read-only. Then approve the update and select the repository.</p>
+    </details>
+    ${path}<p class="help">Use the owner and repository name from the GitHub repository URL.</p>`;
   if(provider==='codecommit'){
     const [account,region,name]=row?.path.split('/')||[];
     return `<p class="help">Use the account, region and repository name from the AWS console.</p>
@@ -72,7 +77,13 @@ function setupInstructions(info,esc){
   return `<section class="scm-setup" tabindex="-1">
     <h4>Finish setup</h4>
     ${userCode?`<p>Approve this code on GitHub. Only enter codes you requested yourself.</p>
-      <code dir="ltr">${esc(userCode)}</code> <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Authorize on GitHub</a>`:
+      <div class="scm-device-code" dir="ltr">
+        <code>${esc(userCode)}</code>
+        <span role="status" dir="auto"></span>
+        <button type="button" class="iconbtn copy-button" data-scm="copy-code"
+          aria-label="Copy authorization code" title="Copy authorization code">${ic('copy',18)}</button>
+      </div>
+      <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Authorize on GitHub</a>`:
     `<p>${provider==='codecommit'?'Deploy the relay in the repository region with this URL and secret.':
       provider==='gitlab'?'Add a project webhook for merge request events and send a test event.':
       'Add a signed webhook for pull requests, then open or edit a pull request.'}</p>
@@ -89,10 +100,34 @@ function setupInstructions(info,esc){
 export function bindRepositories(details,api,esc,current){
   if(!details)return;
   const host=details.querySelector('.scm-content'),win=details.ownerDocument.defaultView;
-  let data,setup,expiration,busy=false;
+  let data,setup,expiration,copyTimer,busy=false;
   const active=()=>current()&&details.isConnected;
   const request=(path='',method='GET',body)=>api('scm/connections'+path,
     {isCurrent:active,method,body:body?JSON.stringify(body):undefined});
+  async function copyCode(control){
+    const field=control.closest('.scm-device-code');
+    const code=field.querySelector('code'),status=field.querySelector('[role=status]');
+    let copied=false;
+    try{
+      await win.navigator.clipboard.writeText(code.textContent);
+      copied=true;
+    }catch{
+      if(!active()||!control.isConnected)return;
+      const range=host.ownerDocument.createRange();
+      range.selectNodeContents(code);
+      const selection=win.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    if(!active()||!control.isConnected)return;
+    win.clearTimeout(copyTimer);
+    control.classList.toggle('copied',copied);
+    status.textContent=t(copied?'Copied':'Copy manually');
+    copyTimer=win.setTimeout(()=>{
+      control.classList.remove('copied');
+      status.textContent='';
+    },2000);
+  }
   const share=row=>`<form data-scm-form="share">
     <fieldset><legend>Readers</legend>
       <p class="help">Readers can see copied PR details even without repository access. Remove them here to revoke access.</p>
@@ -154,7 +189,30 @@ export function bindRepositories(details,api,esc,current){
     translateTree(container);
     container.querySelector('select,input')?.focus();
   }
-  async function run(task){
+  function showExisting(output,path){
+    const existing=data.connections.find(row=>row.provider==='github'&&row.path.toLowerCase()===path.toLowerCase());
+    if(!existing){
+      // The other administrator may have added this repository since we loaded the list.
+      output.insertAdjacentHTML('beforeend',' '+button('refresh','Refresh','text-btn'));
+      return;
+    }
+    const card=[...host.querySelectorAll('[data-connection]')].find(el=>el.dataset.connection===existing.id);
+    if(!card)return;
+    const link=host.ownerDocument.createElement('button');
+    link.type='button';
+    link.className='text-btn';
+    link.textContent=t('Show existing connection')+' · '+existing.path;
+    link.addEventListener('click',()=>{
+      host.querySelector('[data-scm-create]').replaceChildren();
+      link.remove();
+      const title=card.querySelector('strong');
+      title.tabIndex=-1;
+      title.focus();
+      card.scrollIntoView({block:'nearest'});
+    });
+    output.append(' ',link);
+  }
+  async function run(task,githubPath){
     if(busy||!active())return;
     busy=true;
     host.setAttribute('aria-busy','true');
@@ -165,7 +223,8 @@ export function bindRepositories(details,api,esc,current){
       if(!active())return;
       data=await request();
       if(!active())return;
-      if(setup&&!data.connections.some(row=>row.id===setup.id&&row.state==='pending'))setup=null;
+      if(setup&&!data.connections.some(row=>row.id===setup.id&&row.state==='pending'&&
+        (!setup.userCode||row.canVerify&&row.expires===setup.expires)))setup=null;
       render(message);
       if(setup)host.querySelector('.scm-setup')?.focus();
     }catch(error){
@@ -177,6 +236,7 @@ export function bindRepositories(details,api,esc,current){
       const output=host.querySelector('.scm-message');
       output.setAttribute('role','alert');
       output.textContent=t(error.message);
+      if(githubPath&&error.status===409)showExisting(output,githubPath);
       if(setup&&!host.querySelector('.scm-setup'))host.insertAdjacentHTML('beforeend',setupInstructions(setup,esc));
       translateTree(host);
     }finally{
@@ -197,6 +257,7 @@ export function bindRepositories(details,api,esc,current){
   details.closest('dialog')?.addEventListener('close',()=>{
     if(active())return;
     win.clearTimeout(expiration);
+    win.clearTimeout(copyTimer);
     setup=null;
     host.replaceChildren();
   },{once:true});
@@ -249,14 +310,16 @@ export function bindRepositories(details,api,esc,current){
         setup=null;
         host.querySelector('.scm-setup')?.remove();
       },Math.max(0,setup.expires-Date.now()));
-      return 'Follow the setup instructions, then refresh.';
-    });
+      return setup.provider==='github'?'Approve the code on GitHub, then choose Check authorization.':
+        'Follow the setup instructions, then refresh.';
+    },mode==='connect'&&body.provider==='github'?body.path.trim():null);
   });
   host.addEventListener('click',event=>{
     const target=event.target;
     if(target.matches('input[readonly]'))target.select();
-    const cmd=target.closest('[data-scm]')?.dataset.scm;
+    const control=target.closest('[data-scm]'),cmd=control?.dataset.scm;
     if(!cmd||busy)return;
+    if(cmd==='copy-code')return void copyCode(control);
     if(cmd==='copy'){
       const input=target.closest('.scm-copy').querySelector('input');
       const fallback=()=>{input.focus();input.select();target.textContent=t('Copy manually');};
