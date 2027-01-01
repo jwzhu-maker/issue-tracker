@@ -141,9 +141,11 @@ export function bindFormatting(field,buttons,insert,levels){
   function headingLevel(active){
     const {value,selectionStart:start,selectionEnd:end}=field;
     const current=index(value);
-    if(!((active??sharedStyles(value,start,end,current.styles))&bits.heading))return;
     const selected=selectedHeadings(current.headings,start,end);
-    const level=selected[0]?.level;
+    if(!selected.length)return;
+    // Keep Normal text selectable when the range also includes plain lines.
+    if(!((active??sharedStyles(value,start,end,current.styles))&bits.heading))return null;
+    const level=selected[0].level;
     return selected.every(h=>h.level===level)?level:null;
   }
   function update(){
@@ -153,9 +155,7 @@ export function bindFormatting(field,buttons,insert,levels){
       active=sharedStyles(value,start,end,index(value).styles);
       if(start===end)active=typing.active(active);
       const level=headingLevel(active);
-      levels.value=level?String(level):'';
-      const label=level===null?'–':'H'+preferred;
-      if(levels.options[0].textContent!==label)levels.options[0].textContent=label;
+      levels.value=level===null?'':String(level??0);
     }
     for(const button of buttons){
       const pressed=String(!!(active&bits[button.dataset.format]));

@@ -14,8 +14,9 @@ export function editMarkdown(field,value,options){
   tools.innerHTML=`${page?`<span class="kb-heading-tool">
       <button type="button" data-format="heading" aria-label="Heading" title="Heading">H</button>
       <select data-heading-level aria-label="Heading level" title="Heading level">
-        <option value="" hidden disabled selected>H2</option>
+        <option value="0">Normal text</option>
         ${[1,2,3,4,5,6].map(n=>`<option value="${n}">H${n}</option>`).join('')}
+        <option value="" hidden disabled>–</option>
       </select>
     </span>
     <button type="button" data-format="bold" aria-label="Bold" title="Bold"><b>B</b></button>
@@ -50,8 +51,7 @@ export function editMarkdown(field,value,options){
     }
     formatting=bindFormatting(field,[...shortcuts.values()],insert,levels);
     levels.addEventListener('change',()=>{
-      const level=Number(levels.value);
-      if(level)applyFormat('heading',level);
+      if(levels.value!=='')applyFormat('heading',Number(levels.value));
       field.focus();
     });
     field.addEventListener('keydown',event=>{

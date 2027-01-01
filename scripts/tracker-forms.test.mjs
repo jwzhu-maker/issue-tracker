@@ -2799,7 +2799,8 @@ test('Knowledge heading dropdown applies all six levels and keeps them in Previe
   const {title,body}=find('[data-form=knowledge]').elements;
   const button=find('[data-format=heading]'),levels=button.nextElementSibling;
   assert.equal(levels.getAttribute('aria-label'),'Heading level');
-  assert.deepEqual([...levels.options].filter(o=>!o.hidden).map(o=>o.text),['H1','H2','H3','H4','H5','H6']);
+  assert.deepEqual([...levels.options].filter(o=>!o.hidden).map(o=>o.text),['Normal text','H1','H2','H3','H4','H5','H6']);
+  assert.equal(levels.options[0].getAttribute('aria-keyshortcuts'),'Control+Alt+0 Meta+Alt+0');
   title.value='Hierarchy';
   body.focus();
   for(let n=1;n<=6;n++){
@@ -2824,6 +2825,42 @@ test('Knowledge heading dropdown applies all six levels and keeps them in Previe
   saved.setSelectionRange(2,2);
   saved.focus();
   assert.equal(find('[data-heading-level]').value,'1');
+});
+
+test('Knowledge heading dropdown returns headings and mixed selections to Normal text',async t=>{
+  const ui=await knowledgeDemo(t), {action,find,change,document,window}=ui;
+  await action('nav-knowledge');await action('knowledge-new');
+  const body=find('[name=body]'),levels=find('[data-heading-level]'),heading=find('[data-format=heading]');
+  body.value='**Title**';
+  body.setSelectionRange(4,4);
+  body.focus();
+  const normal=()=>{
+    assert.notEqual(levels.value,'0');
+    levels.focus();
+    change(levels,'0');
+    assert.equal(document.activeElement,body);
+    assert.equal(levels.value,'0');
+    assert.equal(heading.getAttribute('aria-pressed'),'false');
+  };
+  for(let n=1;n<=6;n++){
+    levels.focus();
+    change(levels,String(n));
+    assert.equal(body.value,'#'.repeat(n)+' **Title**');
+    normal();
+    assert.equal(body.value,'**Title**');
+    assert.equal(body.selectionStart,4);
+    assert.equal(body.selectionEnd,4);
+  }
+  heading.click();
+  assert.equal(body.value,'###### **Title**');
+  body.value='## **Title**\nPlain\n\nLast\n===';
+  body.select();
+  body.dispatchEvent(new window.Event('select'));
+  assert.equal(levels.value,'');
+  normal();
+  assert.equal(body.value,'**Title**\nPlain\n\nLast');
+  assert.equal(body.selectionStart,0);
+  assert.equal(body.selectionEnd,body.value.length);
 });
 
 test('Knowledge heading dropdown changes existing levels and keeps the caret and shortcuts in sync',async t=>{
