@@ -1,5 +1,6 @@
 import {assignmentRoleChoices} from './assignment-roles.js';
 import {issueToolLabels} from './issue-tool-translations.js';
+import {trafficLabels} from './traffic-translations.js';
 import {homeLabels} from './home-translations.js';
 import {knowledgeLabels} from './knowledge-translations.js';
 import {repositoryLabels} from './repository-translations.js';
@@ -4882,7 +4883,7 @@ for(const [code,values] of Object.entries(developmentTranslations)){
 }
 requiredTranslationKeys.push(...developmentKeys);
 
-for(const row of [...repositoryLabels,...issueToolLabels,...workflowLabels,...homeLabels,...knowledgeLabels]){
+for(const row of [...repositoryLabels,...issueToolLabels,...workflowLabels,...homeLabels,...knowledgeLabels,...trafficLabels]){
   const key=row[0];
   for(let index=1;index<languages.length;index++){
     const code=languages[index][0];
