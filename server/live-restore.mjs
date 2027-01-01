@@ -67,7 +67,7 @@ function validRecord(section,row){
 }
 
 function validCode(code){
-  return typeof code==='string' && code!=='uat' && code.length<=32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code);
+  return typeof code==='string' && code!=='uat' && code!=='issue-tracker' && code.length<=32 && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code);
 }
 
 function validateLinks(rows,project){

@@ -144,10 +144,10 @@ test('accounts the mail provider keeps refusing do not hold back the others',asy
 test('a digest names the person who sent feedback from another project',async t=>{
   const {env,raw}=await digestProject(t,1);
   raw.exec(`INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(50,':feedback','Robin Feedback','robin@example.invalid','','','reporter',0);
-    INSERT INTO workspace_limits(workspace,reporter_digest_hour) VALUES('uat',0) ON CONFLICT(workspace) DO UPDATE SET reporter_digest_hour=0;
-    INSERT INTO users(id,workspace,name,email,password,salt,role,created,digest_hour) VALUES(51,'uat','Owner','owner@example.invalid','','','admin',0,0);
+    INSERT INTO workspace_limits(workspace,reporter_digest_hour) VALUES('issue-tracker',0) ON CONFLICT(workspace) DO UPDATE SET reporter_digest_hour=0;
+    INSERT INTO users(id,workspace,name,email,password,salt,role,created,digest_hour) VALUES(51,'issue-tracker','Owner','owner@example.invalid','','','admin',0,0);
     INSERT INTO issues(workspace,number,ref,title,description,priority,area,status,reporter_id,assignee_id,created,updated,version)
-    VALUES('uat',900,'uat:900','Feedback','Text','Medium','General','Open',50,51,0,0,1)`);
+    VALUES('issue-tracker',900,'uat:900','Feedback','Text','Medium','General','Open',50,51,0,0,1)`);
   const sent=[];
   t.mock.method(globalThis,'fetch',async(_url,init)=>{sent.push(JSON.parse(init.body));return Response.json({id:'fixture'});});
   await sendIssueDigests(env,Date.parse('2025-06-15T01:00Z'));

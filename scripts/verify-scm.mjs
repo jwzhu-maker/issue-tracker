@@ -108,7 +108,7 @@ export async function verifyManagedScm(db,dispatch){
   };
   const admin=-222;
   await db.batch([
-    db.prepare("INSERT INTO users(id,workspace,role,name,email,password,salt,created) VALUES (?,'uat','admin','Sync Tester','sync@example.invalid','x','x',1)").bind(admin),
+    db.prepare("INSERT INTO users(id,workspace,role,name,email,password,salt,created) VALUES (?,'issue-tracker','admin','Sync Tester','sync@example.invalid','x','x',1)").bind(admin),
     db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES(?,?,?,'browser')").bind(key,admin,Date.now()+60000),
   ]);
   try{

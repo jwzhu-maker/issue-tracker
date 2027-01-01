@@ -41,7 +41,7 @@ export async function sendFeedbackEmails(env,now=Date.now()){
   const {results}=await db.prepare(`UPDATE issues SET feedback_retry_at=?2,
     feedback_started=coalesce(feedback_started,?1) WHERE id IN (
       SELECT id FROM issues WHERE feedback_retry_at>0 AND feedback_retry_at<=?1
-        AND workspace='uat' AND status IN ('Fixed','Closed')
+        AND workspace='issue-tracker' AND status IN ('Fixed','Closed')
       ORDER BY feedback_retry_at,id LIMIT 4
     ) RETURNING id,ref`).bind(now,leaseUntil).all();
   for(const {id,ref} of results){

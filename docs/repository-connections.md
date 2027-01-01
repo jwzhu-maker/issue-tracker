@@ -21,7 +21,7 @@ Obtain the repository owner's approval for every reader. Removing someone at the
 
 ## Enable a small pilot
 
-Use separate Worker secrets, provider applications and repositories for staging and production. Apply Drizzle migrations **0051** through **0055** in order after **0050_first_admin_handover** and before deploying this Worker. Deploy the frontend, including `/codecommit-relay.yaml`. Confirm the Worker has the `1-59/5 * * * *` maintenance schedule and the `SCM_HOOK_LIMITER` rate limit binding from `vite.config.ts`.
+Use separate Worker secrets, provider applications and repositories for staging and production. Apply Drizzle migrations **0051** through **0063** in order after **0050_first_admin_handover** and before deploying this Worker. Deploy the frontend, including `/codecommit-relay.yaml`. Confirm the Worker has the `1-59/5 * * * *` maintenance schedule and the `SCM_HOOK_LIMITER` rate limit binding from `vite.config.ts`.
 
 If a disposable staging database already ran the earlier, unmerged pilot migrations named `0050_scm_pulls` or `0051_scm_connections`, use a clean test database or reconcile its migration history before applying the renumbered files. Avoid rerunning table creation on an existing cache.
 
@@ -29,7 +29,7 @@ Set the allowlists first. The connection key enables self-service when the provi
 
 | Worker setting | Value |
 | --- | --- |
-| `SCM_WORKSPACES` | Comma-separated **original** workspace codes, e.g. `mobile-app,uat`. An omitted setting allows all workspaces. An empty string allows none. |
+| `SCM_WORKSPACES` | Comma-separated **original** workspace codes, e.g. `mobile-app,issue-tracker`. An omitted setting allows all workspaces. An empty string allows none. |
 | `SCM_SIGNALS` | Optional site limit for `reviews,checks`. Both are available for administrator opt-in when omitted. An empty string disables both. |
 | `SCM_WORKFLOWS`, `SCM_WORKFLOW_WRITES` and `SCM_AUTOMATION_WORKSPACE` | Controls for [private rules, deployments and an optional single-project pilot](repository-workflows.md#rollout-controls). |
 | `SCM_SIGNAL_METRICS` | Set to `true` during a pilot to log request counts, queue delay and read times. Off by default. See the [measurement guide](reviews-and-checks.md#recovery-and-release-checks). |

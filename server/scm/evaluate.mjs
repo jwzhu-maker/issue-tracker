@@ -45,7 +45,7 @@ function proof(ctx,rule,number){
       LEFT JOIN scm_pulls p ON p.binding=c.id AND p.lifecycle=c.lifecycle AND p.workspace=c.workspace
         AND p.id IN (SELECT x.pull FROM scm_links x JOIN workspace_codes a ON a.code=x.code AND a.workspace=i.workspace WHERE x.issue=i.id)
       LEFT JOIN scm_signals v ON v.pull=p.id AND v.kind='reviews'
-      LEFT JOIN scm_signals t ON t.pull=p.id AND t.kind='checks'
+      LEFT JOIN scm_signals t ON t.pull=p.id AND t.kind='checks' AND ${rule.config.checks?1:0}
       ORDER BY c.id,p.id LIMIT ${maxChanges+1}
     )))) AS proof FROM issues i JOIN users reporter ON ${reporterMatch('reporter')}
     LEFT JOIN workspace_work_areas w ON w.workspace=i.workspace LEFT JOIN scm_projects s ON s.workspace=i.workspace
@@ -62,7 +62,7 @@ export function moveAllowed(issue,target,user,undo=false){
   return !issue.handoff||!handoffRefusal(issue,target,{id:user.id,admin:isWorkspaceAdmin(user)});
 }
 
-function judge(ctx,rule,issue,now){
+function judge(ctx,rule,issue,now,preview=false){
   const config=rule.config,rows=issue.changes;
   const block=(reason,state='blocked')=>({state,reason});
   if(rows.length>maxChanges)return block('tooMany');
@@ -103,15 +103,21 @@ function judge(ctx,rule,issue,now){
   let reason='ready';
   if(!rows.every(r=>r.disclose))reason='disclosure';
   else if(!issue.writes||!ctx.writesAllowed)reason='writeStop';
-  else if(!moveAllowed(issue,config.target,ctx.user))reason='handoff';
+  else if(!moveAllowed(issue,config.target,ctx.user)){
+    // The exception belongs to a scheduled owner-approved merge only.
+    // Manual apply and undo still enforce the normal handoff.
+    const allowed=(ctx.scheduled||preview)&&automatic&&config.anyAssignee===true&&ctx.user.role==='admin'&&
+      ctx.workspace==='issue-tracker'&&config.trigger==='merged'&&config.target==='Fixed';
+    if(!allowed)reason='handoff';
+  }
   if(automatic){
     // A recently received PR with no snapshot has not been matched to
     // issues yet. Do not act until classification and discovery finish.
-    if(rows.some(r=>r.incomplete||now-r.confirmed>hour||now-r.ci.verified>hour||
+    if(rows.some(r=>r.incomplete||now-r.confirmed>hour||(config.checks&&now-r.ci.verified>hour)||
       (r.reviews&&now-r.votes.verified>hour)))return block('refresh','stale');
   }
   if(ctx.scheduled){
-    if(!ctx.pilot||rule.mode!=='automatic'||!config.checks)return block('writeStop');
+    if(!ctx.pilot||rule.mode!=='automatic')return block('writeStop');
     if(reason!=='ready')return block(reason);
     if(!triggered||triggered>now||triggered<=Math.max(issue.updated,issue.enabledAt,rule.changed))return block('superseded');
   }
@@ -139,7 +145,7 @@ async function evaluateRow(ctx,rule,guard,raw,preview){
   const encoded=raw.proof,issue=JSON.parse(encoded);
   if(!issue.changes.some(r=>r.pull))return null;
   const now=Date.now();
-  const verdict=judge(ctx,rule,issue,now);
+  const verdict=judge(ctx,rule,issue,now,preview);
   const identity=issue.changes.map(r=>[r.repository,r.external,r.head,r.merged,r.destination]);
   const evidence=await fingerprint(identity);
   const token=await fingerprint([rule.id,rule.revision,issue.id,issue.version,issue.projectRevision,issue.settings,evidence,
