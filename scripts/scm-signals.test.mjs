@@ -54,7 +54,10 @@ async function enabled(t){
     assert.equal(sha,state.pr.head.sha);
     const run={status:'completed',conclusion:data.conclusion,head_sha:sha,check_suite:{id:12},details_url:'https://other.invalid'};
     if(endpoint==='check-runs')return Response.json({total_count:1,check_runs:[run]});
-    if(endpoint==='check-suites')return Response.json({total_count:1,check_suites:[{...run,id:12,...data.suite}]});
+    if(endpoint==='check-suites'){
+      const suites=[{...run,id:12,...data.suite},...(data.idle??[]).map((suite,i)=>({head_sha:sha,id:20+i,conclusion:null,...suite}))];
+      return Response.json({total_count:suites.length,check_suites:suites});
+    }
     assert.equal(endpoint,'status');
     return Response.json({sha,state:data.combined,total_count:1,statuses:[{state:data.context,context:'ci',target_url:'javascript:bad'}]});
   };
@@ -83,6 +86,19 @@ test('a scheduled PR refresh verifies a new commit in the same run when slots ar
   assert.equal(signals.reviews.source,second);
   assert.equal(signals.reviews.state,'outdated');
   assert.ok(signals.reviews.verified&&signals.checks.verified);
+});
+
+test('a workflow fallback refreshes only one due signal in its own workspace per run',async t=>{
+  const {settings,db,env,read}=await enabled(t);
+  await settings();
+  db.exec('UPDATE scm_signals SET due=0,summary=NULL,verified=NULL');
+  const verified=async()=>Object.values((await read()).signals).filter(signal=>signal.verified).length;
+  await refreshDue(env,'web');
+  assert.equal(await verified(),0);
+  await refreshDue(env,'app');
+  assert.equal(await verified(),1);
+  await refreshDue(env,'app');
+  assert.equal(await verified(),2);
 });
 
 test('older queued work keeps its slot when a new head needs both reviews and checks',async t=>{
@@ -232,6 +248,31 @@ test('a rerun cannot appear green while its suite or combined status has moved a
   assert.equal((await result()).state,'passed');
   assert.equal((await result()).passed,1);
   assert.equal((await result()).skipped,1);
+});
+
+test('suites that GitHub opens for apps without any runs do not hold back a finished build',async t=>{
+  const {settings,read,data,deliver,drain}=await enabled(t);
+  const idle=slug=>({app:{slug},status:'queued',latest_check_runs_count:0});
+  const reread=async()=>{
+    await deliver('check_suite',{check_suite:{head_sha:first}});
+    await drain();
+    return (await read()).signals.checks;
+  };
+  data.idle=[idle('vercel'),idle('codecov')];
+  await settings();
+  let result=(await read()).signals.checks;
+  assert.equal(result.state,'passed');
+  assert.equal(result.total,2);
+  // GitHub Actions opens its suite just before it adds the jobs.
+  data.idle=[idle('vercel'),idle('github-actions')];
+  result=await reread();
+  assert.equal(result.state,'pending');
+  assert.equal(result.total,3);
+  // An app that has started, or that does not say how many runs it has, still counts.
+  for(const suite of [{...idle('codecov'),latest_check_runs_count:1},{...idle('codecov'),status:'in_progress'},{status:'queued'}]){
+    data.idle=[suite];
+    assert.equal((await reread()).state,'pending');
+  }
 });
 
 test('a push replaces both summaries and fences a review response from the previous head',async t=>{

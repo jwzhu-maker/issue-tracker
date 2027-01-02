@@ -1,7 +1,7 @@
 import {issueTarget} from '../issue-reads.mjs';
 import {positive} from './http.mjs';
 
-export const projects="(SELECT id,workspace,delete_at FROM workspace_lifecycle UNION ALL SELECT 0,'uat',NULL)";
+export const projects="(SELECT id,workspace,delete_at FROM workspace_lifecycle UNION ALL SELECT 0,'issue-tracker',NULL)";
 
 export function references(...fields){
   const keys=new Map();

@@ -11,13 +11,19 @@ import {projectArchiveFields} from '../server/project-export.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 
-async function makeWorkspace(db,project){
-  // The empty migrated bindings contain a placeholder UAT project and its alias.
+// Validate legacy archive metadata as written. Normalize only when restoring rows.
+const canonical=row=>row.workspace==='uat'?{...row,workspace:'issue-tracker'}:row;
+async function makeWorkspace(db,archived){
+  const project=canonical(archived);
   await db.batch([
-    db.prepare("DELETE FROM workspaces WHERE code='uat'"),
+    db.prepare("DELETE FROM workspaces WHERE code='issue-tracker'"),
     db.prepare('INSERT INTO workspaces(code,current_code,name,created) VALUES(?,?,?,?)')
       .bind(project.workspace,project.code,project.name,project.created),
     db.prepare('UPDATE workspaces SET current_code=? WHERE code=?').bind(project.code,project.workspace),
+    // Older owner exports can predate or have released the new permanent alias.
+    // Verify only archived aliases before reserving both permanent codes below.
+    ...(archived.workspace==='uat' && project.code!=='issue-tracker'
+      ?[db.prepare("DELETE FROM workspace_codes WHERE code='issue-tracker' AND workspace='issue-tracker'")]:[]),
     project.formatVersion>=2
       ?db.prepare('DELETE FROM workspace_lifecycle WHERE workspace=?').bind(project.workspace)
       :db.prepare('UPDATE workspace_lifecycle SET delete_at=?,check_at=COALESCE(?,check_at) WHERE workspace=?')
@@ -50,13 +56,11 @@ async function finishRestore(db,project,counters,attachments,attachmentBytes,sha
   }
   await db.prepare('DROP TABLE recovery_verified_files').run();
   await db.prepare(flagFirstAdmin).bind(project.workspace).run();
-  if(project.workspace!=='uat'){
+  if(project.workspace!=='issue-tracker'){
     // Recreate the empty owner workspace so a trusted operator can bootstrap access.
-    await db.batch([
-      db.prepare("INSERT INTO workspaces(code,name,created) VALUES('uat','Issue tracker',0)"),
-      db.prepare("UPDATE workspaces SET current_code='issue-tracker' WHERE code='uat' AND NOT EXISTS (SELECT 1 FROM workspace_codes WHERE code='issue-tracker')"),
-    ]);
+    await db.prepare("INSERT INTO workspaces(code,name,created) VALUES('issue-tracker','Issue tracker',0)").run();
   }
+  await db.prepare("INSERT OR IGNORE INTO workspace_codes(code,workspace) VALUES('uat','issue-tracker'),('issue-tracker','issue-tracker')").run();
   const summary={workspace:project.code,formatVersion:project.formatVersion,records:counters,attachments,attachmentBytes,
     sha256,sourceDigestVerified:project.formatVersion>=2};
   if(project.formatVersion===1){
@@ -82,7 +86,7 @@ async function restoreArchive(file,db,bucket){
       hex:()=>hash.digest('hex'),
     },
     start:project=>makeWorkspace(db,project),
-    records:(section,rows)=>db.batch(rows.map(row=>recordStatement(db,section,row))),
+    records:(section,rows)=>db.batch(rows.map(row=>recordStatement(db,section,canonical(row)))),
     async attachment(id,data){
       const length=data.length;
       const size=await db.prepare('SELECT size FROM workspace_attachments WHERE id=?').bind(id).first('size');
@@ -96,7 +100,7 @@ async function restoreArchive(file,db,bucket){
       if(actual.digest('hex')!==checksum)throw Error('Restored R2 object checksum mismatch');
       await db.prepare('INSERT INTO recovery_verified_files VALUES(?)').bind(id).run();
     },
-    finish:(...args)=>finishRestore(db,...args),
+    finish:(project,...args)=>finishRestore(db,canonical(project),...args),
   });
 }
 

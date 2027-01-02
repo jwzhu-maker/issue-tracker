@@ -1,3 +1,4 @@
+import {allowedWorkspaces,managedEnabled} from './security.mjs';
 import {issueTarget} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,repository} from './providers.mjs';
 import {denied} from './http.mjs';
@@ -174,13 +175,14 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
   }
 }
 
-export async function refreshDue(env){
+export async function refreshDue(env,fallbackWorkspace=null){
   const db=env.DB,now=Date.now();
-  const operators=operatorRepositories(env);
+  if(fallbackWorkspace&&!managedEnabled(env,fallbackWorkspace))return;
+  const operators=fallbackWorkspace?[]:operatorRepositories(env);
   if(!operators.length&&!env.SCM_CONNECTION_KEY)return;
   // Filter before LIMIT so disabled tenants and providers cannot starve active ones.
   const enabled=JSON.stringify(enabledProviders(env));
-  const workspaces=env.SCM_WORKSPACES===undefined?null:JSON.stringify(env.SCM_WORKSPACES.split(',').map(v=>v.trim()));
+  const workspaces=fallbackWorkspace?JSON.stringify([fallbackWorkspace]):JSON.stringify(allowedWorkspaces(env))??null;
   const allowed=`c.provider IN (SELECT value FROM json_each(?)) AND
     (? IS NULL OR c.workspace IN (SELECT value FROM json_each(?)))`;
   const filters=[enabled,workspaces,workspaces];
@@ -195,7 +197,7 @@ export async function refreshDue(env){
     ]);
     const {results}=await db.prepare(`SELECT c.* FROM scm_connections c JOIN ${projects} l
       ON l.id=c.lifecycle AND l.workspace=c.workspace WHERE l.delete_at IS NULL AND c.state='active'
-      AND c.due<=? AND ${allowed} ORDER BY c.due,c.id LIMIT 2`).bind(now,...filters).all();
+      AND c.due<=? AND ${allowed} ORDER BY c.due,c.id LIMIT ${fallbackWorkspace?1:2}`).bind(now,...filters).all();
     for(const row of results){
       try{
         const repo=await repository(env,row);
@@ -210,14 +212,15 @@ export async function refreshDue(env){
   // Bound provider calls per invocation. Reserve two base PR slots per optional
   // read (a GitHub check may need a token, check runs, suites and statuses).
   const capabilities=siteSignals(env);
-  const pending=env.SCM_CONNECTION_KEY?await dueSignals(db,capabilities,allowed,filters):[];
+  const signalLimit=fallbackWorkspace?1:2;
+  const pending=env.SCM_CONNECTION_KEY?await dueSignals(db,capabilities,allowed,filters,signalLimit):[];
   // With a pilot, reserve one PR slot for the batched rule evaluations
   // sharing this scheduled invocation. Always leave room for at least one PR.
-  const slots=env.SCM_AUTOMATION_WORKSPACE&&env.SCM_WORKFLOWS!=='false'&&env.SCM_WORKFLOW_WRITES!=='false'?5:6;
+  const slots=fallbackWorkspace?3:env.SCM_AUTOMATION_WORKSPACE&&env.SCM_WORKFLOWS!=='false'&&env.SCM_WORKFLOW_WRITES!=='false'?5:6;
   const {results}=await db.prepare(`SELECT p.id AS job,p.due AS pending_since,p.lifecycle AS incarnation,p.binding,c.*
     FROM scm_pulls p JOIN ${projects} l ON l.id=p.lifecycle
     LEFT JOIN scm_connections c ON c.id=p.binding AND c.lifecycle=p.lifecycle
-    WHERE l.delete_at IS NULL AND p.due<=? AND (c.id IS NULL OR
+    WHERE l.delete_at IS NULL AND p.due<=? AND (${fallbackWorkspace?'':'c.id IS NULL OR'}
       (c.state='active' AND c.provider<>'codecommit' AND ${allowed}))
     ORDER BY p.due,p.id LIMIT ?`).bind(Date.now(),...filters,slots-pending.length*2).all();
   const oldest=results[0];
@@ -236,7 +239,7 @@ export async function refreshDue(env){
   }
   // A new head has no verified results yet. Use spare capacity now rather
   // than making it wait a full scheduler interval. Keep older jobs first.
-  const signalSlots=Math.min(2,Math.floor((slots-results.length)/2));
+  const signalSlots=Math.min(signalLimit,Math.floor((slots-results.length)/2));
   const spare=signalSlots-pending.length;
   if(spare>0&&results.some(row=>row.id&&(row.reviews||row.checks))){
     pending.push(...await dueSignals(db,capabilities,

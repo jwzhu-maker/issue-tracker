@@ -37,7 +37,7 @@ async function checkProvider(run,fail){
 // remote API request. A session may be revoked or an admin demoted mid-setup.
 export async function connections({env,user,key,method,id,action,body,fail,limit,ctx}){
   const db=env.DB,workspace=user.workspace,now=Date.now();
-  const lifecycle=workspace==='uat'?0:user.lifecycleId;
+  const lifecycle=workspace==='issue-tracker'?0:user.lifecycleId;
   if(!Number.isSafeInteger(lifecycle))fail(403,'Active workspace required.');
   const sql=(query,...values)=>db.prepare(query).bind(...values);
   const admin=`EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id

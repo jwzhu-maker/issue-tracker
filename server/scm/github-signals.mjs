@@ -64,6 +64,10 @@ export async function githubChecks(read,source,url){
   let updated=0;
   for(const suite of suites){
     sameHead(suite.head_sha,source);
+    // GitHub opens a suite for every installed app that can write checks. An app
+    // that reports nothing leaves it queued without runs for good. GitHub Actions
+    // opens one only when a workflow is about to start.
+    if(suite.status==='queued'&&suite.latest_check_runs_count===0&&suite.app?.slug!=='github-actions')continue;
     const state=runState(suite);
     updated=Math.max(updated,timestamp(suite.updated_at));
     if(state==='passed'||state==='skipped')continue;

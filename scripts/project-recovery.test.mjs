@@ -340,3 +340,41 @@ test('custom project exports its default or chosen resolution label in totals an
   for(const name of ['statistics.csv','issues.csv'])assert.match(overridden[name],/"Fixed"/);
   assert.equal(issue.status,'Fixed');
 });
+
+test('a renamed legacy owner archive can restore after releasing the issue-tracker alias',async t=>{
+  const temp=await mkdtemp(join(tmpdir(),'owner-recovery-'));
+  t.after(()=>rm(temp,{recursive:true,force:true}));
+  const exporter=await readFile(new URL('../server/project-export.mjs',import.meta.url),'utf8');
+  const bindings={modules:true,compatibilityDate:'2026-05-15',
+    d1Databases:{DB:'00000000-0000-4000-8000-000000000000'},r2Buckets:{BUCKET:'site-creator-r2'}};
+  const source=new Miniflare(convertV4MiniflareOptions({...bindings,script:exporter+`
+    export default {fetch(req,env){
+      return projectExport(env,{workspace:'uat',created:0},Date.now(),
+        {table:'sessions',key:'source-session',userId:1,browserOnly:false});
+    }}`}));
+  t.after(()=>source.dispose());
+  const db=await source.getD1Database('DB');
+  for(const name of (await readdir('drizzle')).filter(n=>n.endsWith('.sql') && n<'0063').sort()){
+    const sql=await readFile(join('drizzle',name),'utf8');
+    await db.batch(sql.split('--> statement-breakpoint').filter(s=>s.trim()).map(s=>db.prepare(s)));
+  }
+  await db.batch([
+    db.prepare("UPDATE workspaces SET current_code='operations' WHERE code='uat'"),
+    db.prepare("DELETE FROM workspace_codes WHERE code='issue-tracker'"),
+    db.prepare("INSERT INTO users(id,workspace,name,email,password,salt,role,created) VALUES(1,'uat','Lead','lead@example.invalid','','','admin',1)"),
+    db.prepare("INSERT INTO sessions(token,user_id,expires,kind) VALUES('source-session',1,?,'api')").bind(Date.now()+60000),
+  ]);
+  const response=await source.dispatchFetch('http://local.test/');
+  assert.equal(response.status,200);
+  const archive=join(temp,'owner.tar'),dest=join(temp,'restored');
+  await writeFile(archive,Buffer.from(await response.arrayBuffer()));
+  const result=await restoreProject(archive,dest);
+  assert.equal(result.workspace,'operations');
+  assert.equal(result.records.aliases,2);
+  const restored=new Miniflare(convertV4MiniflareOptions({...bindings,
+    script:'export default {fetch(){return new Response()}}',resourcePersistencePath:join(dest,'state/v3')}));
+  t.after(()=>restored.dispose());
+  const copy=await restored.getD1Database('DB');
+  assert.deepEqual((await copy.prepare("SELECT code FROM workspace_codes WHERE workspace='issue-tracker' ORDER BY code").all()).results,
+    [{code:'issue-tracker'},{code:'operations'},{code:'uat'}]);
+});

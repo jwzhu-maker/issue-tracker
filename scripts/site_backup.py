@@ -20,6 +20,8 @@ CHUNK = 1024 * 1024
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 HEXTEXT = re.compile(r"(?:[0-9A-F]{2})*\Z")
 QUERY_BYTES = 60_000
+# The site deletes its visitor logs after 31 days. A backup would keep them for longer.
+TRAFFIC_LOGS = "!traffic/"
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 METADATA = (
     "CacheControl", "ContentDisposition", "ContentEncoding", "ContentLanguage",
@@ -175,9 +177,11 @@ def restore_sql(source, target, keys, *, enforce_foreign_keys=False, checks=None
             raise ValueError("Restored SQLite integrity check failed")
         if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise ValueError("Restored database has invalid foreign keys")
-        for key, size in db.execute("SELECT id, size FROM files") if keys is not None else ():
-            if keys.get(key) != size:
-                raise ValueError("Attachment in the database is missing from R2 or has a different size")
+        # Databases from before migration 0062 have no Knowledge attachments.
+        for table in ("files", "knowledge_files") if keys is not None else ():
+            for key, size in db.execute(f"SELECT id, size FROM {table}") if table in tables else ():
+                if keys.get(key) != size:
+                    raise ValueError("Attachment in the database is missing from R2 or has a different size")
         if not db.execute("SELECT 1 FROM d1_migrations LIMIT 1").fetchone():
             raise ValueError("D1 migration history is empty")
         db.commit()
@@ -335,12 +339,16 @@ def checked_manifest(root, expected):
     return payload, keys, {"tables": checks["tables"], "fingerprints": checks["fingerprints"], "exact_text": exact}
 
 
+def saved_objects(provider):
+    return {key: item for key, item in provider.inventory().items() if not key.startswith(TRAFFIC_LOGS)}
+
+
 def capture(provider, root, code_commit):
     if not COMMIT.fullmatch(code_commit):
         raise ValueError("Supply the exact deployed code commit as a 40-character SHA")
     with new_directory(root):
         (root / "objects").mkdir(mode=0o700)
-        inventory = provider.inventory()
+        inventory = saved_objects(provider)
         sql = root / "database.sql"
         provider.export_database(sql)
         test_db = root / ".database-check.sqlite"
@@ -360,7 +368,7 @@ def capture(provider, root, code_commit):
                 "key": key, "size": item["Size"], "sha256": digest(path),
                 "metadata": {field: response[field] for field in METADATA if field in response},
             })
-        if provider.inventory() != inventory:
+        if saved_objects(provider) != inventory:
             raise ValueError("R2 inventory changed during capture")
         restore_sql(sql, test_db, {obj["key"]: obj["size"] for obj in objects}, checks=checks)
         test_db.unlink()

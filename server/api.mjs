@@ -228,7 +228,7 @@ function parseObject(text) {
 async function readJSON(req,limit=32768) {
   return parseObject(await (await payload(req,limit)).text());
 }
-const defaultWorkspace = 'uat';
+const defaultWorkspace = 'issue-tracker';
 // Existing UAT accounts can retain the previous role name.
 const delegatedRoleFilter = "role IN ('project-admin','sub-admin')";
 // The original blocked column is the access gate: zero grants access, all other values deny it.
@@ -242,7 +242,7 @@ const eligibleAssignee = 'SELECT name '+activeMembers+' AND id=?';
 const adminLimitMessage = `The limit is ${projectAdminLimit} project administrators. The site owner can free a slot.`;
 const publicUser = (u,code=u.workspace) => ({
   id:u.id,name:u.name,email:u.email,role:canonicalRole(u.role),workspace:code,
-  ...(u.workspace===defaultWorkspace && code!==u.workspace ? {isDefaultWorkspace:true} : {}),
+  ...(u.workspace===defaultWorkspace ? {isDefaultWorkspace:true} : {}),
   ...(u.assignment_roles?{assignment_roles:JSON.parse(u.assignment_roles)}:{}),
   blocked:Boolean(u.blocked),pending:Boolean(u.pending),locale:u.locale||null,
   ...(u.digest_zone?{issueMail:{mode:u.issue_mail??'hybrid',hour:u.digest_hour,zone:u.digest_zone}}:{}),
@@ -1227,7 +1227,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(!workspace)fail(404,'Workspace not found.');
     // Read the original and current codes in the write itself, so a rename that lands between the
     // lookup above and this DELETE cannot lose its current code to another project.
-    const released=await sql(`DELETE FROM workspace_codes WHERE code=? AND workspace=? AND code NOT IN (
+    const released=await sql(`DELETE FROM workspace_codes WHERE code=? AND workspace=? AND code<>'uat' AND code NOT IN (
         SELECT code FROM workspaces WHERE code=workspace_codes.workspace
         UNION ALL SELECT current_code FROM workspaces WHERE code=workspace_codes.workspace AND current_code IS NOT NULL)
       AND ${currentCredential}`,
@@ -1296,7 +1296,7 @@ The project administrator reviews the request after you confirm. If you did not 
           SELECT 1 FROM ${credentialTable} s JOIN users actor ON actor.id=s.user_id
           WHERE s.token=?4 AND s.expires>?2 AND actor.id=?5 AND actor.blocked=0 AND actor.pending=0
           AND ((actor.workspace=workspace_lifecycle.workspace AND actor.role IN ('admin','project-admin','sub-admin'))
-            OR (actor.workspace='uat' AND actor.role='admin')))`,
+            OR (actor.workspace='issue-tracker' AND actor.role='admin')))`,
         status==='Archive'?deadline:deadline-14*DAY,changedAt,workspace.lifecycleId,key,user.id,workspace.code).run();
       if(!result.meta.changes)fail(409,'Project status or administrator access changed. Reload the project.');
       return json({status});
@@ -1306,7 +1306,7 @@ The project administrator reviews the request after you confirm. If you did not 
     // administrator's credential and the project's incarnation.
     const areaRowWrite=`${currentCredential} AND EXISTS (SELECT 1 FROM workspaces w
           JOIN workspace_lifecycle l ON l.workspace=w.code WHERE w.code=? AND w.created=? AND l.id=? AND l.delete_at IS NULL
-          UNION ALL SELECT 1 FROM workspaces w WHERE w.code=? AND w.code='uat' AND w.created=?)`;
+          UNION ALL SELECT 1 FROM workspaces w WHERE w.code=? AND w.code='issue-tracker' AND w.created=?)`;
     const areaRowArgs=[...actorArgs,project,workspace.created,workspace.lifecycleId,project,workspace.created];
     if(section==='work-areas' && !fileId && method==='PATCH') {
       const b=await readJSON(req), projectType=projectLabel(b.projectType,'project type');
@@ -1505,11 +1505,11 @@ The project administrator reviews the request after you confirm. If you did not 
     const workspace=await projectRecord(targetCode);
     if(!workspace) fail(404,'Project not found.');
     const project=workspace.workspace;
-    const uat=project===defaultWorkspace;
-    const adminFilter=(uat ? delegatedRoleFilter : "role='admin'")+` AND blocked!=${deletedAccess}`;
+    const ownerProject=project===defaultWorkspace;
+    const adminFilter=(ownerProject ? delegatedRoleFilter : "role='admin'")+` AND blocked!=${deletedAccess}`;
     if(!id && method==='GET') return json((await sql(`SELECT id,name,email,blocked,id=${firstProjectAdmin} AS firstAdmin FROM users
       WHERE workspace=? AND ${adminFilter} ORDER BY name`,project,project).all()).results.map(({firstAdmin,...u})=>({...withAccess(u),...(firstAdmin?{firstAdmin:true}:{})})));
-    if(!id && method==='POST' && uat) fail(400,'Promote an existing reporter in User management.');
+    if(!id && method==='POST' && ownerProject) fail(400,'Promote an existing reporter in User management.');
     if(!id && method==='POST') return json(publicUser(await createUser(await readJSON(req),'admin',project,false,null,true),workspace.code),201);
     if(id && method==='PATCH'){
       const b=await readJSON(req);
@@ -1570,7 +1570,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(method==='GET') return json((await sql('SELECT COALESCE(current_code,code) AS code,name FROM workspaces WHERE code<>? ORDER BY name',defaultWorkspace).all()).results);
     if(method==='POST'){
       const b=await readJSON(req), code=workspaceCode(b.code), name=projectLabel(b.name,'workspace name',80);
-      if(code===defaultWorkspace) return codeTaken(code);
+      if(code===defaultWorkspace||code==='uat') return codeTaken(code);
       const firstAdmin=await userInsert(b.admin||{},'admin',code,false,null,null,false,true);
       const projectType=projectLabel(b.projectType??defaultProjectType,'project type');
       let created;
@@ -1691,7 +1691,7 @@ The project administrator reviews the request after you confirm. If you did not 
       LEFT JOIN users a ON a.id=i.assignee_id AND a.workspace=i.workspace AND a.blocked=0 AND a.pending=0
       LEFT JOIN users r ON r.id=i.reporter_id AND (
         (r.workspace=i.workspace AND r.blocked=0 AND r.pending=0)
-        OR (i.workspace='uat' AND r.workspace=':feedback' AND r.email='' AND r.blocked=3)
+        OR (i.workspace='issue-tracker' AND r.workspace=':feedback' AND r.email='' AND r.blocked=3)
       )
       WHERE i.workspace=?1 AND i.status!='Closed' ${before===null?'':'AND '+publicNumber+'<?3'}
     ) SELECT * FROM checks WHERE inactiveAssignee OR inactiveReporter OR unresolvedSince<=?2

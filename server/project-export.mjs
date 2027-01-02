@@ -41,7 +41,7 @@ function* jsonEntry(path,value,now){
 // Copy only exportable fields. Never place credentials or invitation proofs in a snapshot.
 const projectScope='(SELECT workspace FROM project_export_runs WHERE id=?1)';
 const issueScope='i.workspace='+projectScope;
-const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}='uat' AND ${user}.workspace=':feedback' AND ${user}.email='' AND ${user}.blocked=3
+const memberScope=user=>`(${user}.workspace=${projectScope} OR (${projectScope}='issue-tracker' AND ${user}.workspace=':feedback' AND ${user}.email='' AND ${user}.blocked=3
   AND EXISTS (SELECT 1 FROM issues i WHERE ${issueScope} AND i.reporter_id=${user}.id)))`;
 const sources=[
   ['members','users r','id workspace name email role blocked pending assignment_roles locale issue_mail knowledge_mail digest_zone digest_hour digest_day digest_retry created first_admin',memberScope('r')],
@@ -163,7 +163,7 @@ async function snapshot(db,project,id,now,credential){
         AND EXISTS (SELECT 1 FROM ${table} s JOIN users u ON u.id=s.user_id
           WHERE s.token=? AND s.expires>unixepoch('subsec')*1000 AND u.id=? AND u.blocked=0 AND u.pending=0
             ${credential.browserOnly?"AND s.kind='browser'":''}
-            AND ((u.workspace=w.code AND u.role IN ('admin','project-admin','sub-admin')) OR (u.workspace='uat' AND u.role='admin')))
+            AND ((u.workspace=w.code AND u.role IN ('admin','project-admin','sub-admin')) OR (u.workspace='issue-tracker' AND u.role='admin')))
       ON CONFLICT(workspace) DO NOTHING`).bind(id,now+leaseMs,project.workspace,project.created,project.lifecycleId??null,credential.key,credential.userId),
     db.prepare(`SELECT w.code AS workspace,COALESCE(w.current_code,w.code) AS code,w.name,w.created,l.delete_at AS deleteAt
       FROM workspaces w LEFT JOIN workspace_lifecycle l ON l.workspace=w.code
@@ -173,7 +173,7 @@ async function snapshot(db,project,id,now,credential){
     // The site owner is the built-in workspace's role 'admin' account. Its email is left blank when
     // someone other than the site owner exports that workspace.
     const value=name=>section==='members' && name==='email' && credential.withholdOwnerEmail
-      ? `CASE WHEN r.workspace='uat' AND r.role='admin' THEN '' ELSE r.email END` : 'r.'+name;
+      ? `CASE WHEN r.workspace='issue-tracker' AND r.role='admin' THEN '' ELSE r.email END` : 'r.'+name;
     const columns=fields.split(' ').map(name=>`'${name}',${value(name)}`).join(',');
     statements.push(db.prepare(`INSERT INTO project_export_rows(run_id,section,sequence,payload,object_key)
       SELECT ?1,?2,r.rowid,json_object(${columns}),${hasObjects(section)?'r.id':'NULL'}

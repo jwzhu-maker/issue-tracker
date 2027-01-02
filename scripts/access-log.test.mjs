@@ -35,7 +35,9 @@ test('frontend visits log only recognized fields and never send proxy credential
     requests.push(new Request(url,init));
     return new Response(null,{status:204});
   });
-  const {proxy,rewrites}=JSON.parse(await readFile('vercel.json','utf8'));
+  const {proxy,rewrites,skipMiddlewareRequestBody}=JSON.parse(await readFile('vercel.json','utf8'));
+  // Attachments pass through the proxy and can exceed the request body it may receive.
+  assert.equal(skipMiddlewareRequestBody,true);
   for(const route of ['/', '/index.html', ...rewrites.map(rule=>rule.source)])
     assert.ok(proxy.matcher.includes(route),route);
   const response=authProxy(new Request('https://example.test/projects/private-name/login?invite=private-token',{
