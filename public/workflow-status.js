@@ -1,4 +1,4 @@
-import {locale,t} from './i18n.js';
+import {locale,t,tf} from './i18n.js';
 
 export const stageLabels={merged:'Merged',staging:'Staging',production:'Production'};
 export const releaseLabels={deployed:'Deployed',rolled_back:'Rolled back',failed:'Failed',inactive:'Inactive',
@@ -42,12 +42,35 @@ export function deploymentRows(pr,esc){
     </div>`).join('')}</div>`;
 }
 
+function mergeDetails(item,esc,label){
+  const branch=name=>`<code dir="ltr">${esc(name)}</code>`;
+  return item.pendingMerges.map(row=>{
+    const prefix=row.provider==='gitlab'?'MR !':'PR #';
+    const repo=row.repository?esc(row.repository)+' · ':'';
+    const state=row.state==='Open'?'':' ('+esc(t(row.state))+')';
+    const change=`<strong><bdi dir="ltr">${repo}${prefix}${esc(row.number)}</bdi>${state}</strong>`;
+    const destination=row.destination||(item.allowedBranches?.length===1?item.allowedBranches[0]:null);
+    let message;
+    if(!destination){
+      message=change+' · '+esc(t('Destination branches'))+' '+item.allowedBranches.map(branch).join(', ');
+    }else{
+      const automatic=item.automatic&&item.trigger==='merged'&&item.pendingMerges.length===1;
+      message=tf(automatic?'{change} must be merged into {branch} before this issue can be marked {status} automatically.':
+        '{change} must be merged into {branch}.',{change,branch:branch(destination),status:'<bdi>'+esc(label(item.target))+'</bdi>'});
+    }
+    return `<p class="help" data-no-i18n>${message}</p>`;
+  }).join('');
+}
+
 export function verdict(item,esc,label){
+  const waiting=item.state==='blocked'&&item.reason==='unmerged';
+  const stage=waiting&&item.trigger==='merged'?'':`<span>${esc(stageLabels[item.trigger])}</span> · `;
+  const details=waiting&&item.pendingMerges?.length?mergeDetails(item,esc,label):`<p class="help">${esc(reasons[item.reason])}</p>`;
   return `<div class="wf-verdict">
-    <span class="wf-pill" data-verdict="${esc(item.state)}">${esc(states[item.state])}</span>
+    <span class="wf-pill" data-verdict="${waiting?'waiting':esc(item.state)}">${waiting?'Waiting for merge':esc(states[item.state])}</span>
     <strong data-no-i18n><bdi>${esc(label(item.from))}</bdi>${item.from!==item.target?(locale()==='ar'?' ← ':' → ')+'<bdi>'+esc(label(item.target))+'</bdi>':''}</strong>
-    <span class="wf-scope"><span>${esc(stageLabels[item.trigger])}</span> · <span>Linked changes</span> <bdi>${esc(item.count)}</bdi></span>
-  </div><p class="help">${esc(reasons[item.reason])}</p>`;
+    <span class="wf-scope">${stage}<span>Linked changes</span> <bdi>${esc(item.count)}</bdi></span>
+  </div>${details}`;
 }
 
 export function suggestionRows(items,esc,label){

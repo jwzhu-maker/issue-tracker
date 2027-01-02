@@ -13927,3 +13927,40 @@ test('Traffic Logs never offers a partial export when a later date fails',async 
   assert.equal(find('.traffic [data-download]').disabled,true);
   assert.equal(find('.traffic tbody tr'),null);
 });
+
+test('Workflow suggestions explain the merge target and distinguish other blocked rules',async t=>{
+  const pr={provider:'GitHub',state:'Open',title:'MOBILE-001',repository:'team/site',number:'227',
+    author:'Dev',verified:Date.now(),url:'https://github.com/team/site/pull/227'};
+  const row={name:'Merge rule',rule:1,token:'first',from:'Open',target:'Fixed',count:1,
+    state:'blocked',reason:'unmerged',trigger:'merged',automatic:true,
+    pendingMerges:[{provider:'github',number:'227',state:'Open',destination:'main'}]};
+  const issue={...ticket,files:[],history:[]};
+  const {find,action,window}=await app(t,'/?workspace=mobile',tester,route=>{
+    if(route==='assignees')return [tester];
+    if(route==='issues')return [issue];
+    if(route==='issues/1')return issue;
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[pr],workflows:[
+      row,{...row,rule:2,reason:'checks',token:'second'},
+      {...row,rule:3,token:'third',automatic:false,pendingMerges:[
+        {provider:'gitlab',repository:'team/site',number:'4',state:'Draft',destination:'release/<img>'},
+        {provider:'github',repository:'team/api',number:'4',state:'Open',destination:null},
+      ],allowedBranches:['main','release']},
+      {...row,rule:4,token:'fourth',pendingMerges:undefined},
+    ]};
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');await action('issue-1');await settle();
+  const card=id=>find('[data-wf-rule="'+id+'"]');
+  assert.equal(card(1).querySelector('.wf-pill').textContent,'Waiting for merge');
+  assert.equal(card(1).querySelector('.help').textContent,
+    'PR #227 must be merged into main before this issue can be marked Fixed automatically.');
+  assert.doesNotMatch(card(1).querySelector('.wf-scope').textContent,/Merged/);
+  assert.equal(card(2).querySelector('.wf-pill').textContent,'Blocked');
+  assert.equal(card(2).querySelector('.help').textContent,'Build checks must pass.');
+  assert.equal(card(3).querySelector('img'),null);
+  assert.deepEqual([...card(3).querySelectorAll('.help')].map(p=>p.textContent),[
+    'team/site · MR !4 (Draft) must be merged into release/<img>.',
+    'team/api · PR #4 · Destination branches main, release',
+  ]);
+  assert.equal(card(4).querySelector('.help').textContent,'Waiting for all linked changes to merge.');
+});
