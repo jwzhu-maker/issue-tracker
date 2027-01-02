@@ -167,6 +167,16 @@ function requestRefresh(db,job,ids,now){
     .bind(now,job.workspace,now,JSON.stringify([...ids]),job.issue,job.stamp,job.workspace,job.rules);
 }
 
+function needsRefresh(rule,{issue,result},now){
+  // Classification or a scan can finish without another event for this
+  // issue. Only retry while a recent trigger is newer than the latest edit.
+  const cutoff=Math.max(now-hour,rule.changed,issue.updated,issue.enabledAt);
+  return result.reason==='refresh'&&issue.changes.some(r=>{
+    const at=rule.config.trigger==='merged'?r.mergedAt:r.releases[rule.config.trigger]?.occurred;
+    return at>cutoff&&at<=now;
+  });
+}
+
 async function processJob(env,job,rules){
   const {workspace}=job,db=env.DB;
   job.rules=rules.map(r=>r.id+'.'+r.revision).join(',');
@@ -176,6 +186,20 @@ async function processJob(env,job,rules){
   if(inputs.some(({ctx})=>!ctx.pilot))return;
   const evaluations=await evaluateAll(inputs);
   const now=Date.now(),refresh=new Set();
+  // Queue updates keep the first issue version, even when a later merge
+  // arrives after an edit. Only advance that version for a newer merge in
+  // scope. A fresh stamp prevents an older worker from consuming the retry.
+  if(job.version!==job.currentVersion&&evaluations.some((evaluation,index)=>
+    evaluation&&rules[index].config.trigger==='merged'&&evaluation.issue.version===job.currentVersion&&
+    (evaluation.result.canApply||needsRefresh(rules[index],evaluation,now)))){
+    const updated=await db.prepare(`UPDATE scm_queue SET version=?,stamp=hex(randomblob(12))
+      WHERE issue=? AND workspace=? AND stamp=? AND version=?
+      AND EXISTS (SELECT 1 FROM issues WHERE id=scm_queue.issue AND version=?)
+      AND (${automaticSet})=? RETURNING version,stamp`)
+      .bind(job.currentVersion,job.issue,workspace,job.stamp,job.version,job.currentVersion,workspace,job.rules).first();
+    if(!updated)return;
+    Object.assign(job,updated);
+  }
   const stale=slot=>slot.due===null&&!slot.error&&now-slot.verified>hour;
   let retry=false;
   for(const [index,{ctx,rule}] of inputs.entries()){
@@ -189,12 +213,7 @@ async function processJob(env,job,rules){
     if(job.currentVersion!==job.version||!result.canApply){
       const reason=job.currentVersion!==job.version?'superseded':result.reason;
       statements.push(skipped(ctx,job,rule,reason,evidence));
-      // Classification or a scan can finish without sending another event
-      // for this particular issue. Retry only during a recent trigger window.
-      if(reason==='refresh'&&evaluation.issue.changes.some(r=>{
-        const at=rule.config.trigger==='merged'?r.mergedAt:r.releases[rule.config.trigger]?.occurred;
-        return at>Math.max(now-hour,rule.changed,evaluation.issue.updated,evaluation.issue.enabledAt);
-      })){
+      if(reason==='refresh'&&needsRefresh(rule,evaluation,now)){
         retry=true;
         for(const r of evaluation.issue.changes){
           if(now-r.confirmed>hour||(rule.config.checks&&stale(r.ci))||(r.reviews&&stale(r.votes)))refresh.add(r.pull);
