@@ -1,5 +1,6 @@
 // Knowledge labels in the language order declared in i18n.js.
 export const knowledgeLabels=[
+  ["Page details","页面详情","頁面詳細資料","Seitendetails","Détails de la page","Detalles de la página","Butiran halaman","ページの詳細","페이지 세부 정보","Detalhes da página","تفاصيل الصفحة","पेज का विवरण"],
   ["Paste a screenshot with {shortcut}.","按 {shortcut} 粘贴屏幕截图。","按 {shortcut} 貼上螢幕截圖。","Füge mit {shortcut} einen Screenshot ein.","Collez une capture d’écran avec {shortcut}.","Pega una captura de pantalla con {shortcut}.","Tampal tangkapan skrin dengan {shortcut}.","{shortcut} でスクリーンショットを貼り付けられます。","{shortcut}로 스크린샷을 붙여넣으세요.","Cole uma captura de tela com {shortcut}.","الصق لقطة شاشة باستخدام {shortcut}.","{shortcut} से स्क्रीनशॉट चिपकाएँ।"],
   ["Insert file","插入文件","插入檔案","Datei einfügen","Insérer un fichier","Insertar archivo","Sisipkan fail","ファイルを挿入","파일 삽입","Inserir arquivo","إدراج ملف","फ़ाइल जोड़ें"],
   ["Choose up to 10 files per page.","每页最多选择 10 个文件。","每頁最多選取 10 個檔案。","Wähle bis zu 10 Dateien pro Seite.","Choisissez jusqu’à 10 fichiers par page.","Elige hasta 10 archivos por página.","Pilih sehingga 10 fail setiap halaman.","1 ページにつき最大 10 ファイルを選択できます。","페이지당 최대 10개 파일을 선택하세요.","Escolha até 10 arquivos por página.","اختر حتى 10 ملفات لكل صفحة.","प्रति पृष्ठ अधिकतम 10 फ़ाइलें चुनें।"],
