@@ -33,7 +33,7 @@ async function settings(ctx){
     c.state==='active'&&ctx.providers.includes(c.provider)).map(c=>c.id));
   const allowed=ids=>ids.every(id=>readable.has(id));
   const w=await workflow(ctx);
-  return {active:ctx.active,writesAllowed:ctx.writesAllowed,pilot:ctx.pilot,capabilities:ctx.signals,
+  return {active:ctx.active,writesAllowed:ctx.writesAllowed,capabilities:ctx.signals,
     revision:project.results[0]?.revision||0,writes:!!project.results[0]?.writes,
     statuses:w?.statuses?JSON.parse(w.statuses):statuses,projectType:w?.type,resolutionLabel:w?.label,
     connections:connections.results.map(c=>({...c,readable:readable.has(c.id),
@@ -157,7 +157,7 @@ async function saveRule(ctx,b){
   if(token!==b.token)fail(409,'Preview the current rule before saving.');
   const {mode,config,id,revision}=record;
   const automatic=mode==='automatic';
-  if(automatic&&(!ctx.pilot||b.confirmAutomatic!==true||(config.target==='Fixed'&&!config.note)||
+  if(automatic&&(!ctx.writesAllowed||b.confirmAutomatic!==true||(config.target==='Fixed'&&!config.note)||
     rows.some(r=>!r.disclose||(config.checks&&(!r.checks||!ctx.signals.includes('checks')))||
       (config.approvals&&(!r.reviews||!ctx.signals.includes('reviews')))||(config.trigger!=='merged'&&!r[config.trigger]))))
     fail(400,'Automatic rules require project approval, disclosure, access to required signals and a note for resolutions.');

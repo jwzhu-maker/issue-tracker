@@ -428,6 +428,6 @@ Connect GitHub.com, GitLab.com, Bitbucket Cloud or AWS CodeCommit in **Project s
 
 Administrators can opt in to [reviews and build checks](docs/reviews-and-checks.md) separately. The Development panel shows the source revision, approval count, check results and last verification time. Extra sharing requires fresh owner approval.
 
-[Repository workflows](docs/repository-workflows.md) add private suggestions, verified staging and production deployments, and opt-in updates on Overview. Preview a rule before saving it. Shared changes require owner disclosure and a project switch. Automatic changes require a separately designated pilot project.
+[Repository workflows](docs/repository-workflows.md) add private suggestions, verified staging and production deployments, and opt-in updates on Overview. Preview a rule before saving it. Shared changes require owner disclosure and a project switch. Each project administrator can enable automatic changes independently by previewing a rule and explicitly authorizing future matches. Rules default to suggestions.
 
 See [Repository connections](docs/repository-connections.md) for deployment, access controls, provider setup, verification and recovery. Sites using the [operator-managed GitHub pilot](docs/github-pull-requests.md) can keep their existing configuration.

@@ -1,16 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {githubFixture,sign} from './scm-fixture.mjs';
-import {setup,source,merge} from './scm-workflow-fixture.mjs';
+import {setup,project,source,merge} from './scm-workflow-fixture.mjs';
 import {runWorkflows} from '../server/scm/transitions.mjs';
 import {refreshDue,wakeWorkflows} from '../server/scm/index.mjs';
 
-async function pilot(t,options={}){
+async function automated(t,options={}){
   const f=await setup(t);
   const {env,db,connect,pull,config,writes,save}=f;
   const a=await connect(),b=await connect('bitbucket');
   const p=pull(a),q=pull(b,2,source,'Open');
-  env.SCM_AUTOMATION_WORKSPACE='app';
   await writes();
   const proposal=config([a.id,b.id],options);
   const rule=await save(proposal,'automatic');
@@ -19,22 +18,21 @@ async function pilot(t,options={}){
       .run(state,state==='Merged'?time:null,q);
   };
   const tick=()=>runWorkflows(env);
-  // Give the fixture a deterministically earlier pilot authorization.
+  // Give the fixture a deterministically earlier authorization.
   db.exec('UPDATE scm_rules SET changed=changed-500; UPDATE scm_projects SET changed=changed-500');
   return {...f,p,q,proposal,rule,deliver,tick};
 }
 
-test('only the named pilot may enable automatic changes and approval is independent from saving a suggestion',async t=>{
+test('automatic rules require site writes, project opt-in and explicit confirmation',async t=>{
   const {env,connect,config,pull,preview,settings,writes}=await setup(t);
   const c=await connect();
   pull(c);
   const cfg=config([c.id]);
   const {token}=await preview(cfg,'automatic');
   const payload={config:cfg,mode:'automatic',operation:'save',token,confirmAutomatic:true};
+  env.SCM_WORKFLOW_WRITES='false';
   await settings(payload,1,400);
-  env.SCM_AUTOMATION_WORKSPACE='web';
-  await settings(payload,1,400);
-  env.SCM_AUTOMATION_WORKSPACE='app';
+  delete env.SCM_WORKFLOW_WRITES;
   await settings(payload,1,409);
   await writes();
   await settings({...payload,confirmAutomatic:false},1,400);
@@ -47,8 +45,61 @@ test('only the named pilot may enable automatic changes and approval is independ
   assert.equal((await settings()).rules[0].mode,'automatic');
 });
 
+async function twoProjects(t){
+  const f=await setup(t);
+  const {db,env}=f;
+  const app=project(f,'app',4),web=project(f,'web',3);
+  const a=await app.connect('gitlab'),b=await web.connect('bitbucket');
+  await app.writes();
+  await app.save(app.config([a.id],{note:'App merged.'}),'automatic');
+  assert.equal((await web.settings()).writes,false);
+  assert.deepEqual((await web.settings()).rules,[]);
+  await web.settings({operation:'preview',mode:'automatic',config:web.config([a.id])},3,403);
+  await web.writes();
+  await web.save(web.config([b.id],{note:'Web merged.'}),'automatic');
+  db.exec('UPDATE scm_rules SET changed=changed-500; UPDATE scm_projects SET changed=changed-500');
+  for(const [scope,c] of [[app,a],[web,b]])scope.pull(c,1,source,'Merged','main',Date.now()-50);
+  db.exec('UPDATE scm_pulls SET snapshot=snapshot');
+  return {app,web,env,db};
+}
+
+test('one scheduled pass applies independent project rules to the same issue number under different admins',async t=>{
+  const {app,web,env}=await twoProjects(t);
+  await runWorkflows(env);
+  assert.equal(app.ticket().status,'Fixed');
+  assert.equal(web.ticket().status,'Fixed');
+  assert.equal(app.events()[0].actor_id,4);
+  assert.equal(web.events()[0].actor_id,3);
+  assert.match(app.events()[0].comment,/^App merged/);
+  assert.match(web.events()[0].comment,/^Web merged/);
+  assert.equal(app.log().length,1);
+  assert.equal(web.log().length,1);
+});
+
+test('a project pause clears only its own queued changes and the scheduler honors the site allowlist',async t=>{
+  const {app,web,env,db}=await twoProjects(t);
+  await app.writes(false,1);
+  assert.deepEqual(db.prepare('SELECT workspace FROM scm_queue').all().map(r=>r.workspace),['web']);
+  env.SCM_WORKSPACES='app';
+  await runWorkflows(env);
+  assert.equal(web.ticket().status,'Open');
+  delete env.SCM_WORKSPACES;
+  await wakeWorkflows(env);
+  assert.equal(web.ticket().status,'Fixed');
+  assert.equal(app.ticket().status,'Open');
+});
+
+test('a delivery wakes only its own workspace',async t=>{
+  const {app,web,env}=await twoProjects(t);
+  await runWorkflows(env,'web');
+  assert.equal(web.ticket().status,'Fixed');
+  assert.equal(app.ticket().status,'Open');
+  await runWorkflows(env);
+  assert.equal(app.ticket().status,'Fixed');
+});
+
 test('automatic writes wait for all repositories and a fresh event, coalesce retries and never double apply on racing Workers',async t=>{
-  const {deliver,tick,db,ticket,log,events,top,action}=await pilot(t);
+  const {deliver,tick,db,ticket,log,events,top,action}=await automated(t);
   await tick();
   assert.equal(log().length,0);
   deliver('Draft');await tick();
@@ -73,7 +124,7 @@ test('automatic writes wait for all repositories and a fresh event, coalesce ret
 });
 
 test('a merge after an issue edit supersedes older queued work once even with racing workers',async t=>{
-  const {db,deliver,tick,issue,ticket,events,log}=await pilot(t,{checks:false,approvals:0});
+  const {db,deliver,tick,issue,ticket,events,log}=await automated(t,{checks:false,approvals:0});
   deliver('Open');
   db.prepare("UPDATE issues SET title='Edited before merge',version=2,updated=? WHERE id=?").run(Date.now()-250,issue);
   deliver();
@@ -89,7 +140,7 @@ test('a merge after an issue edit supersedes older queued work once even with ra
 
 test('a delayed merge at or before the latest issue edit cannot supersede it',async t=>{
   for(const offset of [-1,0]){
-    const {db,deliver,tick,issue,ticket,events,log}=await pilot(t);
+    const {db,deliver,tick,issue,ticket,events,log}=await automated(t);
     deliver('Open');
     const edited=Date.now()-100;
     db.prepare('UPDATE issues SET version=2,updated=? WHERE id=?').run(edited,issue);
@@ -102,7 +153,7 @@ test('a delayed merge at or before the latest issue edit cannot supersede it',as
 });
 
 test('an edit during stale queue recovery wins over the merge',async t=>{
-  const {env,db,deliver,tick,issue,ticket,events}=await pilot(t);
+  const {env,db,deliver,tick,issue,ticket,events}=await automated(t);
   deliver('Open');
   db.prepare('UPDATE issues SET version=2,updated=? WHERE id=?').run(Date.now()-250,issue);
   deliver();
@@ -126,7 +177,7 @@ test('an edit during stale queue recovery wins over the merge',async t=>{
 });
 
 test('a fresh merge behind an old queue entry still refreshes stale reviews automatically',async t=>{
-  const {db,p,deliver,tick,issue,ticket,events,log}=await pilot(t);
+  const {db,p,deliver,tick,issue,ticket,events,log}=await automated(t);
   deliver('Open');
   db.prepare('UPDATE issues SET version=2,updated=? WHERE id=?').run(Date.now()-250,issue);
   db.prepare("UPDATE scm_signals SET verified=verified-7200000 WHERE pull=? AND kind='reviews'").run(p);
@@ -146,7 +197,7 @@ test('a fresh merge behind an old queue entry still refreshes stale reviews auto
 
 test('queued work yields to a member edit, replays stay suppressed and a changed policy or access blocks a write',async t=>{
   for(const edit of ['manual','rotate','missing key','disabled','grant','new access','paused','handoff','stale','checks','archived','rule owner']){
-    const {db,env,rule,deliver,tick,ticket,events,log,settings,issue,q}=await pilot(t);
+    const {db,env,rule,deliver,tick,ticket,events,log,settings,issue,q}=await automated(t);
     deliver();
     if(edit==='manual')db.prepare('UPDATE issues SET version=version+1,updated=? WHERE id=?').run(Date.now(),issue);
     if(edit==='rotate')db.exec("UPDATE scm_connections SET epoch=epoch+1 WHERE provider='gitlab'");
@@ -181,7 +232,6 @@ test('queued work yields to a member edit, replays stay suppressed and a changed
 test('a deployment refreshes an older merge and waits for fresh provider checks before applying',async t=>{
   const {db,env,connect,config,writes,save,pull,deliver,ticket,events,log}=await setup(t);
   const c=await connect(),p=pull(c);
-  env.SCM_AUTOMATION_WORKSPACE='app';
   await writes();
   await save(config([c.id],{trigger:'production'}),'automatic');
   db.exec(`UPDATE scm_rules SET changed=changed-500;
@@ -221,7 +271,7 @@ test('a deployment refreshes an older merge and waits for fresh provider checks 
 });
 
 test('a second merge wakes only stale inputs and respects existing leases and backoff',async t=>{
-  const {db,tick,p,q,deliver,proposal,pull,ticket}=await pilot(t);
+  const {db,tick,p,q,deliver,proposal,pull,ticket}=await automated(t);
   const busy=pull({id:proposal.repositories[0]},3),delayed=pull({id:proposal.repositories[1]},4);
   const later=Date.now()+1800000;
   db.prepare("UPDATE scm_signals SET verified=verified-7200000 WHERE pull=? AND kind='reviews'").run(p);
@@ -237,7 +287,7 @@ test('a second merge wakes only stale inputs and respects existing leases and ba
 });
 
 test('overlapping automatic rules stop for review, and a paused rule cannot compete or consume an undo',async t=>{
-  const {db,deliver,tick,save,proposal,ticket,log,settings,rule,action,top,events}=await pilot(t);
+  const {db,deliver,tick,save,proposal,ticket,log,settings,rule,action,top,events}=await automated(t);
   const other=await save({...proposal,name:'Another workflow',target:'In progress'},'automatic');
   db.exec('UPDATE scm_rules SET changed=changed-500');
   deliver();await tick();
@@ -255,7 +305,7 @@ test('overlapping automatic rules stop for review, and a paused rule cannot comp
 });
 
 test('a database error after the update rolls back the event and status, leaving the queued work repairable',async t=>{
-  const {deliver,tick,db,ticket,events}=await pilot(t);
+  const {deliver,tick,db,ticket,events}=await automated(t);
   db.exec(`CREATE TRIGGER reject_automation BEFORE INSERT ON scm_actions WHEN NEW.action='automatic'
     BEGIN SELECT RAISE(ABORT,'simulated audit failure'); END`);
   deliver();
@@ -269,7 +319,7 @@ test('a database error after the update rolls back the event and status, leaving
 });
 
 test('automatic transitions wait for unknown PRs, discovery, all checks and current review decisions',async t=>{
-  const {ticket,deliver,tick,db,log,rule,q,settings,proposal,save}=await pilot(t);
+  const {ticket,deliver,tick,db,log,rule,q,settings,proposal,save}=await automated(t);
   const id=proposal.repositories[0];
   db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,due)
     SELECT workspace,lifecycle,id,'99',0 FROM scm_connections WHERE id=?`).run(id);
@@ -309,7 +359,7 @@ test('automatic transitions wait for unknown PRs, discovery, all checks and curr
 });
 
 test('a burst for many issues is bounded per invocation and never logs unrelated private rules',async t=>{
-  const {db,deliver,tick,p,q,connect,pull,config,save}=await pilot(t);
+  const {db,deliver,tick,p,q,connect,pull,config,save}=await automated(t);
   const other=await connect('gitlab',[1,4]);
   const unrelated=pull(other,7);
   db.prepare('DELETE FROM scm_links WHERE pull=?').run(unrelated);
@@ -338,7 +388,7 @@ test('a burst for many issues is bounded per invocation and never logs unrelated
 });
 
 test('automatic rules can skip failed, missing or stale checks without skipping merge or review requirements',async t=>{
-  const {db,p,q,ticket,deliver,tick,log,events}=await pilot(t,{checks:false,approvals:0});
+  const {db,p,q,ticket,deliver,tick,log,events}=await automated(t,{checks:false,approvals:0});
   db.prepare("UPDATE scm_signals SET summary=?,verified=1,error='unavailable' WHERE pull=? AND kind='checks'")
     .run(JSON.stringify({state:'failed',total:1,passed:0}),p);
   db.prepare("DELETE FROM scm_signals WHERE pull=? AND kind='checks'").run(q);
@@ -363,7 +413,6 @@ test('automatic rules can skip failed, missing or stale checks without skipping 
 test('check access is required only for automatic rules that request it',async t=>{
   const {env,db,connect,config,preview,settings,save,writes}=await setup(t);
   const c=await connect();
-  env.SCM_AUTOMATION_WORKSPACE='app';
   env.SCM_SIGNALS='reviews';
   await writes();
   db.exec('UPDATE scm_connections SET checks=0');
@@ -375,7 +424,7 @@ test('check access is required only for automatic rules that request it',async t
 });
 
 test('API wake-ups finish queued merges once per slot even without cron',async t=>{
-  const {deliver,db,env,ticket,events}=await pilot(t,{checks:false});
+  const {deliver,db,env,ticket,events}=await automated(t,{checks:false});
   const now=Date.now();
   deliver();
   env.SCM_WORKFLOW_WRITES='false';
@@ -395,7 +444,6 @@ test('API wake-ups finish queued merges once per slot even without cron',async t
 
 async function githubMerge(t,edited=false){
   const {env,db,call,hook,drain,state,start,activate}=await githubFixture(t);
-  env.SCM_AUTOMATION_WORKSPACE='app';
   state.pr.base.ref='main';
   state.pr.head.sha=source;
   state.pr.head.ref='work';

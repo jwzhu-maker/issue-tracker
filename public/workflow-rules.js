@@ -32,6 +32,7 @@ function policy(row,esc){
 function editor(data,esc,label,rule){
   const config=rule?.config||{target:'Fixed',checks:true,approvals:0,branches:['main'],repositories:[],areas:[],exclude:[],from:[]};
   const approved=data.connections.filter(c=>c.approved&&c.readable);
+  const canAutomate=data.writesAllowed&&data.writes;
   if(!approved.length)return '<p class="scm-warning">Select active repositories you can read with owner approval.</p>';
   const target=data.statuses.filter((s,i,list)=>i>0&&!['Open','Closed'].includes(s)&&(!list.includes('Fixed')||i<=list.indexOf('Fixed')));
   if(!target.length)return `<p class="scm-warning">${reasons.order}</p>`;
@@ -66,10 +67,9 @@ function editor(data,esc,label,rule){
       <p class="help">Separate exact names with commas.</p>
     </details>
     ${field('Mode',`<select name="mode"><option value="suggest">Suggestions only</option>
-      <option value="automatic" ${data.pilot&&data.writes?'':'disabled'} ${rule?.mode==='automatic'&&data.pilot&&data.writes?'selected':''}>Automatic</option>
+      <option value="automatic" ${canAutomate?'':'disabled'} ${rule?.mode==='automatic'&&canAutomate?'selected':''}>Automatic</option>
     </select>`)}
-    ${!data.pilot?'<p class="help">Automatic mode requires site approval for this project.</p>':
-      !data.writes?'<p class="help">Status changes are disabled.</p>':''}
+    ${!canAutomate?'<p class="help">Status changes are disabled.</p>':''}
     <div data-auto-note>
       ${config.anyAssignee?box('anyAssignee','Allow automatic fixes regardless of assignee',true):''}
       ${field('Public resolution note',`<textarea data-no-i18n rows="2" maxlength="500" name="note">${esc(config.note)}</textarea>`)}

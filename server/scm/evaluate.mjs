@@ -117,7 +117,7 @@ function judge(ctx,rule,issue,now,preview=false){
       (r.reviews&&now-r.votes.verified>hour)))return block('refresh','stale');
   }
   if(ctx.scheduled){
-    if(!ctx.pilot||rule.mode!=='automatic')return block('writeStop');
+    if(!automatic)return block('writeStop');
     if(reason!=='ready')return block(reason);
     if(!triggered||triggered>now||triggered<=Math.max(issue.updated,issue.enabledAt,rule.changed))return block('superseded');
   }

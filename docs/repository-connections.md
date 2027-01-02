@@ -19,6 +19,21 @@ To see approval counts, review decisions and CI results, follow [Reviews and bui
 
 Obtain the repository owner's approval for every reader. Removing someone at the provider alone does not revoke a tracker grant. Remove the member under **Readers** and save the change. If your policy requires matching individual provider permissions at all times, leave the repository disconnected.
 
+## Site settings and project settings
+
+The site operator configures the shared GitHub App once per deployment. Its ID, client ID, private key, slug and webhook secret identify the app and let the Worker verify deliveries. Each project connects selected repositories separately through **Project settings → Repository connections**. Installing the app alone gives no tracker member access.
+
+The Worker uses `SCM_CONNECTION_KEY` to encrypt stored credentials. Each encrypted value is bound to the connection, workspace, project lifecycle and provider. Keep this key in the Worker secrets. Replacing it without a key rollover can interrupt connections across projects.
+
+| Provider | What belongs to each project connection |
+| --- | --- |
+| GitHub | Authorized installation and selected repository |
+| GitLab | Project, scoped access token and webhook verification token |
+| Bitbucket Cloud | Repository, scoped access token and webhook secret |
+| AWS CodeCommit | Repository and signed relay configuration. AWS credentials stay in the AWS account. |
+
+Each project chooses readers, review and build access, and [workflow rules](repository-workflows.md#enable-automatic-changes-in-a-project) for its own repositories. A project can use multiple providers at once.
+
 ## Enable a small pilot
 
 Use separate Worker secrets, provider applications and repositories for staging and production. Apply Drizzle migrations **0051** through **0064** in order after **0050_first_admin_handover** and before deploying this Worker. Deploy the frontend, including `/codecommit-relay.yaml`. Confirm the Worker has the `1-59/5 * * * *` maintenance schedule and the `SCM_HOOK_LIMITER` rate limit binding from `vite.config.ts`.
@@ -31,7 +46,7 @@ Set the allowlists first. The connection key enables self-service when the provi
 | --- | --- |
 | `SCM_WORKSPACES` | Comma-separated **original** workspace codes, e.g. `mobile-app,issue-tracker`. An omitted setting allows all workspaces. An empty string allows none. |
 | `SCM_SIGNALS` | Optional site limit for `reviews,checks`. Both are available for administrator opt-in when omitted. An empty string disables both. |
-| `SCM_WORKFLOWS`, `SCM_WORKFLOW_WRITES` and `SCM_AUTOMATION_WORKSPACE` | Controls for [private rules, deployments and an optional single-project pilot](repository-workflows.md#rollout-controls). |
+| `SCM_WORKFLOWS` and `SCM_WORKFLOW_WRITES` | Site controls for [private rules, deployments and project automation](repository-workflows.md#rollout-controls). |
 | `SCM_SIGNAL_METRICS` | Set to `true` during a pilot to log request counts, queue delay and read times. Off by default. See the [measurement guide](reviews-and-checks.md#recovery-and-release-checks). |
 | `SCM_BITBUCKET_PIPELINES` | Set to `true` only if Bitbucket CI connections can read Pipelines in addition to commit statuses. |
 | `SCM_PROVIDERS` | Comma-separated subset of `github,gitlab,bitbucket,codecommit`. An omitted setting allows all configured providers. An empty string disables them all. |
@@ -121,7 +136,7 @@ Use the direct POST routes `/api/scm/hooks/github` and `/api/scm/hooks/{gitlab|b
 
 Managed hosted providers commit a receipt and a durable refresh together. Provider delivery IDs are retained as hashes for seven days. Payload-only hashes expire after five minutes. A background read fetches the latest request state from the provider. The Worker retries transient errors with increasing delays and honors provider retry hints. A missing item is hidden while the list endpoint confirms repository access. A confirmed denial hides the connection. Both access checks and cached PRs age out of reads after 24 hours.
 
-The separate five-minute Worker schedule handles up to two repository pages and six PR reads per run. The optional automation pilot reserves one of the PR slots for rule evaluation. The scheduler can exchange two PR reads for one optional review or build refresh, up to two exchanges per run. Hosted imports start with open requests and continue through recently updated pages with five minutes of overlap. A completed scan becomes due again after 15 minutes. Linked active requests are due for individual checks every 15 minutes and finished requests every 12 hours. Large repositories can take multiple cycles. Size the pilot against these shared limits and watch queue age before expanding it.
+The separate five-minute Worker schedule handles up to two repository pages and six PR reads per run. When workflow writes are enabled, the scheduler reserves one PR slot for rule evaluation across projects. The scheduler can exchange two PR reads for one optional review or build refresh, up to two exchanges per run. Hosted imports start with open requests and continue through recently updated pages with five minutes of overlap. A completed scan becomes due again after 15 minutes. Linked active requests are due for individual checks every 15 minutes and finished requests every 12 hours. Large repositories can take multiple cycles. Monitor queue age as more projects connect repositories.
 
 Monitor Worker logs for `SCM delivery`, `SCM reconciliation queued`, `SCM refresh deferred`, `SCM repository scan deferred` and `SCM backlog exceeds ten minutes`. Alert on persistent backlog, repeated access failures and `needs attention` after eight failed attempts. Logs use provider names and opaque IDs. Keep secrets, webhook payloads and private PR content out of support tickets.
 

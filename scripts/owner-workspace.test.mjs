@@ -31,7 +31,7 @@ async function beforeUpgrade(t){
   db.exec("INSERT INTO scm_policies(connection,actor,consent,created,disclose) VALUES('repo',5,'current',1798824421248,1)");
   db.prepare("INSERT INTO scm_rules VALUES(1,'uat','suggest',1,5,?,1798824386304)").run(JSON.stringify(cfg));
   Object.assign(env,{GITHUB_APP_CLIENT_ID:'client',GITHUB_APP_ID:'123',GITHUB_APP_PRIVATE_KEY:'test',GITHUB_WEBHOOK_SECRET:'test',
-    SCM_WORKSPACES:'uat',SCM_AUTOMATION_WORKSPACE:'issue-tracker'});
+    SCM_WORKSPACES:'uat'});
   return {db,env};
 }
 

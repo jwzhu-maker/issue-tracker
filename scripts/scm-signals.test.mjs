@@ -88,17 +88,23 @@ test('a scheduled PR refresh verifies a new commit in the same run when slots ar
   assert.ok(signals.reviews.verified&&signals.checks.verified);
 });
 
-test('a workflow fallback refreshes only one due signal in its own workspace per run',async t=>{
-  const {settings,db,env,read}=await enabled(t);
+test('a workflow fallback refreshes only one due signal per run for opted-in projects',async t=>{
+  const {settings,db,env}=await enabled(t);
   await settings();
   db.exec('UPDATE scm_signals SET due=0,summary=NULL,verified=NULL');
-  const verified=async()=>Object.values((await read()).signals).filter(signal=>signal.verified).length;
-  await refreshDue(env,'web');
-  assert.equal(await verified(),0);
-  await refreshDue(env,'app');
-  assert.equal(await verified(),1);
-  await refreshDue(env,'app');
-  assert.equal(await verified(),2);
+  const verified=()=>db.prepare('SELECT count(verified) AS n FROM scm_signals').get().n;
+  await refreshDue(env,{fallback:true});
+  assert.equal(verified(),0);
+  db.exec(`INSERT INTO scm_projects VALUES('app',1,1,1);
+    INSERT INTO scm_rules VALUES(1,'app','automatic',1,1,'{}',1)`);
+  env.SCM_WORKSPACES='web';
+  await refreshDue(env,{fallback:true});
+  assert.equal(verified(),0);
+  delete env.SCM_WORKSPACES;
+  await refreshDue(env,{fallback:true});
+  assert.equal(verified(),1);
+  await refreshDue(env,{fallback:true});
+  assert.equal(verified(),2);
 });
 
 test('older queued work keeps its slot when a new head needs both reviews and checks',async t=>{

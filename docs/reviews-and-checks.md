@@ -2,7 +2,7 @@
 
 An issue’s **Development** panel can show the review count and build results for each linked pull request or merge request. For example, one change might have two approvals and a failed check while a second change is still waiting for review. Each has its own short commit ID and last verification time. Follow the review or build link for provider details.
 
-These summaries are read-only by default. Project administrators can separately configure [repository workflows](repository-workflows.md) to suggest a status change, check deployments or pilot automatic updates.
+These summaries are read-only by default. Project administrators can separately configure [repository workflows](repository-workflows.md) to suggest a status change, check deployments or enable automatic updates.
 
 ## Enable a pilot
 
