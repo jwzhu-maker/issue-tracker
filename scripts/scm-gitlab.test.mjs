@@ -214,6 +214,31 @@ test('one invalid MR cannot block the next page or partially replace valid issue
   assert.equal((await pulls(8)).pulls.length,0);
 });
 
+for(const status of [401,403,404]){
+  test(`empty issue discovery invalidates cached PRs on a provider ${status}`,async t=>{
+    const {setup,deliver,drain,db,call,state,pulls}=await gitlab(t);
+    await deliver();
+    await drain();
+    const path='/'+setup.id;
+    const {revision}=await call(path,'PATCH',{revision:2,readers:[1,2],approved:true});
+    assert.equal((await pulls(7,2)).pulls.length,1);
+    assert.deepEqual((await pulls(8,1)).pulls,[]);
+    const connection=()=>db.prepare('SELECT * FROM scm_connections').get();
+    const {epoch}=connection();
+    state.listFailure=new Response(null,{status});
+    await call(path+'/sync-issue','POST',{revision,issue:8},1,422);
+    const row=connection();
+    assert.equal(row.state,'denied');
+    assert.equal(row.error,'access');
+    assert.equal(row.epoch,epoch+1);
+    assert.equal(row.revision,revision+1);
+    assert.equal(row.verified,null);
+    assert.equal(row.due,null);
+    assert.equal(db.prepare('SELECT verified FROM scm_pulls').get().verified,null);
+    assert.deepEqual(await pulls(7,2),{enabled:false});
+  });
+}
+
 test('empty issue discovery preserves Retry-After for manual and scheduled scans',async t=>{
   const {setup,deliver,drain,db,env,call,state,clearLimits}=await gitlab(t);
   await deliver();

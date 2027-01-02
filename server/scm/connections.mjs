@@ -1,6 +1,7 @@
 import {issueTarget,reporterMatch} from '../issue-reads.mjs';
 import {activeProject,enabledProviders,operatorRepositories,projects,providers,repository} from './providers.mjs';
-import {defer,hour,refresh,retryAt,scan} from './jobs.mjs';
+import {denied} from './http.mjs';
+import {defer,hour,live,refresh,retryAt,scan} from './jobs.mjs';
 import {matches} from './links.mjs';
 import {callbackOrigin,seal} from './security.mjs';
 import {enabledSignals,kinds,siteSignals} from './signal-policy.mjs';
@@ -269,6 +270,13 @@ export async function connections({env,user,key,method,id,action,body,fail,limit
         let page;
         try{page=await adapter.list(env,repo,{mode:'recent',number:1});}
         catch(error){
+          // A list denial applies to all cached PRs, but only for the
+          // credentials used by this read. Advancing the epoch fences old jobs.
+          if(denied(error)){
+            await sql(`UPDATE scm_connections SET state='denied',error='access',verified=NULL,
+              epoch=epoch+1,revision=revision+1,attempts=attempts+1,lease=NULL,due=NULL
+              WHERE ${live}`,id,row.epoch).run();
+          }
           if(error.status!==429)fail(422,retry);
           // Keep the cursor but retire a concurrent scan's lease so its
           // completion cannot overwrite the provider's retry deadline.
