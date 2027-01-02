@@ -28,7 +28,7 @@ function proof(ctx,rule,number){
       FROM scm_actions a WHERE a.issue=i.id AND a.rule=? AND a.action IN ('apply','automatic','dismiss','undo')
       ORDER BY a.id DESC LIMIT 1)),
     'changes',json((SELECT json_group_array(json(change)) FROM (
-      SELECT json_object('repository',c.id,'provider',c.provider,'epoch',c.epoch,'revision',c.revision,
+      SELECT json_object('repository',c.id,'path',c.path,'provider',c.provider,'epoch',c.epoch,'revision',c.revision,
         'verified',c.verified,'error',c.error,'syncing',c.lease IS NOT NULL,'consent',b.consent,
         'incomplete',c.synced IS NULL OR c.cursor IS NOT NULL OR EXISTS (
           SELECT 1 FROM scm_pulls pending WHERE pending.lifecycle=c.lifecycle AND pending.binding=c.id
@@ -176,6 +176,21 @@ async function evaluateRow(ctx,rule,guard,raw,preview){
   }else if(decision?.evidence===evidence){
     result.state=decision.action==='undo'?'undone':'dismissed';
     result.reason=result.state;
+  }
+  // Only the reader-authorized issue view gets merge details, never previews,
+  // audit records or public issue activity. Respect Development's 24-hour cutoff.
+  if(!ctx.scheduled&&result.reason==='unmerged'){
+    const pending=issue.changes.filter(r=>r.state!=='Merged');
+    if(pending.every(r=>r.state&&r.confirmed>now-24*hour)){
+      const {branches}=rule.config;
+      result.pendingMerges=pending.map(r=>({
+        provider:r.provider,number:r.external,state:r.state,
+        ...(repositories.length>1?{repository:r.path}:{}),
+        destination:branches.includes(r.destination)?r.destination:null,
+      }));
+      if(result.pendingMerges.some(r=>!r.destination))result.allowedBranches=branches;
+      result.automatic=rule.mode==='automatic';
+    }
   }
   result.token=token;
   result.canApply=result.state==='eligible'&&result.reason==='ready'&&rule.mode!=='paused';

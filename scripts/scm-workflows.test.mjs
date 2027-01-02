@@ -353,3 +353,29 @@ test('disconnect removes the whole dependent rule without narrowing it or trappi
   assert.ok(next.id>8);
   assert.equal(ticket().version,1);
 });
+
+test('merge suggestions identify only pending requests in the authorized rule scope',async t=>{
+  const {connect,pull,config,save,preview,suggestions,db}=await setup(t);
+  const a=await connect('gitlab',[1,2,4]),b=await connect('bitbucket');
+  pull(a,1);
+  const open=pull(a,2,source,'Open','release');
+  pull(b,2,source,'Draft','main');
+  const rule=config([a.id,b.id],{branches:['main','release']});
+  assert.equal((await preview(rule)).results[0].pendingMerges,undefined);
+  await save(rule);
+  assert.deepEqual(await suggestions(4),[]);
+  const [row]=await suggestions();
+  assert.equal(row.reason,'unmerged');
+  assert.equal(row.state,'blocked');
+  assert.deepEqual(row.pendingMerges.sort((x,y)=>x.provider.localeCompare(y.provider)),[
+    {provider:'bitbucket',repository:'group/bitbucket',number:'2',state:'Draft',destination:'main'},
+    {provider:'gitlab',repository:'group/gitlab',number:'2',state:'Open',destination:'release'},
+  ]);
+  assert.doesNotMatch(JSON.stringify(row),/private title|aaaaaaaa|test-token/);
+  db.prepare("UPDATE scm_pulls SET destination='unrelated' WHERE id=?").run(open);
+  const [retarget]=await suggestions();
+  assert.equal(retarget.pendingMerges.find(r=>r.provider==='gitlab').destination,null);
+  assert.deepEqual(retarget.allowedBranches,['main','release']);
+  db.prepare('UPDATE scm_pulls SET verified=1 WHERE id=?').run(open);
+  assert.equal((await suggestions())[0].pendingMerges,undefined);
+});

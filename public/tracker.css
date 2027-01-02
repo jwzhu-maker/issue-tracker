@@ -2031,7 +2031,7 @@ dialog :is(input, select, textarea)[aria-invalid="true"] { border-color: #c63948
 .wf-pill:is([data-verdict=eligible],[data-verdict=applied]), .scm-deployments [data-result=deployed] .scm-result {
   background: #e4f5ec; color: #205f45;
 }
-.wf-pill:is([data-verdict=stale],[data-verdict=review]), .scm-deployments [data-result=rolled_back] .scm-result {
+.wf-pill:is([data-verdict=waiting],[data-verdict=stale],[data-verdict=review]), .scm-deployments [data-result=rolled_back] .scm-result {
   background: #fff1dc; color: #81440d;
 }
 .wf-confirm { margin-block-start: 10px; }
