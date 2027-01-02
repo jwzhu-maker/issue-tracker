@@ -465,7 +465,10 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
     modal(heading,`<form data-form="knowledge"${page?` data-id="${page.id}" data-version="${page.version}"`:''}>
       ${page?.shared?'<p data-public-edit data-message="warning">Anyone with the public link will see your changes.</p>':''}
       <div class="kb-fields"><label>Page title<input name="title" required maxlength="160" dir="auto" value="${esc(title)}" autofocus></label>
-      <div class="form-grid"><label>Page type<select name="kind">${options(pageKinds,kind)}</select></label>
+      <button type="button" class="kb-details-toggle" aria-expanded="false" aria-controls="kb-page-details">
+        ${ic('settings',16)}Page details<span data-no-i18n></span>${ic('down',16)}
+      </button>
+      <div class="form-grid" id="kb-page-details"><label>Page type<select name="kind">${options(pageKinds,kind)}</select></label>
         <label>Folder <small>Optional</small><input name="folder" list="kb-folders" maxlength="60" autocomplete="off"
           value="${esc(folder)}" dir="auto" placeholder="Choose or type a folder"></label>
         ${visibilityField('Who can see this page',visibility,page?.shared)}</div></div>
@@ -476,6 +479,12 @@ export function createKnowledge({root,esc,read,write,writeActivity,go,modal,toas
       <button class="primary"${hint('submit')}>Save page</button></div></form>`,'kb-editor');
     const form=root.querySelector('[data-form="knowledge"]'), fields=form.elements;
     addSizeControl(form);
+    const details=form.querySelector('.kb-details-toggle');
+    details.onclick=()=>details.setAttribute('aria-expanded',String(details.getAttribute('aria-expanded')!=='true'));
+    const summary=fields.visibility||fields.kind;
+    const updateSummary=()=>details.querySelector('span').textContent=summary.selectedOptions[0].textContent;
+    summary.addEventListener('change',updateSummary);
+    updateSummary();
     if(issue){
       form.dataset.issue=issue.id;
       const cancel=form.querySelector('[data-action="dismiss"]');

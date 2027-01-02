@@ -2518,6 +2518,22 @@ test('Knowledge imports a workbook locally, exports only chosen pages and never 
   assert.ok(!calls.some(call=>call.route.startsWith('knowledge')));
 });
 
+test('Page details keep the current audience visible when collapsed',async t=>{
+  const {action,find,change}=await knowledgeDemo(t);
+  await action('nav-knowledge');
+  await action('knowledge-new');
+  const toggle=find('.kb-details-toggle'), audience=find('[name=visibility]');
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(toggle.querySelector('span').textContent,'Team members only');
+  toggle.click();
+  assert.equal(toggle.getAttribute('aria-expanded'),'true');
+  change(audience,'admins');
+  toggle.click();
+  assert.equal(toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(toggle.querySelector('span').textContent,'Admins only');
+  assert.equal(audience.value,'admins');
+});
+
 test('Knowledge suggests localized page types and existing folders without choosing one',async t=>{
   const {action,find}=await knowledgeDemo(t,'zh-CN');
   await action('nav-knowledge');

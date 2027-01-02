@@ -183,6 +183,7 @@ dialog.kb-editor { scroll-padding-block: 74px 80px; }
 }
 .kb-editor .modal-actions button { min-height: 38px; padding-inline: 18px; }
 .kb-editor .dialog-head { gap: 4px; }
+.kb-details-toggle { display: none; }
 .kb-editor .dialog-head h2 { margin-inline-end: auto; }
 .kb-editor .dialog-head .iconbtn { min-width: 36px; min-height: 36px; }
 .kb-editor .kb-resize:hover { color: var(--purple); background: var(--lav); }
@@ -213,7 +214,26 @@ dialog.kb-fullscreen[open] {
   .kb-fullscreen .kb-fields:has([name=visibility]) { grid-template-columns: minmax(0,1fr) minmax(510px,1.3fr); }
 }
 @media (max-width: 760px) {
-  .kb-editor .dialog-head { padding: 8px 12px; }
+  .kb-editor .dialog-head { padding: 4px 12px; }
+  .kb-details-toggle {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
+    margin-bottom: 10px; padding: 6px 10px; border-radius: 8px; color: var(--purple);
+    background: #f6f2f9; font-size: 13px; font-weight: 600; text-align: start;
+  }
+  .kb-details-toggle span { margin-inline-start: auto; color: #62566a; font-size: 12px; font-weight: 400; }
+  .kb-details-toggle[aria-expanded=true] .icon:last-child { transform: rotate(180deg); }
+  .kb-details-toggle[aria-expanded=false] + .form-grid { display: none; }
+  /* A status message can follow the user into a newly opened editor. */
+  .kb-editor > .toast { bottom: calc(5dvh + 80px + env(safe-area-inset-bottom)); }
+  .kb-editor .markdown-controls { flex-basis: auto; }
+  .kb-editor #markdown-support { display: none; }
+  .kb-editor [data-form=knowledge] :is(textarea,#preview-panel) {
+    height: max(260px, 90dvh - 380px); max-height: none;
+  }
+  .kb-fullscreen [data-form=knowledge] :is(textarea,#preview-panel) {
+    flex-basis: max(300px, 100dvh - 380px);
+  }
+  .kb-editor [data-form=knowledge] .modal-actions button { flex: 1; min-height: 44px; font-size: 14px; }
   .kb-editor .dialog-head .iconbtn { min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 515px) {
