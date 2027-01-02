@@ -13425,7 +13425,16 @@ test('Repository workflows require preview, discard stale previews and keep proj
   assert.equal(form.elements.target.selectedOptions[0].textContent,'Completed');
   assert.equal(form.elements.mode.value,'suggest');
   form.elements.name.value='Ship release';
+  form.requestSubmit();
+  await settle();
+  assert.equal(records.length,1);
+  assert.equal(window.document.activeElement,form.elements.repositories);
+  const warning=find('[data-wf-form=rule] fieldset [role=alert]');
+  assert.equal(warning.hidden,false);
+  assert.equal(warning.textContent,'Select at least one repository.');
+  assert.equal(form.elements.name.value,'Ship release');
   form.elements.repositories.click();
+  assert.equal(warning.hidden,true);
   change(form.elements.trigger,'production');
   form.requestSubmit();
   await settle();

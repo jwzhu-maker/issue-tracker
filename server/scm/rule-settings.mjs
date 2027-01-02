@@ -104,8 +104,9 @@ async function draft(ctx,b){
   const {name,repositories,branches,trigger,target,checks,approvals,from=[],exclude=[],areas=[],note=''}=b.config||{};
   const {mode,id,revision}=b;
   const w=await workflow(ctx),choices=w?.statuses?JSON.parse(w.statuses):statuses;
+  if(Array.isArray(repositories)&&!repositories.length)fail(400,'Select at least one repository.');
   if(!ctx.active||!['suggest','automatic'].includes(mode)||!text(name,70)||
-    !list(repositories,12,s=>text(s,36))||!repositories.length||!list(branches,16,s=>text(s,255))||!branches.length||
+    !list(repositories,12,s=>text(s,36))||!list(branches,16,s=>text(s,255))||!branches.length||
     !['merged','staging','production'].includes(trigger)||typeof checks!=='boolean'||!Number.isInteger(approvals)||
     approvals<0||approvals>20||!list(from,50,s=>choices.includes(s))||!list(exclude,100,validId)||
     !list(areas,50,s=>text(s,60))||!choices.some(status=>moveAllowed({status,statuses:choices},target,ctx.user))||
