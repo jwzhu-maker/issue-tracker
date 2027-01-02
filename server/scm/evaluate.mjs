@@ -1,4 +1,4 @@
-import {handoffRefusal} from '../../public/issue-workflow.js';
+import {handoffRefusal,handoffSubject} from '../../public/issue-workflow.js';
 import {isWorkspaceAdmin} from '../../public/project-admins.js';
 import {issueTarget,issueStatus,publicNumber,reporterMatch,statuses} from '../issue-reads.mjs';
 import {digest} from './security.mjs';
@@ -128,10 +128,11 @@ function judge(ctx,rule,issue,now,preview=false){
   if(!moveAllowed({...issue,handoff:0},config.target,ctx.user))return block('order');
   if(config.targetAssignee&&config.targetAssignee!=='keep'&&!issue.recipient)
     return block(config.targetAssignee==='author'?'author':'reporter');
+  const subject=issue.recipient?handoffSubject(issue,issue.recipient.id,ctx.user.id):issue;
   let reason='ready';
   if(!rows.every(r=>r.disclose))reason='disclosure';
   else if(!issue.writes||!ctx.writesAllowed)reason='writeStop';
-  else if(!moveAllowed(issue,config.target,ctx.user)){
+  else if(!moveAllowed(subject,config.target,ctx.user)){
     // The exception belongs to a scheduled owner-approved merge only.
     // Manual apply and undo still enforce the normal handoff.
     const allowed=(ctx.scheduled||preview)&&automatic&&config.anyAssignee===true&&ctx.user.role==='admin'&&
@@ -202,11 +203,12 @@ async function evaluateRow(ctx,rule,guard,raw,preview){
     result.state=changed?'review':'applied';
     result.reason=changed?'changed':'applied';
     result.target=decision.target;
+    const restored=reassigned?handoffSubject(issue,decision.previousAssignee,ctx.user.id):issue;
     result.canUndo=unchanged&&!!issue.writes&&ctx.writesAllowed&&sameRule&&issue.changes.length<=maxChanges&&
       (decision.actor===ctx.user.id||isWorkspaceAdmin(ctx.user))&&
       issue.changes.every(r=>r.disclose&&r.owner&&!r.error&&now-r.verified<=hour&&r.consent===rule.config.consents[r.repository])&&
       (!reassigned||decision.previousAssignee===null||!!decision.previousName)&&
-      moveAllowed(issue,decision.previous,ctx.user,true);
+      moveAllowed(restored,decision.previous,ctx.user,true);
     if(result.canUndo&&reassigned)result.undoAssignee=decision.previousName;
     if(result.canUndo)result.undoTarget=decision.previous;
   }else if(decision?.evidence===evidence){

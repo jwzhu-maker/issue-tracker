@@ -487,3 +487,33 @@ test('dismissing an assignment suggestion leaves both fields and history alone',
   assert.equal(ticket().status,'Open');
   assert.equal(events().length,0);
 });
+
+test('handoff allows the incoming or outgoing assignee to act but not an unrelated reader',async t=>{
+  for(const previous of [null,4,2]){
+    const {db,connect,pull,config,preview,save,writes,top,action,issue,ticket,events}=await setup(t);
+    const c=await connect('gitlab',[1,2,4]);
+    pull(c);
+    db.exec(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule)
+      VALUES('app','Software engineering',1) ON CONFLICT(workspace) DO UPDATE SET handoff_rule=1`);
+    db.prepare("UPDATE issues SET assignee_id=?,status='In progress' WHERE id=?").run(previous,issue);
+    const assignment=previous===2?{targetAssignee:'reporter'}:
+      {targetAssignee:'author',authors:[{provider:'gitlab',login:'developer',member:2}]};
+    const rule=config([c.id],assignment);
+    await writes();
+    assert.equal((await preview(rule)).results[0].reason,previous===2?'ready':'handoff');
+    await save(rule);
+    const blocked=await top(previous===2?4:1);
+    assert.equal(blocked.reason,'handoff');
+    assert.equal(blocked.canApply,false);
+    const apply=await top();
+    assert.equal(apply.canApply,true);
+    await action({...apply,operation:'apply',comment:'Verified.'});
+    assert.equal(ticket().assignee_id,previous===2?1:2);
+    assert.equal(events()[0].kind,previous===2?'status':'triage');
+    const undo=await top();
+    assert.equal(undo.canUndo,true);
+    await action({...undo,operation:'undo'});
+    assert.equal(ticket().assignee_id,previous);
+    assert.equal(ticket().status,'In progress');
+  }
+});
