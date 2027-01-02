@@ -3,6 +3,7 @@ import {isRelation} from '../public/issue-links.js';
 import {isPageId,pageError,positiveInteger} from '../public/knowledge-model.js';
 import {labelKey,reactions,validAnchor,validComment,validLabel} from '../public/knowledge-activity.js';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
+import {storedRules} from './status-rules.mjs';
 import {statusListError,resolutionLabels} from '../public/issue-workflow.js';
 import {maxVideoMiB,MiB} from '../public/upload-limits.js';
 import {attachmentFallback,projectArchiveFields} from './project-export.mjs';
@@ -138,7 +139,8 @@ function normalizeRecord(section,row,project){
     if(Object.hasOwn(row,'statuses'))throw Error('Unexpected record fields in workAreas');
     row={...row,statuses:null};
   }
-  if(section==='workAreas'&&row.statuses!==null&&statusListError(JSON.parse(row.statuses),row.handoff_rule))
+  if(section==='workAreas'&&project.formatVersion>=5&&(!Number.isInteger(row.handoff_rule)||!storedRules(row.handoff_rule)))throw Error('Invalid project workflow');
+  if(section==='workAreas'&&row.statuses!==null&&statusListError(JSON.parse(row.statuses),storedRules(row.handoff_rule)))
     throw Error('Invalid project statuses');
   if(project.formatVersion<5 && section==='workAreas'){
     if(Object.hasOwn(row,'handoff_rule'))throw Error('Unexpected record fields in workAreas');

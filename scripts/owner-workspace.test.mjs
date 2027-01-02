@@ -65,8 +65,8 @@ test('owner key migration retains aliases, history, credentials and approval, an
   const [preview]=await evaluateAll([{ctx,rule,number:1}],true);
   assert.equal(preview.reason,'ready');
   const manual=await evaluate(ctx,rule,1);
-  assert.equal(manual.result.reason,'handoff');
-  assert.equal(manual.result.canApply,false);
+  assert.equal(manual.result.reason,'ready');
+  assert.equal(manual.result.canApply,true);
   db.exec("UPDATE scm_rules SET changed=changed-500; UPDATE scm_projects SET changed=changed-500");
   db.prepare('UPDATE scm_pulls SET merged_at=?,snapshot=snapshot').run(Date.now());
   await runWorkflows(env);

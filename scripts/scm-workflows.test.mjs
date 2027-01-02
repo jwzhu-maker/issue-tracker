@@ -205,7 +205,7 @@ test('handoff, workflow order, disabled providers and intervening edits remain a
   assert.equal((await top()).reason,'handoff');
   db.prepare("UPDATE issues SET assignee_id=2,version=version+1 WHERE id=?").run(issue);
   assert.equal((await top()).canApply,true);
-  assert.equal((await top(1)).reason,'handoff');
+  assert.equal((await top(1)).canApply,true);
   const body={...await top(),operation:'apply',comment:'Done.'};
   env.SCM_PROVIDERS='github';
   assert.equal((await suggestions()).length,0);

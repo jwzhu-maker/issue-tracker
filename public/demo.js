@@ -4,7 +4,7 @@ import {commentEditTimes} from './issue-work.js';
 import {commentAccess,commentHistory,descriptionMarker} from './issue-history.js';
 import {people, sample, states} from './sample.js';
 import {defaultProjectType, priorities, templateAreas} from './issue-options.js';
-import {initialStatuses,handoffRefusal,handoffSubject,assignmentEvent,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
+import {initialStatuses,statusRules,statusRestrictions,handoffRefusal,handoffSubject,assignmentEvent,statusListError,statusKey,workflowText,resolutionLabels} from './issue-workflow.js';
 import {isRelation,linkNote,maxLinks,relationFrom,sortLinks,storedLink} from './issue-links.js';
 import {issueView,maxViews,viewNameLimit} from './issue-views.js';
 import {projectAdminLimit} from './project-admins.js';
@@ -127,7 +127,7 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     throw Object.assign(Error('This issue changed. Reopen it to get the latest version.'),{status:409});
   const choices=state.areaSettings.statuses??states;
   const status=fields.status===undefined?choices[0]:fields.status;
-  if(creating&&!initialStatuses(choices,state.areaSettings.handoffRule,Number(fields.assignee_id)===guest.id).includes(status))
+  if(creating&&!initialStatuses(choices).includes(status))
     throw Error('Choose an active project status.');
   const issue=creating?{
     id:state.lastNumber+1,reporter:guest.name,reporter_id:guest.id,status,created:now,
@@ -185,10 +185,9 @@ export function editDemoIssue(state,{mode,id,version,fields,files=[]},now=Date.n
     comment='This issue does not need a fix because it was deleted by '+guest.name+'.';
   }else if(mode==='update'||mode==='due-update'){
     if(fields.status!==issue.status&&!choices.includes(fields.status))throw Error('Unknown status.');
-    if(state.areaSettings.handoffRule){
-      const refusal=handoffRefusal(handoffSubject(previous,issue.assignee_id,guest.id),fields.status,{id:guest.id,admin:true});
-      if(refusal)throw Error(refusal);
-    }
+    const restrictions=statusRestrictions(handoffSubject(previous,issue.assignee_id,guest.id),fields.status,{id:guest.id,admin:true});
+    const refusal=handoffRefusal(restrictions,statusRules(state.areaSettings));
+    if(refusal)throw Error(workflowText(refusal,state.areaSettings));
     comment=fields.comment?.trim()||'';
     const previousBuild=issue.fixed_in_build_version??null;
     if(fields.status==='Fixed'){
@@ -370,11 +369,12 @@ export function editDemoSettings(state,mode,fields,roles=[]){
     const label=fields.resolutionLabel===undefined?settings.resolutionLabel:fields.resolutionLabel;
     if(label&&!resolutionLabels.includes(label))throw Error('Choose Fixed, Completed or the project default.');
     const canonical=list.map(statusKey);
-    const error=statusListError(canonical,fields.handoffRule);
+    const rules={assigneeRule:Boolean(fields.assigneeRule),reporterRule:Boolean(fields.reporterRule)};
+    const error=statusListError(canonical,rules);
     if(error)throw Error(workflowText(error,{...settings,resolutionLabel:label||null}));
     settings.resolutionLabel=label||null;
     settings.statuses=canonical;
-    settings.handoffRule=Boolean(fields.handoffRule);
+    Object.assign(settings,rules,{handoffRule:rules.assigneeRule||rules.reporterRule});
   }
   settings.revision++;
   return settings;
