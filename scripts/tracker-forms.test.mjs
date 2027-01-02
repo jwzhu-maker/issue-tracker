@@ -12209,6 +12209,103 @@ test('Repository signal permissions need fresh consent after a selection changes
   assert.equal(find('[name=minLength]').value,'16');
 });
 
+const mobilePull={title:'MOBILE-001',number:'23',url:'https://github.com/org/app/pull/23',verified:1,
+  provider:'GitHub',repository:'org/app',author:'Dev',state:'Open'};
+
+test('Development syncs the current issue in the selected repository once, refreshes in place and preserves issue edits',async t=>{
+  const targets=[{id:'one',provider:'github',path:'org/app',revision:4},
+    {id:'two',provider:'gitlab',path:'org/web',revision:8}];
+  const job=deferred(),writes=[];
+  let reads=0;
+  const {window,find,action,change}=await app(t,'/?workspace=mobile',{...tester,role:'project-admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return {enabled:true,syncTargets:targets,delayed:++reads===1,
+      pulls:[mobilePull,{...mobilePull,repository:'org/web',provider:'GitLab',url:'https://gitlab.com/org/web/-/merge_requests/23'}]};
+    if(route.startsWith('scm/connections/')){
+      writes.push([route,method,JSON.parse(body)]);
+      return job.promise;
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  const status=find('[data-form="update"] [name=status]');
+  status.value='Closed';
+  change(find('[data-sync-target]'),'two');
+  const sync=()=>find('[data-sync-now]');
+  sync().focus();
+  sync().click();
+  sync().click();
+  assert.equal(sync().getAttribute('aria-disabled'),'true');
+  job.resolve({queued:1});
+  await settle();
+  assert.equal(reads,2);
+  assert.equal(find('[data-sync-notice]').textContent,'Sync requested');
+  assert.equal(find('[data-sync-target]').value,'two');
+  assert.equal(window.document.activeElement,sync());
+  assert.equal(find('[data-form="update"] [name=status]'),status);
+  assert.equal(status.value,'Closed');
+  sync().click();
+  assert.deepEqual(writes,[['scm/connections/two/sync-issue','POST',{revision:8,issue:1}]]);
+  change(find('[data-sync-target]'),'one');
+  assert.equal(sync().getAttribute('aria-disabled'),'false');
+  assert.equal(find('[data-sync-notice]').textContent,'');
+});
+
+test('Development discovers the first PR in the chosen repository without leaving the issue',async t=>{
+  const targets=[{id:'one',provider:'github',path:'org/other',revision:3},
+    {id:'two',provider:'github',path:'org/app',revision:5}];
+  const writes=[];
+  const {window,find,action,change}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return writes.length?
+      {enabled:true,pulls:[mobilePull],syncTargets:[targets[1]]}:{enabled:true,pulls:[],syncTargets:targets};
+    if(route.startsWith('scm/connections/')){
+      writes.push([route,method,JSON.parse(body)]);
+      return {queued:1};
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  assert.ok(find('.scm-empty'));
+  change(find('[data-sync-target]'),'two');
+  find('[data-sync-now]').click();
+  await settle();
+  assert.deepEqual(writes,[['scm/connections/two/sync-issue','POST',{revision:5,issue:1}]]);
+  assert.equal(find('.scm-empty'),null);
+  assert.equal(find('.scm-pull').href,mobilePull.url);
+  assert.equal(find('[data-sync-target]'),null);
+  assert.equal(find('[data-sync-now]').getAttribute('aria-disabled'),'true');
+});
+
+test('Development offers one-click sync, shows errors and accepts a refreshed revision',async t=>{
+  const requests=[];
+  const {window,find,action}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
+    if(route==='issues/1')return {...ticket,files:[],history:[]};
+    if(route==='issues/1/pull-requests')return {enabled:true,pulls:[mobilePull],syncTargets:[
+      {id:'one',provider:'github',path:'org/app',revision:4+requests.length}]};
+    if(route==='scm/connections/one/sync-issue'){
+      requests.push(JSON.parse(body).revision);
+      return requests.length===1?{httpStatus:409,error:'Repository settings changed. Refresh and try again.'}:{revision:6};
+    }
+  });
+  Object.defineProperty(window.document,'hidden',{value:false,configurable:true});
+  await action('nav-issues');
+  await action('issue-1');
+  await settle();
+  assert.equal(find('[data-sync-target]'),null);
+  find('[data-sync-now]').click();
+  await settle();
+  assert.match(find('[data-sync-notice]').textContent,/Repository settings changed/);
+  find('[data-sync-now]').click();
+  await settle();
+  assert.deepEqual(requests,[4,5]);
+  assert.equal(find('[data-sync-notice]').textContent,'Sync requested');
+});
+
 test('Development localizes review counts and builds, keeps focus on refresh and clears removed signals',async t=>{
   const verified=Date.now(),source='a'.repeat(40),url='https://github.com/mobile/web/pull/27';
   const pr={provider:'GitHub',state:'Open',title:'MOBILE-001',repository:'mobile/web',number:'27',url,author:'Alex',verified,
@@ -12223,6 +12320,10 @@ test('Development localizes review counts and builds, keeps focus on refresh and
   await action('nav-issues');
   await action('issue-1');
   await settle();
+  assert.ok(find('.development + #activity-history-title'));
+  assert.match(window.getComputedStyle(find('.development')).borderBlock,/1px solid/);
+  assert.equal(find('.scm-title').textContent,pr.title);
+  assert.equal(find('[data-sync-now]'),null);
   assert.match(find('.scm-signals').textContent,/批准数 1/);
   assert.match(find('.scm-signals').textContent,/等待评审/);
   assert.match(find('.scm-signals').textContent,/失败 1\/3/);
@@ -12264,7 +12365,7 @@ test('Development copies the public issue key, hides old responses and leaves is
     const issue=rows.find(row=>route==='issues/'+row.id);
     if(issue)return {...issue,files:[],history:[]};
     if(route==='issues/1/pull-requests')return old.promise;
-    if(route==='issues/2/pull-requests')return {enabled:true,pulls:[]};
+    if(route==='issues/2/pull-requests')return {enabled:true,delayed:true,pulls:[]};
   });
   const {action,window,find}=ui,press=keyboard(ui);
   let copied;
@@ -12280,7 +12381,10 @@ test('Development copies the public issue key, hides old responses and leaves is
   assert.equal(find('.issue-actions [role=status]').textContent,'Issue key copied');
   await press('ArrowLeft',{},find('#modal'));
   await settle();
+  assert.equal(find('.development-head [role=status]').textContent,'Repository sync delayed.');
+  assert.match(window.getComputedStyle(find('.development')).borderBlock,/1px solid/);
   assert.equal(find('.development code').textContent,'feature/MOBILE-002-fix');
+  assert.equal(find('[data-sync-now]'),null);
   old.resolve({enabled:true,pulls:[{title:'Late private PR',provider:'GitHub',repository:'demo/repo',number:'1',
     author:'Dev',state:'Open',url:'https://github.com/demo/repo/pull/1',verified:Date.now()}]});
   await settle();
@@ -13321,7 +13425,16 @@ test('Repository workflows require preview, discard stale previews and keep proj
   assert.equal(form.elements.target.selectedOptions[0].textContent,'Completed');
   assert.equal(form.elements.mode.value,'suggest');
   form.elements.name.value='Ship release';
+  form.requestSubmit();
+  await settle();
+  assert.equal(records.length,1);
+  assert.equal(window.document.activeElement,form.elements.repositories);
+  const warning=find('[data-wf-form=rule] fieldset [role=alert]');
+  assert.equal(warning.hidden,false);
+  assert.equal(warning.textContent,'Select at least one repository.');
+  assert.equal(form.elements.name.value,'Ship release');
   form.elements.repositories.click();
+  assert.equal(warning.hidden,true);
   change(form.elements.trigger,'production');
   form.requestSubmit();
   await settle();

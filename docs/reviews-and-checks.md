@@ -39,6 +39,10 @@ Use CodeCommit as the CodeBuild project’s primary source with its standard reg
 
 ## Recovery and release checks
 
+**Waiting for sync** means the tracker has not verified that result for the current commit yet. It can appear even when the pull request itself has a recent **Last checked** time. The scheduler runs every five minutes and uses spare capacity to check new commits in the same run. Busy queues and provider retry windows can take longer.
+
+For GitHub, GitLab or Bitbucket, an administrator can choose **Sync now** in **Repository connections**. This advances the import and runs up to two due review or build checks for that connection, even if no pull request changed. **Refresh** only reloads the connection status. **Last sync** records the completed repository scan, which can finish before individual checks.
+
 Hosted updates use bounded pages, separate leases and retry windows for reviews and CI. The scheduler reserves capacity for pending PR reads. A trigger for a new commit replaces older results, and an obsolete response cannot overwrite a newer lease. On a temporary error, wait for the scheduled retry. On a permission error, verify the app installation, token scopes or stack settings before retrying. Repeated failures appear in repository settings. Monitor `SCM signal deferred`, `SCM signal needs attention` and `SCM signal backlog exceeds ten minutes` in Worker logs.
 
 The hosted scheduler rechecks open requests every 15 minutes and closed ones every 12 hours, subject to queue capacity. Results become stale after an hour on open requests or 24 hours on closed requests. Refresh errors can hide them sooner. A PR itself disappears when its last verification is more than 24 hours old.

@@ -338,6 +338,7 @@ dialog.kb-transfer-dialog { width: min(562px, 95vw); }
 .kb-snapshot small { color: var(--muted); }
 .kb-snapshot .kb-body { padding-block: 20px; }
 .knowledge-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.kb-tool-group { display: contents; }
 .knowledge-tools button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 31px; min-width: 31px; padding: 5px 9px; color: #5f4b70; font-size: 13px;
@@ -448,8 +449,8 @@ dialog.kb-transfer-dialog { width: min(562px, 95vw); }
   }
   .knowledge-tools button { min-height: 36px; }
   .knowledge-tools .kb-heading-tool select[data-heading-level] { font-size: 16px; }
-  .kb-editor .knowledge-tools { gap: 3px; }
-  .kb-editor .knowledge-tools [data-insert] { padding-inline: 6px; }
+  :is(.kb-editor,.kb-comment-editor) .knowledge-tools { gap: 3px; }
+  :is(.kb-editor,.kb-comment-editor) .knowledge-tools [data-insert] { padding-inline: 6px; }
   .knowledge-suggestions button {
     display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; padding-block: 8px;
   }
@@ -589,8 +590,10 @@ dialog.kb-transfer-dialog { width: min(562px, 95vw); }
 .kb-discussion .kb-quote button:is(:hover,:focus) { background: #f1eafa; color: var(--kb-accent); }
 .kb-discussion .kb-quote .icon { transform: rotate(-90deg); flex: none; }
 .kb-quote small { color: #71667b; display: block; margin-top: 5px; }
-dialog.kb-comment-editor { width: min(540px,94vw); }
+dialog.kb-comment-editor { width: 680px; max-width: 94vw; }
 .kb-comment-editor form { padding: 22px 24px; }
+.kb-comment-editor .knowledge-tools { margin-bottom: 10px; }
+.kb-comment-editor .kb-tool-group { display: flex; flex-wrap: wrap; gap: inherit; }
 .kb-reply-to {
   margin: 0 0 16px; padding: 12px 14px; overflow-wrap: anywhere; font-size: 13px;
   background: #f8f5fb; border-inline-start: 3px solid #b291d0; color: #503561;
@@ -610,6 +613,7 @@ dialog.kb-comment-editor { width: min(540px,94vw); }
   .kb-stats { gap: 10px 14px; font-size: 12px; }
   .kb-marker { inset-inline-end: -10px; border: 1px solid #ddcee9; }
   .kb-label-form input, .kb-comment-editor textarea { font-size: 16px; }
+  .kb-comment-editor form { padding-inline: 16px; }
   .kb-discussion { padding: 18px 16px; }
   .kb-thread { margin-inline-start: 5px; padding-inline-start: 12px; }
   .kb-message-actions button, .kb-earlier button { min-height: 36px; font-size: 13px; }

@@ -35,6 +35,8 @@ test('preview uses every selected repository, excludes private metadata and has 
   const {settings,connect,pull,config,preview,db,events,ticket,log}=await setup(t);
   assert.equal((await settings()).writes,false);
   const a=await connect(),b=await connect('bitbucket');
+  const empty=await settings({operation:'preview',mode:'suggest',config:config([])},1,400);
+  assert.equal(empty.error,'Select at least one repository.');
   const rule=config([a.id,b.id]);
   assert.deepEqual((await preview(rule)).results,[]);
   const first=pull(a);

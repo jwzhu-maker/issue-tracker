@@ -21,7 +21,7 @@ async function gitlab(t){
     if(u.pathname==='/api/v4/projects/89/merge_requests'){
       if(u.searchParams.get('per_page')==='1')return Response.json([]);
       state.page=Number(u.searchParams.get('page'));
-      return Response.json(state.items);
+      return state.listFailure||Response.json(state.items);
     }
     assert.equal(u.pathname,'/api/v4/projects/89/merge_requests/3');
     state.reads++;
@@ -212,6 +212,64 @@ test('one invalid MR cannot block the next page or partially replace valid issue
   await drain();
   assert.equal((await pulls()).pulls[0].title,'APP-007 Fix');
   assert.equal((await pulls(8)).pulls.length,0);
+});
+
+for(const status of [401,403,404]){
+  test(`empty issue discovery invalidates cached PRs on a provider ${status}`,async t=>{
+    const {setup,deliver,drain,db,call,state,pulls}=await gitlab(t);
+    await deliver();
+    await drain();
+    const path='/'+setup.id;
+    const {revision}=await call(path,'PATCH',{revision:2,readers:[1,2],approved:true});
+    assert.equal((await pulls(7,2)).pulls.length,1);
+    assert.deepEqual((await pulls(8,1)).pulls,[]);
+    const connection=()=>db.prepare('SELECT * FROM scm_connections').get();
+    const {epoch}=connection();
+    state.listFailure=new Response(null,{status});
+    await call(path+'/sync-issue','POST',{revision,issue:8},1,422);
+    const row=connection();
+    assert.equal(row.state,'denied');
+    assert.equal(row.error,'access');
+    assert.equal(row.epoch,epoch+1);
+    assert.equal(row.revision,revision+1);
+    assert.equal(row.verified,null);
+    assert.equal(row.due,null);
+    assert.equal(db.prepare('SELECT verified FROM scm_pulls').get().verified,null);
+    assert.deepEqual(await pulls(7,2),{enabled:false});
+  });
+}
+
+test('empty issue discovery preserves Retry-After for manual and scheduled scans',async t=>{
+  const {setup,deliver,drain,db,env,call,state,clearLimits}=await gitlab(t);
+  await deliver();
+  await drain();
+  const path='/'+setup.id;
+  const {revision}=await call(path,'PATCH',{revision:2,readers:[1],approved:true});
+  const sync=status=>call(path+'/sync-issue','POST',{revision,issue:8},1,status);
+  db.exec("UPDATE scm_connections SET due=0,lease='old-scan'");
+  const scan=()=>db.prepare('SELECT due,error,lease,cursor,attempts FROM scm_connections').get();
+  const {cursor}=scan();
+  state.listFailure=new Response(null,{status:429,headers:{'Retry-After':'900'}});
+  const start=Date.now();
+  await sync(429);
+  const limited=scan();
+  assert.ok(limited.due>=start+900000);
+  assert.equal(limited.error,'throttled');
+  assert.equal(limited.lease,null);
+  assert.equal(limited.cursor,cursor);
+  assert.equal(limited.attempts,1);
+  const calls=fetch.mock.callCount();
+  state.listFailure=null;
+  clearLimits();
+  await sync(429);
+  await call(path+'/sync','POST',{revision},1,409);
+  await refreshDue(env);
+  assert.equal(fetch.mock.callCount(),calls);
+  assert.deepEqual(scan(),limited);
+  db.exec('UPDATE scm_connections SET due=0');
+  await refreshDue(env);
+  assert.ok(fetch.mock.callCount()>calls);
+  assert.equal(scan().error,null);
 });
 
 test('a newer webhook respects an outstanding provider retry window',async t=>{

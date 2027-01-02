@@ -1036,7 +1036,7 @@ The project administrator reviews the request after you confirm. If you did not 
     if(body&&body.operation!=='preview')await limit('scm-change:'+scope,100,600000);
     return json(await ruleSettings(workflowContext(env,user,key,fail),body));
   }
-  const scm=p.match(/^\/api\/scm\/connections(?:\/([0-9a-f-]{36})(?:\/(verify|sync|rotate|resume))?)?$/);
+  const scm=p.match(/^\/api\/scm\/connections(?:\/([0-9a-f-]{36})(?:\/(verify|sync|sync-issue|rotate|resume))?)?$/);
   if(scm){
     admin();
     if(authorization!==null||user.delete_at||user.workspace!==selected)fail(403,'Active workspace browser session required.');
