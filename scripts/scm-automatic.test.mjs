@@ -347,3 +347,31 @@ test('an accepted GitHub delivery finishes a pending import and applies a linked
   await drain();
   assert.equal(db.prepare('SELECT count(*) n FROM events').get().n,1);
 });
+
+test('automatic assignment commits with the status, alerts the mapped author once and allows undo',async t=>{
+  const {env,db,connect,config,writes,save,pull,ticket,events,top,action}=await setup(t);
+  const c=await connect();
+  Object.assign(env,{SCM_AUTOMATION_WORKSPACE:'app',TRUSTED_FRONTEND_ORIGIN:'https://app.test',
+    RESEND_API_KEY:'fixture',WORKSPACE_EMAIL_FROM:'tracker@example.invalid'});
+  const mail=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    mail.push(JSON.parse(options.body));
+    return Response.json({id:'delivered'});
+  });
+  await writes();
+  await save(config([c.id],{targetAssignee:'author',authors:[{provider:'gitlab',login:'developer',member:4}]}),'automatic');
+  db.exec('UPDATE scm_rules SET changed=changed-500; UPDATE scm_projects SET changed=changed-500');
+  pull(c,1,source,'Merged','main',Date.now()-50);
+  db.exec('UPDATE scm_pulls SET snapshot=snapshot');
+  await runWorkflows(env);
+  await runWorkflows(env);
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(ticket().assignee_id,4);
+  assert.equal(ticket().version,3);
+  assert.equal(events().length,2);
+  assert.deepEqual(mail.map(m=>m.to),[['member4@test.example']]);
+  assert.doesNotMatch(JSON.stringify(mail),/private-group|private title|gitlab|developer/i);
+  await action({...await top(1),operation:'undo'},1);
+  assert.equal(ticket().status,'Open');
+  assert.equal(ticket().assignee_id,null);
+});

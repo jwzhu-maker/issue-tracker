@@ -29,6 +29,18 @@ function policy(row,esc){
   </form>`:approved?button('revoke','Revoke approval'):'<p class="help">Check repository access.</p>'}
   </details>`;
 }
+const authorProviders={github:'GitHub',gitlab:'GitLab'};
+function authorRow(members,esc,match={},removable=false){
+  return `<div data-author>
+    <div class="wf-columns">
+      ${field('Author username',`<input name="login" dir="ltr" required maxlength="255" autocomplete="off" value="${esc(match.login||'')}">`)}
+      ${field('Project member',`<select name="member" required><option value="">Choose a member</option>
+        ${members.map(m=>`<option data-no-i18n value="${esc(m.id)}" ${match.member===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}
+      </select>`)}
+    </div>
+    ${removable?button('remove-author','Remove','text-btn'):''}
+  </div>`;
+}
 function editor(data,esc,label,rule){
   const config=rule?.config||{target:'Fixed',checks:true,approvals:0,branches:['main'],repositories:[],areas:[],exclude:[],from:[]};
   const approved=data.connections.filter(c=>c.approved&&c.readable);
@@ -52,6 +64,17 @@ function editor(data,esc,label,rule){
       ${field('Trigger',select('trigger',Object.entries(stageLabels)))}
       ${field('Target status',select('target',target.map(s=>[s,label(s)])))}
     </div>
+    ${field('Target assigned to',select('targetAssignee',[['keep','Keep current assignee'],['author','PR author'],['reporter','Issue reporter']]))}
+    <div data-authors hidden>
+      <p class="help">Match each GitHub or GitLab username to a project member. All linked changes must match the same member.</p>
+      <p class="scm-warning" data-unsupported hidden>PR author requires GitHub or GitLab repositories.</p>
+      ${Object.entries(authorProviders).map(([provider,name])=>{
+        const matches=config.authors?.filter(m=>m.provider===provider)||[];
+        return `<fieldset data-provider="${provider}" hidden disabled><legend data-no-i18n>${name}</legend>
+          ${(matches.length?matches:[{}]).map((m,i)=>authorRow(data.members||[],esc,m,i>0)).join('')}
+          ${button('add-author','Add author')}</fieldset>`;
+      }).join('')}
+    </div>
     <div class="wf-columns">
       ${field('Minimum approvals',`<input type="number" min="0" max="20" name="approvals" required value="${config.approvals}">`)}
       ${box('checks','Require passing checks',config.checks)}
@@ -73,7 +96,7 @@ function editor(data,esc,label,rule){
     <div data-auto-note>
       ${config.anyAssignee?box('anyAssignee','Allow automatic fixes regardless of assignee',true):''}
       ${field('Public resolution note',`<textarea data-no-i18n rows="2" maxlength="500" name="note">${esc(config.note)}</textarea>`)}
-      <p class="help">Status changes and notes are visible to all issue readers.</p>
+      <p class="help">Status changes, assignments and notes are visible to all issue readers.</p>
     </div>
     <div class="scm-actions"><button class="primary" value="preview">Preview rule</button>${button('cancel','Cancel')}</div>
     <div data-wf-preview></div>
@@ -129,7 +152,13 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
   }
   function readRule(form){
     const fields=new FormData(form),rule=data.rules.find(r=>r.id===Number(form.dataset.ruleId));
+    const targetAssignee=fields.get('targetAssignee');
+    const authors=[...form.querySelectorAll('[data-provider]:enabled [data-author]')].map(row=>({
+      provider:row.closest('fieldset').dataset.provider,login:row.querySelector('input').value.trim(),
+      member:Number(row.querySelector('select').value),
+    }));
     return {id:rule?.id,revision:rule?.revision,mode:fields.get('mode'),config:{
+      targetAssignee,...(targetAssignee==='author'?{authors}:{}),
       name:fields.get('name').trim(),repositories:fields.getAll('repositories'),trigger:fields.get('trigger'),
       branches:split(fields.get('branches')),target:fields.get('target'),checks:fields.has('checks'),
       ...(fields.get('mode')==='automatic'&&fields.has('anyAssignee')?{anyAssignee:true}:{}),
@@ -147,6 +176,15 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
   }
   function changed(form){
     if(!form)return;
+    const picker=form.elements.targetAssignee,author=picker.value==='author';
+    const selected=new FormData(form).getAll('repositories');
+    const providers=data.connections.filter(c=>selected.includes(c.id)).map(c=>c.provider);
+    form.querySelector('[data-authors]').hidden=!author;
+    for(const group of form.querySelectorAll('[data-provider]'))
+      group.disabled=group.hidden=!author||!providers.includes(group.dataset.provider);
+    const warning=form.querySelector('[data-unsupported]');
+    warning.hidden=!author||providers.every(p=>Object.hasOwn(authorProviders,p));
+    picker.setCustomValidity(warning.hidden?'':warning.textContent);
     const auto=form.elements.mode.value==='automatic';
     form.querySelector('[data-auto-note]').hidden=!auto;
     form.elements.note.required=auto&&form.elements.target.value==='Fixed';
@@ -207,6 +245,16 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
     const button=event.target.closest('[data-wf]');
     if(!button||busy||!active())return;
     const cmd=button.dataset.wf;
+    if(cmd==='add-author'||cmd==='remove-author'){
+      const form=button.form;
+      if(cmd==='add-author'){
+        button.insertAdjacentHTML('beforebegin',authorRow(data.members,esc,{},true));
+        translateTree(button.previousElementSibling);
+        button.previousElementSibling.querySelector('input').focus();
+      }else button.closest('[data-author]').remove();
+      changed(form);
+      return;
+    }
     if(cmd==='hide')return reset();
     if(cmd==='refresh')return void run();
     if(cmd==='enable'||cmd==='stop'){

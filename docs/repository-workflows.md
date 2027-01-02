@@ -6,7 +6,7 @@ New connections have no workflow approval. Projects start with status changes di
 
 ## Try a private suggestion
 
-1. Apply migrations through `0064_owner_merge_rule.sql` in order. Release the Worker, then the frontend. Update the [AWS relay](../public/codecommit-relay.yaml) for CodeCommit. Keep staging installations, test projects and credentials separate.
+1. Apply migrations through `0065_workflow_assignees.sql` in order. Release the Worker, then the frontend. Update the [AWS relay](../public/codecommit-relay.yaml) for CodeCommit. Keep staging installations, test projects and credentials separate.
 2. Sign in as an administrator **in the target project**. Set up [repository connections](repository-connections.md), including the approved readers. Add yourself as a reader if you will preview rules. Enable [reviews and build checks](reviews-and-checks.md) according to the rule you plan to test.
 3. Open **Project settings → Repository workflows → Repository permissions**. Select the repository. With its owner's approval, confirm the additional sharing and choose **Save permissions**. For the first test, leave disclosure and status changes off. Repeat for each repository. Allow time for the scheduled refresh or update a test PR to trigger a read.
 4. Under **New rule**, enter a name such as *All changes merged*. Choose the repositories, enter `main`, keep **Merged**, select the project's resolution status, and require passing checks. Leave **Suggestions only** selected.
@@ -18,9 +18,18 @@ New connections have no workflow approval. Projects start with status changes di
 - Each selected repository needs at least one linked PR or MR. Every linked change in those repositories counts, including entries outside the current Development page. Unselected repositories are outside the rule. Start with all repositories required to finish the work.
 - A draft, open or declined request blocks the rule. Destination branches are exact, case-sensitive names separated by commas. The source branch or title links the issue. The destination branch determines eligibility.
 - A minimum of zero approvals removes the numeric threshold. A positive minimum requires a current approved review summary on every head. **Require passing checks** needs a successful build summary on that exact head. Unknown, stale, incomplete or unavailable required results block action. When the checkbox is selected, automatic mode waits for every reported job to pass. Clear it to ignore failed, missing, pending or stale build results. Enabled reviews still apply, including outstanding requests for changes.
-- Leave **Starting statuses** empty to consider all allowed earlier statuses. Use **Filters and exclusions** to restrict starting statuses or exclude comma-separated issue numbers and exact work area names. A forward move must respect the project's current order and handoff permissions. Closing, reassignment and ordinary reopening remain manual.
+- Leave **Starting statuses** empty to consider all allowed earlier statuses. Use **Filters and exclusions** to restrict starting statuses or exclude comma-separated issue numbers and exact work area names. A forward move must respect the project's current order and handoff permissions. Closing and ordinary reopening remain manual.
 - A staging or production trigger requires a verified success for the mapped environment on every change. A rollback blocks pending suggestions. A later push, rollback or manual edit can flag an applied decision for human review. The tracker never automatically reopens the issue.
 - A project can store eight rules, including paused rules. Each rule can select up to 12 repositories and 16 destination branches. More than 64 linked changes in scope requires manual review.
+
+## Choose who gets the issue
+
+**Target assigned to** applies with **Target status** in both suggestion and automatic modes. The default, **Keep current assignee**, leaves the assignment unchanged, including for rules saved before this option was added.
+
+- Choose **Issue reporter** to return a fix to the tester or other member who filed the issue.
+- Choose **PR author** to assign work to the developer who opened the pull request. Enter their GitHub or GitLab username without the @ sign and choose their project account. Use **Add author** for additional developers. Usernames are case-insensitive and specific to the provider. Update these mappings when usernames change. Bitbucket and CodeCommit provide display names or aliases, so this option requires GitHub or GitLab repositories.
+
+Preview shows the member who would receive each eligible issue. If any author is unmapped, linked changes point to different members, or the chosen person is unavailable in this project, the rule skips both changes. A reassignment appears in issue history and uses the member's normal notification preferences. Public history shows the member’s name in the project and omits repository usernames.
 
 ## Shared changes and undo
 
@@ -28,9 +37,9 @@ A shared status change reveals progress to everyone who can read the issue. Norm
 
 1. Obtain the owner's approval for that disclosure on each repository. Select **Allow shared status changes and normal issue notifications**, confirm approval and save. Policy replacement clears prior deployment evidence and rotates any signing key. Update deployment jobs, wait for fresh evidence, then preview and save affected rules again.
 2. Choose **Enable status changes** for the project. An eligible member can choose **Review suggestion**, supply a resolution note for Fixed or Completed and choose **Apply suggestion**. The project handoff rule still applies. **Dismiss suggestion** dismisses that set of changes for all readers without changing the issue.
-3. The acting member or an authorized administrator can choose **Undo status change** while the resulting issue version is current. Undo restores the previous status and build, adds a new history entry and keeps the original event. It requires current reader grants, disclosure, write access and permission to move back. A paused rule still permits a safe undo. Intervening edits require a normal manual decision.
+3. The acting member or an authorized administrator can choose **Undo status change** while the resulting issue version is current. Undo restores the previous status and build. If the rule changed the assignee, undo also restores the previous assignment, including an unassigned issue. A previous assignee must still be an active project member. History retains both changes. It requires current reader grants, disclosure, write access and permission to move back. A paused rule still permits a safe undo. Intervening edits require a normal manual decision.
 
-Under **Repository workflows → Recent changes**, an authorized administrator can see rule versions, approvals, actors, skips and reasons. The restricted log stores the triggering evidence fingerprint separately from public activity. A competing edit, provider refresh or grant change cancels an in-flight write. The issue change, status event and audit record commit in one database transaction. Replaying the same change set cannot apply a second transition under that rule.
+Under **Repository workflows → Recent changes**, an authorized administrator can see rule versions, approvals, actors, skips and reasons. The restricted log stores the triggering evidence fingerprint separately from public activity. A competing edit, provider refresh or grant change cancels an in-flight write. The issue change, history entries and audit record commit in one database transaction. Replaying the same change set cannot apply a second transition under that rule.
 
 ## Deployment evidence
 

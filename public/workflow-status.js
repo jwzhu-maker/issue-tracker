@@ -18,6 +18,8 @@ export const reasons={
   votes:'Waiting for required approvals.',
   release:'Waiting for verified deployment.',
   rollback:'Rolled back',
+  author:'The PR authors must match one active project member.',
+  reporter:'The issue reporter is not an active project member.',
   handoff:'The handoff rule prevents this change.',
   from:'The current status is outside the rule.',
   order:'The workflow order prevents this change.',
@@ -70,7 +72,9 @@ export function verdict(item,esc,label){
     <span class="wf-pill" data-verdict="${waiting?'waiting':esc(item.state)}">${waiting?'Waiting for merge':esc(states[item.state])}</span>
     <strong data-no-i18n><bdi>${esc(label(item.from))}</bdi>${item.from!==item.target?(locale()==='ar'?' ← ':' → ')+'<bdi>'+esc(label(item.target))+'</bdi>':''}</strong>
     <span class="wf-scope">${stage}<span>Linked changes</span> <bdi>${esc(item.count)}</bdi></span>
-  </div>${details}`;
+  </div>
+  ${item.targetAssignee?`<div><span>Target assigned to</span> · <bdi data-no-i18n>${esc(item.targetAssignee)}</bdi></div>`:''}
+  ${details}`;
 }
 
 export function suggestionRows(items,esc,label){
@@ -80,12 +84,13 @@ export function suggestionRows(items,esc,label){
       <strong data-no-i18n>${esc(row.name)}</strong>
       ${verdict(row,esc,label)}
       ${row.canApply?`<details class="wf-confirm"><summary>Review suggestion</summary>
-        <p class="help">Status changes and notes are visible to all issue readers.</p>
+        <p class="help">Status changes, assignments and notes are visible to all issue readers.</p>
         <form data-wf-apply>${row.target==='Fixed'?'<label>Resolution note<textarea required maxlength="3800" rows="2" name="note"></textarea></label>':''}
           <button type="submit" class="primary">Apply suggestion</button></form>
       </details>`:''}
       ${row.canDismiss?'<button type="button" class="text-btn" data-wf-action="dismiss">Dismiss suggestion</button>':''}
-      ${row.canUndo?`<button type="button" class="outline" data-wf-action="undo"><span>Undo status change</span> · <span data-no-i18n>${esc(label(row.undoTarget))}</span></button>`:''}
+      ${row.canUndo?`<button type="button" class="outline" data-wf-action="undo"><span>Undo status change</span> · <span data-no-i18n>${esc(label(row.undoTarget))}</span>
+        ${Object.hasOwn(row,'undoAssignee')?` · <span>Assigned to</span> <bdi data-no-i18n>${esc(row.undoAssignee??t('Unassigned'))}</bdi>`:''}</button>`:''}
       <p role="alert" hidden></p>
     </article>`).join('')}</section>`;
 }

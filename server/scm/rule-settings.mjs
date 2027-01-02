@@ -15,7 +15,7 @@ const workflow=ctx=>ctx.sql(`SELECT revision,statuses,resolution_label AS label,
 
 async function settings(ctx){
   const {sql,db,access,args,workspace,lifecycle,user}=ctx;
-  const [project,connections,rules,log]=await db.batch([
+  const [project,connections,rules,log,members]=await db.batch([
     sql(`SELECT revision,writes FROM scm_projects WHERE workspace=? AND ${access}`,workspace,...args),
     sql(`SELECT c.id,c.path,c.provider,c.revision,c.state,c.reviews,c.checks,c.verified,b.staging,b.production,b.disclose,
       b.connection IS NOT NULL AS approved,b.secret IS NOT NULL AS signed,
@@ -28,12 +28,14 @@ async function settings(ctx){
       LEFT JOIN issues i ON i.id=a.issue AND i.workspace=a.workspace
       LEFT JOIN users u ON a.actor=u.id AND u.workspace=a.workspace
       WHERE a.workspace=? AND ${access} ORDER BY a.id DESC LIMIT 60`,workspace,...args),
+    sql(`SELECT id,name FROM users WHERE workspace=? AND blocked=0 AND pending=0 AND ${access}
+      ORDER BY name COLLATE NOCASE`,workspace,...args),
   ]);
   const readable=new Set(connections.results.filter(c=>c.reader&&c.verified>Date.now()-86400000&&
     c.state==='active'&&ctx.providers.includes(c.provider)).map(c=>c.id));
   const allowed=ids=>ids.every(id=>readable.has(id));
   const w=await workflow(ctx);
-  return {active:ctx.active,writesAllowed:ctx.writesAllowed,pilot:ctx.pilot,capabilities:ctx.signals,
+  return {members:members.results,active:ctx.active,writesAllowed:ctx.writesAllowed,pilot:ctx.pilot,capabilities:ctx.signals,
     revision:project.results[0]?.revision||0,writes:!!project.results[0]?.writes,
     statuses:w?.statuses?JSON.parse(w.statuses):statuses,projectType:w?.type,resolutionLabel:w?.label,
     connections:connections.results.map(c=>({...c,readable:readable.has(c.id),
@@ -99,6 +101,35 @@ async function project(ctx,b){
   return {revision};
 }
 
+// Only GitHub and GitLab provide unique account logins in the stored snapshots.
+// Never infer a tracker identity from a display name or an email prefix.
+async function assignmentSettings(ctx,{targetAssignee='keep',authors=[]},rows){
+  const {sql,workspace,fail}=ctx;
+  if(!['keep','reporter','author'].includes(targetAssignee)||!Array.isArray(authors))fail(400,invalid);
+  if(targetAssignee!=='author'){
+    if(authors.length)fail(400,invalid);
+    return {targetAssignee};
+  }
+  const providers=new Set(rows.map(row=>row.provider));
+  const seen=new Set(),matches=[];
+  if(!authors.length||authors.length>100)fail(400,invalid);
+  for(const entry of authors){
+    const {provider,login,member}=entry||{};
+    if(!['github','gitlab'].includes(provider)||!providers.has(provider)||!validId(member)||
+      !text(login,255)||!/^[-a-z0-9_.]+(?:\[bot\])?$/i.test(login))fail(400,invalid);
+    const key=provider+'/'+login.toLowerCase();
+    if(seen.has(key))fail(400,invalid);
+    seen.add(key);
+    matches.push({provider,login:login.toLowerCase(),member});
+  }
+  if(rows.some(row=>!matches.some(m=>m.provider===row.provider)))fail(400,invalid);
+  const ids=[...new Set(matches.map(m=>m.member))];
+  const {total}=await sql(`SELECT count(*) AS total FROM users WHERE workspace=? AND blocked=0 AND pending=0
+    AND id IN (SELECT value FROM json_each(?))`,workspace,JSON.stringify(ids)).first();
+  if(total!==ids.length)fail(400,'Choose an active workspace member.');
+  return {targetAssignee,authors:matches};
+}
+
 async function draft(ctx,b){
   const {sql,fail,workspace}=ctx;
   const {name,repositories,branches,trigger,target,checks,approvals,from=[],exclude=[],areas=[],note=''}=b.config||{};
@@ -112,7 +143,7 @@ async function draft(ctx,b){
     !list(areas,50,s=>text(s,60))||!choices.some(status=>moveAllowed({status,statuses:choices},target,ctx.user))||
     (note!==''&&!text(note,500))||(id!=null&&(!validId(id)||!validId(revision))))fail(400,invalid);
   const granted=canRead(ctx,repositories);
-  const rows=(await sql(`SELECT c.id,c.checks,c.reviews,p.consent,p.disclose,p.production,p.staging
+  const rows=(await sql(`SELECT c.id,c.provider,c.checks,c.reviews,p.consent,p.disclose,p.production,p.staging
     FROM scm_connections c JOIN scm_policies p ON p.connection=c.id
     WHERE c.id IN (SELECT value FROM json_each(?)) AND ${ctx.access} AND ${granted.sql} ORDER BY c.id`,
     JSON.stringify(repositories),...ctx.args,...granted.args).all()).results;
@@ -132,7 +163,8 @@ async function draft(ctx,b){
     const prior=canRead(ctx,previous.repositories);
     if(!await sql('SELECT 1 WHERE '+prior.sql,...prior.args).first())fail(403,denied);
   }
-  const config={name,repositories:[...repositories].sort(),branches,trigger,target,checks,approvals,from,exclude,areas,note,
+  const assignment=await assignmentSettings(ctx,b.config,rows);
+  const config={...assignment,name,repositories:[...repositories].sort(),branches,trigger,target,checks,approvals,from,exclude,areas,note,
     ...(anyAssignee?{anyAssignee:true}:{}),consents:Object.fromEntries(rows.map(r=>[r.id,r.consent]))};
   const record={id:id||0,revision:id?revision+1:1,mode,config};
   const token=await fingerprint([record,w?.revision||0,ctx.user.id]);

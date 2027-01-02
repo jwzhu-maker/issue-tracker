@@ -268,8 +268,10 @@ try{
     assert.equal(result.outcome,'ok');
   };
   await tick();await tick();
-  const pilot={mode:'automatic',config:{...draft.config,note:'Release verified by the project.'}};
+  const pilot={mode:'automatic',config:{...draft.config,note:'Release verified by the project.',
+    targetAssignee:'author',authors:[{provider:'github',login:'dev',member:2}]}};
   const dryRun=await read(workflows,'POST',{operation:'preview',...pilot});
+  assert.equal(dryRun.results[0].targetAssignee,'User2');
   const rule=await read(workflows,'POST',{operation:'save',...pilot,token:dryRun.token,confirmAutomatic:true});
   await tick();
   assert.equal(await db.prepare('SELECT count(*) AS n FROM events').first('n'),2,'no retroactive automation');
@@ -281,12 +283,15 @@ try{
   await notify();await tick();await notify();await tick();
   const automated=(await read(pulls)).workflows.find(r=>r.rule===rule.id);
   assert.equal(automated.state,'applied');
-  assert.equal(automated.version,4);
+  assert.equal(automated.version,5);
+  const assigned=()=>db.prepare("SELECT assignee_id FROM issues WHERE ref='smoke7'").first('assignee_id');
+  assert.equal(await assigned(),2);
   assert.equal(await db.prepare("SELECT count(*) AS n FROM scm_actions WHERE issue IS NOT NULL AND action='automatic'").first('n'),1);
   await read(workflows,'POST',{operation:'pause',...rule});
   const paused=(await read(pulls)).workflows.find(r=>r.rule===rule.id);
   assert.ok(paused.canUndo);
   await read('issues/7/workflows','POST',{...paused,operation:'undo'});
+  assert.equal(await assigned(),null);
   assert.equal(await db.prepare("SELECT count(*) AS n FROM events WHERE kind='status'").first('n'),4);
   await read(route+'/'+gh.id,'PATCH',{revision:6,readers:[2],approved:true,signalApproval:true});
   await finish(gh,'GitHub',7);
@@ -331,6 +336,6 @@ try{
   await finish(cc,'AWS CodeCommit');
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_connections').first('n'),0);
   assert.equal(await db.prepare('SELECT count(*) AS n FROM scm_receipts').first('n'),0);
-  assert.deepEqual(await db.prepare("SELECT status,version FROM issues WHERE workspace='smoke' AND number=7").first(),{status:'Open',version:5});
+  assert.deepEqual(await db.prepare("SELECT status,version FROM issues WHERE workspace='smoke' AND number=7").first(),{status:'Open',version:7});
   console.log('Verified packaged Worker',commit,'with',journal.length,'migrations and four simulated providers.');
 }finally{await mf.dispose();}
