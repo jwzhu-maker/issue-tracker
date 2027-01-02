@@ -70,6 +70,7 @@ function editor(data,esc,label,rule){
     ${!data.pilot?'<p class="help">Automatic mode requires site approval for this project.</p>':
       !data.writes?'<p class="help">Status changes are disabled.</p>':''}
     <div data-auto-note>
+      ${config.anyAssignee?box('anyAssignee','Allow automatic fixes regardless of assignee',true):''}
       ${field('Public resolution note',`<textarea data-no-i18n rows="2" maxlength="500" name="note">${esc(config.note)}</textarea>`)}
       <p class="help">Status changes and notes are visible to all issue readers.</p>
     </div>
@@ -130,6 +131,7 @@ export function bindWorkflowSettings(details,api,esc,current,formatStatus,code){
     return {id:rule?.id,revision:rule?.revision,mode:fields.get('mode'),config:{
       name:fields.get('name').trim(),repositories:fields.getAll('repositories'),trigger:fields.get('trigger'),
       branches:split(fields.get('branches')),target:fields.get('target'),checks:fields.has('checks'),
+      ...(fields.get('mode')==='automatic'&&fields.has('anyAssignee')?{anyAssignee:true}:{}),
       approvals:Number(fields.get('approvals')),from:fields.getAll('from'),areas:split(fields.get('areas')),
       exclude:split(fields.get('exclude')).map(Number),note:fields.get('mode')==='automatic'?fields.get('note').trim():'',
     }};

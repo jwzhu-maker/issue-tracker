@@ -1,6 +1,6 @@
 import { runDigestSchedule } from '../server/digest-schedule.mjs';
 import { sendConfiguredPreview } from '../server/issue-mail.mjs';
-import { refreshDue } from '../server/scm/index.mjs';
+import { refreshDue, wakeWorkflows } from '../server/scm/index.mjs';
 import { runWorkflows } from '../server/scm/transitions.mjs';
 import { backfillBmps } from '../server/bmp-attachments.mjs';
 import { runMaintenanceJobs } from '../server/scheduled-maintenance.mjs';
@@ -62,6 +62,7 @@ const worker = {
       }
       // Use lightweight requests only. Exports and uploads need their own subrequest budget.
       if (request.method === 'GET' && (pathname === '/api/version' || pathname.endsWith('/session') && pathname.startsWith('/api/'))) {
+        ctx.waitUntil(wakeWorkflows(env).catch(() => console.error('Background repository refresh failed')));
         ctx.waitUntil(runDigestSchedule(env, 'api').catch(() => console.error('Background digest check failed')));
         ctx.waitUntil(checkTrafficExpiry(env).catch(() => console.error('Background traffic cleanup failed')));
       }

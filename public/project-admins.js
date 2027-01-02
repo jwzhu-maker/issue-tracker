@@ -9,7 +9,7 @@ export function isWorkspaceAdmin(user) {
 }
 
 export function isSiteOwner(user) {
-  return user?.role === 'admin' && (user.workspace === 'uat' || user.isDefaultWorkspace === true);
+  return user?.role === 'admin' && (user.workspace === 'issue-tracker' || user.workspace === 'uat' || user.isDefaultWorkspace === true);
 }
 
 // The server marks the first administrator, whose role moves only by an accepted handover.

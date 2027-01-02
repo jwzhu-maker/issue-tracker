@@ -12,6 +12,9 @@ async function bitbucket(t){
   const second={...pr,id:43,title:'APP-007 and APP-008',draft:false};
   const items=[pr,second];
   const signals={};
+  // Bitbucket shortens the commits of a pull request to 12 characters.
+  const commits=new Set();
+  const short=hash=>{commits.add(hash);return {hash:hash.slice(0,12)};};
   const pages=[];
   const input={path:'team/site',provider:'bitbucket',token:'repository-read',approved:true};
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
@@ -33,6 +36,12 @@ async function bitbucket(t){
       }
       return Response.json({values:[]});
     }
+    const commit=u.pathname.match(/\/commit\/([0-9a-f]{12})$/)?.[1];
+    if(commit){
+      assert.equal(u.searchParams.get('fields'),'hash');
+      const hash=[...commits].find(value=>value.startsWith(commit));
+      return hash?Response.json({hash}):new Response(null,{status:signals.commitError??404});
+    }
     const match=items.find(item=>u.pathname===path+'/pullrequests/'+item.id);
     assert.ok(match);
     return Response.json(match);
@@ -45,7 +54,7 @@ async function bitbucket(t){
     await f.drain();
   }
   await f.call('/'+setup.id,'PATCH',{revision:1,readers:[2],approved:true});
-  return {...f,repo,pr,event,send,setup,pages,second,input,signals};
+  return {...f,repo,pr,event,send,setup,pages,second,input,signals,short,commits};
 }
 
 test('Bitbucket rejects tampered and wrong destination events, maps state and constructs safe links',async t=>{
@@ -102,9 +111,9 @@ test('Bitbucket path reuse suspends the old binding before importing another rep
 });
 
 test('Bitbucket accepts only signed status and approval updates to the pinned destination and current commit',async t=>{
-  const {pr,repo,event,send,setup,drain,call,hook,pulls,signals,env}=await bitbucket(t);
+  const {pr,repo,event,send,setup,drain,call,hook,pulls,signals,env,short}=await bitbucket(t);
   const source='1'.repeat(40),different='2'.repeat(40);
-  pr.source.commit={hash:source};
+  pr.source.commit=short(source);
   pr.participants=[{role:'AUTHOR',approved:true,user:{uuid:'author'}},
     {approved:true,user:{uuid:'approved'}},{state:'changes_requested',user:{uuid:'requester'}}];
   await send();
@@ -159,17 +168,62 @@ test('Bitbucket accepts only signed status and approval updates to the pinned de
 });
 
 test('Bitbucket only stores the authoritative destination branch and commits under an approved workflow policy',async t=>{
-  const {pr,event,call,setup,send,db,pulls}=await bitbucket(t);
+  const {pr,event,call,setup,send,db,pulls,short}=await bitbucket(t);
   await send();
   await call('scm/workflows','POST',{operation:'policy',connection:setup.id,revision:3,enable:true,approved:true});
   const head='e'.repeat(40),merged='f'.repeat(40);
-  pr.source.commit={hash:head};
+  pr.source.commit=short(head);
   pr.destination.branch={name:'release/v1'};
   await send({...event,nonce:'open'});
-  pr.state='MERGED';pr.merge_commit={hash:merged};
+  pr.state='MERGED';pr.merge_commit=short(merged);
   await send({...event,nonce:'close'});
   const row=db.prepare("SELECT head,merged_commit,destination,merged_at FROM scm_pulls WHERE external='42'").get();
   assert.equal(row.head,head);assert.equal(row.merged_commit,merged);assert.equal(row.destination,'release/v1');
   assert.ok(row.merged_at);
   assert.doesNotMatch(JSON.stringify(await pulls()),/release\/v1|eeeeeee|fffffff/);
+});
+
+test('a Bitbucket commit that no longer exists hides its results without suspending the repository',async t=>{
+  const {pr,event,send,setup,drain,call,pulls,signals,short,commits,db}=await bitbucket(t);
+  const source='3'.repeat(40);
+  pr.source.commit=short(source);
+  signals.read=()=>Response.json({values:[{key:'ci',state:'SUCCESSFUL'}]});
+  await send();
+  await call('/'+setup.id,'PATCH',{revision:3,signals:{reviews:false,checks:true},signalApproval:true});
+  await drain();
+  const checks=async()=>(await pulls()).pulls[0].signals.checks.state;
+  assert.equal(await checks(),'passed');
+  // The source of a deleted fork cannot be read any more.
+  commits.clear();
+  await send({...event,nonce:'gone'});
+  assert.equal(await checks(),'unavailable');
+  assert.equal((await call()).connections[0].state,'active');
+  // An outage keeps the last snapshot and retries instead.
+  signals.commitError=503;
+  await send({...event,nonce:'outage'});
+  assert.equal((await pulls()).pulls.length,1);
+  assert.equal(db.prepare("SELECT attempts FROM scm_pulls WHERE external='42'").get().attempts,1);
+  assert.equal((await call()).connections[0].state,'active');
+});
+
+test('a Bitbucket review read stops when the pull request has moved to another commit',async t=>{
+  const {pr,send,setup,drain,call,pulls,short,db,env}=await bitbucket(t);
+  pr.source.commit=short('4'.repeat(40));
+  pr.participants=[{approved:true,user:{uuid:'approved'}}];
+  await send();
+  await call('/'+setup.id,'PATCH',{revision:3,signals:{reviews:true,checks:false},signalApproval:true});
+  await drain();
+  const reviews=async()=>(await pulls()).pulls.find(pull=>pull.number==='42').signals.reviews;
+  assert.equal((await reviews()).state,'approved');
+  assert.equal((await reviews()).source,'4'.repeat(40));
+  // The stored source is still the earlier commit when the review read runs.
+  pr.source.commit=short('5'.repeat(40));
+  db.exec('UPDATE scm_signals SET due=0');
+  await refreshDue(env);
+  assert.notEqual((await reviews()).state,'approved');
+  // The next runs read the new commit first, then its reviews.
+  await refreshDue(env);
+  await refreshDue(env);
+  assert.equal((await reviews()).state,'approved');
+  assert.equal((await reviews()).source,'5'.repeat(40));
 });

@@ -100,7 +100,7 @@ test('a signed-in project page loads settings, unread Knowledge notifications an
   assert.deepEqual(calls.map(c=>c.kind),['first','first','batch']);
   assert.doesNotMatch(calls[1].query,/u\.(?:\*|password|salt|verification_hash)/);
   assert.doesNotMatch(calls[1].query,/api_tokens/);
-  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],[user.id,'mobile'],['uat'],['mobile','mobile',user.id,'mobile'],[user.id]]);
+  assert.deepEqual(calls[2].commands.map(c=>c.args),[['mobile'],['mobile'],[user.id,'mobile'],['issue-tracker'],['mobile','mobile',user.id,'mobile'],[user.id]]);
 });
 
 test('one bearer lookup checks both stores without reading email or credential secrets',async()=>{
@@ -369,7 +369,7 @@ test('an additional project administrator is told the first administrator manage
 });
 
 test('a delegated UAT administrator cannot reset the site owner, while the owner reset covers every UAT role',async()=>{
-  const delegated={...user,workspace:'uat',role:'project-admin'};
+  const delegated={...user,workspace:'issue-tracker',role:'project-admin'};
   const denied=handler({session:delegated,
     read:query=>query.startsWith('SELECT 1 FROM sessions s JOIN users actor')?{present:1}:undefined,
     batch:commands=>commands.map(()=>({meta:{changes:0}}))});
@@ -377,7 +377,7 @@ test('a delegated UAT administrator cannot reset the site owner, while the owner
   const delegatedUpdate=denied.calls.find(c=>c.kind==='batch').commands[0];
   assert.match(delegatedUpdate.query,/role IN \('reporter','project-admin','sub-admin'\)/);
 
-  const owner=handler({session:{...user,workspace:'uat'}});
+  const owner=handler({session:{...user,workspace:'issue-tracker'}});
   assert.equal((await owner.request('users/9',{method:'PATCH',body:{password:'replacement-password'}})).status,200);
   assert.match(owner.calls.find(c=>c.kind==='batch').commands[0].query,/AND 1=1 AND blocked!=3 AND EXISTS/);
 });
@@ -498,7 +498,7 @@ test('an invalid access-request proof does not spend any password hashing work',
 });
 
 test('workspace provisioning requires valid first-admin details, reserves UAT and maps a competing creation to 409',async()=>{
-  const {request,calls}=handler({session:{...user,workspace:'uat'},batch:()=>{throw Error('UNIQUE constraint failed');}});
+  const {request,calls}=handler({session:{...user,workspace:'issue-tracker'},batch:()=>{throw Error('UNIQUE constraint failed');}});
   const create=body=>request('workspaces',{method:'POST',body});
   assert.equal((await create({name:'Duplicate',code:'UAT'})).status,409);
   assert.equal((await create({name:'Mobile',code:'mobile'})).status,400);
@@ -516,7 +516,7 @@ test('a project-admin cannot manage peers through owner routes and owner changes
   const sub=handler();
   assert.equal((await sub.request('workspaces/mobile/admins/9',{method:'PATCH',body:{blocked:true}})).status,403);
   let exists=false;
-  const {request,calls}=handler({session:{...user,workspace:'uat'},read:()=>exists?{present:1}:null,
+  const {request,calls}=handler({session:{...user,workspace:'issue-tracker'},read:()=>exists?{present:1}:null,
     batch:()=>[{meta:{changes:0}},{meta:{changes:0}}]});
   const reset=body=>request('workspaces/mobile/admins/9',{method:'PATCH',body});
   assert.equal((await reset({password})).status,404);
@@ -788,7 +788,7 @@ test('the setup key, and only the site owner workspace, can reset the owner pass
   assert.equal((await missing.request('admin/recover',{method:'POST',authenticated:false,body})).status,404);
   const update=missing.calls.filter(c=>c.kind==='batch').map(c=>c.commands).find(commands=>commands[0].query.startsWith('UPDATE users'));
   assert.match(update[0].query,/WHERE workspace=\? AND role='admin'/);
-  assert.equal(update[0].args[2],'uat');
+  assert.equal(update[0].args[2],'issue-tracker');
   assert.match(update[1].query,/^DELETE FROM sessions WHERE changes\(\)>0/);
 });
 
@@ -878,7 +878,7 @@ test('account creation and outgoing mail require a single mailbox per recipient'
 
 test('a repeated or stale unblock changes nothing and never signs an active account out',async()=>{
   for(const route of ['users/8','workspaces/mobile/admins/8']){
-    const owner=route.startsWith('workspaces')?{...user,workspace:'uat'}:user;
+    const owner=route.startsWith('workspaces')?{...user,workspace:'issue-tracker'}:user;
     const {request,calls}=handler({session:owner,read:q=>q.includes('FROM workspace_codes c')?{workspace:'mobile',code:'mobile',created:1}:q.startsWith('SELECT 1 FROM users')?{present:1}:undefined,
       batch:commands=>commands.map(()=>({meta:{changes:0}}))});
     const response=await request(route,{method:'PATCH',body:{blocked:false}});
@@ -895,7 +895,7 @@ test('a repeated or stale unblock changes nothing and never signs an active acco
 });
 
 test('releasing an earlier code rechecks the project original and current codes inside the delete',async()=>{
-  const owner={...user,workspace:'uat'};
+  const owner={...user,workspace:'issue-tracker'};
   const {request,calls}=handler({session:owner,read:q=>q.includes('FROM workspace_codes c')?{workspace:'proj',code:'gamma',created:1}:undefined});
   assert.equal((await request('workspaces/proj/codes/beta',{method:'DELETE'})).status,200);
   const removal=calls.find(c=>c.query?.startsWith('DELETE FROM workspace_codes'));

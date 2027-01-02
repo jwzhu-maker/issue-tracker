@@ -63,6 +63,7 @@
       ]
     }
   ],
+  "skipMiddlewareRequestBody": true,
   "proxy": {
     "entrypoint": "routing/auth-proxy.js",
     "matcher": [
