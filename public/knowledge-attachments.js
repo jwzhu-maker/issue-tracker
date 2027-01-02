@@ -68,7 +68,10 @@ export function fileRenderer(files,options){
       card=cardsFor(options);
       queueMicrotask(()=>{card=null;});
     }
-    link.replaceWith(card(file));
+    const preview=card(file);
+    // Passage offsets use the Markdown label, which can differ from the filename.
+    preview.dataset.passageLabel=link.textContent;
+    link.replaceWith(preview);
   };
 }
 

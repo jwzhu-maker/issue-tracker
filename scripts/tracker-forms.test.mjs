@@ -2663,6 +2663,41 @@ test('Knowledge inserts and removes files at the cursor, previews media and save
   assert.deepEqual(find('form[data-form=knowledge]').pageUploads(),[]);
 });
 
+test('Knowledge passage comments work before and after an attachment on a new page',async t=>{
+  const {action,find,submit,drag,window,document}=await knowledgeDemo(t);
+  window.Range.prototype.getClientRects=()=>[{top:123,height:18}];
+  await action('nav-knowledge');
+  await action('knowledge-new');
+  const {title,body}=find('[data-form=knowledge]').elements;
+  title.value='Testing insertions';
+  body.value='## Section 1\n\n[ISSUE-TRACKER-061](?issue=61)\n\n**After**';
+  body.setSelectionRange(body.value.indexOf('**'),body.value.indexOf('**'));
+  drag(body,'drop',[new File(['image'],'image.png',{type:'image/png'})]);
+  // A Markdown label can differ from the filename displayed by the card.
+  body.value=body.value.replace('[image.png]','[**Screen** shot]');
+  await submit();
+  assert.equal(find('.kb-body .file-caption bdi').textContent,'image.png');
+  function select(selector){
+    const range=document.createRange();
+    range.selectNodeContents(find('.kb-body '+selector));
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new window.Event('selectionchange'));
+    return find('.kb-on-selection');
+  }
+  assert.equal(select('h2').hidden,false);
+  assert.equal(select('.file-caption').hidden,true);
+  const button=select('p > strong');
+  assert.equal(button.hidden,false);
+  button.click();
+  assert.equal(find('#modal .kb-quote span').textContent,'After');
+  find('#modal textarea').value='Check this step.';
+  await submit();
+  assert.equal(find('.kb-discussion .kb-quote button span').textContent,'After');
+  assert.match(find('.kb-marker').title,/Check this step/);
+});
+
 test('Knowledge keeps demo files local through edits, history and restore',async t=>{
   const {action,find,submit,drag,change,calls}=await knowledgeDemo(t,'en',{prepare(window){
     window.URL.createObjectURL=URL.createObjectURL;
