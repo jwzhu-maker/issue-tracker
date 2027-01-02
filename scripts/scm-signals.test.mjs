@@ -36,9 +36,6 @@ async function enabled(t){
   const {drain,hook,env,state,call,start,activate,pulls}=f;
   state.pr.head.sha=first;
   const {id,revision}=await activate(await start());
-  // Finish the initial recent-changes scan before enabling signals. If the PR
-  // and connection share a timestamp, this scan queues another base PR read.
-  await refreshDue(env);
   const path='/'+id;
   await call(path,'PATCH',{revision,readers:[2],approved:true});
   const read=async()=>(await pulls()).pulls[0];
@@ -75,6 +72,90 @@ async function enabled(t){
   };
   return {...f,settings,path,deliver,data,read};
 }
+
+test('a scheduled PR refresh verifies a new commit in the same run when slots are free',async t=>{
+  const {settings,read,db,env,state,data}=await enabled(t);
+  await settings();
+  state.pr.head.sha=second;
+  data.conclusion='failure';
+  db.exec('UPDATE scm_pulls SET due=0');
+  await refreshDue(env);
+  const {signals}=await read();
+  assert.equal(signals.checks.source,second);
+  assert.equal(signals.checks.state,'failed');
+  assert.equal(signals.reviews.source,second);
+  assert.equal(signals.reviews.state,'outdated');
+  assert.ok(signals.reviews.verified&&signals.checks.verified);
+});
+
+test('a workflow fallback refreshes only one due signal in its own workspace per run',async t=>{
+  const {settings,db,env,read}=await enabled(t);
+  await settings();
+  db.exec('UPDATE scm_signals SET due=0,summary=NULL,verified=NULL');
+  const verified=async()=>Object.values((await read()).signals).filter(signal=>signal.verified).length;
+  await refreshDue(env,'web');
+  assert.equal(await verified(),0);
+  await refreshDue(env,'app');
+  assert.equal(await verified(),1);
+  await refreshDue(env,'app');
+  assert.equal(await verified(),2);
+});
+
+test('older queued work keeps its slot when a new head needs both reviews and checks',async t=>{
+  const {settings,db,env,state,read}=await enabled(t);
+  await settings();
+  const older=db.prepare(`INSERT INTO scm_pulls(workspace,lifecycle,binding,external,snapshot,verified,due)
+    SELECT workspace,lifecycle,binding,'42',json_set(snapshot,'$.number','42'),verified,due FROM scm_pulls
+    RETURNING id`).get();
+  db.prepare("INSERT INTO scm_signals(pull,kind,source,due) VALUES (?,'reviews',?,0)").run(older.id,first);
+  state.pr.head.sha=second;
+  db.exec("UPDATE scm_pulls SET due=0 WHERE external='41'");
+  await refreshDue(env);
+  assert.ok(db.prepare('SELECT verified FROM scm_signals WHERE pull=?').get(older.id).verified);
+  const results=Object.values((await read()).signals);
+  assert.equal(results.filter(s=>s.verified).length,1);
+  assert.equal(results.filter(s=>s.state==='pending'&&!s.verified).length,1);
+  await refreshDue(env);
+  assert.ok(Object.values((await read()).signals).every(s=>s.verified));
+});
+
+test('Sync now processes a changed head and picks up pending results even without a PR change',async t=>{
+  const {settings,read,db,call,path,drain,state,clearLimits}=await enabled(t);
+  await settings();
+  state.pr.head.sha=second;
+  state.pr.updated_at=new Date().toISOString();
+  const sync=async revision=>{
+    clearLimits();
+    await call(path+'/sync','POST',{revision});
+    await drain();
+  };
+  await sync(4);
+  const {signals}=await read();
+  assert.equal(signals.checks.source,second);
+  assert.equal(signals.checks.state,'passed');
+  assert.equal(signals.reviews.state,'outdated');
+  assert.equal((await call()).connections[0].scanning,0);
+  const reads=state.reads;
+  state.pr.updated_at=new Date(Date.now()-60000).toISOString();
+  db.exec('UPDATE scm_signals SET due=0,summary=NULL,verified=NULL');
+  await sync(5);
+  assert.equal(state.reads,reads);
+  assert.equal((await read()).signals.checks.state,'passed');
+  assert.equal((await read()).signals.reviews.state,'outdated');
+});
+
+test('Sync now respects retry deadlines and in-flight checks for an unchanged PR',async t=>{
+  const {settings,db,call,path,drain,state,data}=await enabled(t);
+  await settings();
+  state.pr.updated_at=new Date(Date.now()-60000).toISOString();
+  const before=data.requests.length;
+  db.prepare("UPDATE scm_signals SET due=?,attempts=1,error='throttled' WHERE kind='reviews'").run(Date.now()+60000);
+  db.prepare("UPDATE scm_signals SET due=?,lease='busy' WHERE kind='checks'").run(Date.now()+60000);
+  await call(path+'/sync','POST',{revision:4});
+  await drain();
+  assert.equal(data.requests.length,before);
+  assert.equal(db.prepare("SELECT lease FROM scm_signals WHERE kind='checks'").get().lease,'busy');
+});
 
 test('optional reviews and CI require separate owner consent and never expand Phase 1 access',async t=>{
   const {call,read,pulls,path,data,settings,env,db}=await enabled(t);

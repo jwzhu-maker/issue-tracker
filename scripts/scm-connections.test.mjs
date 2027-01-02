@@ -142,8 +142,11 @@ test('Sync now advances the pending import without taking over a running scan',a
   const {id,revision}=await activate(await start());
   const sync=revision=>call('/'+id+'/sync','POST',{revision});
   const read=()=>db.prepare('SELECT synced,cursor,lease,due FROM scm_connections').get();
-  const pending=JSON.parse(read().cursor);
-  assert.equal(pending.mode,'recent');
+  assert.equal(read().cursor,null);
+  assert.ok(read().synced);
+  // Simulate a larger import that still has a recent page to read.
+  const pending={mode:'recent',number:2,start:Date.now(),since:0};
+  db.prepare('UPDATE scm_connections SET cursor=?,synced=NULL').run(JSON.stringify(pending));
   db.prepare("UPDATE scm_connections SET lease='busy',due=?").run(Date.now()+60000);
   const active=read();
   const busy=await sync(revision);

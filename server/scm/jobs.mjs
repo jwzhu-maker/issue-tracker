@@ -86,6 +86,20 @@ export async function refresh(env,repo,id,immediate=false){
   }
 }
 
+// Select only work that can claim a lease. refreshSignal rechecks these
+// conditions when claiming it, including any intervening push or revocation.
+async function dueSignals(db,kinds,scope,params,limit=2){
+  if(!kinds.length)return [];
+  const {results}=await db.prepare(`SELECT s.pull,s.kind,s.due AS waiting,c.*
+    FROM scm_signals s JOIN scm_pulls p ON p.id=s.pull
+    JOIN scm_connections c ON c.lifecycle=p.lifecycle AND c.id=p.binding
+    WHERE s.due<=?1 AND p.verified IS NOT NULL AND p.lease IS NULL AND p.due>?1 AND p.attempts=0
+      AND c.state='active' AND c.provider<>'codecommit'
+      AND s.kind IN (SELECT value FROM json_each(?)) AND ${scope}
+    ORDER BY s.due,s.pull,s.kind LIMIT ?`).bind(Date.now(),JSON.stringify(kinds),...params,limit).all();
+  return results;
+}
+
 // Start with open changes. Then scan the most recently updated pages with an
 // overlap so that missed edits, reopens and merges can be repaired. Never use a
 // page as the authoritative detail of a PR that may since have changed.
@@ -145,14 +159,19 @@ export async function scan(env,repo,immediate=false,alreadyQueued=null){
   if(invalid)console.warn('SCM scan skipped invalid requests',repo.provider,repo.id,invalid);
   if(queued.meta.changes)console.info('SCM reconciliation queued',repo.provider,queued.meta.changes);
   if(immediate){
-    // A new GitHub connection often has no matching open PRs. Use the spare
-    // detail-read budget for one recent page so a small import can finish now.
-    // The follow-up runs without immediate mode and cannot chain another page.
-    if(repo.provider==='github'&&!queued.meta.changes&&!invalid&&cursor.mode==='open'&&next?.mode==='recent')
+    // Finish a small GitHub import with one recent page. Never chain pages.
+    if(repo.provider==='github'&&queued.meta.changes<=1&&!invalid&&cursor.mode==='open'&&next?.mode==='recent')
       await scan(env,repo);
-    const {results}=await db.prepare('SELECT id FROM scm_pulls WHERE lifecycle=? AND binding=? AND due<=? ORDER BY due,id LIMIT 4')
-      .bind(repo.lifecycle,repo.id,Date.now()).all();
+    // Reserve room for up to two optional reads on administrator requests.
+    // A setup webhook already refreshes its own PR and signals separately.
+    const kinds=alreadyQueued?[]:enabledSignals(env,repo);
+    const {results}=await db.prepare('SELECT id FROM scm_pulls WHERE lifecycle=? AND binding=? AND due<=? ORDER BY due,id LIMIT ?')
+      .bind(repo.lifecycle,repo.id,Date.now(),kinds.length?2:4).all();
     for(const job of results)await refresh(env,repo,job.id);
+    // A previous scan may have queued a review or build even when this
+    // page contains no changed PRs. Only drain this connection's queue.
+    const pending=await dueSignals(db,kinds,'c.id=? AND c.epoch=?',[repo.id,repo.epoch]);
+    await Promise.all(pending.map(job=>refreshSignal(env,repo,job.pull,job.kind,job.waiting)));
   }
 }
 
@@ -193,13 +212,8 @@ export async function refreshDue(env,fallbackWorkspace=null){
   // Bound provider calls per invocation. Reserve two base PR slots per optional
   // read (a GitHub check may need a token, check runs, suites and statuses).
   const capabilities=siteSignals(env);
-  const pending=env.SCM_CONNECTION_KEY&&capabilities.length?(await db.prepare(`SELECT s.pull,s.kind,s.due AS waiting,c.*
-    FROM scm_signals s JOIN scm_pulls p ON p.id=s.pull
-    JOIN scm_connections c ON c.lifecycle=p.lifecycle AND c.id=p.binding
-    WHERE s.due<=?1 AND p.verified IS NOT NULL AND p.lease IS NULL AND p.due>?1 AND p.attempts=0
-      AND c.state='active' AND c.provider<>'codecommit'
-      AND s.kind IN (SELECT value FROM json_each(?)) AND ${allowed}
-    ORDER BY s.due,s.pull,s.kind LIMIT ${fallbackWorkspace?1:2}`).bind(Date.now(),JSON.stringify(capabilities),...filters).all()).results:[];
+  const signalLimit=fallbackWorkspace?1:2;
+  const pending=env.SCM_CONNECTION_KEY?await dueSignals(db,capabilities,allowed,filters,signalLimit):[];
   // With a pilot, reserve one PR slot for the batched rule evaluations
   // sharing this scheduled invocation. Always leave room for at least one PR.
   const slots=fallbackWorkspace?3:env.SCM_AUTOMATION_WORKSPACE&&env.SCM_WORKFLOWS!=='false'&&env.SCM_WORKFLOW_WRITES!=='false'?5:6;
@@ -222,6 +236,15 @@ export async function refreshDue(env,fallbackWorkspace=null){
       await db.prepare('UPDATE scm_pulls SET due=? WHERE id=? AND due<=? AND lease IS NULL')
         .bind(now+leaseMs,row.job,now).run();
     }
+  }
+  // A new head has no verified results yet. Use spare capacity now rather
+  // than making it wait a full scheduler interval. Keep older jobs first.
+  const signalSlots=Math.min(signalLimit,Math.floor((slots-results.length)/2));
+  const spare=signalSlots-pending.length;
+  if(spare>0&&results.some(row=>row.id&&(row.reviews||row.checks))){
+    pending.push(...await dueSignals(db,capabilities,
+      allowed+' AND s.verified IS NULL AND s.pull IN (SELECT value FROM json_each(?))',
+      [...filters,JSON.stringify(results.map(row=>row.job))],spare));
   }
   for(const row of pending){
     if(row.waiting&&now-row.waiting>600000)console.warn('SCM signal backlog exceeds ten minutes',row.provider,row.kind,now-row.waiting);
