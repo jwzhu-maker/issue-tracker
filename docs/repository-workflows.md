@@ -100,4 +100,10 @@ Before expanding the pilot, test the following with private repositories.
 4. Pause the rule and undo one unchanged issue. Make another edit and verify undo is unavailable. Stop project writes, check the queue and audit history, then test site and provider stops separately.
 5. Monitor provider delivery times, scheduled backlog, skipped decisions and failed reads. If results are unexpected, stop writes, pause the affected rules and investigate before enabling them again. Keep the additive migration. Previously shared status events remain in issue history.
 
+### Verify a merge with a failed check
+
+1. Use a dedicated **Open** test issue. Copy its issue key into the title of a small pull request targeting the rule's destination branch. Leave **Require passing checks** off for this test.
+2. Confirm **Development** shows that PR as open and the issue is still **Open**. Record the head commit and the failed check on that same commit. If no check failed, the test only covers an ordinary merge.
+3. Merge only if repository policy permits it. Leave the issue untouched while the tracker refreshes. Confirm **Fixed** appears once in issue history with the configured resolution note and a corresponding automatic action in **Repository workflows → Recent changes**.
+
 Local verification uses `npm test`, `npm run lint`, `npm run build`, `node scripts/build-vercel.mjs` and `node scripts/verify-scm-build.mjs`. The packaged Worker test runs in Miniflare with disposable D1 storage and simulated providers. Validate the relay with `cfn-lint public/codecommit-relay.yaml`.
