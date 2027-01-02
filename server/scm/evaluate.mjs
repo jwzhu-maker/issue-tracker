@@ -1,4 +1,4 @@
-import {handoffRefusal} from '../../public/issue-workflow.js';
+import {handoffRefusal,handoffSubject} from '../../public/issue-workflow.js';
 import {isWorkspaceAdmin} from '../../public/project-admins.js';
 import {issueTarget,issueStatus,publicNumber,reporterMatch,statuses} from '../issue-reads.mjs';
 import {digest} from './security.mjs';
@@ -19,12 +19,24 @@ function proof(ctx,rule,number){
     'approvals',json_extract(${alias}.summary,'$.approvals'),'passed',json_extract(${alias}.summary,'$.passed'),
     'required',json_extract(${alias}.summary,'$.required'),'total',json_extract(${alias}.summary,'$.total'),
     'satisfied',json_extract(${alias}.summary,'$.satisfied'))`;
+  const author=rule.config.targetAssignee==='author';
+  const members=author?rule.config.authors.map(m=>m.member):[];
+  // Restrict the proof to active members selected by this rule. Re-read the
+  // same set at commit so deactivation cannot race the assignment.
+  const candidates=author||rule.config.targetAssignee==='reporter'?`json((SELECT json_group_array(json(member)) FROM (
+    SELECT json_object('id',u.id,'name',u.name) AS member FROM users u
+    WHERE u.workspace=i.workspace AND u.blocked=0 AND u.pending=0
+      AND u.id ${author?'IN (SELECT value FROM json_each(?))':'=i.reporter_id'} ORDER BY u.id)))`:'NULL';
   const query=`SELECT json_object('id',i.id,'ref',i.ref,'number',${publicNumber},'version',i.version,'status',${issueStatus},
     'updated',i.updated,'reporter_id',i.reporter_id,'assignee_id',i.assignee_id,'area',i.area,
+    'assignee',(SELECT name FROM users WHERE id=i.assignee_id AND workspace=i.workspace),
+    'candidates',${candidates},
     'build',i.fixed_in_build_version,'handoff',w.handoff_rule,'statuses',json(w.statuses),
     'settings',w.revision,'writes',s.writes,'projectRevision',s.revision,'enabledAt',s.changed,
     'decision',json((SELECT json_object('id',a.id,'revision',a.revision,'action',a.action,'evidence',a.evidence,
-      'version',a.version,'previous',a.previous,'build',a.build,'target',a.target,'scope',a.scope,'actor',a.actor)
+      'version',a.version,'previous',a.previous,'build',a.build,'target',a.target,'scope',a.scope,'actor',a.actor,
+      'targetAssignee',a.target_assignee,'previousAssignee',a.previous_assignee,
+      'previousName',(SELECT name FROM users WHERE id=a.previous_assignee AND workspace=i.workspace AND blocked=0 AND pending=0))
       FROM scm_actions a WHERE a.issue=i.id AND a.rule=? AND a.action IN ('apply','automatic','dismiss','undo')
       ORDER BY a.id DESC LIMIT 1)),
     'changes',json((SELECT json_group_array(json(change)) FROM (
@@ -35,6 +47,7 @@ function proof(ctx,rule,number){
           AND pending.snapshot IS NULL),
         'owner',${activeAdmin('b.actor')},'disclose',b.disclose,'reviews',c.reviews,'checks',c.checks,
         'pull',p.id,'external',p.external,'head',p.head,'destination',p.destination,'merged',p.merged_commit,
+        'author',${author?"json_extract(p.snapshot,'$.author')":"NULL"},
         'mergedAt',p.merged_at,'state',json_extract(p.snapshot,'$.state'),'confirmed',p.verified,
         'busy',p.lease IS NOT NULL OR p.attempts>0,'due',p.due,
         'votes',${signal('v')},'ci',${signal('t')},
@@ -50,7 +63,8 @@ function proof(ctx,rule,number){
     )))) AS proof FROM issues i JOIN users reporter ON ${reporterMatch('reporter')}
     LEFT JOIN workspace_work_areas w ON w.workspace=i.workspace LEFT JOIN scm_projects s ON s.workspace=i.workspace
     WHERE i.workspace=? AND i.id=(${issueTarget('?','?')}) AND ${ctx.access} AND ${grants.sql}`;
-  return {query,args:[rule.id,JSON.stringify(ids),ctx.workspace,ctx.workspace,number,ctx.workspace,number,...ctx.args,...grants.args]};
+  return {query,args:[...(author?[JSON.stringify(members)]:[]),rule.id,JSON.stringify(ids),
+    ctx.workspace,ctx.workspace,number,ctx.workspace,number,...ctx.args,...grants.args]};
 }
 
 export function moveAllowed(issue,target,user,undo=false){
@@ -60,6 +74,18 @@ export function moveAllowed(issue,target,user,undo=false){
   if(!undo&&(target==='Open'||issue.status==='Fixed'||after<=before||
     (choices.includes('Fixed')&&after>choices.indexOf('Fixed'))))return false;
   return !issue.handoff||!handoffRefusal(issue,target,{id:user.id,admin:isWorkspaceAdmin(user)});
+}
+
+function resolveAssignee(config,issue){
+  if(!config.targetAssignee||config.targetAssignee==='keep')return null;
+  let id=issue.reporter_id;
+  if(config.targetAssignee==='author'){
+    const ids=new Set(issue.changes.map(row=>config.authors.find(m=>
+      m.provider===row.provider&&m.login===row.author?.toLowerCase())?.member));
+    if(ids.size!==1)return null;
+    [id]=ids;
+  }
+  return issue.candidates.find(member=>member.id===id)??null;
 }
 
 function judge(ctx,rule,issue,now,preview=false){
@@ -100,10 +126,13 @@ function judge(ctx,rule,issue,now,preview=false){
   }
   if(config.from.length&&!config.from.includes(issue.status))return block('from');
   if(!moveAllowed({...issue,handoff:0},config.target,ctx.user))return block('order');
+  if(config.targetAssignee&&config.targetAssignee!=='keep'&&!issue.recipient)
+    return block(config.targetAssignee==='author'?'author':'reporter');
+  const subject=issue.recipient?handoffSubject(issue,issue.recipient.id,ctx.user.id):issue;
   let reason='ready';
   if(!rows.every(r=>r.disclose))reason='disclosure';
   else if(!issue.writes||!ctx.writesAllowed)reason='writeStop';
-  else if(!moveAllowed(issue,config.target,ctx.user)){
+  else if(!moveAllowed(subject,config.target,ctx.user)){
     // The exception belongs to a scheduled owner-approved merge only.
     // Manual apply and undo still enforce the normal handoff.
     const allowed=(ctx.scheduled||preview)&&automatic&&config.anyAssignee===true&&ctx.user.role==='admin'&&
@@ -145,13 +174,16 @@ async function evaluateRow(ctx,rule,guard,raw,preview){
   const encoded=raw.proof,issue=JSON.parse(encoded);
   if(!issue.changes.some(r=>r.pull))return null;
   const now=Date.now();
+  issue.recipient=resolveAssignee(rule.config,issue);
   const verdict=judge(ctx,rule,issue,now,preview);
   const identity=issue.changes.map(r=>[r.repository,r.external,r.head,r.merged,r.destination]);
   const evidence=await fingerprint(identity);
   const token=await fingerprint([rule.id,rule.revision,issue.id,issue.version,issue.projectRevision,issue.settings,evidence,
+    issue.recipient,issue.decision?.previousName,
     issue.changes.map(r=>[r.state,r.consent,r.revision,r.ci.state,r.votes.state,r.votes.approvals,r.releases])]);
   const result={rule:rule.id,revision:rule.revision,name:rule.config.name,number:issue.number,version:issue.version,
     from:issue.status,target,trigger,count:issue.changes.filter(r=>r.pull).length,...verdict};
+  if(verdict.state==='eligible'&&issue.recipient)result.targetAssignee=issue.recipient.name;
   if(preview)return result;
   const {decision}=issue;
   const applied=decision&&['automatic','apply'].includes(decision.action);
@@ -160,18 +192,24 @@ async function evaluateRow(ctx,rule,guard,raw,preview){
     // decision to a reader of only the new repositories.
     const prior=JSON.parse(decision.scope);
     if(prior.some(id=>!repositories.includes(id)))return null;
-    const unchanged=decision.version===issue.version&&issue.status===decision.target;
+    const reassigned=decision.targetAssignee!==null;
+    const unchanged=decision.version===issue.version&&issue.status===decision.target&&
+      (!reassigned||issue.assignee_id===decision.targetAssignee);
     const recheck=judge({...ctx,scheduled:false},rule,{...issue,status:decision.previous},now);
     const sameRule=decision.revision===rule.revision||(rule.mode==='paused'&&decision.revision+1===rule.revision);
     const changed=decision.evidence!==evidence||!sameRule||
-      recheck.state!=='eligible'||!unchanged;
+      recheck.state!=='eligible'||!unchanged||
+      (issue.recipient&&issue.recipient.id!==issue.assignee_id);
     result.state=changed?'review':'applied';
     result.reason=changed?'changed':'applied';
     result.target=decision.target;
+    const restored=reassigned?handoffSubject(issue,decision.previousAssignee,ctx.user.id):issue;
     result.canUndo=unchanged&&!!issue.writes&&ctx.writesAllowed&&sameRule&&issue.changes.length<=maxChanges&&
       (decision.actor===ctx.user.id||isWorkspaceAdmin(ctx.user))&&
       issue.changes.every(r=>r.disclose&&r.owner&&!r.error&&now-r.verified<=hour&&r.consent===rule.config.consents[r.repository])&&
-      moveAllowed(issue,decision.previous,ctx.user,true);
+      (!reassigned||decision.previousAssignee===null||!!decision.previousName)&&
+      moveAllowed(restored,decision.previous,ctx.user,true);
+    if(result.canUndo&&reassigned)result.undoAssignee=decision.previousName;
     if(result.canUndo)result.undoTarget=decision.previous;
   }else if(decision?.evidence===evidence){
     result.state=decision.action==='undo'?'undone':'dismissed';
@@ -192,6 +230,7 @@ async function evaluateRow(ctx,rule,guard,raw,preview){
       result.automatic=rule.mode==='automatic';
     }
   }
+  if(result.state!=='eligible')delete result.targetAssignee;
   result.token=token;
   result.canApply=result.state==='eligible'&&result.reason==='ready'&&rule.mode!=='paused';
   result.canDismiss=result.state==='eligible'&&rule.mode!=='paused'&&moveAllowed(issue,target,ctx.user);

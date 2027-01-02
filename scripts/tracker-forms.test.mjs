@@ -13426,8 +13426,8 @@ test('the token form allows no date the server counts as too late, and a malform
 });
 
 test('Repository workflows require preview, discard stale previews and keep project form edits separate',async t=>{
-  const connection={id:'one',path:'team/<site>',approved:false,available:true,readable:true,revision:3};
-  const records=[],data={connections:[connection],rules:[],log:[],active:true,pilot:true,writesAllowed:true,writes:true,
+  const connection={id:'one',provider:'github',path:'team/<site>',approved:false,available:true,readable:true,revision:3};
+  const records=[],data={members:[{id:4,name:'Alex <Dev>'}],connections:[connection],rules:[],log:[],active:true,pilot:true,writesAllowed:true,writes:true,
     statuses:['Open','In progress','Fixed','Closed'],resolutionLabel:'Completed'};
   const {action,find,window,change}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
     if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
@@ -13475,6 +13475,7 @@ test('Repository workflows require preview, discard stale previews and keep proj
   assert.equal(form.elements.target.value,'Fixed');
   assert.equal(form.elements.target.selectedOptions[0].textContent,'Completed');
   assert.equal(form.elements.mode.value,'suggest');
+  assert.equal(form.elements.targetAssignee.value,'keep');
   form.elements.name.value='Ship release';
   form.requestSubmit();
   await settle();
@@ -13490,6 +13491,15 @@ test('Repository workflows require preview, discard stale previews and keep proj
   form.requestSubmit();
   await settle();
   assert.match(find('[data-wf-preview]').textContent,/Waiting for verified deployment/);
+  change(form.elements.targetAssignee,'reporter');
+  assert.equal(find('[value=save]'),null);
+  change(form.elements.targetAssignee,'author');
+  assert.equal(find('[data-provider=gitlab]').disabled,true);
+  assert.equal(find('[data-provider=github]').hidden,false);
+  find('[data-provider=github] [data-wf=add-author]').click();
+  find('[data-wf=remove-author]').click();
+  change(find('[data-provider=github] input'),'alex-dev');
+  change(find('[data-provider=github] select'),'4');
   change(form.elements.mode,'automatic');
   assert.equal(find('[value=save]'),null);
   assert.ok(form.elements.note.required);
@@ -13503,6 +13513,12 @@ test('Repository workflows require preview, discard stale previews and keep proj
   await settle();
   assert.equal(records[3].operation,'save');
   assert.deepEqual(records[3].config,records[2].config);
+  assert.equal(records[3].config.targetAssignee,'author');
+  assert.deepEqual(records[3].config.authors,[{provider:'github',login:'alex-dev',member:4}]);
+  find('[data-wf=edit]').click();
+  assert.equal(find('[name=targetAssignee]').value,'author');
+  assert.equal(find('[data-provider=github] input').value,'alex-dev');
+  assert.equal(find('[data-provider=github] select').selectedOptions[0].textContent,'Alex <Dev>');
   assert.equal(records[3].token,'approved-3');
   assert.equal(records[3].confirmAutomatic,true);
   find('[data-wf=pause]').click();

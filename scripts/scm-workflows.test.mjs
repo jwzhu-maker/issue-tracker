@@ -379,3 +379,141 @@ test('merge suggestions identify only pending requests in the authorized rule sc
   db.prepare('UPDATE scm_pulls SET verified=1 WHERE id=?').run(open);
   assert.equal((await suggestions())[0].pendingMerges,undefined);
 });
+
+test('reporter assignment uses ordinary handoff history and restores the original member on undo',async t=>{
+  const {db,issue,connect,pull,config,preview,save,writes,top,action,ticket,events,log}=await setup(t);
+  const c=await connect();
+  pull(c);
+  db.prepare('UPDATE issues SET assignee_id=2 WHERE id=?').run(issue);
+  const rule=config([c.id],{targetAssignee:'reporter'});
+  await writes();
+  assert.equal((await preview(rule)).results[0].targetAssignee,'User 1');
+  assert.equal(ticket().assignee_id,2);
+  await save(rule);
+  const suggestion=await top();
+  assert.equal(suggestion.targetAssignee,'User 1');
+  const saved=await action({...suggestion,operation:'apply',comment:'Verified.',assignee_id:4});
+  assert.equal(saved.version,3);
+  assert.equal(ticket().assignee_id,1);
+  assert.equal(ticket().assigned_at,ticket().updated);
+  assert.deepEqual(events().map(e=>[e.version,e.kind,e.status]),[[2,'status','Fixed'],[3,'triage','Fixed']]);
+  assert.equal(events()[1].comment,'Assignee: User 2 → User 1');
+  assert.equal(log()[0].previous_assignee,2);
+  assert.equal(log()[0].target_assignee,1);
+  const undo=await top();
+  assert.equal(undo.undoAssignee,'User 2');
+  await action({...undo,operation:'undo'});
+  assert.equal(ticket().assignee_id,2);
+  assert.equal(ticket().status,'Open');
+  assert.equal(ticket().version,5);
+  assert.equal(events()[2].comment,'Assignee: User 1 → User 2');
+});
+
+test('PR author mapping validates provider and project membership and blocks unresolved or conflicting authors',async t=>{
+  const {db,connect,pull,config,preview,settings,save,writes,top,action,ticket,events}=await setup(t);
+  const c=await connect();
+  pull(c);
+  const mapping={provider:'gitlab',login:'DeVeloper',member:4};
+  const cfg=config([c.id],{targetAssignee:'author',authors:[mapping,{...mapping,login:'other',member:2}]});
+  for(const patch of [{targetAssignee:'other'},{authors:[]},{authors:[{...mapping,member:3}]},
+    {authors:[mapping,{...mapping,login:'developer'}]},{authors:[{...mapping,provider:'github'}]}])
+    await settings({operation:'preview',mode:'suggest',config:{...cfg,...patch}},1,400);
+  await writes();
+  const {token,results}=await preview(cfg);
+  assert.equal(results[0].targetAssignee,'User 4');
+  await settings({operation:'save',mode:'suggest',config:{...cfg,authors:[mapping]},token},1,409);
+  await save(cfg);
+  const second=pull(c,2);
+  const setAuthor=login=>db.prepare("UPDATE scm_pulls SET snapshot=json_set(snapshot,'$.author',?) WHERE id=?").run(login,second);
+  const ready=await top();
+  assert.equal(ready.targetAssignee,'User 4');
+  for(const login of ['other','unknown','Deleted user']){
+    setAuthor(login);
+    assert.equal((await top()).reason,'author');
+    await action({...ready,operation:'apply',comment:'Verified.'},2,409);
+  }
+  setAuthor('developer');
+  db.exec('UPDATE users SET blocked=1 WHERE id=4');
+  assert.equal((await top()).canApply,false);
+  db.exec('UPDATE users SET blocked=0 WHERE id=4');
+  await action({...await top(),operation:'apply',comment:'Verified.'});
+  assert.equal(ticket().assignee_id,4);
+  assert.equal(events()[0].comment,'Assignee: Unassigned → User 4');
+  assert.doesNotMatch(JSON.stringify(events()),/developer|gitlab/i);
+  const undo=await top();
+  assert.equal(undo.undoAssignee,null);
+  await action({...undo,operation:'undo'});
+  assert.equal(ticket().assignee_id,null);
+  assert.equal(ticket().assigned_at,null);
+});
+
+test('assignment is guarded through commit and does not add an event for an unchanged assignee',async t=>{
+  const {db,env,connect,pull,config,save,writes,top,action,ticket,events,issue}=await setup(t);
+  const c=await connect();
+  pull(c);
+  db.prepare('UPDATE issues SET reporter_id=4 WHERE id=?').run(issue);
+  await writes();
+  await save(config([c.id],{targetAssignee:'reporter'}));
+  const request={...await top(),operation:'apply',comment:'Done.'};
+  const batch=env.DB.batch;
+  env.DB.batch=queries=>{
+    if(queries.length===4)db.exec('UPDATE users SET pending=1 WHERE id=4');
+    return batch(queries);
+  };
+  await action(request,2,409);
+  env.DB.batch=batch;
+  assert.equal((await top()).reason,'reporter');
+  assert.equal(ticket().status,'Open');
+  assert.equal(events().length,0);
+  db.exec('UPDATE users SET pending=0 WHERE id=4');
+  db.prepare('UPDATE issues SET assignee_id=4,assigned_at=1 WHERE id=?').run(issue);
+  await action({...request,...await top()});
+  assert.equal(ticket().assigned_at,1);
+  assert.equal(events().length,1);
+  assert.equal(ticket().version,2);
+});
+
+test('dismissing an assignment suggestion leaves both fields and history alone',async t=>{
+  const {connect,pull,config,save,writes,top,action,ticket,events}=await setup(t);
+  const c=await connect();
+  pull(c);
+  await writes();
+  await save(config([c.id],{targetAssignee:'reporter'}));
+  await action({...await top(),operation:'dismiss'});
+  const dismissed=await top();
+  assert.equal(dismissed.state,'dismissed');
+  assert.equal(dismissed.targetAssignee,undefined);
+  assert.equal(ticket().assignee_id,null);
+  assert.equal(ticket().status,'Open');
+  assert.equal(events().length,0);
+});
+
+test('handoff allows the incoming or outgoing assignee to act but not an unrelated reader',async t=>{
+  for(const previous of [null,4,2]){
+    const {db,connect,pull,config,preview,save,writes,top,action,issue,ticket,events}=await setup(t);
+    const c=await connect('gitlab',[1,2,4]);
+    pull(c);
+    db.exec(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule)
+      VALUES('app','Software engineering',1) ON CONFLICT(workspace) DO UPDATE SET handoff_rule=1`);
+    db.prepare("UPDATE issues SET assignee_id=?,status='In progress' WHERE id=?").run(previous,issue);
+    const assignment=previous===2?{targetAssignee:'reporter'}:
+      {targetAssignee:'author',authors:[{provider:'gitlab',login:'developer',member:2}]};
+    const rule=config([c.id],assignment);
+    await writes();
+    assert.equal((await preview(rule)).results[0].reason,previous===2?'ready':'handoff');
+    await save(rule);
+    const blocked=await top(previous===2?4:1);
+    assert.equal(blocked.reason,'handoff');
+    assert.equal(blocked.canApply,false);
+    const apply=await top();
+    assert.equal(apply.canApply,true);
+    await action({...apply,operation:'apply',comment:'Verified.'});
+    assert.equal(ticket().assignee_id,previous===2?1:2);
+    assert.equal(events()[0].kind,previous===2?'status':'triage');
+    const undo=await top();
+    assert.equal(undo.canUndo,true);
+    await action({...undo,operation:'undo'});
+    assert.equal(ticket().assignee_id,previous);
+    assert.equal(ticket().status,'In progress');
+  }
+});

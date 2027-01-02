@@ -1,3 +1,5 @@
+import {assignmentEvent} from '../../public/issue-workflow.js';
+import {alertAssignee} from '../issue-mail.mjs';
 import {evaluate,evaluateAll} from './evaluate.mjs';
 import {workflowContext,databaseTime,workflowRoles} from './workflow-access.mjs';
 import {configuredWorkspace,unseal} from './security.mjs';
@@ -48,14 +50,19 @@ function deadline(ctx,rule,issue){
 const automaticSet=`SELECT group_concat(item,',') FROM (SELECT id||'.'||revision AS item
   FROM scm_rules WHERE workspace=? AND mode='automatic' ORDER BY id)`;
 
-// Only this function changes issues. The update, ordinary status event and
+// Only this function changes issues. The update, ordinary history entries and
 // restricted audit entry must all succeed or all roll back in the D1 batch.
 async function commit(ctx,rule,evaluation,action,note,job){
   const {issue,guard,encoded,evidence,decision}=evaluation;
   const {sql,user,workspace,db}=ctx;
   const undo=action==='undo',dismiss=action==='dismiss';
   const target=undo?decision.previous:rule.config.target;
-  const version=issue.version+Number(!dismiss),now=Date.now();
+  const restore=undo&&decision.targetAssignee!==null;
+  const recipient=undo?(restore?{id:decision.previousAssignee,name:decision.previousName}:null):issue.recipient;
+  const handoff=!dismiss&&recipient&&recipient.id!==issue.assignee_id
+    ?assignmentEvent(issue,user.id,recipient.name,target):null;
+  const assignee=handoff?recipient.id:issue.assignee_id;
+  const version=issue.version+(dismiss?0:handoff?2:1),now=Date.now();
   const scope=JSON.stringify(rule.config.repositories);
   if(!dismiss&&!await credentialsAvailable(ctx,rule.config.repositories))return false;
   const condition=`EXISTS (SELECT 1 FROM scm_rules r
@@ -74,21 +81,28 @@ async function commit(ctx,rule,evaluation,action,note,job){
     const build=undo?decision.build:target==='Fixed'?null:issue.build;
     const annotation=`Project workflow #${rule.id} v${rule.revision} · ${undo?'Manual undo':job?'Automatic':'Member applied'}`;
     const comment=note?note+'\n\n'+annotation:annotation;
-    steps.push(
-      sql(`UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=version+1
-        WHERE id=? AND version=? AND workspace=? AND ${condition}`,
-        target,build,now,issue.id,issue.version,workspace,...args),
-      sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version)
-        SELECT ?,?,?,?,?,?,'status',? WHERE changes()=1`,issue.id,user.id,target,now,version,comment,target==='Fixed'?build:null),
-    );
+    steps.push(sql(`UPDATE issues SET status=?,fixed_in_build_version=?,updated=?,version=?
+      ${handoff?',assignee_id=?,assigned_at=?':''}
+      WHERE id=? AND version=? AND workspace=? AND ${condition}`,
+      target,build,now,version,...(handoff?[assignee,assignee?now:null]:[]),issue.id,issue.version,workspace,...args));
+    const entries=[{kind:'status',status:target,comment,version:handoff?.version===version?version-1:version}];
+    if(handoff)entries.push(handoff);
+    for(const entry of entries.sort((a,b)=>a.version-b.version)){
+      steps.push(sql(`INSERT INTO events(issue_id,actor_id,status,created,version,comment,kind,fixed_in_build_version)
+        SELECT ?,?,?,?,?,?,?,? WHERE changes()=1`,issue.id,user.id,entry.status,now,entry.version,entry.comment,
+        entry.kind,entry.kind==='status'&&target==='Fixed'?build:null));
+    }
   }
   steps.push(sql(`INSERT INTO scm_actions(workspace,rule,revision,actor,scope,issue,evidence,action,created,
-    version,previous,target,build) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE
+    version,previous,target,build,previous_assignee,target_assignee) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE
     ${dismiss?condition:'changes()=1'}`,
     workspace,rule.id,rule.revision,user.id,scope,issue.id,evidence,action,now,version,issue.status,target,issue.build,
+    handoff?issue.assignee_id:null,handoff?assignee:null,
     ...(dismiss?args:[])));
   const saved=await db.batch(steps);
-  return saved.at(-1).meta.changes===1;
+  if(saved.at(-1).meta.changes!==1)return false;
+  const reopened=undo&&issue.status==='Fixed';
+  return {version,notify:handoff||reopened?assignee:null,reopened};
 }
 
 export async function decide(ctx,number,body,notifyAssignment){
@@ -108,13 +122,10 @@ export async function decide(ctx,number,body,notifyAssignment){
   const note=operation==='apply'&&typeof body.comment==='string'?body.comment.trim():'';
   if(note.length>3800||(operation==='apply'&&rule.config.target==='Fixed'&&!note))
     fail(400,'Explain the resolution in up to 3,800 characters.');
-  if(!await commit(ctx,rule,evaluation,operation,note))fail(409,outdated);
-  const {issue}=evaluation;
-  // Undoing a resolution reopens the issue. Use the existing member alert
-  // and delivery preferences only after the versioned status write commits.
-  if(operation==='undo'&&issue.status==='Fixed'&&issue.assignee_id)
-    await notifyAssignment(issue.ref,version+1,issue.assignee_id,true);
-  return {ok:true,version:version+Number(operation!=='dismiss')};
+  const saved=await commit(ctx,rule,evaluation,operation,note);
+  if(!saved)fail(409,outdated);
+  if(saved.notify)await notifyAssignment(evaluation.issue.ref,saved.version,saved.notify,saved.reopened);
+  return {ok:true,version:saved.version};
 }
 
 function skipped(ctx,job,rule,reason,evidence){
@@ -225,8 +236,13 @@ async function processJob(env,job,rules){
   }
   for(const {ctx,rule,evaluation} of ready){
     if(ready.length>1)statements.push(skipped(ctx,job,rule,'conflict',evaluation.evidence));
-    else if(!await commit(ctx,rule,evaluation,'automatic',rule.config.note,job))
-      statements.push(skipped(ctx,job,rule,'changed',evaluation.evidence));
+    else{
+      const saved=await commit(ctx,rule,evaluation,'automatic',rule.config.note,job);
+      if(!saved)statements.push(skipped(ctx,job,rule,'changed',evaluation.evidence));
+      else if(saved.notify&&saved.notify!==rule.actor&&env.TRUSTED_FRONTEND_ORIGIN)
+        await alertAssignee(env,evaluation.issue.ref,saved.version,saved.notify,false,env.TRUSTED_FRONTEND_ORIGIN)
+          .catch(()=>console.error('Issue notification failed',evaluation.issue.ref,saved.version));
+    }
   }
   if(refresh.size&&!ready.length)statements.push(requestRefresh(db,job,refresh,now));
   statements.push(retry&&!ready.length?

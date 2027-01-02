@@ -402,6 +402,7 @@ export const scmActions=sqliteTable('scm_actions',{
   scope:text('scope').notNull(), issue:integer('issue').references(()=>issues.id,{onDelete:'cascade'}),
   evidence:text('evidence'), action:text('action').notNull(), reason:text('reason'), created:integer('created').notNull(),
   version:integer('version'), previous:text('previous'), target:text('target'), build:text('build'),
+  previousAssignee:integer('previous_assignee'),targetAssignee:integer('target_assignee'),
 },t=>[
   index('scm_activity').on(t.workspace,t.id),
   index('scm_action_issue').on(t.issue,t.rule,t.id),

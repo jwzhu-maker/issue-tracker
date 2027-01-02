@@ -38,6 +38,7 @@ async function beforeUpgrade(t){
 test('owner key migration retains aliases, history, credentials and approval, and applies a future merge once',async t=>{
   const {db,env}=await beforeUpgrade(t);
   db.exec(migration);
+  db.exec(await readFile('drizzle/0065_workflow_assignees.sql','utf8'));
   const get=sql=>db.prepare(sql).get();
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
   assert.equal(get("SELECT count(*) n FROM workspace_codes WHERE workspace='issue-tracker' AND code IN ('uat','issue-tracker')").n,2);
