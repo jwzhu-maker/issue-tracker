@@ -37,7 +37,7 @@ const options={
   d1Databases:['DB'],r2Buckets:['BUCKET'],ratelimits:{[limiter.name]:{namespace_id:limiter.namespace_id,simple:limiter.simple}},
   bindings:{SCM_CONNECTION_KEY:randomBytes(32).toString('hex'),SCM_WEBHOOK_ORIGIN:origin,SCM_PROVIDERS:'github,gitlab,bitbucket,codecommit',
     GITHUB_APP_ID:'5001',GITHUB_APP_CLIENT_ID:'testABC',GITHUB_APP_PRIVATE_KEY:githubKey,
-    GITHUB_WEBHOOK_SECRET:ghSecret,SCM_WORKSPACES:'smoke',SCM_AUTOMATION_WORKSPACE:'smoke'},
+    GITHUB_WEBHOOK_SECRET:ghSecret,SCM_WORKSPACES:'smoke'},
   outboundService:async req=>{
     const u=new URL(req.url);
     if(u.hostname==='github.com'){
@@ -268,9 +268,9 @@ try{
     assert.equal(result.outcome,'ok');
   };
   await tick();await tick();
-  const pilot={mode:'automatic',config:{...draft.config,note:'Release verified by the project.'}};
-  const dryRun=await read(workflows,'POST',{operation:'preview',...pilot});
-  const rule=await read(workflows,'POST',{operation:'save',...pilot,token:dryRun.token,confirmAutomatic:true});
+  const automaticRule={mode:'automatic',config:{...draft.config,note:'Release verified by the project.'}};
+  const dryRun=await read(workflows,'POST',{operation:'preview',...automaticRule});
+  const rule=await read(workflows,'POST',{operation:'save',...automaticRule,token:dryRun.token,confirmAutomatic:true});
   await tick();
   assert.equal(await db.prepare('SELECT count(*) AS n FROM events').first('n'),2,'no retroactive automation');
   const deployment=JSON.stringify({action:'created',repository:githubRepo,installation:{id:7001},

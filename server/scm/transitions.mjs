@@ -1,6 +1,6 @@
 import {evaluate,evaluateAll} from './evaluate.mjs';
-import {workflowContext,databaseTime,workflowRoles} from './workflow-access.mjs';
-import {configuredWorkspace,unseal} from './security.mjs';
+import {workflowContext,databaseTime,workflowRoles,workflowWritesEnabled} from './workflow-access.mjs';
+import {allowedWorkspaces,unseal} from './security.mjs';
 import {publicNumber} from '../issue-reads.mjs';
 
 const outdated='The issue, rule or repository evidence changed. Refresh and try again.';
@@ -133,24 +133,27 @@ function skipped(ctx,job,rule,reason,evidence){
     job.issue,rule.id,reason,rule.revision,evidence,job.version);
 }
 
-export async function runWorkflows(env){
-  const workspace=configuredWorkspace(env.SCM_AUTOMATION_WORKSPACE);
-  if(!workspace||env.SCM_WORKFLOWS==='false'||env.SCM_WORKFLOW_WRITES==='false')return;
+export async function runWorkflows(env,workspace){
+  if(!workflowWritesEnabled(env,workspace))return;
   const db=env.DB;
-  // Bound work in the five-minute SCM slot. Batch all rule snapshots per
-  // issue, then all skipped decisions together with the queue acknowledgement.
-  const [queue,rules]=await db.batch([
-    db.prepare(`SELECT q.*,${publicNumber} AS number,i.version AS currentVersion,
+  // Webhooks can wake only their own project. Scheduled passes share one
+  // budget across projects, filtering disabled workspaces before the limit.
+  const allowed=workspace===undefined?allowedWorkspaces(env):[workspace];
+  const {results:jobs}=await db.prepare(`SELECT q.*,${publicNumber} AS number,i.version AS currentVersion,
     w.id AS lifecycleId FROM scm_queue q JOIN issues i ON i.id=q.issue AND i.workspace=q.workspace
     JOIN scm_projects s ON s.workspace=q.workspace AND s.writes=1
     LEFT JOIN workspace_lifecycle w ON w.workspace=q.workspace
-    WHERE q.workspace=? AND (w.id IS NOT NULL OR q.workspace='issue-tracker') AND w.delete_at IS NULL AND q.due<=?
-    ORDER BY q.due,q.issue LIMIT 3`).bind(workspace,Date.now()),
-    db.prepare(`SELECT r.*,u.role FROM scm_rules r LEFT JOIN users u ON r.actor=u.id
+    WHERE (w.id IS NOT NULL OR q.workspace='issue-tracker') AND w.delete_at IS NULL AND q.due<=?
+    ${allowed?'AND q.workspace IN (SELECT value FROM json_each(?))':''}
+    ORDER BY q.due,q.issue LIMIT 3`).bind(Date.now(),...(allowed?[JSON.stringify(allowed)]:[])).all();
+  if(!jobs.length)return;
+  // Load only the selected projects' rules. Each job's conflict check and
+  // commit guard must cover exactly its own workspace's automatic rules.
+  const {results:rules}=await db.prepare(`SELECT r.*,u.role FROM scm_rules r LEFT JOIN users u ON r.actor=u.id
     AND u.workspace=r.workspace AND u.blocked=0 AND u.pending=0 AND u.role IN ${workflowRoles}
-    WHERE r.workspace=? AND r.mode='automatic' ORDER BY r.id`).bind(workspace),
-  ]);
-  for(const job of queue.results)await processJob(env,job,rules.results.map(parse));
+    WHERE r.workspace IN (SELECT value FROM json_each(?)) AND r.mode='automatic' ORDER BY r.id`)
+    .bind(JSON.stringify(jobs.map(job=>job.workspace))).all();
+  for(const job of jobs)await processJob(env,job,rules.filter(r=>r.workspace===job.workspace).map(parse));
 }
 
 // Merged PRs normally wait twelve hours between reads. A fresh trigger
@@ -173,7 +176,6 @@ async function processJob(env,job,rules){
   const ready=[],statements=[];
   const inputs=rules.map(rule=>({rule,number:job.number,
     ctx:workflowContext(env,{id:rule.actor,role:rule.role,workspace,lifecycleId:job.lifecycleId},null)}));
-  if(inputs.some(({ctx})=>!ctx.pilot))return;
   const evaluations=await evaluateAll(inputs);
   const now=Date.now(),refresh=new Set();
   const stale=slot=>slot.due===null&&!slot.error&&now-slot.verified>hour;

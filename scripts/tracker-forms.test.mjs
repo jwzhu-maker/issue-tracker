@@ -13427,7 +13427,7 @@ test('the token form allows no date the server counts as too late, and a malform
 
 test('Repository workflows require preview, discard stale previews and keep project form edits separate',async t=>{
   const connection={id:'one',path:'team/<site>',approved:false,available:true,readable:true,revision:3};
-  const records=[],data={connections:[connection],rules:[],log:[],active:true,pilot:true,writesAllowed:true,writes:true,
+  const records=[],data={connections:[connection],rules:[],log:[],active:true,writesAllowed:true,writes:true,
     statuses:['Open','In progress','Fixed','Closed'],resolutionLabel:'Completed'};
   const {action,find,window,change}=await app(t,'/?workspace=mobile',{...tester,role:'admin'},(route,method,body)=>{
     if(route==='workspaces/mobile/settings')return {name:'Mobile',minLength:10,usedBytes:0,members:[]};
@@ -13475,6 +13475,7 @@ test('Repository workflows require preview, discard stale previews and keep proj
   assert.equal(form.elements.target.value,'Fixed');
   assert.equal(form.elements.target.selectedOptions[0].textContent,'Completed');
   assert.equal(form.elements.mode.value,'suggest');
+  assert.equal(form.elements.mode.querySelector('[value=automatic]').disabled,false);
   form.elements.name.value='Ship release';
   form.requestSubmit();
   await settle();

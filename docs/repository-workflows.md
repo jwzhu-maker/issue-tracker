@@ -77,22 +77,28 @@ Review requests describe the linked PR. They do not indicate who was asked to re
 | --- | --- |
 | `SCM_WORKFLOWS=false` | Site stop for workflow evaluation, deployment intake and summaries. Existing PR links and separately enabled review and build summaries remain available. Recheck evidence after restoring service. |
 | `SCM_WORKFLOW_WRITES=false` | Site stop for shared workflow decisions, including undo. Private previews and suggestions remain available. |
-| `SCM_AUTOMATION_WORKSPACE` | Leave unset for manual decisions only. Set one permanent workspace code, such as `issue-tracker`, to allow the automatic pilot there. A list of codes does not enable multiple pilots. |
+| **Enable status changes** | Allow shared decisions in this project. Only rules explicitly saved in **Automatic** mode can run without a member applying a suggestion. |
 | **Pause status changes** | Stop project writes and clear queued automation. Re-enabling starts a fresh trigger window. |
 | **Pause** on a rule | Stop matching this rule. Edit, preview and save to resume it. |
 | **Revoke approval** | Remove the repository's extra workflow metadata, release history and signing key. Keep its basic PR connection. |
 | **Disconnect** | Remove every rule that depends on that connection, including paused rules. Reconnecting requires a fresh rule and approval. Use **Pause** for temporary interruptions. |
 | Connection or provider controls | Pause a connection or use `SCM_PROVIDERS` and `SCM_WORKSPACES` to disable the corresponding integration. Pausing, replacing credentials, losing access or archiving requires fresh workflow approval. |
 
-### Pilot automatic changes
+### Enable automatic changes in a project
 
-Start with a private staging project. First verify suggestions and authorized apply and undo. Enable the named pilot and project writes, approve disclosure, enable any required review and build permissions, and edit the rule. Choose **Automatic**, supply a public note for resolution, preview, and explicitly authorize future matches. The scheduler acts with the saving administrator's current permissions and reader grants. Losing administrator access invalidates that account's approvals and pauses its automatic rules.
+Any project administrator with access to the selected repositories can opt in. New projects start with status changes off and new rules default to **Suggestions only**. The Worker ignores the retired `SCM_AUTOMATION_WORKSPACE` setting. After upgrading, remove it from Site settings. Review previously authorized automatic rules in all projects, since they can now run wherever status changes are enabled.
+
+1. In **Project settings → Repository workflows**, approve disclosure for each repository with its owner's permission. Enable any review and build access the rule needs.
+2. Choose **Enable status changes** for this project. Create or edit a rule and select its repositories and trigger.
+3. Choose **Automatic**, supply a public note for a resolution and choose **Preview rule**. Review the matches, select **Apply future matches automatically using my authority.** and save the rule.
+
+The scheduler uses the saving administrator's current permissions and reader grants. Losing administrator access invalidates that account's approvals and pauses its automatic rules. Pausing one project leaves other projects running.
 
 For the built-in Issue tracker project, migration 0063 changes the permanent key to `issue-tracker` and reserves `uat` for old links. It also records the site owner's one-time approval of the existing `auto-update-issue-status` rule if the reviewed revisions and permissions still match. Migration 0064 covers the same approval when the project's manual handoff restriction is off. It leaves the manual setting unchanged. Fresh installations get no automatic rule. Only this grant allows the scheduler to mark issues Fixed after a merge to `main` regardless of assignee. Manual changes still follow the project's handoff rule. The owner can clear **Allow automatic fixes regardless of assignee** when saving the rule. Clearing it or switching to suggestions removes the grant. Pause the rule to temporarily stop it without removing the grant.
 
-Only fresh events after the rule, project switch and latest issue edit can trigger an automatic move. For providers without a trusted merge time, the tracker needs to observe an open-to-merged transition. An initial import of old merges cannot start automation. The five-minute SCM schedule evaluates up to three queued issues per invocation. For the enabled project, accepted GitHub pull request deliveries can also wake evaluation after a provider refresh. Version and session reads can run a smaller fallback pass once per five-minute slot if the schedule is delayed. It checks discovery, recent repository verification, PRs and required signals. Inputs for automation must be verified within an hour. A recent trigger queues a fresh read for older changes and their required checks, including changes from earlier merges in other repositories. The issue stays put while the scheduler or AWS relay catches up. Existing provider backoff still applies. Overlapping eligible automatic rules are skipped for review.
+Only fresh events after the rule, project switch and latest issue edit can trigger an automatic move. For providers without a trusted merge time, the tracker needs to observe an open-to-merged transition. An initial import of old merges cannot start automation. The five-minute SCM schedule evaluates up to three due issues across eligible projects per invocation, oldest first. Accepted GitHub pull request deliveries can also wake evaluation for their own project after a provider refresh. Version and session reads can run a smaller fallback pass once per five-minute slot if the schedule is delayed. It checks discovery, recent repository verification, PRs and required signals. Inputs for automation must be verified within an hour. A recent trigger queues a fresh read for older changes and their required checks, including changes from earlier merges in other repositories. The issue stays put while the scheduler or AWS relay catches up. Existing provider backoff still applies. Overlapping eligible automatic rules are skipped for review.
 
-Before expanding the pilot, test the following with private repositories.
+Test the following with private repositories before enabling more rules.
 
 1. Link an issue across two providers. Merge just one change, fail and retry a check, and verify the status does not move early.
 2. Deliver duplicate and reordered releases, including a rollback. Confirm one public status event per successful move and an explanation for each skipped action.
