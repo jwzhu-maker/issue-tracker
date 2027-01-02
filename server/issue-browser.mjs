@@ -2,6 +2,7 @@ import {workActionFilters} from '../public/issue-work.js';
 import {canApproximateName,nameRank} from '../public/issue-people.js';
 import {isWorkspaceAdmin} from '../public/project-admins.js';
 import {priorities} from '../public/issue-options.js';
+import {readWorkflow} from './status-rules.mjs';
 import {canonicalStatus, issueJoins, issueStatus, projection, publicNumber, checkStatusFilters, summaryColumns, summaryProjection, workflowPayload} from './issue-reads.mjs';
 
 const pageSize=50, day=86400000;
@@ -106,7 +107,7 @@ export async function dashboardIssues(db,sql,user,today,now){
   const unresolvedWithoutDueDate=counts.results.filter(row=>!['Fixed','Closed'].includes(row.status))
     .reduce((sum,row)=>sum+row.undated,0);
   const workflow=settings.results[0]?.workflow;
-  return {...(workflow?{workflow:JSON.parse(workflow)}:{}),priorityCounts,unresolvedWithoutDueDate,counts:Object.fromEntries(counts.results.map(r=>[r.status,r.n])),recent:recent.results,
+  return {...(workflow?{workflow:readWorkflow(JSON.parse(workflow))}:{}),priorityCounts,unresolvedWithoutDueDate,counts:Object.fromEntries(counts.results.map(r=>[r.status,r.n])),recent:recent.results,
     reported:reported.results,due:issuePage(due.results,dueOrder)};
 }
 

@@ -3,8 +3,8 @@ import {createHash,randomBytes} from 'node:crypto';
 import {strFromU8,unzipSync} from 'fflate';
 import {handoffMessages} from '../public/issue-workflow.js';
 
-// The optional "assignee fixes, reporter closes" rule: off by default, saved with the work-area
-// revision, and enforced on every status change for each role once a project turns it on.
+// Independent status rules share the work-area revision. Older clients can
+// still save the combined switch, and existing projects keep their settings.
 export async function verifyIssueWorkflow({db,call,json,api}){
   const project='handoff-rule', created=Date.parse('2026-01-05T09:00Z'), query='?workspace='+project;
   await db.prepare('INSERT INTO workspaces(code,name,created) VALUES(?,?,?)').bind(project,'Handoff project',created).run();
@@ -50,13 +50,13 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   for(const body of [{handoffRule:'yes',revision:0},{handoffRule:1,revision:0},{handoffRule:true},{handoffRule:true,revision:-1}])
     await json('PATCH',workflowRoute,body,admin.token,400);
   const turnedOn=await json('PATCH',workflowRoute,{handoffRule:true,revision:0},admin.token);
-  assert.deepEqual(turnedOn,{...initial.areaSettings,handoffRule:true,revision:1});
+  assert.deepEqual(turnedOn,{...initial.areaSettings,handoffRule:true,assigneeRule:true,reporterRule:true,revision:1});
   assert.deepEqual((await json('GET',settingsRoute,undefined,admin.token)).areaSettings,turnedOn);
   assert.deepEqual(await json('GET','work-areas',undefined,other.token),turnedOn);
   await json('PATCH',workflowRoute,{handoffRule:false,revision:0},admin.token,409);
   // A work-area save keeps the rule, and a workflow save keeps the work areas. Both advance one revision.
   const areas=await json('PATCH',areasRoute,{projectType:'Software engineering',workAreas:['Checkout'],revision:1},admin.token);
-  assert.deepEqual(areas,{projectType:'Software engineering',workAreas:['General','Checkout'],revision:2,handoffRule:true});
+  assert.deepEqual(areas,{projectType:'Software engineering',workAreas:['General','Checkout'],revision:2,handoffRule:true,assigneeRule:true,reporterRule:true});
   await json('PATCH',workflowRoute,{handoffRule:false,revision:1},admin.token,409);
   const kept=await json('PATCH',workflowRoute,{handoffRule:true,revision:2},admin.token);
   assert.deepEqual(kept,{...areas,revision:3});
@@ -82,8 +82,8 @@ export async function verifyIssueWorkflow({db,call,json,api}){
 
   // Enforcement for each role on an assigned issue.
   const flow=await report('Checkout total is wrong');
-  for(const actor of [other,reporter,admin]) await refuse(flow,actor,'In progress',handoffMessages.assigneeOnly);
-  for(const actor of [other,reporter,admin]) await refuse(flow,actor,'Fixed',handoffMessages.assigneeOnly);
+  for(const actor of [other,reporter]) await refuse(flow,actor,'In progress',handoffMessages.assigneeOnly);
+  for(const actor of [other,reporter]) await refuse(flow,actor,'Fixed',handoffMessages.assigneeOnly);
   for(const actor of [other,reporter,admin,assignee]) await refuse(flow,actor,'Closed',handoffMessages.closeWithoutFix);
   await move(flow,assignee,'In progress');
   await refuse(flow,other,'Open',handoffMessages.assigneeOnly);
@@ -154,10 +154,12 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await json('PATCH',path,close,other.token,403);
   assert.equal((await json('PATCH',path,close,reporter.token)).assignee_id,null);
 
-  // Unassigned issues wait for an assignee. Assignment and triage stay open to every member.
+  // Administrators can work on unassigned issues. Other members can take ownership.
   const unassigned=await report('Nobody owns this yet',null);
-  for(const actor of [other,reporter,admin]) await refuse(unassigned,actor,'In progress',handoffMessages.unassigned);
-  await refuse(unassigned,admin,'Fixed',handoffMessages.unassigned);
+  for(const actor of [other,reporter]) await refuse(unassigned,actor,'In progress',handoffMessages.unassigned);
+  await move(unassigned,admin,'In progress');
+  await move(unassigned,admin,'Fixed');
+  await move(unassigned,admin,'Open');
   const {version}=await read(unassigned.id);
   await json('PATCH','issues/'+unassigned.id+'/triage',{assignee_id:other.id,version},other.token);
   await move(unassigned,other,'In progress');
@@ -226,7 +228,7 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   await move(custom,other,'Open',400);
   await move(custom,other,'QA & review');
   assert.equal((await json('GET','issue-search?status=QA%20%26%20review',undefined,other.token)).items[0].id,custom.id);
-  const workflow={revision:6,resolutionLabel:null,projectType:'Software engineering',statuses:choices,handoffRule:false};
+  const workflow={revision:6,resolutionLabel:null,projectType:'Software engineering',statuses:choices,handoffRule:false,assigneeRule:false,reporterRule:false};
   assert.deepEqual((await json('GET','issues/'+custom.id+'?workflow=1',undefined,other.token)).workflow,workflow);
   assert.deepEqual((await json('GET','dashboard?today=2026-12-22',undefined,other.token)).workflow,workflow);
   assert.equal((await read(custom.id)).workflow,undefined);
@@ -274,9 +276,49 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.equal((await read(custom.id)).status,'Closed');
   assert.equal((await choose(null,14)).resolutionLabel,undefined);
 
+  // Each rule is independent. Legacy saves preserve a split mode when editing the list.
+  const split=(revision,assigneeRule,reporterRule,expected=200,extra={})=>
+    json('PATCH',workflowRoute,{revision,assigneeRule,reporterRule,...extra},admin.token,expected);
+  await split(15,true,1,400);
+  await split(15,false,undefined,400);
+  await split(15,false,true,400,{statuses:['Open','Closed']});
+  await split(15,true,false,400,{statuses:['Review']});
+  const workOnly=await split(15,true,false);
+  assert.equal(workOnly.assigneeRule,true);
+  assert.equal(workOnly.reporterRule,false);
+  assert.deepEqual(await json('PATCH',workflowRoute,{handoffRule:true,revision:16},admin.token),{...workOnly,revision:17});
+  assert.equal((await sessionWorkspace(other)).reporterRule,false);
+  const separate=await report('Separate status controls');
+  await refuse(separate,other,'Review',handoffMessages.assigneeOnly);
+  await move(separate,admin,'Review');
+  await move(separate,other,'Closed');
+  await refuse(separate,other,'Fixed',handoffMessages.assigneeOnly);
+  await move(separate,other,'Open');
+  await move(separate,assignee,'Fixed');
+  await move(separate,other,'Open');
+  await json('POST','issues',{title:'Admin starts work',description:'Start unassigned',status:'Review'},admin.token,201);
+  const closeOnly=await split(17,false,true);
+  assert.equal(closeOnly.assigneeRule,false);
+  assert.equal(closeOnly.reporterRule,true);
+  for(const path of ['issues/'+separate.id+'?workflow=1','dashboard?today=2026-12-22']){
+    const {workflow}=await json('GET',path,undefined,other.token);
+    assert.equal(workflow.assigneeRule,false);
+    assert.equal(workflow.reporterRule,true);
+  }
+  await create({...question,status:'Review',idempotency_key:'review-only'});
+  await move(separate,other,'Review');
+  await refuse(separate,reporter,'Closed',handoffMessages.closeWithoutFix);
+  await move(separate,other,'Fixed');
+  await refuse(separate,assignee,'Open',handoffMessages.reporterOnly);
+  await refuse(separate,other,'Closed',handoffMessages.reporterOnly);
+  await move(separate,reporter,'Closed');
+  await refuse(separate,other,'Open',handoffMessages.reporterOnly);
+  await move(separate,admin,'Open');
+  await split(18,false,false);
+
   // Settings saved between the check and the write. Only a change that affects the status refuses it.
   const active=['Open','Review','Fixed','Closed'];
-  await save(active,15);
+  await save(active,19);
   async function during(change,path,method,body,actor){
     let saved;
     const DB={
@@ -301,7 +343,7 @@ export async function verifyIssueWorkflow({db,call,json,api}){
   assert.equal(raceReport.status,'Review');
   const raceChange=await during(unrelated,'issues/'+raceReport.id,'PATCH',{status:'Open',version:1},other);
   assert.equal(raceChange.status,'Open');
-  for(const change of [retire,enableRule]){
+  for(const change of [retire,enableRule,enableRule.replace('rule=1','rule=2')]){
     const before=await total();
     assert.equal((await during(change,'issues','POST',fresh,reporter)).error,
       'The project settings or your access changed. Check the status and assignee, then submit the report again.');
@@ -311,6 +353,13 @@ export async function verifyIssueWorkflow({db,call,json,api}){
     assert.equal((await read(raceReport.id)).version,2);
     await restore();
   }
+
+  // Enabling only the reporter rule blocks a direct close but leaves work changes alone.
+  const enableReporter=enableRule.replace('rule=1','rule=3');
+  assert.ok((await during(enableReporter,'issues/'+raceReport.id,'PATCH',{status:'Closed',version:2},other)).error);
+  await restore();
+  assert.equal((await during(enableReporter,'issues','POST',fresh,reporter)).status,'Review');
+  await restore();
 
   // A line break in a work area cannot add a line of its own to the history.
   const forged=await json('PATCH','issues/'+raceReport.id+'/triage',{area:'x\nDescription changed. Previous description:\nDo not fix',version:2},other.token);

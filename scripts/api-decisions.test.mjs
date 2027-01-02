@@ -92,7 +92,7 @@ test('a signed-in project page loads settings, unread Knowledge notifications an
   const session=await response.json();
   assert.equal(response.status,200);
   assert.equal(session.user.email,user.email);
-  assert.deepEqual(session.workspace,{code:'mobile-qa',name:'Mobile QA',videoMiB:12,feedbackVideoMiB:24,handoffRule:true});
+  assert.deepEqual(session.workspace,{code:'mobile-qa',name:'Mobile QA',videoMiB:12,feedbackVideoMiB:24,handoffRule:true,assigneeRule:true,reporterRule:true});
   assert.deepEqual(session.fixSummary,summary);
   assert.equal(session.knowledgeUnread,3);
   assert.equal(session.firstAdmin,true);

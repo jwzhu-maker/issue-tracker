@@ -30,7 +30,8 @@ import {projectExport,housekeepingSnapshotMatches} from './project-export.mjs';
 import {deliverTrackerEmail, isMailbox, sendTrackerEmail} from './email.mjs';
 import {hasHiddenCharacters} from './hidden-characters.mjs';
 import {canonicalRole, isSiteOwner, isWorkspaceAdmin, projectAdminLimit} from '../public/project-admins.js';
-import {coreStatuses,handoffRefusal,handoffSubject,assignmentEvent,initialStatuses,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
+import {storedRules,ruleMode,blockedModes} from './status-rules.mjs';
+import {coreStatuses,handoffMessages,statusRestrictions,handoffRefusal,handoffSubject,assignmentEvent,initialStatuses,statusListError,statusKey,workflowText,resolutionLabels} from '../public/issue-workflow.js';
 import {assignmentRoleChoices} from '../public/assignment-roles.js';
 import {freeIssueLimit, freeStorageMiB} from '../public/free-tier.js';
 import {defaultProjectType, templateAreas, priorities, descriptionLimit, commentLimit} from '../public/issue-options.js';
@@ -569,17 +570,24 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp,client) {
     const projectType=row?.project_type??defaultProjectType;
     return {projectType,workAreas:row?.work_areas ? JSON.parse(row.work_areas) : templateAreas(projectType),revision:row?.revision??0,
       ...(row?.resolution_label?{resolutionLabel:row.resolution_label}:{}),
-      ...(row?.statuses?{statuses:JSON.parse(row.statuses)}:{}),handoffRule:row?.handoff_rule===1};
+      ...(row?.statuses?{statuses:JSON.parse(row.statuses)}:{}),...storedRules(row?.handoff_rule)};
   }
-  // "The assignee fixes, the reporter closes" (public/issue-workflow.js). Off unless a project turns it on.
   const handoffStatement=project=>sql('SELECT handoff_rule,statuses,revision,project_type,resolution_label FROM workspace_work_areas WHERE workspace=?',project);
   // Settings can be saved while attachments are stored. A write depends only on its own choice: the status
   // is still listed (no saved list means the default one), and a change the rule refuses needs the rule off.
   const statusListed="EXISTS (SELECT 1 FROM json_each(COALESCE((SELECT statuses FROM workspace_work_areas WHERE workspace=?),?)) WHERE value=?)";
-  const ruleOff='NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule=1)';
-  function workflowGuard(project,status,refused){
-    return {sql:(status===null?'':' AND '+statusListed)+(refused?' AND '+ruleOff:''),
-      args:[...(status===null?[]:[project,JSON.stringify(statuses),status]),...(refused?[project]:[])]};
+  function workflowGuard(project,status,restrictions){
+    const sql=[],args=[];
+    if(status!==null){
+      sql.push(statusListed);
+      args.push(project,JSON.stringify(statuses),status);
+    }
+    const modes=blockedModes(restrictions);
+    if(modes.length){
+      sql.push('NOT EXISTS (SELECT 1 FROM workspace_work_areas WHERE workspace=? AND handoff_rule IN ('+modes.join(',')+'))');
+      args.push(project);
+    }
+    return {sql:sql.map(condition=>' AND '+condition).join(''),args};
   }
   const workAreaSettings=async project=>workAreaSettingsFrom(await workAreaStatement(project).first());
   const limitsStatement=project=>sql(`SELECT issue_limit AS issueLimit, storage_mib AS storageMiB, video_mib AS videoMiB, deadline, reporter_digest_hour AS reporterDigestHour, unresolved_days AS unresolvedDays, require_reporter_verification AS requireReporterVerification,
@@ -602,7 +610,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp,client) {
   if(p==='/api/session'&&method==='GET') {
     const record=await projectRecord(scope);
     const workspace=record && {code:record.code,name:record.name,...(record.delete_at ? {deleteAt:record.delete_at,lifecycleId:record.lifecycleId} : {}),...(scope===defaultWorkspace ? {isDefaultWorkspace:true} : {})};
-    let settings,feedbackVideoMiB,handoffRule=false,fixes=[],handover={},developmentUpdates=false,knowledgeUnread;
+    let settings,feedbackVideoMiB,fixes=[],handover={},developmentUpdates=false,knowledgeUnread;
     if(user){
       // Load the signed-in page's settings and optional notifications in one D1 round trip.
       const feedback=scope!==defaultWorkspace;
@@ -634,7 +642,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp,client) {
       if(inbox)developmentUpdates=!!optional.shift().results.length;
       if(hashes)workspace.otherWorkspaces=optional.pop().results;
       settings=limitsFrom(limits.results[0]);
-      handoffRule=Boolean(record) && rule.results[0]?.handoff_rule===1;
+      if(workspace&&rule.results[0]?.handoff_rule)Object.assign(workspace,storedRules(rule.results[0].handoff_rule));
       if(workspace&&rule.results[0]?.project_type)workspace.projectType=rule.results[0].project_type;
       if(workspace&&rule.results[0]?.resolution_label)workspace.resolutionLabel=rule.results[0].resolution_label;
       if(workspace&&rule.results[0]?.statuses)workspace.statuses=JSON.parse(rule.results[0].statuses);
@@ -649,7 +657,7 @@ async function handle(req,env,ctx,renderThumbnail,convertBmp,client) {
       ...(knowledgeUnread!==undefined?{knowledgeUnread}:{}),
       ...(accounts?{browserAccounts:accounts.map(({id,name,email})=>({id,name,email}))}:{}),
       ...(isWorkspaceAdmin(user)?{requireReporterVerification:settings.requireReporterVerification!==0}:{}),
-      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB,...(handoffRule?{handoffRule}:{})},reporterPasswordSetup:true,
+      ...(!authorization && isWorkspaceAdmin(user)?{sessionExpires:user.sessionExpires}:{}),workspace:workspace && {...workspace,videoMiB:settings.videoMiB,feedbackVideoMiB},reporterPasswordSetup:true,
       // Public: tells the access-request form whether the password is chosen after email verification.
       requestEmailVerification:settings.requireReporterVerification!==0,passwordPolicy:passwordPolicyFromSettings(settings),build:buildInfo});
   }
@@ -1317,19 +1325,25 @@ The project administrator reviews the request after you confirm. If you did not 
         ON CONFLICT(workspace) DO UPDATE SET project_type=excluded.project_type,work_areas=excluded.work_areas,revision=revision+1
         WHERE revision=? RETURNING revision,handoff_rule,resolution_label`,project,projectType,JSON.stringify(workAreas),...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Work areas changed. Reopen Project settings to load the latest list.');
-      return json({projectType,workAreas,revision:saved.revision,handoffRule:saved.handoff_rule===1,...(saved.resolution_label?{resolutionLabel:saved.resolution_label}:{})});
+      return json({projectType,workAreas,revision:saved.revision,...storedRules(saved.handoff_rule),...(saved.resolution_label?{resolutionLabel:saved.resolution_label}:{})});
     }
     if(section==='workflow' && !fileId && method==='PATCH') {
       const b=await readJSON(req);
-      if(typeof b.handoffRule!=='boolean') fail(400,'Turn the assignee-fixes, reporter-closes rule on or off with true or false.');
+      const legacy=b.assigneeRule===undefined&&b.reporterRule===undefined;
+      if(legacy?typeof b.handoffRule!=='boolean':
+        typeof b.assigneeRule!=='boolean'||typeof b.reporterRule!=='boolean')
+        fail(400,'Provide true or false for both status rules.');
       if(!Number.isSafeInteger(b.revision) || b.revision<0) fail(400,'Invalid work area revision.');
       const current=await workAreaSettings(project);
+      // A legacy client editing a status list with the switch still on preserves a split setting.
+      let rules=b;
+      if(legacy)rules=b.handoffRule===current.handoffRule?current:storedRules(Number(b.handoffRule));
       // Omission preserves the preference for older clients. Null restores the project default.
       const resolutionLabel=b.resolutionLabel===undefined?current.resolutionLabel??null:b.resolutionLabel;
       if(resolutionLabel!==null&&!resolutionLabels.includes(resolutionLabel))fail(400,'Choose Fixed, Completed or the project default.');
       const requestedList=b.statuses===undefined?current.statuses??statuses:b.statuses;
       const list=Array.isArray(requestedList)?requestedList.map(statusKey):requestedList;
-      const error=statusListError(list,b.handoffRule);
+      const error=statusListError(list,rules);
       if(error)fail(400,workflowText(error,{...current,resolutionLabel}));
       const encoded=JSON.stringify(list);
       const stored=encoded===JSON.stringify(statuses)?null:encoded;
@@ -1337,7 +1351,7 @@ The project administrator reviews the request after you confirm. If you did not 
       const saved=await sql(`INSERT INTO workspace_work_areas(workspace,project_type,handoff_rule,statuses,resolution_label,revision)
         SELECT ?,?,?,?,?,1 WHERE ${areaRowWrite}
         ON CONFLICT(workspace) DO UPDATE SET handoff_rule=excluded.handoff_rule,statuses=excluded.statuses,resolution_label=excluded.resolution_label,revision=revision+1
-        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule,statuses,resolution_label`,project,defaultProjectType,Number(b.handoffRule),stored,resolutionLabel,...areaRowArgs,b.revision).first();
+        WHERE revision=? RETURNING project_type,work_areas,revision,handoff_rule,statuses,resolution_label`,project,defaultProjectType,ruleMode(rules),stored,resolutionLabel,...areaRowArgs,b.revision).first();
       if(!saved) fail(409,'Project settings changed. Reopen Project settings to load the latest workflow.');
       return json(workAreaSettingsFrom(saved));
     }
@@ -2323,9 +2337,9 @@ ${link.href}`
       const workflow=await handoffStatement(project).first();
       const choices=workflow?.statuses?JSON.parse(workflow.statuses):statuses;
       if(!initialStatuses(choices).includes(status))fail(400,'Choose an active project status.');
-      const refused=!initialStatuses(choices,true,assignee===reporterId).includes(status);
-      if(workflow?.handoff_rule && refused)fail(403,'Only the assignee can start work in this project.');
-      guard=workflowGuard(project,status,refused);
+      const restricted=!initialStatuses(choices,true,assignee===reporterId||isWorkspaceAdmin(user)).includes(status);
+      if(storedRules(workflow?.handoff_rule).assigneeRule&&restricted)fail(403,handoffMessages.assigneeOnly);
+      guard=workflowGuard(project,status,{assigneeRule:restricted});
     }
     // Both maxima use the (workspace,number) index, including its implicit
     // rowid ordering for legacy rows with a NULL public number.
@@ -2605,16 +2619,12 @@ ${link.href}`
           if(assignmentChanged)fail(400,'Use the triage endpoint for an assignment alone.');
           return json(i);
         }
-        // The project's optional handoff rule. The version guard below keeps the assignee and reporter
-        // checked here. When written, the status must still be listed, and a change the rule would refuse
-        // also requires the rule to still be off.
-        // Under the rule, the fix build belongs to whoever may mark the issue Fixed: the assignee,
-        // or an administrator correcting it.
-        const refusal=sameStatus
-          ? buildChanged && subject.assignee_id!==user.id && !isWorkspaceAdmin(user) ? buildHandoffMessage : null
-          : handoffRefusal(subject,status,{id:user.id,admin:isWorkspaceAdmin(user)});
-        if(refusal && workflow?.handoff_rule===1) fail(403,workflowText(refusal,{projectType:workflow.project_type,resolutionLabel:workflow.resolution_label}));
-        const guard=workflowGuard(scope,sameStatus?null:status,refusal);
+        const restrictions=sameStatus
+          ? buildChanged && subject.assignee_id!==user.id && !isWorkspaceAdmin(user) ? {assigneeRule:buildHandoffMessage} : {}
+          : statusRestrictions(subject,status,{id:user.id,admin:isWorkspaceAdmin(user)});
+        const refusal=handoffRefusal(restrictions,storedRules(workflow?.handoff_rule));
+        if(refusal) fail(403,workflowText(refusal,{projectType:workflow.project_type,resolutionLabel:workflow.resolution_label}));
+        const guard=workflowGuard(scope,sameStatus?null:status,restrictions);
         const comment = (status === 'Fixed' && !sameStatus) || b.comment?.length
           ? field(b.comment, 'fix comment explaining the change or cause', 4000)
           : null;

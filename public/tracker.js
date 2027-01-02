@@ -26,7 +26,7 @@ import {exportFile} from './export-file.js';
 import {scheduleHealthReminder} from './health-reminder.js';
 import {projectAdminLimit, firstAdminId, canonicalRole, isSiteOwner, isWorkspaceAdmin} from './project-admins.js';
 import {assignmentRoleChoices} from './assignment-roles.js';
-import {clarificationStatus, coreStatuses, defaultStatuses, initialStatuses, handoffMessages, handoffRefusal, handoffSubject, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
+import {clarificationStatus, coreStatuses, defaultStatuses, initialStatuses, statusRules, statusRestrictions, handoffMessages, handoffRefusal, handoffSubject, statusName, statusKey, workflowText, resolutionLabel, resolutionLabels} from './issue-workflow.js';
 import {freeIssueLimit, freeStorageMiB} from './free-tier.js';
 import {defaultVideoMiB, maxVideoMiB} from './upload-limits.js';
 import {trafficPanel,bindTraffic} from './traffic-logs.js';
@@ -45,8 +45,6 @@ import {openDemo} from './demo-storage.js';
 export function mountTracker(){
 const defaultPasswordPolicy={minLength:10,requireUpper:false,requireLower:false,requireNumber:false,requireSymbol:false};
 let storageUsage=null, storageState='loading', storageRequest=0, videoMiB=defaultVideoMiB, feedbackVideoMiB, passwordPolicy={...defaultPasswordPolicy};
-// Whether the open project enforces "the assignee fixes, the reporter closes" (public/issue-workflow.js).
-let handoffRule=false;
 // Only configured choices can be assigned. Include retired values still in use in filters and charts.
 let choicesForStatus=defaultStatuses,states=defaultStatuses;
 let activeWorkflow={projectType:defaultProjectType};
@@ -55,7 +53,7 @@ const usesFixed=()=>resolutionLabel(activeWorkflow)==='Fixed';
 const completionPrompt=()=>usesFixed()?'Explain how the issue was fixed or what caused it.':'Describe the work completed.';
 function syncStatuses(choices=choicesForStatus,workflow=activeWorkflow){
   const typeChanged=resolutionLabel(activeWorkflow)!==resolutionLabel(workflow);
-  activeWorkflow={projectType:workflow.projectType??defaultProjectType,resolutionLabel:workflow.resolutionLabel??null};
+  activeWorkflow={...statusRules(workflow),projectType:workflow.projectType??defaultProjectType,resolutionLabel:workflow.resolutionLabel??null};
   choicesForStatus=choices;
   const used=workspaceLoad?.paged?Object.keys(workspaceLoad.overview?.counts??{}):issues.map(i=>i.status);
   const next=[...new Set([...choices,...used])];
@@ -85,10 +83,10 @@ function applyWorkflow(workflow){
     workflow.revision<(workspaceLoad.workflowRevision??0))return false;
   workspaceLoad.workflowRevision=workflow.revision;
   const choices=workflow.statuses??defaultStatuses,type=workflow.projectType??defaultProjectType;
+  const rules=statusRules(workflow);
   const changed=type!==activeWorkflow.projectType||(workflow.resolutionLabel??null)!==activeWorkflow.resolutionLabel||
-    workflow.handoffRule!==handoffRule||
+    rules.assigneeRule!==activeWorkflow.assigneeRule||rules.reporterRule!==activeWorkflow.reporterRule||
     choices.length!==choicesForStatus.length||choices.some((s,i)=>s!==choicesForStatus[i]);
-  handoffRule=workflow.handoffRule===true;
   if(changed)syncStatuses(choices,workflow);
   return changed;
 }
@@ -337,7 +335,6 @@ function syncDemo(){
   ({issues,events}=demoIssues(demo.state));
   members=demo.state.members.map(m=>m.id===guest.id?{...m,name:t(guest.name)}:m);
   apiTokens=demo.state.tokens;
-  handoffRule=demo.state.areaSettings.handoffRule;
   syncStatuses(demo.state.areaSettings.statuses??defaultStatuses,demo.state.areaSettings);
   if(page==='mine')refreshWorkedIssues(true);
   demoAttempts=demo.state.attempts;
@@ -403,7 +400,7 @@ function clearAccount() {
   stopUpdates?.();stopUpdates=null;developmentUpdates=false;
   me=null; otherWorkspaces=[]; homeSupported=false; personalHome=null; detail=null; cleanup=null; videoMiB=defaultVideoMiB;
   isFirstAdmin=false; adminHandover=null;
-  handoffRule=false; choicesForStatus=states=defaultStatuses; activeWorkflow={projectType:defaultProjectType};
+  choicesForStatus=states=defaultStatuses; activeWorkflow={projectType:defaultProjectType};
   members=[]; projects=[]; apiTokens=[]; projectAdministrators=[]; storageUsage=null;
   managingProject=null; rosterProject=null; destination=null; page='overview'; q=''; filters=emptyFilters(); excludeReporters=false; ordering='newest';
   ({issues,events}=isDefaultProject(workspaceCode)?sample():{issues:[],events:[]});
@@ -959,7 +956,6 @@ async function refresh(includeFixSummary=false){
     setLocale(me.locale);
     videoMiB=session.workspace?.videoMiB??defaultVideoMiB;
     feedbackVideoMiB=session.workspace?.feedbackVideoMiB;
-    handoffRule=session.workspace?.handoffRule===true;
     workspaceName=resolvedWorkspaceName;
     issues=first?(first.legacy?first.items:sortIssues(first.items)):[];
     events=[];
@@ -3102,6 +3098,7 @@ function showSavedWorkflow(form,saved){
 }
 function workflowForm(project,settings) {
   if(!settings) return '';
+  const rules=statusRules(settings);
   const label=text=>`<span data-workflow-text="${esc(text)}">${esc(workflowText(text,settings))}</span>`;
   return `<details class="assignment-settings"><summary>Issue workflow</summary>
     <form data-form="issue-workflow" data-project="${esc(project)}" data-revision="${settings.revision}"
@@ -3113,9 +3110,10 @@ function workflowForm(project,settings) {
       <label>Issue statuses (one per line)<textarea name="statuses" rows="5" required data-no-i18n>${esc(statusLines(settings.statuses??defaultStatuses,settings))}</textarea></label>
       <p class="help">${label('Add or remove lines to change the choices. The first status is the default for new issues. Only Fixed and Closed count as resolved. Removing a status keeps it on existing issues until someone changes it.')}</p>
       <fieldset class="password-rules"><legend>Status changes</legend>
-        <div class="rule-options"><label><input type="checkbox" name="handoffRule" aria-describedby="handoff-rule-help" ${settings.handoffRule?'checked':''}>${label('The assignee fixes, the reporter closes')}</label></div>
-        <p class="help" id="handoff-rule-help">${label('When on, only the assignee can move an issue to In progress or Fixed, and only the reporter or an administrator can close or reopen it. An issue must be Fixed before it can be closed. Issues keep their current status when you turn this on.')}</p>
-        <p class="help">${label('Custom statuses follow the same rules as In progress. Keep Open first, plus Fixed and Closed, while this rule is on.')}</p>
+        <div class="rule-options"><label><input type="checkbox" name="assigneeRule" aria-describedby="assignee-rule-help" ${rules.assigneeRule?'checked':''}>${label(handoffMessages.assigneeOnly)}</label></div>
+        <p class="help" id="assignee-rule-help">${label('Keep Open first. Custom statuses follow the same rules as In progress.')}</p>
+        <div class="rule-options"><label><input type="checkbox" name="reporterRule" aria-describedby="handoff-rule-help" ${rules.reporterRule?'checked':''}>${label(handoffMessages.reporterOnly)}</label></div>
+        <p class="help" id="handoff-rule-help">${label('An issue must be Fixed before it can be closed. Keep Open first, plus Fixed and Closed.')}</p>
       </fieldset>
       ${err}<div class="modal-actions"><button class="primary">Save workflow</button></div>
     </form></details>`;
@@ -3777,7 +3775,7 @@ function newIssue(previous=null,reference=''){
   let statusChosen=false;
   function refreshStatuses(){
     const selected=fields.status.value;
-    const choices=initialStatuses(choicesForStatus,handoffRule,Number(fields.assignee_id.value)===participant().id);
+    const choices=initialStatuses(choicesForStatus,activeWorkflow.assigneeRule,projectEditor()||Number(fields.assignee_id.value)===participant().id);
     fields.status.innerHTML=choices.map(s=>`<option data-no-i18n value="${esc(s)}">${esc(statusLabel(s))}</option>`).join('');
     if(statusChosen&&choices.includes(selected))fields.status.value=selected;
     else statusChosen=false;
@@ -4226,9 +4224,9 @@ function renderPosts(region,{history,files,description,historyPending,historyFai
 // the reasons are shown under the control. The server enforces the same rule.
 function statusRule(currentStatus,subject) {
   const refusals=new Map();
-  if(handoffRule&&subject&&participant()){
+  if((activeWorkflow.assigneeRule||activeWorkflow.reporterRule)&&subject&&participant()){
     for(const s of choicesForStatus){
-      const reason=handoffRefusal({...subject,status:currentStatus},s,{id:participant().id,admin:projectEditor()});
+      const reason=handoffRefusal(statusRestrictions({...subject,status:currentStatus},s,{id:participant().id,admin:projectEditor()}),activeWorkflow);
       if(reason)refusals.set(s,workflowText(reason,activeWorkflow));
     }
   }
@@ -4238,8 +4236,8 @@ function statusRule(currentStatus,subject) {
     help:[...new Set(refusals.values())].map(reason=>`<p class="help">${esc(reason)}</p>`).join(''),
   };
 }
-// Under "the assignee fixes, the reporter closes", only the assignee or an administrator changes the fix build.
-const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && handoffRule && Boolean(subject) && Boolean(participant()) &&
+// Under the assignee rule, only the assignee or an administrator changes the fix build.
+const buildLocked=(currentStatus,subject)=>currentStatus==='Fixed' && activeWorkflow.assigneeRule && Boolean(subject) && Boolean(participant()) &&
   subject.assignee_id!==participant().id && !isWorkspaceAdmin(participant());
 function statusForm(currentStatus,issue=null,subject=issue) {
   const rule=statusRule(currentStatus,subject), helpId=rule.help&&`status-rule-${issue?'due-':''}${subject.id}`;
@@ -4812,7 +4810,7 @@ function bindIssueDetail(i,draft){
   if(participant()&&!i.awaitingVersion){
     const picker=form.elements.assignee_id;
     picker.onchange=()=>{
-      if(handoffRule)refreshStatusRule(form,handoffSubject(i,Number(picker.value)||null,participant().id));
+      if(activeWorkflow.assigneeRule)refreshStatusRule(form,handoffSubject(i,Number(picker.value)||null,participant().id));
       syncStatusFields(form);
     };
     if(draft?.assignee&&draft.assignee.value!==picker.value){
@@ -6162,7 +6160,7 @@ async function submitDemo(form,data,fields,mode){
         form.dataset.savedLabel!==form.elements.resolutionLabel.value);
       if(changed)showSavedWorkflow(form,saved);
       updateWorkspacePanels();
-      toast(changed?'Issue statuses saved':mode==='work-areas'?'Work areas saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+      toast(changed?'Issue statuses saved':mode==='work-areas'?'Work areas saved':'Workflow saved');
     }
     return;
   }
@@ -6415,7 +6413,7 @@ try{
    forgetIssueChoices();
    // Project settings stays open, so edits in its other sections are kept. The form takes the saved
    // list and revision, so it can be saved again.
-   if(form.dataset.project===workspaceCode&&applyWorkflow({...saved,statuses:choicesForStatus,handoffRule}))updateWorkspacePanels();
+   if(form.dataset.project===workspaceCode&&applyWorkflow({...saved,statuses:choicesForStatus}))updateWorkspacePanels();
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
      workAreaControllers.get(form)?.(saved.workAreas);
@@ -6429,15 +6427,17 @@ try{
    const saved=await send('workspaces/'+form.dataset.project+'/workflow',{
      ...(changed?{statuses}:{}),
      ...(labelChanged?{resolutionLabel:b.resolutionLabel||null}:{}),
-     handoffRule:data.has('handoffRule'),revision:Number(form.dataset.revision),
+     assigneeRule:data.has('assigneeRule'),reporterRule:data.has('reporterRule'),revision:Number(form.dataset.revision),
    },'PATCH');
    if(form.dataset.project===workspaceCode&&applyWorkflow(saved))updateWorkspacePanels();
    if(form.isConnected){
      syncAreaRevision(form.closest('dialog'),saved.revision);
-     form.elements.handoffRule.checked=saved.handoffRule===true;
+     const rules=statusRules(saved);
+     form.elements.assigneeRule.checked=rules.assigneeRule;
+     form.elements.reporterRule.checked=rules.reporterRule;
      showSavedWorkflow(form,saved);
    }
-   toast(changed?'Issue statuses saved':saved.handoffRule?'Workflow rule turned on':'Workflow rule turned off');
+   toast(changed?'Issue statuses saved':'Workflow saved');
  }else if(mode==='housekeeping-confirm'){
    const project=projects.find(item=>item.code===form.dataset.project), step=Number(form.dataset.step);
    if(step<3)confirmHousekeeping(project,step+1);
@@ -6605,8 +6605,12 @@ try{
       updated=await api(path,{method:'PATCH',body:data,uploadForm:form});
     } else updated=await send(path,update,'PATCH');
   }catch(error){
-    // The project turned the handoff rule on after this page loaded. Later status forms follow it.
-    if(error.status===403&&Object.values(handoffMessages).some(msg=>workflowText(msg,activeWorkflow)===error.message))handoffRule=true;
+    // A stale editor learns only the restriction that caused the refusal.
+    if(epoch===accountEpoch&&error.status===403){
+      const matches=message=>workflowText(message,activeWorkflow)===error.message;
+      if([handoffMessages.assigneeOnly,handoffMessages.unassigned].some(matches))activeWorkflow.assigneeRule=true;
+      if([handoffMessages.reporterOnly,handoffMessages.reopenFirst,handoffMessages.closeWithoutFix].some(matches))activeWorkflow.reporterRule=true;
+    }
     if(!onHome||error.status!==409)throw error;
     conflict=error.message;
   }

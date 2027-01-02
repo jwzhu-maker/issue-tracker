@@ -1,4 +1,5 @@
-import {handoffRefusal} from '../../public/issue-workflow.js';
+import {storedRules} from '../status-rules.mjs';
+import {statusRestrictions,handoffRefusal} from '../../public/issue-workflow.js';
 import {isWorkspaceAdmin} from '../../public/project-admins.js';
 import {issueTarget,issueStatus,publicNumber,reporterMatch,statuses} from '../issue-reads.mjs';
 import {digest} from './security.mjs';
@@ -59,7 +60,7 @@ export function moveAllowed(issue,target,user,undo=false){
   if(before<0||after<0||target==='Closed'||issue.status==='Closed'||target===issue.status)return false;
   if(!undo&&(target==='Open'||issue.status==='Fixed'||after<=before||
     (choices.includes('Fixed')&&after>choices.indexOf('Fixed'))))return false;
-  return !issue.handoff||!handoffRefusal(issue,target,{id:user.id,admin:isWorkspaceAdmin(user)});
+  return !issue.handoff||!handoffRefusal(statusRestrictions(issue,target,{id:user.id,admin:isWorkspaceAdmin(user)}),storedRules(issue.handoff));
 }
 
 function judge(ctx,rule,issue,now,preview=false){
@@ -103,9 +104,9 @@ function judge(ctx,rule,issue,now,preview=false){
   let reason='ready';
   if(!rows.every(r=>r.disclose))reason='disclosure';
   else if(!issue.writes||!ctx.writesAllowed)reason='writeStop';
-  else if(!moveAllowed(issue,config.target,ctx.user)){
+  // Scheduled work needs its own grant to act on someone else's assignment.
+  else if(!moveAllowed(issue,config.target,automatic&&(ctx.scheduled||preview)?{id:ctx.user.id}:ctx.user)){
     // The exception belongs to a scheduled owner-approved merge only.
-    // Manual apply and undo still enforce the normal handoff.
     const allowed=(ctx.scheduled||preview)&&automatic&&config.anyAssignee===true&&ctx.user.role==='admin'&&
       ctx.workspace==='issue-tracker'&&config.trigger==='merged'&&config.target==='Fixed';
     if(!allowed)reason='handoff';

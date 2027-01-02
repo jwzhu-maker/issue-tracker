@@ -10,32 +10,21 @@ export const statusKey=name=>name==='Completed'?'Fixed':name;
 
 export function workflowText(text,workflow){
   if(resolutionLabel(workflow)==='Fixed')return text;
-  return text.replaceAll('Fixed','Completed').replaceAll('fixes','completes').replaceAll('or fix ','or complete ');
+  return text.replaceAll('Fixed','Completed');
 }
 
-// The optional per-project rule "the assignee fixes, the reporter closes". It is off by default and
-// turned on in Project settings. The API enforces it on status changes, and the tracker reads the same
-// table to offer only the statuses the signed-in member may set.
-//
-//   From         To                 Who
-//   Open         In progress, Fixed the assignee
-//   In progress  Open, Fixed        the assignee (Open pauses the work)
-//   Fixed        In progress        the assignee (takes the fix back before the reporter checks it)
-//   Fixed        Open, Closed       the reporter (rejects or accepts the fix)
-//   Closed       Open               the reporter (reopens)
-//
-// Every other change is refused, so an issue reaches Closed only through Fixed. Workspace
-// administrators may also make the reporter's changes, so an issue whose reporter has left can still
-// be closed or reopened. They make the assignee's changes only when the issue is assigned to them.
-const assigneeMoves = {Open:['In progress','Fixed'], 'In progress':['Open','Fixed'], Fixed:['In progress']};
-const reporterMoves = {Fixed:['Open','Closed'], Closed:['Open']};
+// Cached sessions and local demos from before the split have only the combined switch.
+export function statusRules(workflow){
+  const both=workflow?.handoffRule===true;
+  return {assigneeRule:workflow?.assigneeRule??both,reporterRule:workflow?.reporterRule??both};
+}
 
 export const handoffMessages = {
-  closeWithoutFix:'Once the assignee marks this issue as Fixed, the reporter or an administrator can close it.',
+  closeWithoutFix:'An issue must be Fixed before it can be closed.',
   reopenFirst:'Reopen this closed issue before changing its status.',
-  unassigned:'Assign this issue first. In this project only the assignee can start, pause or fix it.',
-  assigneeOnly:'In this project only the assignee can start, pause or fix this issue.',
-  reporterOnly:'In this project only the reporter or an administrator can close or reopen this issue.',
+  unassigned:'Assign this issue first or ask an administrator to change its status.',
+  assigneeOnly:'Only the assignee or an administrator can change the work status.',
+  reporterOnly:'Only the reporter or an administrator can close or reopen an issue.',
 };
 
 export const coreStatuses=['Open','In progress','Fixed','Closed'];
@@ -44,12 +33,12 @@ export const defaultStatuses=['Open','In progress',clarificationStatus,'Fixed','
 
 // A report may request clarification from someone else without starting work on their behalf.
 // Subsequent changes to this stage use the normal custom-status handoff rules.
-export function initialStatuses(choices, handoffRule=false, selfAssigned=false){
+export function initialStatuses(choices, assigneeRule=false, canStart=false){
   return choices.filter(status=>status!=='Fixed' && status!=='Closed' &&
-    (!handoffRule || selfAssigned || status==='Open' || status===clarificationStatus));
+    (!assigneeRule || canStart || status==='Open' || status===clarificationStatus));
 }
 
-export function statusListError(list,handoff){
+export function statusListError(list,{assigneeRule,reporterRule}){
   if(!Array.isArray(list)||!list.length||list.length>50)return 'Enter 1 to 50 statuses.';
   const names=new Set(['new','resolved','completed']);
   for(const name of list){
@@ -61,8 +50,9 @@ export function statusListError(list,handoff){
     names.add(key);
   }
   if(['Fixed','Closed'].includes(list[0]))return 'Start the list with an active status for new issues.';
-  if(handoff&&(list[0]!=='Open'||!list.includes('Fixed')||!list.includes('Closed')))
-    return 'The handoff rule requires Open first, plus Fixed and Closed. Turn it off to remove them.';
+  if(reporterRule&&(list[0]!=='Open'||!list.includes('Fixed')||!list.includes('Closed')))
+    return 'The close and reopen rule requires Open first, plus Fixed and Closed.';
+  if(assigneeRule&&list[0]!=='Open')return 'The assignee rule requires Open first.';
 }
 
 // Custom and retired active stages follow the same permissions as In progress.
@@ -80,15 +70,26 @@ export function assignmentEvent(issue,actorId,assignee,status){
     comment:'Assignee: '+(issue.assignee||'Unassigned')+' → '+(assignee||'Unassigned')};
 }
 
-// Returns null when the rule allows `actor` to move `issue` to `target`, otherwise the reason.
-// `issue` needs status, assignee_id and reporter_id; `actor` is {id, admin}.
-export function handoffRefusal(issue, target, actor) {
-  const from=canonical(issue.status), to=canonical(target);
-  if(issue.status===target) return null;
-  if((from==='In progress'&&to===from)||assigneeMoves[from]?.includes(to)) {
-    if(issue.assignee_id==null) return handoffMessages.unassigned;
-    return issue.assignee_id===actor.id ? null : handoffMessages.assigneeOnly;
+// Compute both potential refusals independently so writes can also guard against
+// either rule being enabled while evidence is uploading. Returning a fix to Open
+// is a reporter decision, while taking it back to an active stage is work.
+export function statusRestrictions(issue,target,actor){
+  if(issue.status===target)return {};
+  const from=canonical(issue.status),to=canonical(target);
+  const reviewer=actor.admin||issue.reporter_id===actor.id;
+  if(to==='Closed'){
+    if(from!=='Fixed')return {reporterRule:handoffMessages.closeWithoutFix};
+    return reviewer?{}:{reporterRule:handoffMessages.reporterOnly};
   }
-  if(reporterMoves[from]?.includes(to)) return issue.reporter_id===actor.id || actor.admin ? null : handoffMessages.reporterOnly;
-  return to==='Closed' ? handoffMessages.closeWithoutFix : handoffMessages.reopenFirst;
+  if(to==='Open'&&(from==='Fixed'||from==='Closed'))
+    return reviewer?{}:{reporterRule:handoffMessages.reporterOnly};
+  const restrictions={};
+  if(from==='Closed')restrictions.reporterRule=handoffMessages.reopenFirst;
+  if(!actor.admin&&issue.assignee_id!==actor.id)
+    restrictions.assigneeRule=issue.assignee_id==null?handoffMessages.unassigned:handoffMessages.assigneeOnly;
+  return restrictions;
+}
+
+export function handoffRefusal(restrictions,rules){
+  return (rules.reporterRule&&restrictions.reporterRule)||(rules.assigneeRule&&restrictions.assigneeRule)||null;
 }

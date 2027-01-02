@@ -128,10 +128,12 @@ test('report quality checks catch placeholders and spam and accept detailed repo
 
 test('issue actions respect version, assignment, workflow, comments and health settings',()=>{
   const state=newDemo(now);
-  editDemoSettings(state,'issue-workflow',{handoffRule:'on'});
+  editDemoSettings(state,'issue-workflow',{reporterRule:'on'});
+  assert.equal(state.areaSettings.assigneeRule,false);
+  assert.equal(state.areaSettings.reporterRule,true);
   editDemoSettings(state,'workspace-settings',{name:'Sales',deadline:'2026-12-01',unresolvedDays:'2'});
   const open=submit(state,{assignee_id:'1'});
-  assert.throws(()=>change(state,open,'update',{status:'In progress'}),/only the assignee/);
+  assert.throws(()=>change(state,open,'update',{status:'Closed'}),/must be Fixed/);
   editDemoMember(state,'block',1,{});
   assert.throws(()=>submit(state,{assignee_id:'1'}),/active workspace member/);
   const health=demoHealth(state,[open],now+2*day);
