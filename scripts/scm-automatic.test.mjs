@@ -72,6 +72,78 @@ test('automatic writes wait for all repositories and a fresh event, coalesce ret
   assert.equal(events().length,2);
 });
 
+test('a merge after an issue edit supersedes older queued work once even with racing workers',async t=>{
+  const {db,deliver,tick,issue,ticket,events,log}=await pilot(t,{checks:false,approvals:0});
+  deliver('Open');
+  db.prepare("UPDATE issues SET title='Edited before merge',version=2,updated=? WHERE id=?").run(Date.now()-250,issue);
+  deliver();
+  assert.equal(db.prepare('SELECT version FROM scm_queue WHERE issue=?').get(issue).version,1);
+  await Promise.all([tick(),tick()]);
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(ticket().version,3);
+  assert.equal(ticket().title,'Edited before merge');
+  assert.equal(events().length,1);
+  assert.equal(log().filter(row=>row.action==='automatic').length,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM scm_queue').get().n,0);
+});
+
+test('a delayed merge at or before the latest issue edit cannot supersede it',async t=>{
+  for(const offset of [-1,0]){
+    const {db,deliver,tick,issue,ticket,events,log}=await pilot(t);
+    deliver('Open');
+    const edited=Date.now()-100;
+    db.prepare('UPDATE issues SET version=2,updated=? WHERE id=?').run(edited,issue);
+    deliver('Merged',edited+offset);
+    await tick();
+    assert.equal(ticket().status,'Open');
+    assert.equal(log().at(-1).reason,'superseded');
+    assert.equal(events().length,0);
+  }
+});
+
+test('an edit during stale queue recovery wins over the merge',async t=>{
+  const {env,db,deliver,tick,issue,ticket,events}=await pilot(t);
+  deliver('Open');
+  db.prepare('UPDATE issues SET version=2,updated=? WHERE id=?').run(Date.now()-250,issue);
+  deliver();
+  const batch=env.DB.batch;
+  let edited=false;
+  env.DB.batch=queries=>{
+    const results=batch(queries);
+    if(!edited&&results[0]?.results[0]?.proof){
+      edited=true;
+      db.prepare('UPDATE issues SET version=3,updated=? WHERE id=?').run(Date.now(),issue);
+    }
+    return results;
+  };
+  await tick();
+  assert.ok(edited);
+  assert.equal(db.prepare('SELECT version FROM scm_queue WHERE issue=?').get(issue).version,1);
+  await tick();
+  assert.equal(ticket().version,3);
+  assert.equal(ticket().status,'Open');
+  assert.equal(events().length,0);
+});
+
+test('a fresh merge behind an old queue entry still refreshes stale reviews automatically',async t=>{
+  const {db,p,deliver,tick,issue,ticket,events,log}=await pilot(t);
+  deliver('Open');
+  db.prepare('UPDATE issues SET version=2,updated=? WHERE id=?').run(Date.now()-250,issue);
+  db.prepare("UPDATE scm_signals SET verified=verified-7200000 WHERE pull=? AND kind='reviews'").run(p);
+  deliver();
+  await tick();
+  assert.equal(ticket().status,'Open');
+  assert.equal(log().at(-1).reason,'refresh');
+  assert.ok(db.prepare('SELECT due FROM scm_pulls WHERE id=?').get(p).due<=Date.now());
+  assert.ok(db.prepare('SELECT due FROM scm_queue WHERE issue=?').get(issue).due>Date.now());
+  // The provider refresh completes without a second merge delivery.
+  db.prepare('UPDATE scm_pulls SET due=? WHERE id=?').run(Date.now()+3600000,p);
+  db.prepare("UPDATE scm_signals SET verified=?,summary=summary WHERE pull=? AND kind='reviews'").run(Date.now(),p);
+  await tick();
+  assert.equal(ticket().status,'Fixed');
+  assert.equal(events().length,1);
+});
+
 test('queued work yields to a member edit, replays stay suppressed and a changed policy or access blocks a write',async t=>{
   for(const edit of ['manual','rotate','missing key','disabled','grant','new access','paused','handoff','stale','checks','archived','rule owner']){
     const {db,env,rule,deliver,tick,ticket,events,log,settings,issue,q}=await pilot(t);
@@ -321,7 +393,7 @@ test('API wake-ups finish queued merges once per slot even without cron',async t
   assert.equal(events().length,1);
 });
 
-test('an accepted GitHub delivery finishes a pending import and applies a linked merge without cron',async t=>{
+async function githubMerge(t,edited=false){
   const {env,db,call,hook,drain,state,start,activate}=await githubFixture(t);
   env.SCM_AUTOMATION_WORKSPACE='app';
   state.pr.base.ref='main';
@@ -337,6 +409,13 @@ test('an accepted GitHub delivery finishes a pending import and applies a linked
   const {token}=await post({...draft,operation:'preview'});
   await post({...draft,operation:'save',token,confirmAutomatic:true});
   db.exec("UPDATE scm_rules SET changed=changed-500; UPDATE scm_projects SET changed=changed-500");
+  if(edited){
+    // A background read queues version 1 while the PR is open. The member
+    // edits the issue before GitHub sends its single merge delivery.
+    db.exec("UPDATE scm_pulls SET snapshot=snapshot WHERE external='41'");
+    assert.equal(db.prepare('SELECT version FROM scm_queue').get().version,1);
+    db.prepare("UPDATE issues SET version=2,updated=? WHERE workspace='app' AND number=7").run(Date.now()-100);
+  }
   Object.assign(state.pr,{state:'closed',merged_at:new Date().toISOString(),merge_commit_sha:merge});
   const body=JSON.stringify({repository:state.repo,installation:state.installation,pull_request:state.pr});
   const headers={'x-github-event':'pull_request','x-github-delivery':'merge-41','x-hub-signature-256':sign(env.GITHUB_WEBHOOK_SECRET,body)};
@@ -346,7 +425,11 @@ test('an accepted GitHub delivery finishes a pending import and applies a linked
   await hook('github',headers,body);
   await drain();
   assert.equal(db.prepare('SELECT count(*) n FROM events').get().n,1);
-});
+  assert.equal(db.prepare("SELECT version FROM scm_actions WHERE action='automatic' AND issue IS NOT NULL").get().version,edited?3:2);
+}
+
+test('an accepted GitHub delivery finishes a pending import and applies a linked merge without cron',githubMerge);
+test('one GitHub merge delivery fixes an issue edited after an earlier queued PR read',t=>githubMerge(t,true));
 
 test('automatic assignment commits with the status, alerts the mapped author once and allows undo',async t=>{
   const {env,db,connect,config,writes,save,pull,ticket,events,top,action}=await setup(t);
