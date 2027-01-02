@@ -49,6 +49,19 @@ test('CodeCommit verifies freshness, identity and signature before activating or
   assert.deepEqual(await pulls(7,3),{enabled:false});
 });
 
+test('the relay cannot start a repository-wide sweep from Development',async t=>{
+  const {send,call,path,pulls,db}=await setupRelay(t);
+  await send(1,{kind:'heartbeat'},200);
+  await send(2,{kind:'pull',pull});
+  const {revision}=await call(path,'PATCH',{revision:3,readers:[1,2],approved:true});
+  const visible=await pulls(7,1);
+  assert.equal(visible.pulls.length,1);
+  assert.equal(visible.syncTargets,undefined);
+  const initial=db.prepare('SELECT cursor FROM scm_connections').get();
+  await call(path+'/sync-issue','POST',{revision,issue:7},1,400);
+  assert.deepEqual(db.prepare('SELECT cursor FROM scm_connections').get(),initial);
+});
+
 test('delayed and duplicate CodeCommit messages cannot regress merges or resurrect deleted links',async t=>{
   const {send,pulls,call,path,db,setup}=await setupRelay(t);
   await send(1,{kind:'heartbeat'},200);

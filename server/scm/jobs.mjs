@@ -15,7 +15,7 @@ const leaseMs=5*60000;
 // previous lease for this particular PR, including older API reads still in flight.
 export const live=`id=? AND epoch=? AND state='active' AND ${activeProject}`;
 
-function retryAt(error,attempts){
+export function retryAt(error,attempts){
   const base=Math.min(hour,30000*2**Math.min(attempts,7));
   return Date.now()+Math.max(error.retry||0,Math.round(base*(1+Math.random()*0.2)));
 }
